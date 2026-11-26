@@ -199,6 +199,7 @@ flowchart TD
 | 写法 | 含义 |
 |------|------|
 | 普通文字 | 标题、描述、Key、标签里包含该文字，不区分大小写 |
+| #164 或 164（任务搜索） | 任务 Number 等于 164，或标题、描述、标签包含 164；不因 Key 中的数字子串而命中其他编号 |
 | tag:xxx | 带有该标签 |
 | col:xxx 或 column:xxx | 所在列的名称等于 xxx，不区分大小写；也可以写列 id |
 | key:xxx | Key 等于 xxx，不区分大小写 |
@@ -219,6 +220,8 @@ flowchart TD
 | due:、created:、updated: 加比较符加日期 | 比较符为 <、<=、>、>=、=，不写比较符就是等于；日期写 2026-11-17 或 today；按服务器所在时区的自然日比较，所以 due:today 命中今天任意时刻到期的任务 |
 
 出错的情况：未知的前缀、值不合法、引号没有闭合，都返回 400 并写出出错的词，例如：筛选词 is:foo 无法识别，可选值为 done、open、human、claimed、free、waiting、overdue、started、finished。
+
+编号快捷搜索只适用于网页任务搜索和 MCP `list_cards`。自动化规则的普通文字匹配保持原样；规则中精确匹配编号仍使用 `key:SLATE-164` 这样的完整 Key。
 
 ## 代码对照
 

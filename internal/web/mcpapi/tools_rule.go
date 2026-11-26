@@ -26,7 +26,7 @@ type createRuleIn struct {
 	Enabled   *bool          `json:"enabled,omitempty" jsonschema:"是否启用；不填启用"`
 	Trigger   string         `json:"trigger" jsonschema:"触发时机：card_created、card_entered 或 card_left"`
 	ColumnID  int64          `json:"column_id,omitempty" jsonschema:"在哪一列发生才触发；不填表示任意列"`
-	Condition string         `json:"condition,omitempty" jsonschema:"条件，写法同 list_cards 的 query，任务满足才执行；不填表示无条件"`
+	Condition string         `json:"condition,omitempty" jsonschema:"筛选条件，精确编号用 key:SLATE-164；任务满足才执行，不填表示无条件"`
 	Actions   []ruleActionIn `json:"actions" jsonschema:"按顺序执行的动作，至少 1 个，最多 20 个"`
 }
 
@@ -65,7 +65,7 @@ func (a API) registerRuleTools(group managementTools) {
 		desc: "创建自动化规则：某件事发生并且任务满足条件时，按顺序执行一组动作，人和 agent 的操作都会触发。\n" +
 			"触发时机 trigger：card_created（创建任务时）、card_entered（任务进入某一列，创建任务也算进入初始列）、" +
 			"card_left（任务离开某一列）；column_id 指定发生在哪一列，不填表示任意列。" +
-			"condition 用 list_cards 的筛选语法，任务满足才执行，不填表示无条件。\n" +
+			"condition 用筛选语法，数字仍按普通文字匹配，精确编号用 key:SLATE-164；不填表示无条件。\n" +
 			"动作 actions 的 type：set_started_at、set_finished_at（把时间写成现在，mode 为 if_empty 只在为空时写，是默认，always 覆盖已有的值）；" +
 			"clear_started_at、clear_finished_at（清除时间）；截止时间由人设置，旧 set_due/clear_due 不再执行；" +
 			"set_priority（priority：0 到 3）；add_tag、remove_tag（tag）；set_human_only（flag）；" +

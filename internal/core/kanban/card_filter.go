@@ -54,9 +54,10 @@ var termBuilders = map[string]func(text, value string) (testFunc, error){
 }
 
 // parseFilter 把筛选字符串解析成筛选条件，语法见 kanban.card.go.md 的"筛选语法"。
+// 任务搜索使用 buildSearchTerm，自动化规则使用 buildTerm，避免改变已有规则的匹配语义。
 // 空字符串得到命中全部任务的条件；字符串太长、词太多、前缀或值不认识、引号没有闭合都返回 ErrInvalidInput，
 // 错误里写出出错的那个词，让人和 agent 都知道该改哪里。
-func parseFilter(q string) (*filter, error) {
+func parseFilter(q string, build func(rawTerm) (testFunc, error)) (*filter, error) {
 	if err := checkText("筛选条件", q, 0, maxFilterLen); err != nil {
 		return nil, err
 	}
@@ -69,7 +70,7 @@ func parseFilter(q string) (*filter, error) {
 	}
 	f := &filter{terms: make([]filterTerm, 0, len(raws))}
 	for _, raw := range raws {
-		test, err := buildTerm(raw)
+		test, err := build(raw)
 		if err != nil {
 			return nil, err
 		}
@@ -156,6 +157,20 @@ func buildTerm(raw rawTerm) (testFunc, error) {
 	return buildAnyOf(raw.text, value, build)
 }
 
+// buildSearchTerm 让 #164 和 164 精确匹配任务编号，同时在标题、描述和标签中搜索数字文本。
+// 只改变整词为数字的搜索；其他关键词、字段筛选及自动化规则沿用原来的逻辑。
+func buildSearchTerm(raw rawTerm) (testFunc, error) {
+	digits := strings.TrimPrefix(raw.text, "#")
+	if digits == "" || strings.IndexFunc(digits, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
+		return buildTerm(raw)
+	}
+	number, err := strconv.ParseInt(digits, 10, 64)
+	validNumber := err == nil && number > 0
+	return func(c *Card, ix *boardIndex) bool {
+		return (validNumber && c.Number == number) || containsCardText(c, ix, digits)
+	}, nil
+}
+
 // buildAnyOf 解析用竖线隔开的多个取值：每个取值各自按前缀的规则解析，命中任意一个就算命中。
 // 竖线前后都必须有内容；只有一个取值时和不写竖线完全一样。取值的个数受整个筛选字符串的长度上限约束。
 func buildAnyOf(text, value string, build func(text, value string) (testFunc, error)) (testFunc, error) {
@@ -198,9 +213,14 @@ func containsFold(s, lowerNeedle string) bool {
 func textTerm(needle string) testFunc {
 	needle = strings.ToLower(needle)
 	return func(c *Card, ix *boardIndex) bool {
-		return containsFold(c.Title, needle) || containsFold(c.Description, needle) || containsFold(c.Key, needle) ||
-			slices.ContainsFunc(ix.tagNames(c), func(tag string) bool { return containsFold(tag, needle) })
+		return containsFold(c.Key, needle) || containsCardText(c, ix, needle)
 	}
+}
+
+// containsCardText 匹配标题、描述和标签，不包含任务编号。lowerNeedle 已经转为小写。
+func containsCardText(c *Card, ix *boardIndex, lowerNeedle string) bool {
+	return containsFold(c.Title, lowerNeedle) || containsFold(c.Description, lowerNeedle) ||
+		slices.ContainsFunc(ix.tagNames(c), func(tag string) bool { return containsFold(tag, lowerNeedle) })
 }
 
 // buildTag 解析 tag:xxx，任务带有这个标签（不区分大小写）。

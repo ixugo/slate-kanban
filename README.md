@@ -76,7 +76,7 @@ Existing worker connections and legacy management connections remain usable. The
 
 ### Search tasks through MCP
 
-Pass search terms and filters in the `query` of `list_cards`. It uses the same syntax as web search. Keywords match titles, descriptions, task keys, and tags. Replace `board_id` in this example with the ID of the board you want to search.
+Pass search terms and filters in the `query` of `list_cards`. It uses the same syntax as web search. Keywords match titles, descriptions, task keys, and tags. Both `#164` and `164` match task number 164 exactly or tasks containing 164 in their title, description, or tags. Replace `board_id` in this example with the ID of the board you want to search.
 
 ```json
 {"board_id":1,"query":"\"login timeout\" is:open","limit":10}

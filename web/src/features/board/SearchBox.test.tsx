@@ -37,6 +37,7 @@ describe('SearchBox 清除按钮', () => {
     const user = userEvent.setup()
     const input = screen.getByPlaceholderText(en.search.placeholder)
     await user.click(screen.getByRole('button', { name: en.search.syntax }))
+    expect(screen.getByText(en.search.terms.number)).toBeVisible()
     await user.click(screen.getByRole('button', { name: en.search.examples.openBugs }))
     expect(input).toHaveValue(en.search.examples.openBugs)
     expect(input).toHaveFocus()

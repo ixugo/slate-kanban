@@ -3,6 +3,7 @@ package kanban_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -73,6 +74,71 @@ func TestListCards(t *testing.T) {
 		if err != nil || listTitles(got) != want {
 			t.Errorf("筛选 %q：期望 %q，实际 %q，错误 %v", q, want, listTitles(got), err)
 		}
+	}
+}
+
+// TestListCardsNumericSearch 验证编号精确匹配和文字包含匹配之间是 OR，而不是用 Key 的子串匹配编号。
+func TestListCardsNumericSearch(t *testing.T) {
+	ctx := t.Context()
+	e := newCardEnv(t)
+	tag := &kanban.Tag{BoardID: e.board.ID, Text: "版本164"}
+	if err := e.db.Tag().Create(ctx, tag); err != nil {
+		t.Fatal(err)
+	}
+	cards := []*kanban.Card{
+		{Number: 164, Title: "目标任务", ColumnID: e.col(colDoing)},
+		{Number: 7, Title: "第164版文档"},
+		{Number: 8, Title: "更新说明", Description: "关联 #164"},
+		{Number: 9, Title: "带版本标签", TagIDs: []int64{tag.ID}},
+		{Number: 1640, Title: "无关任务"},
+		{Number: 1164, Title: "另一任务"},
+	}
+	for i, card := range cards {
+		card.BoardID = e.board.ID
+		card.Key = fmt.Sprintf("TST-%d", card.Number)
+		if card.ColumnID == 0 {
+			card.ColumnID = e.col(colTodo)
+		}
+		card.Position = float64(i+1) * 1024
+		if err := e.db.Card().Create(ctx, card); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const matches = "第164版文档,更新说明,带版本标签,目标任务"
+	for _, tc := range []struct {
+		query string
+		want  string
+	}{
+		{"#164", matches},
+		{"164", matches},
+		{`"#164"`, matches},
+		{"#164 col:进行中", "目标任务"},
+		{"164 title:文档", "第164版文档"},
+		{"-#164", "无关任务,另一任务"},
+		{"-164", "无关任务,另一任务"},
+		{"#00164", "目标任务"},
+		{"#1640", "无关任务"},
+		{"key:TST-164", "目标任务"},
+		{"title:164", "第164版文档"},
+		{"TST-164", "无关任务,目标任务"},
+		{"#999", ""},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			got, err := e.core.ListCards(ctx, e.board.ID, kanban.ListCardsInput{Query: tc.query})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if listTitles(got) != tc.want || got.Truncated {
+				t.Errorf("搜索 %q：期望 %q，实际 %q，截断 %v", tc.query, tc.want, listTitles(got), got.Truncated)
+			}
+		})
+	}
+	got, err := e.core.ListCards(ctx, e.board.ID, kanban.ListCardsInput{Query: "#164", Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listTitles(got) != "第164版文档" || got.Total != 4 || !got.Truncated {
+		t.Errorf("编号搜索应保留原有顺序和数量限制：%+v", got)
 	}
 }
 

@@ -170,6 +170,38 @@ func TestRuleConditionUsesPostTriggerState(t *testing.T) {
 	}
 }
 
+// 编号快捷搜索只作用于任务列表，已有自动化规则的普通文字匹配保持原样。
+func TestRuleNumericConditionKeepsTextMatching(t *testing.T) {
+	e := newCardEnv(t)
+	exact := e.card(t, colTodo, "目标任务")
+	for range 8 {
+		e.card(t, colTodo, "其他任务")
+	}
+	partial := e.card(t, colTodo, "编号为十")
+	text := e.card(t, colTodo, "关联 #1")
+	e.mustCreateRule(t, kanban.CreateRuleInput{
+		Name: "数字文字匹配", Trigger: kanban.TriggerCardEntered, ColumnID: e.col(colDoing), Condition: "1",
+		Actions: []kanban.RuleAction{{Type: kanban.ActionSetPriority, Priority: 1}},
+	})
+	e.mustCreateRule(t, kanban.CreateRuleInput{
+		Name: "带井号文字匹配", Trigger: kanban.TriggerCardEntered, ColumnID: e.col(colDoing), Condition: "#1",
+		Actions: []kanban.RuleAction{{Type: kanban.ActionSetHumanOnly, Flag: true}},
+	})
+	for _, tc := range []struct {
+		card      *kanban.Card
+		humanOnly bool
+	}{
+		{exact, false},
+		{partial, false},
+		{text, true},
+	} {
+		moved := e.moveTo(t, testActor, tc.card.ID, colDoing)
+		if moved.Priority != 1 || moved.HumanOnly != tc.humanOnly {
+			t.Errorf("规则条件的旧有语义不应改变 %s：优先级 %d，仅人工 %v", moved.Key, moved.Priority, moved.HumanOnly)
+		}
+	}
+}
+
 // firedRuleNames 返回 automation.fired 事件对应的规则名，按发生顺序。
 func firedRuleNames(events []*kanban.Event) []string {
 	var names []string

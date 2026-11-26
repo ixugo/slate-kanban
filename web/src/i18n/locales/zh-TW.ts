@@ -266,6 +266,7 @@ export const zhTW: Messages = {
     dragOff: '清空搜尋後可拖曳任務',
     clear: '清空搜尋',
     terms: {
+      number: '#164 或 164 — 精確比對編號，或標題、描述、標籤包含 164',
       tag: 'tag:名稱 — 含有該標籤',
       col: 'col:名稱 — 在這一欄',
       priority: 'priority:high — 優先順序（high、medium、low、none 或 0–3）',
@@ -575,7 +576,7 @@ export const zhTW: Messages = {
       },
       condition: '篩選條件',
       conditionPlaceholder: '例如 tag:bug is:open',
-      conditionHint: '與看板搜尋相同的語法，可留空。',
+      conditionHint: '沿用篩選語法，精確比對編號請用 key:SLATE-164，可留空。',
       actionsTitle: '動作',
       addAction: '再加一個動作',
       removeAction: '移除此動作',

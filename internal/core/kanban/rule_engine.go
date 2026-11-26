@@ -132,7 +132,7 @@ func (r *ruleRun) conditionHolds(ctx context.Context, rule *Rule) (bool, error) 
 	if rule.Condition == "" {
 		return true, nil
 	}
-	f, err := parseFilter(rule.Condition)
+	f, err := parseFilter(rule.Condition, buildTerm)
 	if err != nil {
 		slog.WarnContext(ctx, "规则的条件无法解析，忽略这条规则", "rule_id", rule.ID, "err", err)
 		return false, nil

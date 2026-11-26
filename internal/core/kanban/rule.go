@@ -93,7 +93,7 @@ func normalizeRule(r *Rule, cols []*Column) error {
 		return invalidf("规则指定的列不存在，或者不属于这个看板")
 	}
 	r.Condition = strings.TrimSpace(r.Condition)
-	if _, err := parseFilter(r.Condition); err != nil {
+	if _, err := parseFilter(r.Condition, buildTerm); err != nil {
 		return invalidf("规则的条件不合法：%s", err.Error())
 	}
 	return normalizeActions(r, cols)

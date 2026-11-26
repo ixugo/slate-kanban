@@ -2,6 +2,8 @@ package kanbanapi_test
 
 import (
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -65,6 +67,38 @@ func TestCardList(t *testing.T) {
 	}
 	wantFail(t, "负数 limit", s.human(t, http.MethodGet, base+"?limit=-1", nil), http.StatusBadRequest, "ErrInvalidInput")
 	wantFail(t, "看板不存在", s.human(t, http.MethodGet, "/boards/9999/cards", nil), http.StatusNotFound, "ErrBoardNotFound")
+}
+
+func TestCardListNumericSearch(t *testing.T) {
+	s := newStack(t)
+	b := s.newBoard(t, "LST")
+	base := "/boards/" + id(b.ID) + "/cards"
+	exact := s.newCard(t, b, b.Columns[2].ID, "目标任务")
+	text := s.newCard(t, b, b.Columns[1].ID, "第1版文档")
+	for range 8 {
+		s.newCard(t, b, b.Columns[1].ID, "无关任务") // 包含编号 10，但标题没有数字 1。
+	}
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{"#1", []string{text.Key, exact.Key}},
+		{"1", []string{text.Key, exact.Key}},
+		{"#1 col:进行中", []string{exact.Key}},
+		{"#10", []string{"LST-10"}},
+		{"#999", nil},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			got := decode[cardList](t, s.human(t, http.MethodGet, base+"?query="+url.QueryEscape(tc.query), nil))
+			keys := make([]string, 0, len(got.Cards))
+			for _, card := range got.Cards {
+				keys = append(keys, card.Key)
+			}
+			if !slices.Equal(keys, tc.want) || got.Total != len(tc.want) || got.Truncated {
+				t.Errorf("编号搜索 %q 返回 %v，期望 %v；总数 %d，截断 %v", tc.query, keys, tc.want, got.Total, got.Truncated)
+			}
+		})
+	}
 }
 
 // TestCardMoveAndComments 验证移动和评论：移到另一列后列变了；评论作者取自 REST 固定的人身份；

@@ -40,7 +40,7 @@ func (c Core) ListCards(ctx context.Context, boardID int64, in ListCardsInput) (
 	if err != nil {
 		return nil, err
 	}
-	f, err := parseFilter(in.Query)
+	f, err := parseFilter(in.Query, buildSearchTerm)
 	if err != nil {
 		return nil, err
 	}

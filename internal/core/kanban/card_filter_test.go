@@ -52,7 +52,7 @@ func filterFixture(loc *time.Location) (*boardIndex, []*Card) {
 
 // runFilter 解析筛选并返回命中任务的主键，按任务主键升序。
 func runFilter(q string, ix *boardIndex, cards []*Card) ([]int64, error) {
-	f, err := parseFilter(q)
+	f, err := parseFilter(q, buildTerm)
 	if err != nil {
 		return nil, err
 	}

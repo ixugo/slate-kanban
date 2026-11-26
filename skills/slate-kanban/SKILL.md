@@ -40,7 +40,7 @@ description: 接入 Slate 看板替人干活的工作流程：确认看板和项
 
 只需定位项目时可传 `list_boards({"summary":true})`，日常读取列规则和名册可传 `get_board({"board_id":1,"include_watch_prompt":false})`。启动或恢复守候时保留完整守候说明。
 
-列表查询：`list_cards` 的 query 用空格分隔条件，所有条件都必须满足；词前减号取反，双引号内可含空格。可用关键词、`tag:`、`col:`（列名或编号）、`key:`、`title:`、`desc:`、`priority:`（等级、数字或比较）、`claimed:`、`is:`、`has:`、`no:`、`due:`、`created:` 和 `updated:`。常用条件是 `is:free`、`is:waiting`、`is:human` 和 `is:done`，日期可用 `due:today` 或 `due:<2026-12-01`。标签、列、编号、优先级、持有者以及 is/has/no 的值可用竖线多选，如 `tag:bug|ui`。
+列表查询：`list_cards` 的 query 用空格分隔条件，所有条件都必须满足；词前减号取反，双引号内可含空格。搜索 `#164` 或 `164` 命中编号 164 或标题、描述、标签中含 164 的任务；其他编号不会因数字子串而命中。可用关键词、`tag:`、`col:`（列名或编号）、`key:`、`title:`、`desc:`、`priority:`（等级、数字或比较）、`claimed:`、`is:`、`has:`、`no:`、`due:`、`created:` 和 `updated:`。常用条件是 `is:free`、`is:waiting`、`is:human` 和 `is:done`，日期可用 `due:today` 或 `due:<2026-12-01`。标签、列、编号、优先级、持有者以及 is/has/no 的值可用竖线多选，如 `tag:bug|ui`。
 
 ## 三、守候和领取
 

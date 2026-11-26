@@ -269,6 +269,7 @@ export const en = {
     dragOff: 'Clear search to drag tasks',
     clear: 'Clear search',
     terms: {
+      number: '#164 or 164 — exact task number, or 164 in the title, description or tags',
       tag: 'tag:name — task has this tag',
       col: 'col:name — task is in this column',
       priority: 'priority:high — priority (high, medium, low, none, or 0–3)',
@@ -577,7 +578,7 @@ export const en = {
       },
       condition: 'Filter',
       conditionPlaceholder: 'e.g. tag:bug is:open',
-      conditionHint: 'Same syntax as board search (optional).',
+      conditionHint: 'Filter syntax (optional). Use key:SLATE-164 for an exact task number.',
       actionsTitle: 'Actions',
       addAction: 'Add another action',
       removeAction: 'Remove this action',

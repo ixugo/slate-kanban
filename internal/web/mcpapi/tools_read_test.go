@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"slate-kanban/internal/core/kanban"
+	"slate-kanban/internal/core/kanban/kanbantest"
+	"slate-kanban/internal/web/mcpapi"
 )
 
 // TestListBoards 验证看板列表：两个视图都能读，按创建顺序返回，带标识和名称。
@@ -217,6 +219,58 @@ func TestListCardsSearch(t *testing.T) {
 			got := ok(t, sess, "list_cards", map[string]any{
 				"board_id": b.ID, "query": tc.query, "limit": tc.limit,
 			}).Data
+			cards := items(t, got, "cards")
+			keys := make([]string, 0, len(cards))
+			for _, card := range cards {
+				key, _ := card["key"].(string)
+				keys = append(keys, key)
+			}
+			if !slices.Equal(keys, tc.keys) || got["total"] != float64(tc.total) || got["truncated"] != tc.truncated {
+				t.Errorf("搜索 %q 返回 %v，总数 %v，截断 %v，期望 %v、%d、%v", tc.query, keys, got["total"], got["truncated"], tc.keys, tc.total, tc.truncated)
+			}
+		})
+	}
+}
+
+// TestListCardsNumericSearch 通过真实 MCP HTTP Handler 验证两种编号输入、文字匹配和截断。
+func TestListCardsNumericSearch(t *testing.T) {
+	s := &stack{core: kanbantest.NewCore(t)}
+	b := s.seed(t, "SLATE")
+	exact := s.card(t, b, b.doing, "目标任务")
+	version := s.card(t, b, b.todo, "第1版文档")
+	for range 8 {
+		s.card(t, b, b.todo, "无关任务")
+	}
+	api, stop := mcpapi.New(s.core, "test")
+	t.Cleanup(stop)
+	handler := api.Handler()
+	session, _, _ := openSkillSession(t, handler, false)
+	for _, tc := range []struct {
+		name      string
+		query     string
+		limit     int
+		keys      []string
+		total     int
+		truncated bool
+	}{
+		{name: "带井号的编号与文字命中", query: "#1", keys: []string{version.Key, exact.Key}, total: 2},
+		{name: "纯数字编号与文字命中", query: "1", keys: []string{version.Key, exact.Key}, total: 2},
+		{name: "编号与列筛选组合", query: "#1 col:进行中", keys: []string{exact.Key}, total: 1},
+		{name: "编号搜索按看板顺序截断", query: "#1", limit: 1, keys: []string{version.Key}, total: 2, truncated: true},
+		{name: "编号精确命中", query: "#10", keys: []string{"SLATE-10"}, total: 1},
+		{name: "没有命中", query: "#999"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := rpcResult(t, handler, session, "tools/call", map[string]any{
+				"name": "list_cards",
+				"arguments": map[string]any{
+					"board_id": b.ID, "query": tc.query, "limit": tc.limit,
+				},
+			})
+			got, ok := result["structuredContent"].(map[string]any)
+			if result["isError"] == true || !ok {
+				t.Fatalf("编号搜索调用失败：%v", result)
+			}
 			cards := items(t, got, "cards")
 			keys := make([]string, 0, len(cards))
 			for _, card := range cards {

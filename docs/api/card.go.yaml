@@ -28,9 +28,9 @@ paths:
         - name: query
           in: query
           required: false
-          description: 筛选条件，不填返回全部
+          description: 筛选条件。#164 或 164 精确匹配任务编号 164，或匹配标题、描述、标签包含 164 的任务。不填返回全部
           schema:
-            type: integer
+            type: string
         - name: limit
           in: query
           required: false

@@ -266,6 +266,7 @@ export const zhCN: Messages = {
     dragOff: '清空搜索后可拖动任务',
     clear: '清空搜索',
     terms: {
+      number: '#164 或 164 — 精确匹配编号，或标题、描述、标签包含 164',
       tag: 'tag:名称 — 含有该标签',
       col: 'col:名称 — 在这一列',
       priority: 'priority:high — 优先级（high、medium、low、none 或 0–3）',
@@ -574,7 +575,7 @@ export const zhCN: Messages = {
       },
       condition: '筛选条件',
       conditionPlaceholder: '例如 tag:bug is:open',
-      conditionHint: '与看板搜索相同的语法，可留空。',
+      conditionHint: '沿用筛选语法，精确匹配编号请用 key:SLATE-164，可留空。',
       actionsTitle: '动作',
       addAction: '再加一个动作',
       removeAction: '删除该动作',

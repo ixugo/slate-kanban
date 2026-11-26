@@ -221,6 +221,34 @@ describe('看板搜索高亮', () => {
     expect([...table.querySelectorAll('mark')].map((item) => item.textContent)).toEqual(['#126', tag.text])
     expect(within(table).getByRole('link', { name: hit.title })).toBeInTheDocument()
   })
+
+  it.each(['#164', '164'])('搜索 %s 时只高亮精确编号，并保留文字命中的高亮', async (query) => {
+    const tag = { id: 9, text: '版本164', color: 'green-3' }
+    const exact = makeCard({ id: 164, title: '目标任务' })
+    const text = makeCard({ id: 1640, title: '第164版文档', tag_ids: [9], tags: [tag.text] })
+    const unrelated = makeCard({ id: 1164, title: '无关任务' })
+    const user = userEvent.setup()
+    renderBoard('/b/1', {
+      'GET /api/v1/boards/:id/snapshot': makeSnapshot({ cards: [exact, text, unrelated], tags: [tag] }),
+      'GET /api/v1/boards/:id/cards': { cards: [exact, text], total: 2, truncated: false },
+    })
+    const exactTile = await screen.findByRole('link', { name: '#164 目标任务' })
+    const textTile = screen.getByRole('link', { name: '#1640 第164版文档' })
+    const input = screen.getByPlaceholderText(en.search.placeholder)
+    await user.type(input, query)
+
+    await waitFor(() => expect([...exactTile.querySelectorAll('mark')].map((item) => item.textContent)).toEqual(['#164']))
+    expect([...textTile.querySelectorAll('mark')].map((item) => item.textContent)).toEqual(['164', '164'])
+    expect(screen.queryByRole('link', { name: '#1164 无关任务' })).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: en.board.viewList }))
+    const table = await screen.findByRole('table', { name: en.list.caption })
+    expect([...table.querySelectorAll('mark')].map((item) => item.textContent)).toEqual(['#164', '164', '164'])
+    expect(within(table).getByText('#1640').closest('mark')).toBeNull()
+
+    await user.clear(input)
+    expect(table.querySelector('mark')).toBeNull()
+  })
 })
 
 describe('CardTile 封面', () => {

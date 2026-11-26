@@ -61,6 +61,8 @@ function mark(text: string, ranges: Range[]): ReactNode {
 /** 只从服务端已接受的搜索词提取高亮内容。筛选结果仍由服务端决定。 */
 export function buildSearchHighlights(keyword: string): SearchHighlights | undefined {
   const plain: string[] = []
+  const plainKeys: string[] = []
+  const numbers = new Set<string>()
   const title: string[] = []
   const keys: string[] = []
   const tags: string[] = []
@@ -71,7 +73,15 @@ export function buildSearchHighlights(keyword: string): SearchHighlights | undef
     if (!text) continue
     const field = token.startsWith('"') ? null : /^([a-z]+):(.*)$/is.exec(text)
     if (!field) {
-      plain.push(text)
+      const numeric = /^#?([0-9]+)$/.exec(text)
+      if (numeric) {
+        // 与服务端一致，数字在文字字段中按子串匹配，在任务编号中只精确匹配。
+        plain.push(numeric[1])
+        numbers.add(numeric[1].replace(/^0+/, ''))
+      } else {
+        plain.push(text)
+        plainKeys.push(text)
+      }
       continue
     }
     const [, prefix, value] = field
@@ -83,13 +93,16 @@ export function buildSearchHighlights(keyword: string): SearchHighlights | undef
 
   if (plain.length + title.length + keys.length + tags.length === 0) return undefined
   const titleRanges = matchRanges([...plain, ...title])
-  const keyRanges = matchRanges(plain, keys)
+  const keyRanges = matchRanges(plainKeys, keys)
   const tagRanges = matchRanges(plain, tags)
 
   return {
     title: (text) => mark(text, titleRanges(text)),
     key: (key) => {
       const shown = displayKey(key)
+      if (shown !== key && numbers.has(shown.slice(1))) {
+        return mark(shown, [{ start: 0, end: shown.length }])
+      }
       const ranges = keyRanges(key)
       if (shown === key) return mark(key, ranges)
       // SLATE-126 显示成 #126。只映射能看见的编号，完整编号命中时连同 # 标记。

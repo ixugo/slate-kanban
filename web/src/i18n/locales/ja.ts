@@ -266,6 +266,7 @@ export const ja: Messages = {
     dragOff: '検索をクリアするとドラッグできます',
     clear: '検索をクリア',
     terms: {
+      number: '#164 または 164 — 番号の完全一致、またはタイトル・説明・タグに 164 を含む',
       tag: 'tag:name — このタグを持つ',
       col: 'col:name — この列にある',
       priority: 'priority:high — 優先度（high、medium、low、none、0–3）',
@@ -575,7 +576,7 @@ export const ja: Messages = {
       },
       condition: 'フィルター',
       conditionPlaceholder: '例：tag:bug is:open',
-      conditionHint: 'ボード検索と同じ構文（任意）。',
+      conditionHint: '絞り込み構文（任意）。番号の完全一致には key:SLATE-164 を使用。',
       actionsTitle: 'アクション',
       addAction: 'アクションを追加',
       removeAction: 'このアクションを削除',
