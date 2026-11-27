@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -87,10 +88,10 @@ func readClaudeCalls(t *testing.T, log string) []claudeCall {
 	return calls
 }
 
-// waitCardColumn 轮询到任务进入指定列，超时则报错。
-func waitCardColumn(t *testing.T, core kanban.Core, id, column int64) *kanban.CardDetail {
+// waitCardColumn 轮询到任务进入指定列且没有租约，超过 timeout 则报错。
+func waitCardColumn(t *testing.T, core kanban.Core, id, column int64, timeout time.Duration) *kanban.CardDetail {
 	t.Helper()
-	deadline := time.Now().Add(60 * time.Second)
+	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		card, err := core.GetCardDetail(t.Context(), id)
 		if err == nil && card.ColumnID == column && !card.ClaimActive {
@@ -99,7 +100,13 @@ func waitCardColumn(t *testing.T, core kanban.Core, id, column int64) *kanban.Ca
 		time.Sleep(100 * time.Millisecond)
 	}
 	card, _ := core.GetCardDetail(t.Context(), id)
-	t.Fatalf("card did not reach column %d: %+v", column, card)
+	if card == nil {
+		t.Fatalf("card %d did not reach column %d and could not be read", id, column)
+	}
+	for _, comment := range card.Comments {
+		t.Logf("[%s] %.300s", comment.AuthorKind, strings.ReplaceAll(comment.Body, "\n", " "))
+	}
+	t.Fatalf("card did not reach column %d: it is in column %d, claim active=%v, branch=%q", column, card.ColumnID, card.ClaimActive, card.Branch)
 	return nil
 }
 
@@ -134,7 +141,7 @@ func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 
-	got := waitCardColumn(t, core, card.ID, flow.done)
+	got := waitCardColumn(t, core, card.ID, flow.done, 60*time.Second)
 	cancel()
 	<-done
 
@@ -245,5 +252,84 @@ func TestDesktopDispatchClaudeReviewFailureReturnsTaskWithoutMerge(t *testing.T)
 	}
 	if mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD") != mainBefore {
 		t.Error("project branch moved although review failed")
+	}
+}
+
+// 真实 claude 的完整流程：不替换任何一环，调度器领取任务后通过 exec 启动本机真实的 claude
+// 规划、写文件，桌面端代提交并交接审查，审查的真实 claude 通过后合并进项目分支。
+// 调用真实模型要登录账号、联网、耗时数分钟并消耗额度，所以只在 SLATE_E2E_CLAUDE=1 时运行：
+//
+//	SLATE_E2E_CLAUDE=1 go test ./desktop -run RealClaude -timeout 20m -v
+//
+// 默认用 haiku 模型降低成本，可用 SLATE_E2E_CLAUDE_MODEL 改。
+func TestDesktopDispatchRealClaudeRunsFullFlowThroughMerge(t *testing.T) {
+	if os.Getenv("SLATE_E2E_CLAUDE") != "1" {
+		t.Skip("set SLATE_E2E_CLAUDE=1 to run the real claude end-to-end flow")
+	}
+	realClaude, err := exec.LookPath("claude")
+	if err != nil {
+		t.Skip("claude is not installed")
+	}
+	realHome, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	core, human, board, flow := setupMergeTest(t)
+	// 看板夹具把 HOME 指到临时目录以隔离数据库；真实 claude 的登录信息在真实 HOME 下，需要还原。
+	t.Setenv("HOME", realHome)
+	t.Setenv("PATH", filepath.Dir(realClaude)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	model := os.Getenv("SLATE_E2E_CLAUDE_MODEL")
+	if model == "" {
+		model = "haiku"
+	}
+	t.Setenv("ANTHROPIC_MODEL", model)
+
+	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{
+		Title:       "Create hello file",
+		Description: "Create a file named hello.txt in the repository root whose content is exactly the single line: hello from claude\nChange nothing else.",
+		ColumnID:    flow.todo,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, review := board.Engineers[0], board.Engineers[2]
+	snapshot, err := core.BoardSnapshot(ctx, board.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	run := dispatchRun{
+		core:   core,
+		config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{dev.ID: "claude", review.ID: "claude"}},
+		host: func(ctx context.Context, host, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error) {
+			started := time.Now()
+			reply, err := localDispatchHost(ctx, host, dir, prompt, readOnly, session)
+			t.Logf("real %s run in %s (readOnly=%v, %s): outcome=%q err=%v summary=%.200q", host, dir, readOnly, time.Since(started).Round(time.Second), reply.Outcome, err, reply.Summary)
+			return reply, err
+		},
+		update: func(int64, engineerStatus) {},
+	}
+	go func() {
+		defer close(done)
+		run.run(runCtx, snapshot)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+
+	got := waitCardColumn(t, core, card.ID, flow.done, 10*time.Minute)
+	cancel()
+	<-done
+
+	head := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
+	if len(got.MergedCommits) == 0 || !strings.HasPrefix(head, got.MergedCommits[len(got.MergedCommits)-1]) {
+		t.Fatalf("merged commits %v, project head %s", got.MergedCommits, head)
+	}
+	data, err := os.ReadFile(filepath.Join(board.ProjectPath, "hello.txt"))
+	if err != nil || strings.TrimSpace(string(data)) != "hello from claude" {
+		t.Fatalf("project branch lacks the file claude created: %q %v", data, err)
+	}
+	for _, comment := range got.Comments {
+		t.Logf("[%s] %.200s", comment.AuthorKind, strings.ReplaceAll(comment.Body, "\n", " "))
 	}
 }
