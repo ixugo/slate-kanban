@@ -58,7 +58,7 @@ func reviewedMergeBase(ctx context.Context, project, key, branch, head string) (
 
 // pendingApproval 找出还没合并的审查通过评论。从最新的评论往回找：
 // 人的评论和桌面端写的"合并被挡住"说明不影响审批；遇到别的桌面端标记
-// （研发交接、重新审查、待核对留言等）说明审批已经被后续流程取代，返回 false。
+// （研发交接、重新审查、中断说明等）说明审批已经被后续流程取代，返回 false。
 func pendingApproval(card *kanban.CardDetail) (id int64, base, head string, ok bool) {
 	for i := len(card.Comments) - 1; i >= 0; i-- {
 		comment := card.Comments[i]

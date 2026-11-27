@@ -97,23 +97,6 @@ func TestDesktopDispatchRunsDevelopmentThenReview(t *testing.T) {
 	if _, err := core.ClaimCard(ctx, other, competing.ID, kanban.ClaimCardInput{EngineerID: board.Engineers[1].ID}); err != nil {
 		t.Fatal(err)
 	}
-	blocked, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Unconfirmed", ColumnID: flow.dev, EngineerID: board.Engineers[0].ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	prevDesktop := kanban.Actor{Kind: kanban.ActorAgent, Name: "desktop-previous"}
-	if _, err := core.ClaimCard(ctx, prevDesktop, blocked.ID, kanban.ClaimCardInput{EngineerID: board.Engineers[0].ID}); err != nil {
-		t.Fatal(err)
-	}
-	const previousCode = "prior-recovery-code"
-	marker := (dispatchJob{}).retryPrefix() + previousCode + " -->"
-	if _, err := core.AddComment(ctx, prevDesktop, blocked.ID, "Prior run outcome unknown.\n\n"+marker); err != nil {
-		t.Fatal(err)
-	}
-	if err := core.ReleaseCard(ctx, prevDesktop, blocked.ID); err != nil {
-		t.Fatal(err)
-	}
-
 	var calls atomic.Int32
 	var concurrent atomic.Int32
 	host := func(ctx context.Context, id, dir, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
@@ -128,9 +111,6 @@ func TestDesktopDispatchRunsDevelopmentThenReview(t *testing.T) {
 			return dispatchReply{Outcome: "keywords", Summary: "[]"}, nil
 		}
 		calls.Add(1)
-		if strings.Contains(prompt, `"title":"Unconfirmed"`) {
-			return dispatchReply{Outcome: "clarify", Summary: "Human comment triggered reevaluation"}, nil
-		}
 		if !strings.Contains(prompt, `"title":"Implement"`) {
 			t.Error("unexpected card dispatched")
 		}
@@ -243,33 +223,12 @@ func TestDesktopDispatchRunsDevelopmentThenReview(t *testing.T) {
 	if len(desktopEngineers) != len(wantNames) || !ordinaryClaim {
 		t.Fatalf("missing claim evidence: desktop engineers %v, ordinary claim %v", desktopEngineers, ordinaryClaim)
 	}
-	for _, check := range []struct{ id, column int64 }{{protected.ID, flow.dev}, {competing.ID, flow.dev}, {blocked.ID, flow.dev}} {
+	for _, check := range []struct{ id, column int64 }{{protected.ID, flow.dev}, {competing.ID, flow.dev}} {
 		got, err := core.GetCardDetail(ctx, check.id)
 		if err != nil || got.ColumnID != check.column {
 			t.Fatalf("protected card changed: %v (%v)", got, err)
 		}
 	}
-
-	if _, err := core.ClaimCard(ctx, prevDesktop, blocked.ID, kanban.ClaimCardInput{EngineerID: board.Engineers[0].ID}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := core.AddComment(ctx, prevDesktop, blocked.ID, "Another agent comment should not unblock."); err != nil {
-		t.Fatal(err)
-	}
-	if err := core.ReleaseCard(ctx, prevDesktop, blocked.ID); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(40 * time.Millisecond)
-	if got := calls.Load(); got != 4 {
-		t.Fatalf("agent comment unexpectedly triggered work: %d calls", got)
-	}
-	if _, err := core.AddComment(ctx, human, blocked.ID, retryCommandPrefix+previousCode); err != nil {
-		t.Fatal(err)
-	}
-	waitDesktopCheck(t, func() bool {
-		got, err := core.GetCardDetail(ctx, blocked.ID)
-		return err == nil && got.ColumnID == flow.inbox && !got.ClaimActive
-	})
 }
 
 func waitDesktopCheck(t *testing.T, check func() bool) {
@@ -784,18 +743,20 @@ func TestDesktopDispatchRechecksHumanCommentAfterPlanning(t *testing.T) {
 	}
 }
 
-func TestDesktopDispatchRetainsUnconfirmedExecutionAfterHumanComment(t *testing.T) {
+// 宿主执行期间人评论了任务，随后宿主出错：宿主没看到新评论，所以按"人改了任务"立即重排，
+// 不留需要人确认的状态；正常停止时只留一条说明，写在人工评论之后。
+func TestDesktopDispatchHumanCommentDuringFailedRunRequeuesOrLeavesNote(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		stop bool
 	}{{"host error", false}, {"graceful stop", true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			verifyUnconfirmedDispatch(t, tc.stop)
+			verifyFailedRunAfterHumanComment(t, tc.stop)
 		})
 	}
 }
 
-func verifyUnconfirmedDispatch(t *testing.T, stopAfterComment bool) {
+func verifyFailedRunAfterHumanComment(t *testing.T, stopAfterComment bool) {
 	t.Helper()
 	ctx := t.Context()
 	core, human, board, flow := newDispatchTestBoard(t)
@@ -807,29 +768,31 @@ func verifyUnconfirmedDispatch(t *testing.T, stopAfterComment bool) {
 	seen := watched.seen
 	reached := make(chan struct{})
 	var count atomic.Int32
-	host := func(ctx context.Context, _, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+	host := func(ctx context.Context, _, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		attempt := count.Add(1)
-		if attempt == 1 && readOnly {
+		if readOnly {
 			return dispatchReply{Outcome: "plan", Summary: "Prepared plan"}, nil
 		}
-		if attempt != 2 || readOnly {
-			t.Error("unconfirmed execution repeated")
+		if attempt == 2 {
+			if _, err := core.AddComment(ctx, human, card.ID, "Follow-up while the host is executing."); err != nil {
+				return dispatchReply{}, err
+			}
+			select {
+			case <-seen:
+			case <-ctx.Done():
+				return dispatchReply{}, ctx.Err()
+			}
+			close(reached)
+			if stopAfterComment {
+				<-ctx.Done()
+				return dispatchReply{}, ctx.Err()
+			}
 			return dispatchReply{}, errUnconfirmedRun
 		}
-		if _, err := core.AddComment(ctx, human, card.ID, "Follow-up while the host is executing."); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "done.txt"), []byte("done"), 0o600); err != nil {
 			return dispatchReply{}, err
 		}
-		select {
-		case <-seen:
-		case <-ctx.Done():
-			return dispatchReply{}, ctx.Err()
-		}
-		close(reached)
-		if stopAfterComment {
-			<-ctx.Done()
-			return dispatchReply{}, ctx.Err()
-		}
-		return dispatchReply{}, errUnconfirmedRun
+		return dispatchReply{Outcome: outcomeReady, Summary: "Finished with the follow-up", Items: "- [x] Done"}, nil
 	}
 	stop := startDispatchFixture(t, watched, board, host)
 	if stopAfterComment {
@@ -839,13 +802,21 @@ func verifyUnconfirmedDispatch(t *testing.T, stopAfterComment bool) {
 			t.Fatal("host did not read the follow-up event")
 		}
 		stop()
+		waitDesktopCheck(t, func() bool {
+			current, err := core.GetCardDetail(ctx, card.ID)
+			return err == nil && !current.ClaimActive && lastDesktopComment(current) == desktopTexts["en"].dispatchInterrupted
+		})
+		if count.Load() != 2 {
+			t.Fatalf("expected one plan and one execution, got %d host calls", count.Load())
+		}
+		return
 	}
 	waitDesktopCheck(t, func() bool {
 		current, err := core.GetCardDetail(ctx, card.ID)
-		return err == nil && len(current.Comments) >= 4 && !current.ClaimActive && desktopDispatchRecovery(current, false) == dispatchAwaitingConfirmation
+		return err == nil && current.ColumnID == flow.review && !current.ClaimActive && lastDesktopMarker(current) == completedDevelopment
 	})
-	if count.Load() != 2 {
-		t.Fatalf("expected one plan and one execution, got %d host calls", count.Load())
+	if count.Load() != 4 {
+		t.Fatalf("expected a replan and a second execution after the follow-up, got %d host calls", count.Load())
 	}
 }
 
@@ -901,18 +872,9 @@ func (c *commentObservedCore) BoardSnapshot(ctx context.Context, boardID int64) 
 	return snapshot, err
 }
 
-func TestDesktopDispatchKeepsCrashedExecutionBlocked(t *testing.T) {
-	for _, legacy := range []bool{false, true} {
-		name := "explicit start marker"
-		if legacy {
-			name = "legacy marker"
-		}
-		t.Run(name, func(t *testing.T) { verifyCrashRecovery(t, legacy) })
-	}
-}
-
-func verifyCrashRecovery(t *testing.T, legacy bool) {
-	t.Helper()
+// 上一个工作进程崩溃，只留下开始标记（租约已过期）：桌面端不需要任何人确认，直接再次派发。
+// 宿主又失败时只留一条说明，并等卡片有新变化再派发，不会被坏宿主不停重试。
+func TestDesktopDispatchCrashedExecutionResumesWithoutConfirmation(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now()
 	core, human, board, flow := newDispatchTestBoard(t, kanban.WithClock(func() time.Time { return now }))
@@ -925,15 +887,7 @@ func verifyCrashRecovery(t *testing.T, legacy bool) {
 	if _, err := core.ClaimCard(ctx, previous, card.ID, kanban.ClaimCardInput{EngineerID: job.engineer.ID, LeaseMinutes: 30}); err != nil {
 		t.Fatal(err)
 	}
-	marker := job.startedMarker()
-	if legacy {
-		marker = pendingDevelopment
-	}
-	if _, err := core.AddComment(ctx, previous, card.ID, "Desktop dispatch started.\n\n"+marker); err != nil {
-		t.Fatal(err)
-	}
-	now = now.Add(time.Minute)
-	if _, err := core.AddComment(ctx, human, card.ID, "Ordinary details while the host was working."); err != nil {
+	if _, err := core.AddCommentWithExt(ctx, previous, card.ID, "", markerExt(job.startedMarker())); err != nil {
 		t.Fatal(err)
 	}
 	now = now.Add(2 * time.Hour) // The old worker never ran its cleanup.
@@ -941,66 +895,27 @@ func verifyCrashRecovery(t *testing.T, legacy bool) {
 	host := func(_ context.Context, _, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		calls.Add(1)
 		if readOnly {
-			return dispatchReply{Outcome: "plan", Summary: "Authorized recovery"}, nil
+			return dispatchReply{Outcome: "plan", Summary: "Resumed without confirmation"}, nil
 		}
 		return dispatchReply{}, errUnconfirmedRun
 	}
 	startDispatchFixture(t, core, board, host)
-	code := waitForRecoveryCode(t, core, job, "")
-	for _, candidate := range []struct {
-		actor kanban.Actor
-		text  string
-	}{
-		{human, "Ordinary details after the crash."},
-		{human, retryCommandPrefix + "old-code"},
-		{previous, retryCommandPrefix + code},
-	} {
-		if _, err := core.AddComment(ctx, candidate.actor, card.ID, candidate.text); err != nil {
-			t.Fatal(err)
-		}
+	interrupted := func() bool {
+		current, err := core.GetCardDetail(ctx, card.ID)
+		return err == nil && !current.ClaimActive && lastDesktopComment(current) == desktopTexts["en"].dispatchInterrupted
 	}
-	current, err := core.GetCardDetail(ctx, card.ID)
-	if err != nil || desktopDispatchRecovery(current, false) != dispatchAwaitingConfirmation {
-		t.Fatalf("non-confirming comments removed the block: %v", err)
+	waitDesktopCheck(t, interrupted)
+	time.Sleep(100 * time.Millisecond)
+	if calls.Load() != 2 {
+		t.Fatalf("expected one plan and one failed execution, got %d host calls", calls.Load())
 	}
-	if calls.Load() != 0 {
-		t.Fatal("host started before a valid human confirmation")
-	}
-	if _, err := core.AddComment(ctx, human, card.ID, retryCommandPrefix+code); err != nil {
+	if _, err := core.AddComment(ctx, human, card.ID, "Please try again."); err != nil {
 		t.Fatal(err)
 	}
-	if next := waitForRecoveryCode(t, core, job, code); next == code || calls.Load() != 2 {
-		t.Fatalf("expected a single retry with a fresh recovery code, got %d host calls", calls.Load())
-	}
-	// Earlier authorizations do not carry over after the new attempt fails.
-	if _, err := core.AddComment(ctx, human, card.ID, retryCommandPrefix+code); err != nil {
-		t.Fatal(err)
-	}
-	current, err = core.GetCardDetail(ctx, card.ID)
-	if err != nil || desktopDispatchRecovery(current, false) != dispatchAwaitingConfirmation {
-		t.Fatalf("stale authorization unlocked a newer attempt: %v", err)
-	}
+	waitDesktopCheck(t, func() bool { return calls.Load() == 4 })
 }
 
-func waitForRecoveryCode(t *testing.T, core kanban.Core, job dispatchJob, previous string) string {
-	t.Helper()
-	var code string
-	waitDesktopCheck(t, func() bool {
-		card, err := core.GetCardDetail(t.Context(), job.id)
-		if err != nil || card.ClaimActive || desktopDispatchRecovery(card, job.review) != dispatchAwaitingConfirmation {
-			return false
-		}
-		for i := len(card.Comments) - 1; i >= 0; i-- {
-			if code = job.retryCode(commentMarker(card.Comments[i])); code != "" {
-				return code != previous
-			}
-		}
-		return false
-	})
-	return code
-}
-
-func TestDesktopDispatchProviderRefusalDoesNotRequireRecovery(t *testing.T) {
+func TestDesktopDispatchProviderRefusalLeavesNoteOnlyWhenWorktreeChanged(t *testing.T) {
 	for _, dirty := range []bool{false, true} {
 		name := "unchanged worktree"
 		if dirty {
@@ -1045,15 +960,15 @@ func verifyProviderRefusal(t *testing.T, dirty bool) {
 	}
 	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
 	err = run.handle(ctx, job)
-	wantAttempts, wantState, wantErr := 2, dispatchAvailable, error(context.Canceled)
+	wantAttempts, wantNote, wantErr := 2, false, error(context.Canceled)
 	if dirty {
-		wantAttempts, wantState, wantErr = 1, dispatchAwaitingConfirmation, errUnconfirmedRun
+		wantAttempts, wantNote, wantErr = 1, true, errUnconfirmedRun
 	}
 	if attempts != wantAttempts || !errors.Is(err, wantErr) {
 		t.Fatalf("attempts=%d err=%v", attempts, err)
 	}
 	got, err := core.GetCardDetail(t.Context(), card.ID)
-	if err != nil || got.ClaimActive || desktopDispatchRecovery(got, false) != wantState {
+	if err != nil || got.ClaimActive || (lastDesktopComment(got) == desktopTexts["en"].dispatchInterrupted) != wantNote {
 		t.Fatalf("incorrect state after provider refusal: %v", err)
 	}
 }
@@ -1403,31 +1318,6 @@ func TestDesktopDispatchReviewPullsCardParkedByOlderVersion(t *testing.T) {
 	}
 }
 
-// 审查留下结论后，任务只要回到审查列就能重审，不再等人评论确认；
-// 研发的恢复判断不看审查结论；审查中途中断留下的待核对留言仍要等恢复码。
-func TestDesktopDispatchReviewDoesNotWaitForHumanComment(t *testing.T) {
-	reviewJob := dispatchJob{review: true}
-	devJob := dispatchJob{}
-	agent := func(body, marker string) *kanban.Comment {
-		return &kanban.Comment{AuthorKind: string(kanban.ActorAgent), Author: "Atlas", Body: body, Ext: markerExt(marker)}
-	}
-	human := &kanban.Comment{AuthorKind: string(kanban.ActorHuman), Author: "me", Body: "看过了"}
-	for name, tt := range map[string]struct {
-		review   bool
-		comments []*kanban.Comment
-		want     dispatchRecovery
-	}{
-		"审查已留结论后无人评论也能重审":    {true, []*kanban.Comment{agent("Evidence", completedReview)}, dispatchAvailable},
-		"审查已留结论后有人评论也能重审":    {true, []*kanban.Comment{agent("Evidence", completedReview), human}, dispatchAvailable},
-		"审查中途中断的待核对留言仍要等恢复码": {true, []*kanban.Comment{agent("Evidence", completedReview), agent("notice", reviewJob.retryPrefix()+"abc -->")}, dispatchAwaitingConfirmation},
-		"研发的恢复判断不看审查结论":      {false, []*kanban.Comment{agent("", devJob.startedMarker()), agent("Evidence", completedReview)}, dispatchNeedsRecoveryNotice},
-	} {
-		if got := desktopDispatchRecovery(&kanban.CardDetail{Comments: tt.comments}, tt.review); got != tt.want {
-			t.Errorf("%s: got %v, want %v", name, got, tt.want)
-		}
-	}
-}
-
 // renewCountingCore 统计桌面端后台续租的次数（只续租的领取请求），用来核对租约有没有在续。
 type renewCountingCore struct {
 	dispatchCore
@@ -1555,38 +1445,28 @@ func TestDesktopDispatchReviewRejectsChangedCheckout(t *testing.T) {
 				t.Fatal("a review that changed its checkout was accepted")
 			}
 			got, err := core.GetCardDetail(ctx, card.ID)
-			if err != nil || got.ColumnID != flow.review || got.ClaimActive || desktopDispatchRecovery(got, true) != dispatchAwaitingConfirmation {
+			if err != nil || got.ColumnID != flow.review || got.ClaimActive || lastDesktopComment(got) != desktopTexts["en"].dispatchInterrupted {
 				t.Fatalf("unexpected state after rejected review: err=%v card=%+v", err, got)
 			}
 		})
 	}
 }
 
-// 新版本把派发标记放在评论扩展字段里，恢复判断要和旧版正文末行的标记得到同样的结果；
+// 新版本把派发标记放在评论扩展字段里，旧版本写在正文末行。取标记时两者都要认；
 // 扩展字段存在时不再回头读正文，正文里的标记文字不能冒充。
-func TestDesktopDispatchRecoveryReadsExtMarker(t *testing.T) {
+func TestCommentMarkerReadsExtAndLegacyBody(t *testing.T) {
 	job := dispatchJob{}
-	agent := string(kanban.ActorAgent)
-	comment := func(body, marker string) *kanban.Comment {
-		c := &kanban.Comment{AuthorKind: agent, Author: "Atlas", Body: body}
-		if marker != "" {
-			c.Ext = markerExt(marker)
-		}
-		return c
-	}
-	human := &kanban.Comment{AuthorKind: string(kanban.ActorHuman), Author: "me", Body: retryCommandPrefix + "abc"}
 	for name, tt := range map[string]struct {
-		comments []*kanban.Comment
-		want     dispatchRecovery
+		comment *kanban.Comment
+		want    string
 	}{
-		"扩展字段里的开始标记": {[]*kanban.Comment{comment("", job.startedMarker())}, dispatchNeedsRecoveryNotice},
-		"扩展字段里的暂缓标记": {[]*kanban.Comment{comment("", job.startedMarker()), comment("", job.deferredMarker())}, dispatchAvailable},
-		"待核对留言等人确认":  {[]*kanban.Comment{comment("notice", job.retryPrefix()+"abc"+" -->")}, dispatchAwaitingConfirmation},
-		"人确认后可以重试":   {[]*kanban.Comment{comment("notice", job.retryPrefix()+"abc"+" -->"), human}, dispatchAvailable},
-		"正文末行不能冒充标记": {[]*kanban.Comment{comment("hello\n"+completedDevelopment, job.startedMarker())}, dispatchNeedsRecoveryNotice},
+		"扩展字段里的开始标记": {&kanban.Comment{Body: "", Ext: markerExt(job.startedMarker())}, job.startedMarker()},
+		"旧版正文末行的标记":  {&kanban.Comment{Body: "note\n" + completedDevelopment}, completedDevelopment},
+		"正文末行不能冒充标记": {&kanban.Comment{Body: "hello\n" + completedDevelopment, Ext: markerExt(job.startedMarker())}, job.startedMarker()},
+		"扩展字段没有标记":   {&kanban.Comment{Body: "hello\n" + completedDevelopment, Ext: `{"other":"x"}`}, ""},
 	} {
-		if got := desktopDispatchRecovery(&kanban.CardDetail{Comments: tt.comments}, false); got != tt.want {
-			t.Errorf("%s: got %v, want %v", name, got, tt.want)
+		if got := commentMarker(tt.comment); got != tt.want {
+			t.Errorf("%s: got %q, want %q", name, got, tt.want)
 		}
 	}
 }
@@ -1667,7 +1547,7 @@ func TestDesktopDispatchReportedOutcomeRejectsChangedWorktree(t *testing.T) {
 		t.Fatal("a reported hand-off with a changed worktree was accepted")
 	}
 	got, err := core.GetCardDetail(ctx, card.ID)
-	if err != nil || got.ColumnID != flow.dev || got.ClaimActive || desktopDispatchRecovery(got, false) != dispatchAwaitingConfirmation {
+	if err != nil || got.ColumnID != flow.dev || got.ClaimActive || lastDesktopComment(got) != desktopTexts["en"].dispatchInterrupted {
 		t.Fatalf("unexpected state after rejected report: err=%v card=%+v", err, got)
 	}
 }
@@ -1754,11 +1634,8 @@ func TestDesktopDispatchHumanCommentDuringRunKeepsWorkAndRequeues(t *testing.T) 
 	}
 	got, err := core.GetCardDetail(ctx, card.ID)
 	if err != nil || got.ColumnID != flow.dev || got.ClaimActive || got.Branch == "" ||
-		lastDesktopMarker(got) != job.deferredMarker() || desktopDispatchRecovery(got, false) != dispatchAvailable {
+		lastDesktopMarker(got) != job.deferredMarker() {
 		t.Fatalf("task must be requeued without recovery code: err=%v card=%+v", err, got)
-	}
-	if strings.Contains(lastDesktopComment(got), retryCommandPrefix) {
-		t.Fatalf("no retry code expected: %q", lastDesktopComment(got))
 	}
 	if saved, err := gitOutput(ctx, board.ProjectPath, "ls-tree", "-r", "--name-only", got.Branch); err != nil || saved != "first.txt" {
 		t.Fatalf("first pass must be committed on the task branch: %q %v", saved, err)
@@ -1775,84 +1652,73 @@ func TestDesktopDispatchHumanCommentDuringRunKeepsWorkAndRequeues(t *testing.T) 
 	}
 }
 
-// 上一轮执行没有被确认，工作树里留下了宿主的未提交改动。人贴出恢复码后，
-// 续做前先把这些改动存成提交，任务才能继续，而不是永远卡在"工作树有未提交改动"。
-func TestDesktopDispatchResumeSavesLeftoverWorkAfterRecoveryCode(t *testing.T) {
-	ctx := t.Context()
-	core, human, board, flow := newDispatchTestBoard(t)
-	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Interrupted run", ColumnID: flow.dev})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var formal atomic.Int32
-	run := dispatchRun{core: core, sessions: t.TempDir(), text: func() desktopText { return desktopTexts["zh-CN"] }}
-	run.host = func(_ context.Context, _, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
-		if readOnly {
-			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
-		}
-		name := "second.txt"
-		if formal.Add(1) == 1 {
-			name = "leftover.txt"
-		}
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o600); err != nil {
-			return dispatchReply{}, err
-		}
-		if name == "leftover.txt" {
-			return dispatchReply{}, errUnconfirmedRun
-		}
-		return dispatchReply{Outcome: outcomeReady, Summary: "Resumed", Items: "- [x] Done"}, nil
-	}
-	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
-	_ = run.handle(ctx, job)
-	got, err := core.GetCardDetail(ctx, card.ID)
-	code := job.retryCode(lastDesktopMarker(got))
-	if err != nil || code == "" || desktopDispatchRecovery(got, false) != dispatchAwaitingConfirmation {
-		t.Fatalf("interrupted run must wait for a recovery code: err=%v card=%+v", err, got)
-	}
-	if _, err := core.AddComment(ctx, human, card.ID, retryCommandPrefix+code); err != nil {
-		t.Fatal(err)
-	}
-	if err := run.handle(ctx, job); err != nil {
-		t.Fatal(err)
-	}
-	got, err = core.GetCardDetail(ctx, card.ID)
-	if err != nil || got.ColumnID != flow.review || lastDesktopMarker(got) != completedDevelopment {
-		t.Fatalf("resumed run must hand off: err=%v card=%+v", err, got)
-	}
-	if files, err := gitOutput(ctx, board.ProjectPath, "ls-tree", "-r", "--name-only", got.Branch); err != nil || files != "leftover.txt\nsecond.txt" {
-		t.Fatalf("leftover and new work must both be on the branch: %q %v", files, err)
-	}
-}
-
-// 没有 JSON Schema 约束的宿主（例如 claude）常把 items 写成数组或 null，而不是字符串。
-// 这类回执内容是合格的，不能因为类型不同就当作"结果无法确认"；真正不合格的回执仍要拒绝。
-func TestParseDispatchReplyAcceptsItemsAsArrayOrNull(t *testing.T) {
+// 上一轮执行没有被确认，工作树里留下了未提交改动（宿主的半成品，或人手动改的文件）。
+// 下一次派发不要求任何确认：先把这些改动存成 WIP 提交，宿主在其上继续并交接。
+func TestDesktopDispatchResumeSavesLeftoverWork(t *testing.T) {
 	for _, tc := range []struct {
-		name, raw, items string
-		ok               bool
-	}{
-		{"string", `{"outcome":"ready","summary":"s","items":"- [x] a"}`, "- [x] a", true},
-		{"empty array", `{"outcome":"plan","summary":"s","items":[]}`, "", true},
-		{"null", `{"outcome":"plan","summary":"s","items":null}`, "", true},
-		{"missing", `{"outcome":"plan","summary":"s"}`, "", true},
-		{"string array", `{"outcome":"ready","summary":"s","items":["- [x] a","- [ ] b"]}`, "- [x] a\n- [ ] b", true},
-		{"fenced", "```json\n{\"outcome\":\"plan\",\"summary\":\"s\",\"items\":[]}\n```", "", true},
-		{"object items", `{"outcome":"ready","summary":"s","items":{"a":1}}`, "", false},
-		{"non-string element", `{"outcome":"ready","summary":"s","items":[1]}`, "", false},
-		{"empty summary", `{"outcome":"plan","summary":" ","items":[]}`, "", false},
-		{"unknown field", `{"outcome":"plan","summary":"s","items":[],"extra":1}`, "", false},
-		{"not json", `plain text`, "", false},
-	} {
+		name  string
+		crash bool
+	}{{"crashed host", true}, {"manual edit", false}} {
 		t.Run(tc.name, func(t *testing.T) {
-			reply, err := parseDispatchReply([]byte(tc.raw))
-			if tc.ok != (err == nil) {
-				t.Fatalf("want ok=%v, got reply=%+v err=%v", tc.ok, reply, err)
+			ctx := t.Context()
+			core, human, board, flow := newDispatchTestBoard(t)
+			card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Interrupted run", ColumnID: flow.dev})
+			if err != nil {
+				t.Fatal(err)
 			}
-			if tc.ok && (reply.Items != tc.items || reply.Outcome == "" || reply.Summary != "s") {
-				t.Fatalf("unexpected reply %+v", reply)
+			var formal atomic.Int32
+			run := dispatchRun{core: core, sessions: t.TempDir(), text: func() desktopText { return desktopTexts["zh-CN"] }}
+			run.host = func(_ context.Context, _, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+				if readOnly {
+					return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
+				}
+				name := "second.txt"
+				if formal.Add(1) == 1 && tc.crash {
+					name = "leftover.txt"
+				}
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o600); err != nil {
+					return dispatchReply{}, err
+				}
+				if name == "leftover.txt" {
+					return dispatchReply{}, errUnconfirmedRun
+				}
+				return dispatchReply{Outcome: outcomeReady, Summary: "Resumed", Items: "- [x] Done"}, nil
 			}
-			if !tc.ok && !errors.Is(err, errUnconfirmedRun) {
-				t.Fatalf("invalid receipt must be unconfirmed, got %v", err)
+			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+			want := "leftover.txt\nsecond.txt"
+			if tc.crash {
+				if err := run.handle(ctx, job); !errors.Is(err, errUnconfirmedRun) {
+					t.Fatalf("a crashed host must be unconfirmed, got %v", err)
+				}
+			} else {
+				// 人手动在任务工作树里留下一个未提交文件：先经一次规划建出工作树。
+				dir, err := taskWorktreePath(board.ProjectPath, "DISP-1")
+				if err != nil {
+					t.Fatal(err)
+				}
+				branch := "slate/disp-1-manual"
+				if _, err := gitOutput(ctx, board.ProjectPath, "worktree", "add", "-b", branch, "--", dir, "HEAD"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "leftover.txt"), []byte("manual"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := core.UpdateCard(ctx, human, card.ID, kanban.UpdateCardInput{Branch: &branch}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := run.handle(ctx, job); err != nil {
+				t.Fatal(err)
+			}
+			got, err := core.GetCardDetail(ctx, card.ID)
+			if err != nil || got.ColumnID != flow.review || lastDesktopMarker(got) != completedDevelopment {
+				t.Fatalf("resumed run must hand off: err=%v card=%+v", err, got)
+			}
+			if files, err := gitOutput(ctx, board.ProjectPath, "ls-tree", "-r", "--name-only", got.Branch); err != nil || files != want {
+				t.Fatalf("leftover and new work must both be on the branch: %q %v", files, err)
+			}
+			if subjects, err := gitOutput(ctx, board.ProjectPath, "log", "--format=%s", "-3", got.Branch); err != nil || !strings.Contains(subjects, "WIP "+got.Key) {
+				t.Fatalf("leftover work must be saved as a WIP commit: %q %v", subjects, err)
 			}
 		})
 	}

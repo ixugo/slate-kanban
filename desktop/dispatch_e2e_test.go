@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,7 +42,7 @@ printf '%s|%s|%s|%s\n' "$stage" "$mode" "$(pwd -P)" "$session" >> "$FAKE_CLAUDE_
 case "$stage" in
   plan) emit plan "Plan from claude" "" ;;
   develop)
-    printf 'from claude\n' > feature.txt
+    printf '%s\n' "${FAKE_CLAUDE_CONTENT:-from claude}" > feature.txt
     if [ -n "$FAKE_CLAUDE_FAIL" ]; then exit 1; fi
     emit ready "Implemented by claude" "- [x] Add feature" ;;
   review)
@@ -194,9 +195,10 @@ func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
 	}
 }
 
-// claude 在研发中途异常退出：桌面端不能把半成品当作成果交接，
-// 任务留在进行中并留下恢复码，项目分支不受影响。
-func TestDesktopDispatchClaudeCrashLeavesTaskForHumanRecovery(t *testing.T) {
+// claude 在研发中途异常退出：桌面端不能把半成品当作成果交接，也不要求人确认。
+// 任务留在进行中并留一条说明，项目分支不受影响；半成品留在工作树里，
+// 卡片有新变化后再次派发时先存成 WIP 提交，claude 在其上继续，最终交接并合并前先走审查。
+func TestDesktopDispatchClaudeCrashResumesFromLeftoverWork(t *testing.T) {
 	log := installFakeClaude(t)
 	t.Setenv("FAKE_CLAUDE_FAIL", "1")
 	ctx := t.Context()
@@ -208,18 +210,41 @@ func TestDesktopDispatchClaudeCrashLeavesTaskForHumanRecovery(t *testing.T) {
 	mainBefore := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
 	run := dispatchRun{core: core, host: localDispatchHost, sessions: t.TempDir()}
 	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "claude", flow: flow, project: board.ProjectPath}
-	if err := run.handle(ctx, job); err == nil {
-		t.Fatal("a crashed host must not be reported as success")
+	if err := run.handle(ctx, job); !errors.Is(err, errUnconfirmedRun) {
+		t.Fatalf("a crashed host must be reported as unconfirmed, got %v", err)
 	}
 	got, err := core.GetCardDetail(ctx, card.ID)
-	if err != nil || got.ColumnID != flow.dev || got.ClaimActive || job.retryCode(lastDesktopMarker(got)) == "" {
-		t.Fatalf("crashed run must wait for a recovery code: err=%v card=%+v", err, got)
+	if err != nil || got.ColumnID != flow.dev || got.ClaimActive || lastDesktopComment(got) != desktopTexts["en"].dispatchInterrupted {
+		t.Fatalf("crashed run must leave a note and stay in development: err=%v card=%+v", err, got)
 	}
 	if mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD") != mainBefore {
 		t.Error("project branch moved although development never finished")
 	}
-	if calls := readClaudeCalls(t, log); len(calls) != 2 || calls[1].stage != "develop" {
-		t.Errorf("want one plan and one failed development run, got %+v", calls)
+	worktree, err := taskWorktreePath(board.ProjectPath, card.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status := mergeTestGit(t, worktree, "status", "--porcelain"); !strings.Contains(status, "feature.txt") {
+		t.Fatalf("the crashed host's changes must stay in the worktree, status %q", status)
+	}
+
+	t.Setenv("FAKE_CLAUDE_FAIL", "")
+	t.Setenv("FAKE_CLAUDE_CONTENT", "fixed by claude")
+	if err := run.handle(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	got, err = core.GetCardDetail(ctx, card.ID)
+	if err != nil || got.ColumnID != flow.review || lastDesktopMarker(got) != completedDevelopment {
+		t.Fatalf("the resumed run must hand off to review: err=%v card=%+v", err, got)
+	}
+	if subjects := mergeTestGit(t, board.ProjectPath, "log", "--format=%s", mainBefore+".."+got.Branch); !strings.Contains(subjects, "WIP "+card.Key) {
+		t.Fatalf("leftover work must be saved as a WIP commit, got %q", subjects)
+	}
+	if content := mergeTestGit(t, board.ProjectPath, "show", got.Branch+":feature.txt"); content != "fixed by claude" {
+		t.Fatalf("the resumed run must build on the leftover work, got %q", content)
+	}
+	if calls := readClaudeCalls(t, log); len(calls) != 4 {
+		t.Errorf("want two plan and two development runs, got %+v", calls)
 	}
 }
 

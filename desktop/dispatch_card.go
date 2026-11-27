@@ -50,9 +50,6 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 	if !job.matches(card) || card.ClaimActive {
 		return nil
 	}
-	if desktopDispatchRecovery(card, job.review) == dispatchAwaitingConfirmation {
-		return errUnconfirmedRun
-	}
 
 	lease := kanban.ClaimCardInput{EngineerID: job.engineer.ID, LeaseMinutes: dispatchLeaseMinutes, DesktopDispatch: true}
 	card, err = d.core.ClaimCard(ctx, job.actor(), job.id, lease)
@@ -76,13 +73,6 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 	text := desktopTexts["en"]
 	if d.text != nil {
 		text = d.text()
-	}
-	switch desktopDispatchRecovery(card, job.review) {
-	case dispatchAwaitingConfirmation:
-		return errUnconfirmedRun
-	case dispatchNeedsRecoveryNotice:
-		err := d.publishDispatchRecovery(ctx, job, text.dispatchPriorUnconfirmed, text.dispatchRetryInstruction)
-		return errors.Join(errUnconfirmedRun, err)
 	}
 	// 续租覆盖数据库检索、只读宿主以及第一次访问项目目录（可能被系统授权卡住）。
 	stopRenew := d.keepLease(ctx, cancel, job)
@@ -164,7 +154,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 	}
 
 	if !job.review && planDir != workDir {
-		d.saveLeftoverWork(ctx, job, card, planDir)
+		d.saveLeftoverWork(ctx, card, planDir)
 	}
 	session, err := taskDispatchSession(d.sessions, job, card.Key)
 	if err != nil {
@@ -199,6 +189,10 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 	if err != nil {
 		if !started {
 			return err
+		}
+		// 宿主出错的同时人改了任务：宿主没看到新内容，当作"人改了任务"立即重排，不必等下一次变化。
+		if latest, changed := d.changedDuringRun(ctx, job, card); changed {
+			return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, latest, text)
 		}
 		return d.recordDispatchFailure(ctx, job, err, text)
 	}
@@ -265,6 +259,19 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 	return err
 }
 
+// changedDuringRun 在正式执行出错后重读任务，判断人是否在执行期间改动了它（版本或人工评论变化，列不变）。
+// 正常停止（上下文已取消）、读取失败或任务被移列时都按"没有改动"处理，交给失败记录。
+func (d *dispatchRun) changedDuringRun(ctx context.Context, job dispatchJob, card *kanban.CardDetail) (*kanban.CardDetail, bool) {
+	if ctx.Err() != nil {
+		return nil, false
+	}
+	latest, err := d.checkJob(ctx, job)
+	if err != nil || latest.ColumnID != card.ColumnID {
+		return nil, false
+	}
+	return latest, latest.Version != card.Version || !sameHumanComments(card.Comments, latest.Comments)
+}
+
 // supersedeFormalRun 处理宿主执行期间任务被人改动（评论、描述等）的情况。
 // 宿主没看到新内容，这次结果不能交接；但它已经做的改动不能丢，也不该逼人贴恢复码。
 // 研发阶段先把未提交的改动存成提交；然后留一条带"暂缓"标记的说明并把任务排回队列，
@@ -288,33 +295,11 @@ func leftoverCommitMessage(key, title string) string {
 	return "WIP " + dispatchCommitMessage(key, title)
 }
 
-// leftoverFromUnconfirmedRun 判断研发任务最近一次桌面执行是否没有被确认。
-// 从新到旧找本阶段的派发标记：先遇到开始标记或恢复码，说明上次执行被打断后由人确认续做；
-// 先遇到交接或暂缓标记，说明上次已有明确结果，工作树里的改动不是桌面端留下的。
-func leftoverFromUnconfirmedRun(card *kanban.CardDetail, job dispatchJob) bool {
-	for i := len(card.Comments) - 1; i >= 0; i-- {
-		comment := card.Comments[i]
-		if comment.AuthorKind != string(kanban.ActorAgent) {
-			continue
-		}
-		marker := commentMarker(comment)
-		switch {
-		case marker == job.startedMarker() || job.retryCode(marker) != "":
-			return true
-		case marker == completedDevelopment || marker == job.deferredMarker():
-			return false
-		}
-	}
-	return false
-}
-
-// saveLeftoverWork 在续做研发前，把上次被打断的执行留在任务工作树里的改动存成提交。
-// 否则这些未提交的改动会让后续准备工作树的步骤报错，任务永远卡在待核对。
-// 只处理确认由桌面端上次执行留下的改动；保存失败只记日志，后续准备步骤会照常报告原因。
-func (d *dispatchRun) saveLeftoverWork(ctx context.Context, job dispatchJob, card *kanban.CardDetail, dir string) {
-	if !leftoverFromUnconfirmedRun(card, job) {
-		return
-	}
+// saveLeftoverWork 在研发开始前，把任务工作树里未提交的改动存成 WIP 提交。
+// 这些改动可能是上次被打断的宿主留下的，也可能是人手动改的；先存起来，宿主在它之上继续，
+// 有用的留下、没用的由宿主自己改掉，任务不会因为工作树不干净而停住。
+// 保存失败只记日志，后续准备工作树的步骤会照常报告原因。
+func (d *dispatchRun) saveLeftoverWork(ctx context.Context, card *kanban.CardDetail, dir string) {
 	if status, err := gitOutput(ctx, dir, "status", "--porcelain", "--untracked-files=all"); err != nil || status == "" {
 		return
 	}
@@ -440,11 +425,12 @@ func (d *dispatchRun) recordDispatchPreparationFailure(ctx context.Context, job 
 	return errors.Join(cause, err)
 }
 
-// recordDispatchFailure 在正式执行结果无法确认时，用本次派发的语言留下恢复留言。
+// recordDispatchFailure 在正式执行结果无法确认时，用本次派发的语言留一条说明，不要求人确认。
+// 宿主留在工作树里的改动保持原样，下一次研发开始前会存成 WIP 提交再续做；
+// 返回的错误让调度器在卡片有新变化前不再重复派发，避免坏掉的宿主被不停重试。
 func (d *dispatchRun) recordDispatchFailure(ctx context.Context, job dispatchJob, cause error, text desktopText) error {
 	if ctx.Err() != nil {
-		// A graceful stop must leave a marker after any human comments
-		// that arrived while a host was running.
+		// 正常停止时也要写下说明，且排在执行期间到达的人工评论之后。
 		writeCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer stop()
 		ctx = writeCtx
@@ -452,7 +438,8 @@ func (d *dispatchRun) recordDispatchFailure(ctx context.Context, job dispatchJob
 	if _, err := d.checkJob(ctx, job); err != nil {
 		return errors.Join(cause, err)
 	}
-	return errors.Join(cause, d.publishDispatchRecovery(ctx, job, text.dispatchUnconfirmed, text.dispatchRetryInstruction))
+	_, err := d.core.AddComment(ctx, job.actor(), job.id, text.dispatchInterrupted)
+	return errors.Join(cause, err)
 }
 
 func validTaskItems(items string) bool {

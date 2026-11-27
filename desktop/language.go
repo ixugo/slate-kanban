@@ -26,9 +26,8 @@ type desktopText struct {
 	about, settings, hide, hideOthers, showAll                                     string
 	dispatchNode, dispatchContext, dispatchPlan, dispatchSession, dispatchWorktree string
 
-	dispatchOutputLanguage, dispatchProjectPath                                     string
-	dispatchPriorUnconfirmed, dispatchUnconfirmed                                   string
-	dispatchRetryInstruction, dispatchCommit, dispatchTaskItems, dispatchSuperseded string
+	dispatchOutputLanguage, dispatchProjectPath                                string
+	dispatchInterrupted, dispatchCommit, dispatchTaskItems, dispatchSuperseded string
 
 	dispatchMerged, dispatchMergeBlocked, dispatchMergeConflict string
 }
@@ -48,12 +47,10 @@ var desktopTexts = map[string]desktopText{
 		dispatchSession:  "Slate could not prepare the local task session. Check write access to the Slate configuration directory, then retry dispatch.",
 		dispatchWorktree: "Slate could not prepare the task worktree. Check the board's Git project path, task branch and worktree changes before retrying dispatch.",
 
-		dispatchOutputLanguage:   "English",
-		dispatchProjectPath:      "Desktop dispatch needs this board's absolute local project path.",
-		dispatchPriorUnconfirmed: "A prior desktop dispatch ended without a confirmed result.",
-		dispatchUnconfirmed:      "Desktop dispatch could not confirm the formal execution result.",
-		dispatchRetryInstruction: "Confirm the prior host has stopped, then inspect the task worktree and results. To authorize another dispatch, post this exact text as a new human comment:",
-		dispatchCommit:           "Commit: `%s`.", dispatchTaskItems: "Task items",
+		dispatchOutputLanguage: "English",
+		dispatchProjectPath:    "Desktop dispatch needs this board's absolute local project path.",
+		dispatchInterrupted:    "The desktop host ended without a confirmed result. Any changes it left in the task worktree are kept and saved as a WIP commit when development resumes. Dispatch waits for the next change to this task.",
+		dispatchCommit:         "Commit: `%s`.", dispatchTaskItems: "Task items",
 		dispatchSuperseded: "The task changed while the host was running, so this result was not handed off. Work already done is kept in the task worktree, and the task will run again with the latest content.",
 
 		dispatchMerged:        "Slate desktop integrated the reviewed commits into the project's current branch.",
@@ -74,12 +71,10 @@ var desktopTexts = map[string]desktopText{
 		dispatchSession:  "Slate 无法准备本地任务会话。请检查 Slate 配置目录的写入权限，再重试派发。",
 		dispatchWorktree: "Slate 无法准备任务工作树。请检查看板的 Git 项目路径、任务分支和工作树改动，再重试派发。",
 
-		dispatchOutputLanguage:   "Simplified Chinese (简体中文)",
-		dispatchProjectPath:      "桌面派发需要此看板配置本地项目的绝对路径。",
-		dispatchPriorUnconfirmed: "上一次桌面派发已结束，但未确认执行结果。",
-		dispatchUnconfirmed:      "桌面派发未能确认正式执行结果。",
-		dispatchRetryInstruction: "请确认之前的宿主已停止，然后检查任务工作树和执行结果。要授权重新派发，请复制下方完整文字，作为一条新的人工评论发送：",
-		dispatchCommit:           "提交：`%s`。", dispatchTaskItems: "任务项",
+		dispatchOutputLanguage: "Simplified Chinese (简体中文)",
+		dispatchProjectPath:    "桌面派发需要此看板配置本地项目的绝对路径。",
+		dispatchInterrupted:    "宿主结束时没有给出可确认的结果。它留在任务工作树里的改动会保留，下次研发开始时存成 WIP 提交再续做。桌面端会等这张任务有新变化后再派发。",
+		dispatchCommit:         "提交：`%s`。", dispatchTaskItems: "任务项",
 		dispatchSuperseded: "宿主执行期间任务内容有变化，本次结果没有交接。已完成的改动保留在任务工作树里，任务会按最新内容重新执行。",
 
 		dispatchMerged:        "Slate 桌面端已把审查通过的提交合入项目当前分支。",
@@ -100,12 +95,10 @@ var desktopTexts = map[string]desktopText{
 		dispatchSession:  "Slate 無法準備本機任務工作階段。請檢查 Slate 設定目錄的寫入權限，再重試派發。",
 		dispatchWorktree: "Slate 無法準備任務工作樹。請檢查看板的 Git 專案路徑、任務分支和工作樹變更，再重試派發。",
 
-		dispatchOutputLanguage:   "Traditional Chinese (繁體中文)",
-		dispatchProjectPath:      "桌面派發需要此看板設定本機專案的絕對路徑。",
-		dispatchPriorUnconfirmed: "上一次桌面派發已結束，但未確認執行結果。",
-		dispatchUnconfirmed:      "桌面派發未能確認正式執行結果。",
-		dispatchRetryInstruction: "請確認之前的宿主已停止，然後檢查任務工作樹和執行結果。若要授權重新派發，請複製下方完整文字，作為一則新的人工留言送出：",
-		dispatchCommit:           "提交：`%s`。", dispatchTaskItems: "任務項",
+		dispatchOutputLanguage: "Traditional Chinese (繁體中文)",
+		dispatchProjectPath:    "桌面派發需要此看板設定本機專案的絕對路徑。",
+		dispatchInterrupted:    "宿主結束時沒有給出可確認的結果。它留在任務工作樹裡的改動會保留，下次研發開始時存成 WIP 提交再續做。桌面端會等這張任務有新變化後再派發。",
+		dispatchCommit:         "提交：`%s`。", dispatchTaskItems: "任務項",
 		dispatchSuperseded: "宿主執行期間任務內容有變化，本次結果沒有交接。已完成的改動保留在任務工作樹裡，任務會依最新內容重新執行。",
 
 		dispatchMerged:        "Slate 桌面端已將審查通過的提交合入專案目前分支。",
@@ -126,12 +119,10 @@ var desktopTexts = map[string]desktopText{
 		dispatchSession:  "Slate はローカルのタスクセッションを準備できませんでした。設定ディレクトリの書き込み権限を確認してから再試行してください。",
 		dispatchWorktree: "Slate はタスクの作業ツリーを準備できませんでした。ボードの Git プロジェクトパス、タスクブランチ、作業ツリーの変更を確認してから再試行してください。",
 
-		dispatchOutputLanguage:   "Japanese (日本語)",
-		dispatchProjectPath:      "デスクトップからタスクを割り当てるには、ボードのローカルプロジェクトの絶対パスが必要です。",
-		dispatchPriorUnconfirmed: "前回のデスクトップからの割り当ては終了しましたが、実行結果を確認できませんでした。",
-		dispatchUnconfirmed:      "デスクトップで正式な実行結果を確認できませんでした。",
-		dispatchRetryInstruction: "以前のホストが停止したことを確認してから、タスクの作業ツリーと実行結果を確認してください。再割り当てを許可するには、次の文字列をそのまま新しい手動コメントとして投稿してください：",
-		dispatchCommit:           "コミット：`%s`。", dispatchTaskItems: "タスク項目",
+		dispatchOutputLanguage: "Japanese (日本語)",
+		dispatchProjectPath:    "デスクトップからタスクを割り当てるには、ボードのローカルプロジェクトの絶対パスが必要です。",
+		dispatchInterrupted:    "ホストは確認できる結果を返さずに終了しました。作業ツリーに残った変更は保持され、次の開発開始時に WIP コミットとして保存されます。このタスクに次の変更があるまで割り当てを待ちます。",
+		dispatchCommit:         "コミット：`%s`。", dispatchTaskItems: "タスク項目",
 		dispatchSuperseded: "ホストの実行中にタスクが変更されたため、今回の結果は引き継ぎませんでした。完了済みの変更はタスクのワークツリーに残り、最新の内容で再実行されます。",
 
 		dispatchMerged:        "Slate デスクトップが、レビュー済みのコミットをプロジェクトの現在のブランチに統合しました。",

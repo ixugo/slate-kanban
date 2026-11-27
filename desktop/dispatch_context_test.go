@@ -271,7 +271,7 @@ func TestDesktopDispatchHistoryFailureKeepsTaskInTodo(t *testing.T) {
 			if err != nil || got.ColumnID != flow.todo || got.ClaimActive || got.StartedAt != nil || got.Branch != "" {
 				t.Fatalf("failed retrieval moved or changed the task: %+v %v", got, err)
 			}
-			if gotComment := lastDesktopComment(got); !strings.Contains(gotComment, "无法检索到可靠的关联任务上下文") || strings.Contains(gotComment, diagnostic) || desktopDispatchRecovery(got, false) != dispatchAvailable {
+			if gotComment := lastDesktopComment(got); !strings.Contains(gotComment, "无法检索到可靠的关联任务上下文") || strings.Contains(gotComment, diagnostic) {
 				t.Errorf("expected a safe preparation failure comment, got %q", gotComment)
 			}
 			if moves := countCardEvents(t, core, board.ID, card.ID, kanban.EventCardMoved); moves != 0 {
@@ -453,7 +453,7 @@ func TestDesktopDispatchSupersedesHistoryAfterTaskOrLeaseChanges(t *testing.T) {
 				t.Fatalf("expected the stale retrieval to be discarded, got %v", err)
 			}
 			got, err := core.GetCardDetail(ctx, card.ID)
-			if err != nil || got.ColumnID != flow.todo || got.StartedAt != nil || got.Branch != "" || desktopDispatchRecovery(got, false) != dispatchAvailable {
+			if err != nil || got.ColumnID != flow.todo || got.StartedAt != nil || got.Branch != "" {
 				t.Fatalf("stale retrieval changed task state: %+v %v", got, err)
 			}
 			if change == "lease" {

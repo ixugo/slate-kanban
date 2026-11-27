@@ -123,20 +123,20 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 	}
 }
 
-// 新产生的派发异常和恢复留言随界面语言显示，但恢复指令和扩展字段仍使用原协议，
-// 确保用户复制指令后仍能解除待核对状态。
+// 新产生的派发异常说明随界面语言显示：项目路径缺失和正式执行结果无法确认两类，
+// 后者不再要求人贴恢复码，只留一条说明。
 func TestDesktopDispatchLocalizesFailureComments(t *testing.T) {
 	core, human, board, flow := newDispatchTestBoard(t)
 	for _, tt := range []struct {
-		code, project, prior, formal, retry string
+		code, project, formal string
 	}{
-		{"en", "absolute local project path", "prior desktop dispatch ended", "could not confirm the formal execution result", "Confirm the prior host has stopped"},
-		{"zh-CN", "绝对路径", "上一次桌面派发已结束", "未能确认正式执行结果", "确认之前的宿主已停止"},
-		{"zh-TW", "絕對路徑", "上一次桌面派發已結束", "未能確認正式執行結果", "確認之前的宿主已停止"},
-		{"ja", "絶対パス", "前回のデスクトップからの割り当て", "正式な実行結果を確認できませんでした", "以前のホストが停止したことを確認"},
+		{"en", "absolute local project path", "ended without a confirmed result"},
+		{"zh-CN", "绝对路径", "没有给出可确认的结果"},
+		{"zh-TW", "絕對路徑", "沒有給出可確認的結果"},
+		{"ja", "絶対パス", "確認できる結果を返さずに終了"},
 	} {
 		for _, failure := range []struct{ name, want string }{
-			{"missing-project", tt.project}, {"prior-run", tt.prior}, {"formal-run", tt.formal},
+			{"missing-project", tt.project}, {"formal-run", tt.formal},
 		} {
 			t.Run(tt.code+"/"+failure.name, func(t *testing.T) {
 				ctx := t.Context()
@@ -164,11 +164,6 @@ func TestDesktopDispatchLocalizesFailureComments(t *testing.T) {
 				if failure.name == "missing-project" {
 					job.project = "relative-project"
 				}
-				if failure.name == "prior-run" {
-					if _, err := core.AddCommentWithExt(ctx, job.actor(), card.ID, "", markerExt(job.startedMarker())); err != nil {
-						t.Fatal(err)
-					}
-				}
 				if err := run.handle(ctx, job); err == nil {
 					t.Fatal("expected dispatch failure")
 				}
@@ -178,22 +173,6 @@ func TestDesktopDispatchLocalizesFailureComments(t *testing.T) {
 				}
 				if comment := lastDesktopComment(got); got.ClaimActive || got.ColumnID != flow.dev || !strings.Contains(comment, failure.want) {
 					t.Errorf("unexpected failure comment or state: %q", comment)
-				}
-				if failure.name == "missing-project" {
-					return
-				}
-				code := job.retryCode(lastDesktopMarker(got))
-				command := "Slate desktop retry: " + code
-				comment := lastDesktopComment(got)
-				if code == "" || !strings.Contains(comment, tt.retry) || !strings.HasSuffix(comment, "\n\n`"+command+"`") || desktopDispatchRecovery(got, false) != dispatchAwaitingConfirmation {
-					t.Errorf("unexpected recovery notice: %q", comment)
-				}
-				if _, err := core.AddComment(ctx, human, card.ID, command); err != nil {
-					t.Fatal(err)
-				}
-				got, err = core.GetCardDetail(ctx, card.ID)
-				if err != nil || desktopDispatchRecovery(got, false) != dispatchAvailable {
-					t.Fatalf("copying the recovery command did not unlock dispatch: %v", err)
 				}
 			})
 		}
