@@ -186,7 +186,7 @@ func projectTemplateBodyFromFile(file *ProjectTemplateFile) ProjectTemplateBody 
 	return ProjectTemplateBody{Tags: file.Tags, Engineers: file.Engineers, Columns: file.Columns}
 }
 
-// materializeProjectTemplate 按模板主体为新看板创建标签、工程师和列，不含自动化规则。
+// materializeProjectTemplate 按模板主体为新看板创建标签和列，并组建起步团队（同名工程师直接招募，没有才培养），不含自动化规则。
 func (u *unit) materializeProjectTemplate(ctx context.Context, boardID int64, body *ProjectTemplateBody) ([]*Tag, []*Engineer, []*Column, error) {
 	now := u.now()
 	tags := make([]*Tag, len(body.Tags))
@@ -198,19 +198,9 @@ func (u *unit) materializeProjectTemplate(ctx context.Context, boardID int64, bo
 			return nil, nil, nil, wrapDB("从模板创建标签", err)
 		}
 	}
-	engineers := make([]*Engineer, len(body.Engineers))
-	for i, e := range body.Engineers {
-		avatar := e.Avatar
-		if avatar == "" {
-			avatar = newAvatarSeed()
-		}
-		engineers[i] = &Engineer{
-			BoardID: boardID, Name: e.Name, Kind: e.Kind, Prompt: e.Prompt, Avatar: avatar,
-			Sort: int64(i + 1), CreatedAt: now, UpdatedAt: now,
-		}
-		if err := u.engineer.Create(ctx, engineers[i]); err != nil {
-			return nil, nil, nil, wrapDB("从模板创建工程师", err)
-		}
+	engineers, err := u.joinStarters(ctx, boardID, body.Engineers)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	cols := make([]*Column, len(body.Columns))
 	for i, c := range body.Columns {

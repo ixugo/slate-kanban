@@ -218,18 +218,9 @@ func (c Core) UpdateBoard(ctx context.Context, actor Actor, id int64, in UpdateB
 		b.Tags = tags
 		engineers, err := u.engineer.ListByBoard(ctx, id)
 		if err != nil {
-			return wrapDB("读取工程师名册", err)
+			return wrapDB("读取团队", err)
 		}
 		b.Engineers = engineers
-		if in.Engineers != nil {
-			engineersChanged, err := u.applyEngineers(ctx, b, *in.Engineers)
-			if err != nil {
-				return err
-			}
-			if engineersChanged {
-				changed = append(changed, "engineers")
-			}
-		}
 		if in.Tags != nil {
 			tagsChanged, err := u.applyTags(ctx, b, *in.Tags)
 			if err != nil {
@@ -261,7 +252,7 @@ func checkBoardPatchAllowed(actor Actor, in UpdateBoardInput) error {
 	switch {
 	case actor.IsHuman():
 		return nil
-	case actor.IsAgent() && in.Name == nil && in.Description == nil && in.Tags == nil && in.Engineers == nil && in.ProjectPath != nil:
+	case actor.IsAgent() && in.Name == nil && in.Description == nil && in.Tags == nil && in.ProjectPath != nil:
 		return nil
 	}
 	return ErrHumanOnly.WithMsg("agent 只能在项目路径为空时写入项目路径，其他修改只允许人执行")
@@ -317,7 +308,7 @@ func (u *unit) deleteBoard(ctx context.Context, id int64) (string, error) {
 		{"图片记录", func() error { return u.attachment.DeleteByBoard(ctx, id) }},
 		{"任务", func() error { return u.card.DeleteByBoard(ctx, id) }},
 		{"标签", func() error { return u.tag.DeleteByBoard(ctx, id) }},
-		{"工程师", func() error { return u.engineer.DeleteByBoard(ctx, id) }},
+		{"团队", func() error { return u.engineer.UnbindAll(ctx, id) }},
 		{"规则", func() error { return u.rule.DeleteByBoard(ctx, id) }},
 		{"活动通知", func() error { return u.webhook.DeleteByBoard(ctx, id) }},
 		{"列", func() error { return u.column.DeleteByBoard(ctx, id) }},

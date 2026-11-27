@@ -11,7 +11,7 @@ import (
 	"github.com/ixugo/goddd/pkg/orm"
 )
 
-// EngineerStorer 是工程师的数据持久化接口。
+// EngineerStorer 是工程师和项目团队的数据持久化接口。
 type EngineerStorer interface {
 	// WithTx 返回绑定到事务的副本，事务内的所有读写都必须用它。
 	WithTx(orm.Tx) EngineerStorer
@@ -19,17 +19,27 @@ type EngineerStorer interface {
 	Create(context.Context, *Engineer) error
 	// Save 把整个工程师写回数据库。
 	Save(context.Context, *Engineer) error
-	// Delete 按主键删除，幂等。
-	Delete(context.Context, *Engineer) error
-	// ListByBoard 返回看板的全部工程师，按 Sort、主键升序。
+	// GetByID 按主键读取工程师，不存在时返回 orm 的 not found 错误。
+	GetByID(context.Context, int64) (*Engineer, error)
+	// List 返回全部工程师，雪藏的排在最后，其余按主键升序。
+	List(context.Context) ([]*Engineer, error)
+	// ListByBoard 返回看板团队里的工程师，雪藏的排在最后，其余按团队顺序、主键升序。
 	ListByBoard(context.Context, int64) ([]*Engineer, error)
-	// DeleteByBoard 删除看板的全部工程师，用于删除看板。
-	DeleteByBoard(context.Context, int64) error
+	// BoardIDsOf 返回工程师所在团队的看板主键，按主键升序。
+	BoardIDsOf(context.Context, int64) ([]int64, error)
+	// Bind 把工程师加入看板团队，已经在团队里时什么也不做。
+	Bind(context.Context, *BoardEngineer) error
+	// Unbind 把工程师移出看板团队，返回他原来是否在团队里。
+	Unbind(ctx context.Context, boardID, engineerID int64) (bool, error)
+	// UnbindAll 清空看板的团队，用于删除看板；工程师本人不受影响。
+	UnbindAll(context.Context, int64) error
 }
 
 const (
-	// maxBoardEngineers 一个看板的名册最多几位工程师，也就是最多几个并发名额。
+	// maxBoardEngineers 一个项目的团队最多几位工程师，也就是最多几个并发名额。
 	maxBoardEngineers = 20
+	// maxEngineers 一共最多培养几位工程师，防止名册无限增长。
+	maxEngineers = 200
 	// maxEngineerNameLen 工程师名称的最大字符数，和数据库列长度一致。
 	maxEngineerNameLen = 30
 	// maxEngineerPromptLen 角色提示词的最大字符数。提示词会进入调度 agent 的上下文，所以不能无限长。
@@ -55,116 +65,259 @@ func validEngineerKind(kind string) bool {
 	return false
 }
 
-// normalizeEngineerInputs 整理并校验名册入参：名称按单行文本校验且不区分大小写不重复，
-// 类型必须合法，提示词不能为空，主键不能为负也不能重复，总数不超过上限。
-func normalizeEngineerInputs(in []EngineerInput) ([]EngineerInput, error) {
-	if len(in) > maxBoardEngineers {
-		return nil, invalidf("一个看板最多招募 %d 位工程师", maxBoardEngineers)
+// checkEngineerFields 校验工程师的名称、类型、提示词和头像种子；名称和提示词已经去掉首尾空白。
+func checkEngineerFields(name, kind, prompt, avatar string) error {
+	if err := checkLine("工程师名称", name, 1, maxEngineerNameLen); err != nil {
+		return err
 	}
-	out := make([]EngineerInput, 0, len(in))
-	ids := make(map[int64]bool, len(in))
-	names := make(map[string]bool, len(in))
-	for _, e := range in {
-		e.Name = strings.TrimSpace(e.Name)
-		e.Prompt = strings.TrimSpace(e.Prompt)
-		if err := checkLine("工程师名称", e.Name, 1, maxEngineerNameLen); err != nil {
-			return nil, err
+	if err := checkText("角色提示词", prompt, 1, maxEngineerPromptLen); err != nil {
+		return err
+	}
+	if len(avatar) > maxEngineerAvatarLen || !avatarSeedPattern.MatchString(avatar) {
+		return invalidf("头像种子只能是不超过 %d 位的字母、数字、下划线或连字符", maxEngineerAvatarLen)
+	}
+	if !validEngineerKind(kind) {
+		return invalidf("工程师类型只能是 %s、%s、%s、%s 或 %s", EngineerDev, EngineerFrontend, EngineerBackend, EngineerUI, EngineerReview)
+	}
+	return nil
+}
+
+// sameEngineerName 判断两个名称是否算同名：不区分大小写。
+func sameEngineerName(a, b string) bool {
+	return strings.EqualFold(a, b)
+}
+
+// checkNameFree 确认名称没有被别的工程师用；self 是正在改名的工程师主键，新培养时传 0。
+// 工程师总数有上限（maxEngineers），所以直接读全表比较。
+func checkNameFree(all []*Engineer, name string, self int64) error {
+	if slices.ContainsFunc(all, func(e *Engineer) bool { return e.ID != self && sameEngineerName(e.Name, name) }) {
+		return invalidf("已经有叫 %s 的工程师", name)
+	}
+	return nil
+}
+
+// ListEngineers 返回全部工程师，雪藏的排在最后。人和 agent 都可以读。
+func (c Core) ListEngineers(ctx context.Context) ([]*Engineer, error) {
+	items, err := c.store.Engineer().List(ctx)
+	if err != nil {
+		return nil, wrapDB("读取工程师", err)
+	}
+	return items, nil
+}
+
+// CultivateEngineer 培养一位新工程师，只有人能操作。培养出来的工程师不属于任何项目，
+// 要在项目团队里招募之后才会干活。
+func (c Core) CultivateEngineer(ctx context.Context, actor Actor, in EngineerInput) (*Engineer, error) {
+	if err := requireHuman(actor); err != nil {
+		return nil, err
+	}
+	in.Name, in.Prompt, in.Avatar = strings.TrimSpace(in.Name), strings.TrimSpace(in.Prompt), strings.TrimSpace(in.Avatar)
+	if err := checkEngineerFields(in.Name, in.Kind, in.Prompt, in.Avatar); err != nil {
+		return nil, err
+	}
+	if in.Avatar == "" {
+		in.Avatar = newAvatarSeed()
+	}
+	var out *Engineer
+	err := c.run(ctx, 0, func(u *unit) error {
+		all, err := u.engineer.List(ctx)
+		if err != nil {
+			return wrapDB("读取工程师", err)
 		}
-		if err := checkText("角色提示词", e.Prompt, 1, maxEngineerPromptLen); err != nil {
-			return nil, err
+		if len(all) >= maxEngineers {
+			return invalidf("最多培养 %d 位工程师", maxEngineers)
 		}
-		e.Avatar = strings.TrimSpace(e.Avatar)
-		if len(e.Avatar) > maxEngineerAvatarLen || !avatarSeedPattern.MatchString(e.Avatar) {
-			return nil, invalidf("头像种子只能是不超过 %d 位的字母、数字、下划线或连字符", maxEngineerAvatarLen)
+		if err := checkNameFree(all, in.Name, 0); err != nil {
+			return err
 		}
-		if !validEngineerKind(e.Kind) {
-			return nil, invalidf("工程师类型只能是 %s、%s、%s、%s 或 %s", EngineerDev, EngineerFrontend, EngineerBackend, EngineerUI, EngineerReview)
+		now := u.now()
+		out = &Engineer{Name: in.Name, Kind: in.Kind, Prompt: in.Prompt, Avatar: in.Avatar, CreatedAt: now, UpdatedAt: now}
+		if err := u.engineer.Create(ctx, out); err != nil {
+			return wrapDB("培养工程师", err)
 		}
-		if e.ID < 0 || (e.ID != 0 && ids[e.ID]) {
-			return nil, invalidf("工程师编号不合法或重复")
-		}
-		ids[e.ID] = true
-		key := strings.ToLower(e.Name)
-		if names[key] {
-			return nil, invalidf("工程师名称重复：%s", e.Name)
-		}
-		names[key] = true
-		out = append(out, e)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
 
-// applyEngineers 在事务里把新的名册写到看板上：主键在名册里的算修改，其余算招募（不信任调用方自带的主键），
-// 名册里原有、入参里没有的算解聘，并把它从所有任务上摘掉；入参顺序就是新的显示顺序。
-// 名册没有任何变化时返回 false，也不写库。
-func (u *unit) applyEngineers(ctx context.Context, b *Board, in []EngineerInput) (bool, error) {
-	prev, err := u.engineer.ListByBoard(ctx, b.ID)
-	if err != nil {
-		return false, wrapDB("读取工程师名册", err)
+// UpdateEngineer 修改工程师的名称、类型、提示词、头像或雪藏状态，只有人能操作，只更新入参里出现的字段。
+// 没有字段真的变化时直接返回当前工程师。他所在的每个项目都会写一条 board.updated 事件，
+// 让守候这些看板的 agent 重新读取团队。
+func (c Core) UpdateEngineer(ctx context.Context, actor Actor, id int64, in UpdateEngineerInput) (*Engineer, error) {
+	if err := requireHuman(actor); err != nil {
+		return nil, err
 	}
-	known := make(map[int64]*Engineer, len(prev))
-	for _, e := range prev {
-		known[e.ID] = e
-	}
-	now := u.now()
-	next := make([]*Engineer, 0, len(in))
-	kept := make(map[int64]bool, len(in))
-	changed := false
-	for i, item := range in {
-		sortNo := int64(i + 1)
-		e, exists := known[item.ID]
-		if exists {
-			kept[e.ID] = true
+	var out *Engineer
+	err := c.run(ctx, 0, func(u *unit) error {
+		e, err := u.engineer.GetByID(ctx, id)
+		if err != nil {
+			return mapNotFound(err, ErrEngineerNotFound, "读取工程师")
 		}
-		switch {
-		case !exists:
-			if item.Avatar == "" {
-				item.Avatar = newAvatarSeed()
-			}
-			e = &Engineer{BoardID: b.ID, Name: item.Name, Kind: item.Kind, Prompt: item.Prompt, Avatar: item.Avatar, Sort: sortNo, CreatedAt: now, UpdatedAt: now}
-			if err := u.engineer.Create(ctx, e); err != nil {
-				return false, wrapDB("招募工程师", err)
-			}
-			changed = true
-		case e.Name != item.Name || e.Kind != item.Kind || e.Prompt != item.Prompt || e.Sort != sortNo || (item.Avatar != "" && e.Avatar != item.Avatar):
-			e.Name, e.Kind, e.Prompt, e.Sort, e.UpdatedAt = item.Name, item.Kind, item.Prompt, sortNo, now
-			if item.Avatar != "" {
-				e.Avatar = item.Avatar
-			}
-			if err := u.engineer.Save(ctx, e); err != nil {
-				return false, wrapDB("保存工程师", err)
-			}
-			changed = true
+		out = e
+		all, err := u.engineer.List(ctx)
+		if err != nil {
+			return wrapDB("读取工程师", err)
 		}
-		next = append(next, e)
-	}
-	removed, err := u.removeEngineers(ctx, b.ID, prev, kept)
+		changed, err := applyEngineerUpdate(e, in, all)
+		if err != nil || !changed {
+			return err
+		}
+		e.UpdatedAt = u.now()
+		if err := u.engineer.Save(ctx, e); err != nil {
+			return wrapDB("保存工程师", err)
+		}
+		return u.notifyTeams(ctx, actor, e.ID)
+	})
 	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// applyEngineerUpdate 把入参里出现的字段写到工程师上并校验，返回有没有字段真的变化。
+// 校验失败时工程师保持原样，因为所有字段都先算好再一起写入。
+func applyEngineerUpdate(e *Engineer, in UpdateEngineerInput, all []*Engineer) (bool, error) {
+	next := *e
+	if in.Name != nil {
+		next.Name = strings.TrimSpace(*in.Name)
+	}
+	if in.Kind != nil {
+		next.Kind = *in.Kind
+	}
+	if in.Prompt != nil {
+		next.Prompt = strings.TrimSpace(*in.Prompt)
+	}
+	if in.Avatar != nil {
+		next.Avatar = strings.TrimSpace(*in.Avatar)
+	}
+	if in.Shelved != nil {
+		next.Shelved = *in.Shelved
+	}
+	if err := checkEngineerFields(next.Name, next.Kind, next.Prompt, next.Avatar); err != nil {
 		return false, err
 	}
-	b.Engineers = next
-	return changed || removed, nil
+	if next.Avatar == "" {
+		next.Avatar = e.Avatar
+	}
+	// 只在改名时查重：迁移前各看板里的同名工程师保留着，不能因此挡住他们改别的字段。
+	if !sameEngineerName(next.Name, e.Name) {
+		if err := checkNameFree(all, next.Name, e.ID); err != nil {
+			return false, err
+		}
+	}
+	changed := next != *e
+	*e = next
+	return changed, nil
 }
 
-// removeEngineers 解聘 prev 里不在 kept 中的工程师，并把他们从看板的任务上摘掉，返回有没有解聘。
-func (u *unit) removeEngineers(ctx context.Context, boardID int64, prev []*Engineer, kept map[int64]bool) (bool, error) {
-	gone := make(map[int64]bool)
-	for _, e := range prev {
-		if kept[e.ID] {
-			continue
-		}
-		if err := u.engineer.Delete(ctx, e); err != nil {
-			return false, wrapDB("解聘工程师", err)
-		}
-		gone[e.ID] = true
+// notifyTeams 给工程师所在的每个项目写一条 board.updated（fields 为 engineers）。
+// 先按主键升序锁住这些看板再写事件：别的事务一次只锁一个看板，所以不会死锁，
+// 同时保证每个看板的事件序号和提交顺序一致。项目数量是个位数到几十个。
+func (u *unit) notifyTeams(ctx context.Context, actor Actor, engineerID int64) error {
+	boardIDs, err := u.engineer.BoardIDsOf(ctx, engineerID)
+	if err != nil {
+		return wrapDB("读取工程师所在的项目", err)
 	}
-	if len(gone) == 0 {
-		return false, nil
+	for _, boardID := range boardIDs {
+		if _, err := u.board.Lock(ctx, boardID); err != nil {
+			return mapNotFound(err, ErrBoardNotFound, "锁定看板")
+		}
 	}
-	return true, u.unassignCards(ctx, boardID, gone)
+	for _, boardID := range boardIDs {
+		if err := u.emitBoardUpdates(ctx, actor, boardID, []string{"engineers"}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// unassignCards 把被解聘工程师的绑定和占用从看板的活跃任务上清掉，只保存真的变了的任务
+// RecruitEngineer 把一位已经培养好的工程师招募进项目团队，只有人能操作，返回招募后的团队。
+// 已经在团队里时什么也不做；团队满员或者有同名成员时拒绝。
+func (c Core) RecruitEngineer(ctx context.Context, actor Actor, boardID, engineerID int64) ([]*Engineer, error) {
+	if err := requireHuman(actor); err != nil {
+		return nil, err
+	}
+	var team []*Engineer
+	err := c.run(ctx, boardID, func(u *unit) error {
+		e, err := u.engineer.GetByID(ctx, engineerID)
+		if err != nil {
+			return mapNotFound(err, ErrEngineerNotFound, "读取工程师")
+		}
+		if team, err = u.engineer.ListByBoard(ctx, boardID); err != nil {
+			return wrapDB("读取团队", err)
+		}
+		if slices.ContainsFunc(team, func(m *Engineer) bool { return m.ID == e.ID }) {
+			return nil
+		}
+		if len(team) >= maxBoardEngineers {
+			return invalidf("一个项目的团队最多 %d 位工程师", maxBoardEngineers)
+		}
+		if slices.ContainsFunc(team, func(m *Engineer) bool { return sameEngineerName(m.Name, e.Name) }) {
+			return invalidf("团队里已经有叫 %s 的工程师", e.Name)
+		}
+		if err := u.engineer.Bind(ctx, &BoardEngineer{BoardID: boardID, EngineerID: e.ID, Sort: int64(len(team) + 1), CreatedAt: u.now()}); err != nil {
+			return wrapDB("招募工程师", err)
+		}
+		team, err = u.finishTeamChange(ctx, actor, boardID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return team, nil
+}
+
+// UnbindEngineer 把工程师从项目团队解绑，只有人能操作，返回解绑后的团队。
+// 他在这个项目里的任务绑定和占用会被清掉；已经不在团队里时什么也不做。工程师本人不受影响。
+func (c Core) UnbindEngineer(ctx context.Context, actor Actor, boardID, engineerID int64) ([]*Engineer, error) {
+	if err := requireHuman(actor); err != nil {
+		return nil, err
+	}
+	var team []*Engineer
+	err := c.run(ctx, boardID, func(u *unit) error {
+		removed, err := u.engineer.Unbind(ctx, boardID, engineerID)
+		if err != nil {
+			return wrapDB("解绑工程师", err)
+		}
+		if team, err = u.engineer.ListByBoard(ctx, boardID); err != nil {
+			return wrapDB("读取团队", err)
+		}
+		if !removed {
+			return nil
+		}
+		if err := u.unassignCards(ctx, boardID, map[int64]bool{engineerID: true}); err != nil {
+			return err
+		}
+		team, err = u.finishTeamChange(ctx, actor, boardID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return team, nil
+}
+
+// finishTeamChange 团队变化后的收尾：刷新看板更新时间、写 board.updated 事件，返回最新团队。
+func (u *unit) finishTeamChange(ctx context.Context, actor Actor, boardID int64) ([]*Engineer, error) {
+	b, err := u.board.GetByID(ctx, boardID)
+	if err != nil {
+		return nil, mapNotFound(err, ErrBoardNotFound, "读取看板")
+	}
+	b.UpdatedAt = u.now()
+	if err := u.board.Save(ctx, b); err != nil {
+		return nil, wrapDB("保存看板", err)
+	}
+	team, err := u.engineer.ListByBoard(ctx, boardID)
+	if err != nil {
+		return nil, wrapDB("读取团队", err)
+	}
+	return team, u.emitBoardUpdates(ctx, actor, boardID, []string{"engineers"})
+}
+
+// unassignCards 把被解绑工程师的绑定和占用从看板的活跃任务上清掉，只保存真的变了的任务
 // （版本加一，旧页面上的修改会被乐观锁挡住）。复杂度 O(任务数)，一个看板通常是几百个任务。
 func (u *unit) unassignCards(ctx context.Context, boardID int64, gone map[int64]bool) error {
 	cards, err := u.card.ListByBoard(ctx, boardID)
@@ -191,37 +344,63 @@ func (u *unit) unassignCards(ctx context.Context, boardID int64, gone map[int64]
 	return nil
 }
 
-// seedEngineers 按模板为新看板招募起步的工程师：研发模板 2 个全栈加 1 个测试，
-// 简单模板只有 2 个全栈（没有审查列），empty 模板没有。之后都是看板自己的数据，可以随意改。
-func (u *unit) seedEngineers(ctx context.Context, boardID int64, template string) ([]*Engineer, error) {
-	texts := seedEngineerTexts
+// joinStarters 为新看板组建起步团队：按名称（不区分大小写）找已经培养好的同名工程师直接招募，
+// 找不到才新培养一位，这样每个项目的起步成员是同一批人，不会无限复制出同名工程师。
+// 返回团队，顺序就是入参顺序。
+func (u *unit) joinStarters(ctx context.Context, boardID int64, starters []ProjectTemplateEngineer) ([]*Engineer, error) {
+	all, err := u.engineer.List(ctx)
+	if err != nil {
+		return nil, wrapDB("读取工程师", err)
+	}
 	now := u.now()
-	var out []*Engineer
-	for i, seed := range engineerSeeds[template] {
-		e := &Engineer{
-			BoardID: boardID, Name: texts[seed].Name, Kind: engineerSeedKinds[seed], Prompt: texts[seed].Prompt, Avatar: newAvatarSeed(),
-			Sort: int64(i + 1), CreatedAt: now, UpdatedAt: now,
+	team := make([]*Engineer, 0, len(starters))
+	for i, s := range starters {
+		at := slices.IndexFunc(all, func(e *Engineer) bool { return sameEngineerName(e.Name, s.Name) })
+		var e *Engineer
+		if at >= 0 {
+			e = all[at]
+		} else {
+			avatar := s.Avatar
+			if avatar == "" {
+				avatar = newAvatarSeed()
+			}
+			e = &Engineer{Name: s.Name, Kind: s.Kind, Prompt: s.Prompt, Avatar: avatar, CreatedAt: now, UpdatedAt: now}
+			if err := u.engineer.Create(ctx, e); err != nil {
+				return nil, wrapDB("培养起步的工程师", err)
+			}
+			all = append(all, e)
 		}
-		if err := u.engineer.Create(ctx, e); err != nil {
+		if err := u.engineer.Bind(ctx, &BoardEngineer{BoardID: boardID, EngineerID: e.ID, Sort: int64(i + 1), CreatedAt: now}); err != nil {
 			return nil, wrapDB("招募起步的工程师", err)
 		}
-		out = append(out, e)
+		team = append(team, e)
 	}
-	return out, nil
+	return team, nil
 }
 
-// loadEngineers 把看板的工程师名册读出来放到 b.Engineers 上。
+// seedEngineers 按模板为新看板组建起步团队：研发模板 2 个全栈加 1 个测试，
+// 简单模板只有 2 个全栈（没有审查列），empty 模板没有。
+func (u *unit) seedEngineers(ctx context.Context, boardID int64, template string) ([]*Engineer, error) {
+	texts := seedEngineerTexts
+	starters := make([]ProjectTemplateEngineer, 0, len(engineerSeeds[template]))
+	for _, seed := range engineerSeeds[template] {
+		starters = append(starters, ProjectTemplateEngineer{Name: texts[seed].Name, Kind: engineerSeedKinds[seed], Prompt: texts[seed].Prompt})
+	}
+	return u.joinStarters(ctx, boardID, starters)
+}
+
+// loadEngineers 把看板的团队读出来放到 b.Engineers 上。
 func (c Core) loadEngineers(ctx context.Context, b *Board) error {
 	items, err := c.store.Engineer().ListByBoard(ctx, b.ID)
 	if err != nil {
-		return wrapDB("读取工程师名册", err)
+		return wrapDB("读取团队", err)
 	}
 	b.Engineers = items
 	b.Normalize()
 	return nil
 }
 
-// checkEngineerID 确认工程师编号是这个看板名册里的研发类工程师（全栈、前端、后端、UI），0 表示不绑定。
+// checkEngineerID 确认工程师编号是这个看板团队里的研发类工程师（全栈、前端、后端、UI），0 表示不绑定。
 // 任务上的绑定只用于研发，所以不接受测试。
 func (u *unit) checkEngineerID(ctx context.Context, boardID, id int64) error {
 	if id == 0 {
@@ -229,11 +408,11 @@ func (u *unit) checkEngineerID(ctx context.Context, boardID, id int64) error {
 	}
 	items, err := u.engineer.ListByBoard(ctx, boardID)
 	if err != nil {
-		return wrapDB("读取工程师名册", err)
+		return wrapDB("读取团队", err)
 	}
 	i := slices.IndexFunc(items, func(e *Engineer) bool { return e.ID == id })
 	if i < 0 {
-		return invalidf("工程师 %d 不存在，或者不属于这个看板", id)
+		return invalidf("工程师 %d 不存在，或者不在这个项目的团队里", id)
 	}
 	if stageOf(items[i].Kind) != EngineerDev {
 		return invalidf("任务只能绑定研发类工程师（全栈、前端、后端、UI），%s 是测试", items[i].Name)

@@ -38,6 +38,7 @@ func Register(r gin.IRouter, a API) {
 	a.templateRoutes(r)
 	a.skillRoutes(r)
 	a.webhookRoutes(r)
+	a.engineerRoutes(r)
 }
 
 // empty 是没有内容的成功响应，序列化成 {}。

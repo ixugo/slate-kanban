@@ -1147,6 +1147,11 @@ func TestDesktopDispatchBridgeReportsRejectionCode(t *testing.T) {
 		return res.Code, body
 	}
 	engineer := func(b *kanban.BoardDetail) int64 { return b.Engineers[0].ID }
+	// 起步团队是同一批人，所以另外培养一位不在这个看板团队里的工程师。
+	outsider, err := core.CultivateEngineer(ctx, human, kanban.EngineerInput{Name: "Outsider", Kind: kanban.EngineerDev, Prompt: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, test := range map[string]struct {
 		cfg  dispatchConfig
 		code string
@@ -1155,7 +1160,7 @@ func TestDesktopDispatchBridgeReportsRejectionCode(t *testing.T) {
 		"no project path": {dispatchConfig{BoardID: noPath.ID, Hosts: map[int64]string{engineer(noPath): "codex"}, Enabled: true}, "project"},
 		"no host":         {dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{}, Enabled: true}, "host"},
 		"unknown host":    {dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{engineer(board): "missing-host"}, Enabled: true}, "host"},
-		"other engineer":  {dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{engineer(noPath): "codex"}, Enabled: true}, "engineer"},
+		"other engineer":  {dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{outsider.ID: "codex"}, Enabled: true}, "engineer"},
 		"not a template":  {dispatchConfig{BoardID: simple.ID, Hosts: map[int64]string{engineer(simple): "codex"}, Enabled: true}, "template"},
 	} {
 		if code, body := put(test.cfg); code != http.StatusBadRequest || body["code"] != test.code {

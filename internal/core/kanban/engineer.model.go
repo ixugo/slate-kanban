@@ -26,33 +26,57 @@ func stageOf(kind string) string {
 	return EngineerDev
 }
 
-// Engineer 是看板名册里的一位工程师：一个名字、一个类型和一段角色提示词。
-// 调度 agent 读到名册后，按名额数量派子 agent，并把角色提示词连同任务原文交给子 agent。
-// 工程师属于一个看板，看板删除时一并删除。
+// Engineer 是一位工程师：一个名字、一个类型和一段角色提示词。
+// 工程师独立于项目存在，由人在「培养」页创建和修改，不能删除；
+// 项目通过团队（BoardEngineer）把已有的工程师招募进来，调度 agent 读到团队后，
+// 按名额数量派子 agent，并把角色提示词连同任务原文交给子 agent。
 type Engineer struct {
-	ID        int64     `gorm:"primaryKey" json:"id"`
-	BoardID   int64     `gorm:"column:board_id;notNull;default:0;index:idx_engineers_board_sort,priority:1;comment:所属看板" json:"-"`
-	Name      string    `gorm:"column:name;size:30;notNull;default:'';comment:工程师名称，同一个看板里不重名" json:"name"`
-	Kind      string    `gorm:"column:kind;size:16;notNull;default:'dev';comment:类型，dev 全栈，frontend 前端，backend 后端，ui UI，review 测试" json:"kind"`
-	Prompt    string    `gorm:"column:prompt;type:text;notNull;default:'';comment:角色提示词，调度 agent 派子 agent 时使用" json:"prompt"`
-	Avatar    string    `gorm:"column:avatar;size:32;notNull;default:'';comment:头像的随机种子，网页按它画头像；空表示用工程师编号" json:"avatar"`
-	Sort      int64     `gorm:"column:sort;notNull;default:0;index:idx_engineers_board_sort,priority:2;comment:在名册里的顺序，越小越靠前" json:"-"`
+	ID     int64  `gorm:"primaryKey" json:"id"`
+	Name   string `gorm:"column:name;size:30;notNull;default:'';comment:工程师名称" json:"name"`
+	Kind   string `gorm:"column:kind;size:16;notNull;default:'dev';comment:类型，dev 全栈，frontend 前端，backend 后端，ui UI，review 测试" json:"kind"`
+	Prompt string `gorm:"column:prompt;type:text;notNull;default:'';comment:角色提示词，调度 agent 派子 agent 时使用" json:"prompt"`
+	Avatar string `gorm:"column:avatar;size:32;notNull;default:'';comment:头像的随机种子，网页按它画头像；空表示用工程师编号" json:"avatar"`
+	// Shelved 为真表示被雪藏：只是在所有列表里排到最后，其余行为和没雪藏一样。
+	Shelved   bool      `gorm:"column:shelved;notNull;default:false;comment:是否被雪藏，雪藏的工程师排在列表最后" json:"shelved"`
 	CreatedAt time.Time `gorm:"column:created_at;notNull;default:CURRENT_TIMESTAMP;comment:创建时间" json:"-"`
 	UpdatedAt time.Time `gorm:"column:updated_at;notNull;default:CURRENT_TIMESTAMP;comment:更新时间" json:"-"`
 }
 
 // TableName 指定表名，这是 GORM 约定的方法。
 func (*Engineer) TableName() string {
-	return "board_engineers"
+	return "engineers"
 }
 
-// EngineerInput 是修改名册时的一项入参。ID 为 0 表示招募，由服务端分配；
-// 非 0 必须是名册里已有的主键，内容不同于原来就是修改。入参的顺序就是名册的显示顺序。
+// BoardEngineer 是项目团队里的一个成员：把一位工程师绑定到一个看板。
+// 同一位工程师可以同时在多个项目的团队里，在项目里只能被招募或解绑，不能修改。
+type BoardEngineer struct {
+	ID         int64     `gorm:"primaryKey" json:"-"`
+	BoardID    int64     `gorm:"column:board_id;notNull;uniqueIndex:idx_board_team_member,priority:1;comment:所属看板" json:"-"`
+	EngineerID int64     `gorm:"column:engineer_id;notNull;uniqueIndex:idx_board_team_member,priority:2;index:idx_board_team_engineer;comment:被招募的工程师" json:"-"`
+	Sort       int64     `gorm:"column:sort;notNull;default:0;comment:在团队里的顺序，越小越靠前" json:"-"`
+	CreatedAt  time.Time `gorm:"column:created_at;notNull;default:CURRENT_TIMESTAMP;comment:招募时间" json:"-"`
+}
+
+// TableName 指定表名，这是 GORM 约定的方法。
+func (*BoardEngineer) TableName() string {
+	return "board_team"
+}
+
+// EngineerInput 是培养一位新工程师的入参。
 type EngineerInput struct {
-	ID     int64  `json:"id"`
 	Name   string `json:"name"`
 	Kind   string `json:"kind"`
 	Prompt string `json:"prompt"`
-	// Avatar 是头像的随机种子：招募时留空由服务端随机生成，修改时留空表示沿用原来的。
+	// Avatar 是头像的随机种子：留空由服务端随机生成。
 	Avatar string `json:"avatar"`
+}
+
+// UpdateEngineerInput 是修改工程师的入参，指针字段为 nil 表示不修改。
+// 没有删除入口：不再需要的工程师用 Shelved 雪藏。
+type UpdateEngineerInput struct {
+	Name    *string `json:"name"`
+	Kind    *string `json:"kind"`
+	Prompt  *string `json:"prompt"`
+	Avatar  *string `json:"avatar"`
+	Shelved *bool   `json:"shelved"`
 }

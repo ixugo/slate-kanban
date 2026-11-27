@@ -31,6 +31,8 @@ var (
 	// ErrSkillNameTaken Skill 名称已被内置或自定义 Skill 使用。
 	ErrSkillNameTaken = reason.NewError("ErrSkillNameTaken", "已有同名 Skill").WithHTTPStatus(409)
 
+	// ErrEngineerNotFound 工程师不存在。
+	ErrEngineerNotFound = reason.NewError("ErrEngineerNotFound", "工程师不存在").WithHTTPStatus(404)
 	// ErrProjectTemplateNotFound 自定义项目模板不存在。
 	ErrProjectTemplateNotFound = reason.NewError("ErrProjectTemplateNotFound", "项目模板不存在").WithHTTPStatus(404)
 

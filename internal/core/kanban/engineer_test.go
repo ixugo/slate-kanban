@@ -3,26 +3,64 @@ package kanban_test
 import (
 	"context"
 	"errors"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"slate-kanban/internal/core/kanban"
 )
 
-// setEngineers 以人的身份整体替换看板的工程师名册，返回替换后的名册。
-func (e *cardEnv) setEngineers(t *testing.T, in []kanban.EngineerInput) []*kanban.Engineer {
+// member 描述团队里的一位工程师：ID 非 0 表示已有工程师，为 0 表示要新培养。
+type member struct {
+	ID                         int64
+	Name, Kind, Prompt, Avatar string
+}
+
+// setEngineers 把看板的团队整体调成入参描述的样子并返回调整后的团队：
+// 已有工程师内容不同就修改，并保证在团队里；新的先培养再招募；团队里原有、入参里没有的解绑。
+// 新招募的成员排在原有成员后面，不支持调整顺序。
+func (e *cardEnv) setEngineers(t *testing.T, in []member) []*kanban.Engineer {
 	t.Helper()
-	b, err := e.core.UpdateBoard(context.Background(), testActor, e.board.ID, kanban.UpdateBoardInput{Engineers: &in})
-	if err != nil {
-		t.Fatalf("设置工程师名册失败: %v", err)
+	ctx := context.Background()
+	keep := make(map[int64]bool)
+	for _, item := range in {
+		id := item.ID
+		if id == 0 {
+			made, err := e.core.CultivateEngineer(ctx, testActor, kanban.EngineerInput{Name: item.Name, Kind: item.Kind, Prompt: item.Prompt, Avatar: item.Avatar})
+			if err != nil {
+				t.Fatalf("培养工程师失败: %v", err)
+			}
+			id = made.ID
+		} else if _, err := e.core.UpdateEngineer(ctx, testActor, id, kanban.UpdateEngineerInput{Name: &item.Name, Kind: &item.Kind, Prompt: &item.Prompt, Avatar: &item.Avatar}); err != nil {
+			t.Fatalf("修改工程师失败: %v", err)
+		}
+		keep[id] = true
+		if _, err := e.core.RecruitEngineer(ctx, testActor, e.board.ID, id); err != nil {
+			t.Fatalf("招募工程师失败: %v", err)
+		}
 	}
-	return b.Engineers
+	d, err := e.core.GetBoard(ctx, e.board.ID)
+	if err != nil {
+		t.Fatalf("读取看板失败: %v", err)
+	}
+	for _, m := range d.Engineers {
+		if !keep[m.ID] {
+			if _, err := e.core.UnbindEngineer(ctx, testActor, e.board.ID, m.ID); err != nil {
+				t.Fatalf("解绑工程师失败: %v", err)
+			}
+		}
+	}
+	if d, err = e.core.GetBoard(ctx, e.board.ID); err != nil {
+		t.Fatalf("读取看板失败: %v", err)
+	}
+	return d.Engineers
 }
 
 // twoDevOneReview 招募 2 个全栈和 1 个测试，返回他们（按这个顺序）。
 func (e *cardEnv) twoDevOneReview(t *testing.T) (dev1, dev2, rev *kanban.Engineer) {
 	t.Helper()
-	list := e.setEngineers(t, []kanban.EngineerInput{
+	list := e.setEngineers(t, []member{
 		{Name: "全栈一号", Kind: kanban.EngineerDev, Prompt: "做研发"},
 		{Name: "全栈二号", Kind: kanban.EngineerDev, Prompt: "做研发"},
 		{Name: "审查一号", Kind: kanban.EngineerReview, Prompt: "做审查"},
@@ -60,79 +98,207 @@ func TestSeedEngineers(t *testing.T) {
 	}
 }
 
-// TestUpdateEngineers 验证名册的招募、修改、排序和解聘：入参顺序就是名册顺序，没有变化不写事件，变化写 board.updated。
-func TestUpdateEngineers(t *testing.T) {
+// TestSeedEngineersReusePeople 验证新看板的起步团队复用已经培养好的同名工程师：
+// 第二个研发看板招募的是同一批人（主键相同），不会复制出同名的新工程师。
+func TestSeedEngineersReusePeople(t *testing.T) {
 	ctx := context.Background()
-	e := newCardEnv(t)
-	dev1, dev2, _ := e.twoDevOneReview(t)
-	if last := e.lastEvent(t); last.Type != kanban.EventBoardUpdated || !strings.Contains(last.Payload, "engineers") {
-		t.Fatalf("事件不对: %+v", last)
+	env := newEnv(t)
+	first := mustCreateBoard(t, env.core, kanban.CreateBoardInput{Name: "甲项目", Locale: "zh-CN"})
+	second := mustCreateBoard(t, env.core, kanban.CreateBoardInput{Name: "乙项目", Locale: "zh-CN"})
+	if len(first.Engineers) != 3 || len(second.Engineers) != 3 {
+		t.Fatalf("团队人数不对: %d %d", len(first.Engineers), len(second.Engineers))
 	}
-	before := len(e.events(t))
-	same := []kanban.EngineerInput{
-		{ID: dev1.ID, Name: dev1.Name, Kind: dev1.Kind, Prompt: dev1.Prompt},
-		{ID: dev2.ID, Name: dev2.Name, Kind: dev2.Kind, Prompt: dev2.Prompt},
+	for i := range first.Engineers {
+		if first.Engineers[i].ID != second.Engineers[i].ID {
+			t.Fatalf("第 %d 位应该是同一个人: %d %d", i, first.Engineers[i].ID, second.Engineers[i].ID)
+		}
 	}
-	got := e.setEngineers(t, append(same, kanban.EngineerInput{Name: "审查一号", Kind: kanban.EngineerReview, Prompt: "做审查"}))
-	if len(got) != 3 {
-		t.Fatalf("名册 = %+v", got)
-	}
-	if n := len(e.events(t)); n != before+1 {
-		t.Fatalf("招募审查后应该多一条事件，实际 %d -> %d", before, n)
-	}
-	// 同样的名册再提交一次，不算变化。
-	again := e.setEngineers(t, []kanban.EngineerInput{
-		{ID: got[0].ID, Name: got[0].Name, Kind: got[0].Kind, Prompt: got[0].Prompt},
-		{ID: got[1].ID, Name: got[1].Name, Kind: got[1].Kind, Prompt: got[1].Prompt},
-		{ID: got[2].ID, Name: got[2].Name, Kind: got[2].Kind, Prompt: got[2].Prompt},
-	})
-	if len(again) != 3 || len(e.events(t)) != before+1 {
-		t.Fatalf("没有变化不应该写事件")
-	}
-	// 改名并调换顺序。
-	swapped := e.setEngineers(t, []kanban.EngineerInput{
-		{ID: got[1].ID, Name: "改名了", Kind: got[1].Kind, Prompt: got[1].Prompt},
-		{ID: got[0].ID, Name: got[0].Name, Kind: got[0].Kind, Prompt: got[0].Prompt},
-	})
-	if len(swapped) != 2 || swapped[0].ID != got[1].ID || swapped[0].Name != "改名了" {
-		t.Fatalf("改名和排序没有生效: %+v", swapped)
-	}
-	d, err := e.core.GetBoard(ctx, e.board.ID)
-	if err != nil || len(d.Engineers) != 2 || d.Engineers[0].Name != "改名了" {
-		t.Fatalf("读回的名册不对: %+v %v", d, err)
+	all, err := env.core.ListEngineers(ctx)
+	if err != nil || len(all) != 3 {
+		t.Fatalf("一共应该只有 3 位工程师: %d %v", len(all), err)
 	}
 }
 
-// TestUpdateEngineersInvalid 验证名册入参的校验：名称、提示词、类型、重名、数量，以及 agent 不能改。
-func TestUpdateEngineersInvalid(t *testing.T) {
+// TestCultivateEngineer 验证培养：只有人能做，名称不区分大小写不重名，字段校验，培养出来的人不属于任何项目。
+func TestCultivateEngineer(t *testing.T) {
 	ctx := context.Background()
 	e := newCardEnv(t)
-	ok := kanban.EngineerInput{Name: "甲", Kind: kanban.EngineerDev, Prompt: "做研发"}
-	many := make([]kanban.EngineerInput, 21)
-	for i := range many {
-		many[i] = kanban.EngineerInput{Name: strings.Repeat("a", i+1), Kind: kanban.EngineerDev, Prompt: "x"}
+	got, err := e.core.CultivateEngineer(ctx, testActor, kanban.EngineerInput{Name: " 小明 ", Kind: kanban.EngineerFrontend, Prompt: " 做前端 "})
+	if err != nil || got.ID == 0 || got.Name != "小明" || got.Prompt != "做前端" || got.Avatar == "" || got.Shelved {
+		t.Fatalf("培养结果不对: %+v %v", got, err)
 	}
-	cases := map[string][]kanban.EngineerInput{
-		"名称为空":    {{Name: " ", Kind: kanban.EngineerDev, Prompt: "x"}},
-		"名称太长":    {{Name: strings.Repeat("长", 31), Kind: kanban.EngineerDev, Prompt: "x"}},
-		"提示词为空":   {{Name: "乙", Kind: kanban.EngineerDev, Prompt: " "}},
-		"提示词太长":   {{Name: "乙", Kind: kanban.EngineerDev, Prompt: strings.Repeat("长", 2001)}},
-		"类型不认识":   {{Name: "乙", Kind: "boss", Prompt: "x"}},
-		"重名不分大小写": {ok, {Name: "A", Kind: kanban.EngineerDev, Prompt: "x"}, {Name: "a", Kind: kanban.EngineerDev, Prompt: "x"}},
-		"超过上限":    many,
-		"编号为负":    {{ID: -1, Name: "乙", Kind: kanban.EngineerDev, Prompt: "x"}},
-		"头像种子太长":  {{Name: "乙", Kind: kanban.EngineerDev, Prompt: "x", Avatar: strings.Repeat("a", 33)}},
-		"头像种子有符号": {{Name: "乙", Kind: kanban.EngineerDev, Prompt: "x", Avatar: "a b<"}},
+	if d, err := e.core.GetBoard(ctx, e.board.ID); err != nil || len(d.Engineers) != 0 {
+		t.Fatalf("培养不应该让他进入任何团队: %+v %v", d, err)
+	}
+	ok := kanban.EngineerInput{Name: "乙", Kind: kanban.EngineerDev, Prompt: "x"}
+	cases := map[string]kanban.EngineerInput{
+		"名称为空":    {Name: " ", Kind: kanban.EngineerDev, Prompt: "x"},
+		"名称太长":    {Name: strings.Repeat("长", 31), Kind: kanban.EngineerDev, Prompt: "x"},
+		"提示词为空":   {Name: "乙", Kind: kanban.EngineerDev, Prompt: " "},
+		"提示词太长":   {Name: "乙", Kind: kanban.EngineerDev, Prompt: strings.Repeat("长", 2001)},
+		"类型不认识":   {Name: "乙", Kind: "boss", Prompt: "x"},
+		"重名不分大小写": {Name: "小明", Kind: kanban.EngineerDev, Prompt: "x"},
+		"头像种子太长":  {Name: "乙", Kind: kanban.EngineerDev, Prompt: "x", Avatar: strings.Repeat("a", 33)},
+		"头像种子有符号": {Name: "乙", Kind: kanban.EngineerDev, Prompt: "x", Avatar: "a b<"},
 	}
 	for name, in := range cases {
-		in := in
-		if _, err := e.core.UpdateBoard(ctx, testActor, e.board.ID, kanban.UpdateBoardInput{Engineers: &in}); !errors.Is(err, kanban.ErrInvalidInput) {
+		if _, err := e.core.CultivateEngineer(ctx, testActor, in); !errors.Is(err, kanban.ErrInvalidInput) {
 			t.Errorf("%s: 期望 ErrInvalidInput，实际 %v", name, err)
 		}
 	}
-	list := []kanban.EngineerInput{ok}
-	if _, err := e.core.UpdateBoard(ctx, testAgent, e.board.ID, kanban.UpdateBoardInput{Engineers: &list}); !errors.Is(err, kanban.ErrHumanOnly) {
-		t.Errorf("agent 改名册应该返回 ErrHumanOnly，实际 %v", err)
+	if _, err := e.core.CultivateEngineer(ctx, testAgent, ok); !errors.Is(err, kanban.ErrHumanOnly) {
+		t.Errorf("agent 培养应该返回 ErrHumanOnly，实际 %v", err)
+	}
+}
+
+// TestUpdateEngineerAndShelve 验证修改和雪藏：没有变化不写事件；改动会通知他所在的每个项目；
+// 雪藏的人在全局列表和团队里都排到最后，取消雪藏后回到原位；校验和权限同培养。
+func TestUpdateEngineerAndShelve(t *testing.T) {
+	ctx := context.Background()
+	e := newCardEnv(t)
+	dev1, dev2, rev := e.twoDevOneReview(t)
+	before := len(e.events(t))
+
+	same := dev1.Name
+	if _, err := e.core.UpdateEngineer(ctx, testActor, dev1.ID, kanban.UpdateEngineerInput{Name: &same}); err != nil || len(e.events(t)) != before {
+		t.Fatalf("没有变化不应该写事件: %v", err)
+	}
+	renamed := "改名了"
+	got, err := e.core.UpdateEngineer(ctx, testActor, dev1.ID, kanban.UpdateEngineerInput{Name: &renamed})
+	if err != nil || got.Name != renamed || len(e.events(t)) != before+1 || !strings.Contains(e.lastEvent(t).Payload, "engineers") {
+		t.Fatalf("改名应该生效并通知项目: %+v %v", got, err)
+	}
+
+	shelved := true
+	if _, err := e.core.UpdateEngineer(ctx, testActor, dev1.ID, kanban.UpdateEngineerInput{Shelved: &shelved}); err != nil {
+		t.Fatalf("雪藏失败: %v", err)
+	}
+	d, _ := e.core.GetBoard(ctx, e.board.ID)
+	if len(d.Engineers) != 3 || d.Engineers[2].ID != dev1.ID || !d.Engineers[2].Shelved || d.Engineers[0].ID != dev2.ID || d.Engineers[1].ID != rev.ID {
+		t.Fatalf("雪藏的应该排到团队最后: %+v", d.Engineers)
+	}
+	all, _ := e.core.ListEngineers(ctx)
+	if all[len(all)-1].ID != dev1.ID {
+		t.Fatalf("雪藏的应该排到全局列表最后: %+v", all[len(all)-1])
+	}
+	shelved = false
+	if _, err := e.core.UpdateEngineer(ctx, testActor, dev1.ID, kanban.UpdateEngineerInput{Shelved: &shelved}); err != nil {
+		t.Fatalf("取消雪藏失败: %v", err)
+	}
+	if d, _ = e.core.GetBoard(ctx, e.board.ID); d.Engineers[0].ID != dev1.ID {
+		t.Fatalf("取消雪藏后应该回到团队原位: %+v", d.Engineers)
+	}
+
+	taken := rev.Name
+	empty := " "
+	for name, in := range map[string]kanban.UpdateEngineerInput{
+		"改成别人的名字": {Name: &taken}, "名称为空": {Name: &empty}, "提示词为空": {Prompt: &empty},
+	} {
+		if _, err := e.core.UpdateEngineer(ctx, testActor, dev1.ID, in); !errors.Is(err, kanban.ErrInvalidInput) {
+			t.Errorf("%s: 期望 ErrInvalidInput，实际 %v", name, err)
+		}
+	}
+	if _, err := e.core.UpdateEngineer(ctx, testAgent, dev1.ID, kanban.UpdateEngineerInput{Name: &renamed}); !errors.Is(err, kanban.ErrHumanOnly) {
+		t.Errorf("agent 修改应该返回 ErrHumanOnly，实际 %v", err)
+	}
+	if _, err := e.core.UpdateEngineer(ctx, testActor, 9999, kanban.UpdateEngineerInput{Name: &renamed}); !errors.Is(err, kanban.ErrEngineerNotFound) {
+		t.Errorf("不存在的工程师应该返回 ErrEngineerNotFound，实际 %v", err)
+	}
+}
+
+// TestRecruitAndUnbindEngineer 验证团队：招募写事件，重复招募和重复解绑都是成功且不写事件；
+// 解绑清掉他在项目里的任务绑定和占用，但工程师本人还在；同一位工程师可以同时在两个项目里。
+func TestRecruitAndUnbindEngineer(t *testing.T) {
+	ctx := context.Background()
+	e := newClaimEnv(t)
+	dev1, _, _ := e.twoDevOneReview(t)
+	other := newCardEnvOn(t, e.core, e.db, "TS2")
+	before := len(other.events(t))
+
+	team, err := e.core.RecruitEngineer(ctx, testActor, other.board.ID, dev1.ID)
+	if err != nil || len(team) != 1 || team[0].ID != dev1.ID || len(other.events(t)) != before+1 {
+		t.Fatalf("招募到第二个项目失败: %+v %v", team, err)
+	}
+	if _, err := e.core.RecruitEngineer(ctx, testActor, other.board.ID, dev1.ID); err != nil || len(other.events(t)) != before+1 {
+		t.Fatalf("重复招募应该成功且不写事件: %v", err)
+	}
+	if d, _ := e.core.GetBoard(ctx, e.board.ID); len(d.Engineers) != 3 {
+		t.Fatalf("第一个项目的团队不应该受影响: %+v", d.Engineers)
+	}
+
+	c := e.card(t, colDoing, "任务")
+	bound := dev1.ID
+	if _, err := e.core.UpdateCard(ctx, testActor, c.ID, kanban.UpdateCardInput{EngineerID: &bound}); err != nil {
+		t.Fatalf("绑定失败: %v", err)
+	}
+	team, err = e.core.UnbindEngineer(ctx, testActor, e.board.ID, dev1.ID)
+	if err != nil || len(team) != 2 {
+		t.Fatalf("解绑失败: %+v %v", team, err)
+	}
+	if got := e.stored(t, c.ID); got.EngineerID != 0 {
+		t.Fatalf("解绑后任务绑定应该清掉: %+v", got)
+	}
+	if d, _ := e.core.GetBoard(ctx, other.board.ID); len(d.Engineers) != 1 {
+		t.Fatalf("解绑只影响这个项目: %+v", d.Engineers)
+	}
+	if all, _ := e.core.ListEngineers(ctx); !slices.ContainsFunc(all, func(x *kanban.Engineer) bool { return x.ID == dev1.ID }) {
+		t.Fatalf("解绑后工程师本人应该还在")
+	}
+	n := len(e.events(t))
+	if _, err := e.core.UnbindEngineer(ctx, testActor, e.board.ID, dev1.ID); err != nil || len(e.events(t)) != n {
+		t.Fatalf("重复解绑应该成功且不写事件: %v", err)
+	}
+}
+
+// TestRecruitEngineerInvalid 验证招募的拒绝场景：权限、不存在的工程师或看板、团队满员。
+func TestRecruitEngineerInvalid(t *testing.T) {
+	ctx := context.Background()
+	e := newCardEnv(t)
+	dev1, _, _ := e.twoDevOneReview(t)
+	if _, err := e.core.RecruitEngineer(ctx, testAgent, e.board.ID, dev1.ID); !errors.Is(err, kanban.ErrHumanOnly) {
+		t.Errorf("agent 招募应该返回 ErrHumanOnly，实际 %v", err)
+	}
+	if _, err := e.core.UnbindEngineer(ctx, testAgent, e.board.ID, dev1.ID); !errors.Is(err, kanban.ErrHumanOnly) {
+		t.Errorf("agent 解绑应该返回 ErrHumanOnly，实际 %v", err)
+	}
+	if _, err := e.core.RecruitEngineer(ctx, testActor, e.board.ID, 9999); !errors.Is(err, kanban.ErrEngineerNotFound) {
+		t.Errorf("不存在的工程师应该返回 ErrEngineerNotFound，实际 %v", err)
+	}
+	if _, err := e.core.RecruitEngineer(ctx, testActor, 9999, dev1.ID); !errors.Is(err, kanban.ErrBoardNotFound) {
+		t.Errorf("不存在的看板应该返回 ErrBoardNotFound，实际 %v", err)
+	}
+	for i := 0; i < 17; i++ {
+		made, err := e.core.CultivateEngineer(ctx, testActor, kanban.EngineerInput{Name: "队员" + strconv.Itoa(i), Kind: kanban.EngineerDev, Prompt: "x"})
+		if err != nil {
+			t.Fatalf("培养失败: %v", err)
+		}
+		if _, err := e.core.RecruitEngineer(ctx, testActor, e.board.ID, made.ID); err != nil {
+			t.Fatalf("团队未满时招募失败: %v", err)
+		}
+	}
+	extra, _ := e.core.CultivateEngineer(ctx, testActor, kanban.EngineerInput{Name: "第二十一位", Kind: kanban.EngineerDev, Prompt: "x"})
+	if _, err := e.core.RecruitEngineer(ctx, testActor, e.board.ID, extra.ID); !errors.Is(err, kanban.ErrInvalidInput) {
+		t.Errorf("团队满员应该返回 ErrInvalidInput，实际 %v", err)
+	}
+}
+
+// TestEngineerBusyPerBoard 验证忙闲按项目各自计算：同一位工程师在 A 项目占着任务，
+// 不妨碍他在 B 项目领取任务。
+func TestEngineerBusyPerBoard(t *testing.T) {
+	ctx := context.Background()
+	a := newClaimEnv(t)
+	dev1, _, _ := a.twoDevOneReview(t)
+	b := newCardEnvOn(t, a.core, a.db, "TS2")
+	if _, err := a.core.RecruitEngineer(ctx, testActor, b.board.ID, dev1.ID); err != nil {
+		t.Fatalf("招募失败: %v", err)
+	}
+	cardA, cardB := a.card(t, colDoing, "甲"), b.card(t, colDoing, "乙")
+	claude := agentNamed("claude")
+	if _, err := a.core.ClaimCard(ctx, claude, cardA.ID, kanban.ClaimCardInput{EngineerID: dev1.ID}); err != nil {
+		t.Fatalf("A 项目领取失败: %v", err)
+	}
+	if d, err := a.core.ClaimCard(ctx, agentNamed("codex"), cardB.ID, kanban.ClaimCardInput{EngineerID: dev1.ID}); err != nil || d.ClaimEngineerID != dev1.ID {
+		t.Fatalf("同一位工程师在 B 项目应该仍然空闲: %+v %v", d, err)
 	}
 }
 
@@ -281,7 +447,7 @@ func TestClaimReviewEngineer(t *testing.T) {
 	if err != nil || d.ClaimEngineerID != rev.ID || d.EngineerID != dev1.ID {
 		t.Fatalf("审查应该用测试工程师并保留绑定: %+v %v", d, err)
 	}
-	e.setEngineers(t, []kanban.EngineerInput{{ID: dev1.ID, Name: dev1.Name, Kind: dev1.Kind, Prompt: dev1.Prompt}})
+	e.setEngineers(t, []member{{ID: dev1.ID, Name: dev1.Name, Kind: dev1.Kind, Prompt: dev1.Prompt}})
 	if err := e.core.ReleaseCard(ctx, agentNamed("reviewer"), c.ID); err != nil {
 		t.Fatalf("释放失败: %v", err)
 	}
@@ -323,8 +489,8 @@ func TestEngineerAvatar(t *testing.T) {
 	if dev1.Avatar == "" || dev2.Avatar == "" || dev1.Avatar == dev2.Avatar {
 		t.Fatalf("招募应该各自生成头像种子: %q %q", dev1.Avatar, dev2.Avatar)
 	}
-	roster := func(avatar string) []kanban.EngineerInput {
-		return []kanban.EngineerInput{
+	roster := func(avatar string) []member {
+		return []member{
 			{ID: dev1.ID, Name: dev1.Name, Kind: dev1.Kind, Prompt: dev1.Prompt, Avatar: avatar},
 			{ID: dev2.ID, Name: dev2.Name, Kind: dev2.Kind, Prompt: dev2.Prompt},
 			{ID: rev.ID, Name: rev.Name, Kind: rev.Kind, Prompt: rev.Prompt},
@@ -346,7 +512,7 @@ func TestEngineerAvatar(t *testing.T) {
 func TestDevKindsShareStage(t *testing.T) {
 	ctx := context.Background()
 	e := newClaimEnv(t)
-	list := e.setEngineers(t, []kanban.EngineerInput{
+	list := e.setEngineers(t, []member{
 		{Name: "前端甲", Kind: kanban.EngineerFrontend, Prompt: "做前端"},
 		{Name: "后端乙", Kind: kanban.EngineerBackend, Prompt: "做后端"},
 		{Name: "界面丙", Kind: kanban.EngineerUI, Prompt: "做界面"},

@@ -13,7 +13,7 @@ type Board struct {
 	IsTemplate  bool        `gorm:"column:is_template;notNull;default:false;comment:是否为模板项目" json:"-"`
 	ProjectPath string      `gorm:"column:project_path;size:512;notNull;default:'';comment:看板关联的本地项目路径" json:"project_path"`
 	Tags        []*Tag      `gorm:"-" json:"tags"`      // 标签库，存在 tags 表里，由 Core 读出看板时填入
-	Engineers   []*Engineer `gorm:"-" json:"engineers"` // 工程师名册，存在 board_engineers 表里，由 Core 读出看板时填入
+	Engineers   []*Engineer `gorm:"-" json:"engineers"` // 项目团队，成员关系存在 board_team 表里，由 Core 读出看板时填入
 	CardSeq     int64       `gorm:"column:card_seq;notNull;default:0;comment:已经分配到的最后一个任务编号" json:"-"`
 	CreatedAt   time.Time   `gorm:"column:created_at;notNull;default:CURRENT_TIMESTAMP;comment:创建时间" json:"created_at"`
 	UpdatedAt   time.Time   `gorm:"column:updated_at;notNull;default:CURRENT_TIMESTAMP;comment:更新时间" json:"updated_at"`
