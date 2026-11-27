@@ -221,7 +221,12 @@ func localDispatchHost(ctx context.Context, host, dir, prompt string, readOnly b
 	}
 	stdout, stderr := newDispatchOutput(), newDispatchOutput()
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	runErr := cmd.Run()
+	runErr := cmd.Start()
+	if runErr == nil {
+		untrack := hostTrackerFrom(ctx).add(cmd.Process.Pid)
+		runErr = cmd.Wait()
+		untrack()
+	}
 	if host == "codex" {
 		if err := session.rememberThread(codexThreadID(stdout.first.String())); err != nil {
 			return dispatchReply{}, err

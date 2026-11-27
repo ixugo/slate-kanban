@@ -24,6 +24,8 @@ type desktopDispatch struct {
 	file  string
 	actor kanban.Actor
 
+	// hosts 登记本应用启动的宿主进程，退出时兜底清理，启动时清扫上次遗留的孤儿。
+	hosts   *hostTracker
 	control sync.Mutex
 	closed  bool
 	cancel  context.CancelFunc
@@ -48,7 +50,9 @@ func newDesktopDispatch(core dispatchCore, dir string, text func() desktopText) 
 		core: core, host: localDispatchHost, text: text,
 		path: "/.slate-desktop/" + rand.Text(), file: filepath.Join(dir, "desktop-dispatch.json"),
 		status: make(map[int64]engineerStatus),
+		hosts:  newHostTracker(filepath.Join(dir, "desktop-dispatch-hosts.json")),
 	}
+	d.hosts.sweepStale()
 	raw, err := os.ReadFile(d.file)
 	if errors.Is(err, os.ErrNotExist) {
 		return d
@@ -165,7 +169,7 @@ func (d *desktopDispatch) apply(ctx context.Context, cfg dispatchConfig) error {
 }
 
 func (d *desktopDispatch) start(snapshot *kanban.Snapshot) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(withHostTracker(context.Background(), d.hosts))
 	done := make(chan struct{})
 	d.cancel, d.done = cancel, done
 	run := &dispatchRun{
@@ -196,11 +200,13 @@ func (d *desktopDispatch) stop() {
 	}
 }
 
+// close 在应用退出时停止派发：取消运行中的宿主，并强制清掉登记在册但仍存活的宿主进程树。
 func (d *desktopDispatch) close() {
 	d.control.Lock()
 	defer d.control.Unlock()
 	d.closed = true
 	d.stop()
+	d.hosts.killAll()
 }
 
 func saveDispatchConfig(file string, cfg dispatchConfig) error {
