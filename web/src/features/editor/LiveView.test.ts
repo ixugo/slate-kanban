@@ -367,6 +367,47 @@ describe('鼠标', () => {
 })
 
 describe('输入法与浏览器自行改 DOM', () => {
+  it.each(['- [ ] ', '- [x]', '- [ ]'])('空任务项 %s 组合上屏时保留被浏览器替换的记号', async (marker) => {
+    const { root, view, changes } = setup('首行\n' + marker + '\n末行')
+    select(root, 3 + marker.length)
+    root.dispatchEvent(new CompositionEvent('compositionstart'))
+    root.children[1].textContent = '中文'
+    writeSelection(root, 5, 5)
+    root.dispatchEvent(new CompositionEvent('compositionend', { data: '中文' }))
+    const value = '首行\n' + marker.trimEnd() + ' 中文\n末行'
+    await vi.waitFor(() => expect(changes).toEqual([value]))
+    const caret = 3 + marker.trimEnd().length + 3
+    expect(view.getState()).toEqual({ value, anchor: caret, head: caret })
+    expect(root.children[1]).toHaveAttribute('data-task', marker.includes('x') ? '1' : '0')
+    expect(readSelection(root)).toEqual({ anchor: caret, head: caret })
+  })
+
+  it('空任务项回车连续续项，中文上屏后仍可继续回车', () => {
+    const { root, view } = setup('- [x] ')
+    select(root, 6)
+    input(root, 'insertParagraph')
+    input(root, 'insertParagraph')
+    expect(view.getState().value).toBe('- [x] \n- [ ] \n- [ ] ')
+    expect(root.querySelectorAll('[data-task]')).toHaveLength(3)
+    root.dispatchEvent(new CompositionEvent('compositionstart'))
+    root.dispatchEvent(new CompositionEvent('compositionupdate', { data: 'zhong' }))
+    root.children[2].textContent = 'zhong'
+    root.dispatchEvent(new CompositionEvent('compositionend', { data: '' }))
+    input(root, 'insertText', '中')
+    input(root, 'insertParagraph')
+    const value = '- [x] \n- [ ] \n- [ ] 中\n- [ ] '
+    expect(view.getState()).toEqual({ value, anchor: value.length, head: value.length })
+    expect(root.querySelectorAll('[data-task]')).toHaveLength(4)
+  })
+
+  it('无尾空格的空任务项直接输入正文仍是任务项', () => {
+    const { root, view } = setup('- [ ]')
+    select(root, 5)
+    input(root, 'insertText', '中文')
+    expect(view.getState()).toEqual({ value: '- [ ] 中文', anchor: 8, head: 8 })
+    expect(root.children[0]).toHaveAttribute('data-task', '0')
+  })
+
   it('组合期间不碰 DOM、不通知；结束后整体读回', async () => {
     const { root, view, changes } = setup('')
     root.dispatchEvent(new CompositionEvent('compositionstart'))

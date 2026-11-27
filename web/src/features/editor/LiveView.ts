@@ -74,7 +74,7 @@ export class LiveView {
   private shown: string[] = []
   private focused = false
   private composing = false
-  private composition?: { start: EditState; markedText: string; endedEmpty: boolean }
+  private composition?: { start: EditState; markedText: string; endedEmpty: boolean; committedText: string }
   private compositionTimer?: ReturnType<typeof setTimeout>
   private inputCaret?: { state: EditState; timer: ReturnType<typeof setTimeout> }
   private onCompositionSettled?: (value: string) => void
@@ -226,6 +226,7 @@ export class LiveView {
         start: normalize({ value: readValue(root), anchor: selection.anchor, head: selection.head }),
         markedText: '',
         endedEmpty: false,
+        committedText: '',
       }
       // 空文档里拼音已经写进 DOM，模型却还是空的；占位提示不收起就会和拼音叠在一起
       root.removeAttribute('data-empty')
@@ -235,7 +236,10 @@ export class LiveView {
     })
     this.on(root, 'compositionend', (e: CompositionEvent) => {
       this.composing = false
-      if (this.composition) this.composition.endedEmpty = !e.data
+      if (this.composition) {
+        this.composition.endedEmpty = !e.data
+        this.composition.committedText = e.data
+      }
       this.dirty = true
       // 上屏的 beforeinput/input 可能晚于 compositionend。等浏览器写完再重画。
       this.clearCompositionTimer()
@@ -296,8 +300,14 @@ export class LiveView {
   private flush(): void {
     if (this.composing || !this.dirty) return
     this.clearCompositionTimer()
+    const composition = this.composition
     this.composition = undefined
-    this.resync()
+    if (composition?.committedText && this.emptyTaskCompositionMatches(composition.start, composition.committedText)) {
+      this.dirty = false
+      this.apply(insertText(composition.start, composition.committedText, this.opts.max), 'type', true)
+    } else {
+      this.resync()
+    }
     this.notifyCompositionSettled()
   }
 
@@ -373,7 +383,7 @@ export class LiveView {
     const type = e.inputType
     if (this.composing || e.isComposing) return
     if (!e.cancelable || type === 'insertCompositionText' || type === 'deleteCompositionText' || type === 'insertFromComposition' || type === 'deleteByComposition') {
-      if (type === 'insertFromComposition') this.composition = undefined
+      if (type === 'insertFromComposition' && this.composition && e.data) this.composition.committedText = e.data
       this.dirty = true
       return
     }
@@ -427,7 +437,23 @@ export class LiveView {
     const to = Math.max(start.anchor, start.head)
     const markedValue = start.value.slice(0, from) + markedText + start.value.slice(to)
     // 只有 DOM 仍精确对应本次候选文本，才用组合开始前的选区上屏。
-    if (markedValue !== start.value && readValue(this.root) === markedValue) return start
+    if ((markedValue !== start.value && readValue(this.root) === markedValue) || this.emptyTaskCompositionMatches(start, markedText)) return start
+  }
+
+  /** 空任务项只剩隐藏记号和 BR。原生组合可能替换整行或省掉尾空格。
+   * 仅在其余全文完全一致且该行恰好是本次组合文字时，恢复原任务记号。
+   */
+  private emptyTaskCompositionMatches(start: EditState, text: string): boolean {
+    if (!text || /[\r\n]/.test(text) || start.anchor !== start.head) return false
+    const doc = analyze(start.value)
+    const i = lineIndexAt(doc, start.head)
+    const line = doc.lines[i]
+    if (doc.infos[i].checked === undefined || doc.infos[i].markLen !== line.length ||
+        start.head !== doc.starts[i] + line.length) return false
+    const prefix = start.value.slice(0, doc.starts[i])
+    const suffix = start.value.slice(start.head)
+    const actual = readValue(this.root)
+    return actual === prefix + text + suffix || actual === prefix + line.trimEnd() + text + suffix
   }
 
   /** 拼写纠正、自动更正：把浏览器指定的范围换成建议的文字 */

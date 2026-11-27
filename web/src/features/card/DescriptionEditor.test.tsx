@@ -119,6 +119,25 @@ describe('DescriptionEditor', () => {
     expect(await screen.findByRole('textbox', { name: en.card.field.description })).toHaveTextContent(/^中文输入!$/)
   })
 
+  it('空任务项中文上屏后失焦保存，重开仍保留复选框和正文', async () => {
+    const onSave = vi.fn<(value: string) => void>()
+    const { rerender } = render(<DescriptionEditor boardId={1} value="- [ ]" onSave={onSave} />)
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    await userEvent.click(screen.getByRole('button', { name: en.card.descEdit }))
+    const editor = await screen.findByRole('textbox', { name: en.card.field.description })
+    writeSelection(editor, 5, 5)
+    fireEvent.compositionStart(editor)
+    editor.children[0].textContent = '中文'
+    fireEvent.compositionEnd(editor, { data: '中文' })
+    fireEvent.focusOut(editor)
+    await waitFor(() => expect(onSave).toHaveBeenCalledExactlyOnceWith('- [ ] 中文'))
+    rerender(<DescriptionEditor boardId={1} value={onSave.mock.calls[0][0]} onSave={onSave} />)
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    expect(screen.getByText('中文')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: en.card.descEdit }))
+    expect((await screen.findByRole('textbox', { name: en.card.field.description })).querySelector('[data-task="0"]')).toHaveTextContent('- [ ] 中文')
+  })
+
   it('任务引用只链接正文，保留链接、代码和转义字面量', async () => {
     const onCardReference = vi.fn()
     const value = '见 **#14**、`#15`、[#16](https://a.com/#16)、\\#17。'

@@ -239,7 +239,7 @@ function exitItem(base: EditState, doc: Doc, i: number): EditState {
   return splice(base, at, at + line.length, next)
 }
 
-/** 列表项（含续行）里回车：Shift+Enter 换成对齐的续行；空项退出；否则在光标处拆成两项 */
+/** 列表项（含续行）里回车：Shift+Enter 换成对齐的续行；普通空项退出；任务项和非空项在光标处拆成两项 */
 function newlineInItem(base: EditState, doc: Doc, i: number, soft: boolean): EditState {
   const pos = base.head
   const owner = doc.owner[i] >= 0 ? doc.owner[i] : i
@@ -252,7 +252,7 @@ function newlineInItem(base: EditState, doc: Doc, i: number, soft: boolean): Edi
   }
   const split = Math.max(pos - at, info.markLen) + at
   if (soft) return splice(base, split, split, `\n${' '.repeat(info.bulletEnd ?? 0)}`)
-  if (line.slice(info.markLen).trim() === '') return exitItem(base, doc, i)
+  if (info.checked === undefined && line.slice(info.markLen).trim() === '') return exitItem(base, doc, i)
   return splice(base, split, split, `\n${nextMarker(info, line)}`)
 }
 
@@ -443,13 +443,21 @@ export function indentList(s: EditState, outdent: boolean): EditState | null {
 
 /** 输入文字：替换选区，按 max 截断（不劈开代理对）；已经没有余量就原样返回 */
 export function insertText(s: EditState, raw: string, max: number): EditState {
-  const text = raw.replace(/\r\n?/g, '\n')
+  let text = raw.replace(/\r\n?/g, '\n')
   const a = low(s)
   const b = high(s)
+  const doc = analyze(s.value)
+  const i = lineIndexAt(doc, a)
+  const info = doc.infos[i]
+  // 保存后的空任务项可能没有尾空格，正文输入时补齐 Markdown 分隔符。
+  const needsGap = text && !/^[ \t\n]/.test(text) && info.checked !== undefined &&
+    a === doc.starts[i] + info.markLen && doc.lines[i].slice(0, info.markLen).endsWith(']')
+  if (needsGap) text = ' ' + text
   const room = max - (s.value.length - (b - a))
   if (room <= 0) return s
   let insert = text.slice(0, room)
   if (/[\uD800-\uDBFF]$/.test(insert)) insert = insert.slice(0, -1)
+  if (needsGap && insert === ' ') return s
   return splice(s, a, b, insert)
 }
 
