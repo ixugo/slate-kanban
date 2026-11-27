@@ -149,7 +149,10 @@ export function DesktopDispatch({ bridge, boards = [] }: { bridge: string; board
     <section className="space-y-4 rounded-2xl bg-card p-5 shadow-card">
       <header className="flex items-center justify-between gap-3">
         <h2 className="text-body font-semibold tracking-tight">{label.title}</h2>
-        <span className="text-ui text-muted-foreground">{live ? label.active : label.ready}</span>
+        <span role="img" aria-label={live ? label.active : label.ready} title={live ? label.active : label.ready} className="relative flex size-2.5 shrink-0">
+          {live && <span aria-hidden="true" className="absolute inline-flex size-full animate-ping rounded-full bg-green-500 opacity-75 motion-reduce:animate-none" />}
+          <span aria-hidden="true" className={`relative inline-flex size-2.5 rounded-full ${live ? 'bg-green-500' : 'bg-red-500'}`} />
+        </span>
       </header>
       <label className="grid gap-1 text-ui">
         {label.board}
@@ -191,8 +194,11 @@ export function DesktopDispatch({ bridge, boards = [] }: { bridge: string; board
       )}
       {(problem || state?.failure) && <p role="alert" className="text-ui text-destructive">{problem ? problemText : label.error}</p>}
       <div className="flex gap-3">
-        <Button type="button" size="sm" disabled={pending || !boardId || loadedBoard !== boardId || !state?.template || !Object.keys(hosts).length} onClick={() => void save(true)}>{label.start}</Button>
-        {config?.enabled && <Button type="button" variant="outline" size="sm" disabled={pending} onClick={() => void save(false)}>{label.stop}</Button>}
+        {config?.enabled ? (
+          <Button type="button" variant="outline" size="sm" disabled={pending} onClick={() => void save(false)}>{label.stop}</Button>
+        ) : (
+          <Button type="button" size="sm" disabled={pending || !boardId || loadedBoard !== boardId || !state?.template || !Object.keys(hosts).length} onClick={() => void save(true)}>{label.start}</Button>
+        )}
       </div>
     </section>
   )

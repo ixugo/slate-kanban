@@ -67,7 +67,8 @@ const boards = [
 
 const promptTab = 'Method 1 Use a prompt'
 const manualTab = 'Method 2 Set up manually'
-const desktopTab = 'Method 3 Desktop dispatch'
+const desktopTab = 'Method 1 Desktop dispatch'
+const promptTabWithDesktop = 'Method 2 Use a prompt'
 
 describe('AgentsPage', () => {
   it('在网页上用键盘切换两种接入方式，每次只显示一种', async () => {
@@ -110,10 +111,11 @@ describe('AgentsPage', () => {
       vi.stubGlobal('slateDesktopDispatch', bridge)
       window.dispatchEvent(new Event('slate-desktop-dispatch'))
     })
-    await user.click(await screen.findByRole('tab', { name: desktopTab }))
+    // 桌面派发是方法一，桥接就绪后默认选中。
+    expect(await screen.findByRole('tab', { name: desktopTab, selected: true })).toBeInTheDocument()
     await user.selectOptions(screen.getByRole('combobox', { name: 'Select a development board' }), '1')
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Atlas' }), 'codex')
-    await user.click(screen.getByRole('tab', { name: promptTab }))
+    await user.click(screen.getByRole('tab', { name: promptTabWithDesktop }))
     expect(screen.queryByRole('tabpanel', { name: desktopTab })).not.toBeInTheDocument()
     expect(screen.queryByRole('combobox', { name: 'Atlas' })).not.toBeInTheDocument()
 
@@ -121,7 +123,32 @@ describe('AgentsPage', () => {
     expect(screen.getByRole('combobox', { name: 'Select a development board' })).toHaveValue('1')
     expect(screen.getByRole('combobox', { name: 'Atlas' })).toHaveValue('codex')
     expect(screen.getByRole('button', { name: 'Enable and save' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Disable' })).not.toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Disabled' })).toHaveClass('flex')
     expect(api.count(`PUT ${bridge}`)).toBe(0)
+  })
+
+  it('桌面派发已启用时只显示停用按钮和带波纹的绿点', async () => {
+    const bridge = '/desktop-dispatch-enabled'
+    installFakeApi({
+      'GET /api/v1/connect': guide,
+      'GET /api/v1/boards': boards,
+      [`GET ${bridge}`]: {
+        config: { board_id: 1, hosts: { 12: 'codex' }, enabled: true },
+        hosts: [{ id: 'codex', name: 'Codex', available: true }],
+        status: {},
+        engineers: [{ id: 12, name: 'Atlas', kind: 'dev' }],
+        template: true,
+      },
+    })
+    vi.stubGlobal('slateDesktopDispatch', bridge)
+    renderApp(<AgentsPage />, { route: '/agents' })
+    expect(await screen.findByRole('tab', { name: desktopTab, selected: true })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Disable' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Enable and save' })).not.toBeInTheDocument()
+    const dot = screen.getByRole('img', { name: 'Enabled' })
+    expect(dot.querySelector('.animate-ping')).not.toBeNull()
+    expect(dot.querySelector('.bg-green-500')).not.toBeNull()
   })
 
   it('桌面保存被拒绝时按服务端给出的原因提示，不再统一报同一句话', async () => {
@@ -145,7 +172,7 @@ describe('AgentsPage', () => {
       vi.stubGlobal('slateDesktopDispatch', bridge)
       window.dispatchEvent(new Event('slate-desktop-dispatch'))
     })
-    await user.click(await screen.findByRole('tab', { name: desktopTab }))
+    expect(await screen.findByRole('tab', { name: desktopTab, selected: true })).toBeInTheDocument()
     await user.selectOptions(screen.getByRole('combobox', { name: 'Select a development board' }), '1')
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Atlas' }), 'codex')
     await user.click(screen.getByRole('button', { name: 'Enable and save' }))

@@ -32,7 +32,8 @@ export default function AgentsPage() {
   const [params] = useSearchParams()
   const project = parseAgentsProjectParam(params.get('project'))
   const [selectedId, setSelectedId] = useState('')
-  const [method, setMethod] = useState('prompt')
+  // 用户还没选过标签时留空：桌面端优先显示桌面派发，网页版显示提示词。
+  const [method, setMethod] = useState('')
   const desktopBridge = useSyncExternalStore(subscribeDesktopDispatch, () => window.slateDesktopDispatch)
   const { data: boards, error: boardsError, isPending: boardsPending } = useBoards()
   // URL 里的 project 能对应上看板就选中它并锁定下拉框；对应不上时不锁，仍可手动选。
@@ -65,12 +66,13 @@ export default function AgentsPage() {
   }
 
   const prompt = t('agents.oneLiner', { url: data.install_url })
-  const activeMethod = method === 'desktop' && !desktopBridge ? 'prompt' : method
+  const activeMethod = method === 'desktop' && !desktopBridge ? 'prompt' : method || (desktopBridge ? 'desktop' : 'prompt')
+  // 桌面端的自动派发排在最前面，作为方法一。
   const methods = [
+    ...(desktopBridge ? [{ id: 'desktop', label: t('agents.methods.desktop') }] : []),
     { id: 'prompt', label: t('agents.methods.prompt') },
     { id: 'manual', label: t('agents.methods.manual') },
   ]
-  if (desktopBridge) methods.push({ id: 'desktop', label: t('agents.methods.desktop') })
   const watch = (
     <WatchSection
       guide={data}
