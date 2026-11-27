@@ -1,0 +1,310 @@
+openapi: "3.1.0"
+info:
+  title: 工程师与项目团队
+  description: 工程师独立于项目：在这里培养、修改和雪藏，没有删除；项目团队只能招募已有的工程师或解绑。REST 接口固定以「人」的身份调用。
+  version: "1.0.0"
+servers:
+  - url: "http://127.0.0.1:7070"
+    description: 本机默认地址
+security:
+  - {}
+  - bearerAuth: []
+  - cookieAuth: []
+paths:
+  /api/v1/engineers:
+    get:
+      tags:
+        - admin/工程师
+      summary: 工程师列表
+      description: 返回全部工程师，雪藏的排在最后，其余按培养顺序。
+      operationId: listEngineers
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Engineer"
+        "401":
+          description: 需要访问口令（只在设置了访问口令时出现）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    post:
+      tags:
+        - admin/工程师
+      summary: 培养工程师
+      description: 培养一位新工程师。他不属于任何项目，要在项目团队里招募后才会干活。最多培养 200 位，名称不区分大小写不能重复。
+      operationId: cultivateEngineer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EngineerInput"
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Engineer"
+        "400":
+          description: 请求参数不合法，或名称已被占用，或已达到数量上限
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: 需要访问口令（只在设置了访问口令时出现）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/v1/engineers/{engineer_id}:
+    patch:
+      tags:
+        - admin/工程师
+      summary: 修改或雪藏工程师
+      description: |
+        只更新请求里出现的字段，没有字段真的变化时直接返回当前工程师。修改会通知他所在的每个项目。没有删除接口，不再需要的工程师用 shelved 雪藏。
+      operationId: updateEngineer
+      parameters:
+        - name: engineer_id
+          in: path
+          required: true
+          description: 工程师编号
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  description: 工程师名称，最长 30 个字符，不区分大小写不能和别人重名
+                kind:
+                  type: string
+                  enum:
+                    - dev
+                    - frontend
+                    - backend
+                    - ui
+                    - review
+                  description: 类型
+                prompt:
+                  type: string
+                  description: 角色提示词，最长 2000 个字符
+                avatar:
+                  type: string
+                  description: 头像随机种子，只能是字母、数字、下划线、连字符，最长 32 个字符；留空沿用原来的
+                shelved:
+                  type: boolean
+                  description: 是否雪藏，雪藏的工程师在列表里排到最后
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Engineer"
+        "400":
+          description: 请求参数不合法，或名称已被占用
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: 需要访问口令（只在设置了访问口令时出现）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: 工程师不存在
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/v1/boards/{board_id}/team:
+    post:
+      tags:
+        - admin/工程师
+      summary: 招募工程师进团队
+      description: 把一位已经培养好的工程师招募进项目团队，返回招募后的团队。已经在团队里时什么也不做；团队最多 20 位，团队里不能有同名成员。
+      operationId: recruitEngineer
+      parameters:
+        - name: board_id
+          in: path
+          required: true
+          description: 看板编号
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                engineer_id:
+                  type: integer
+                  description: 要招募的工程师编号
+      responses:
+        "200":
+          description: 成功，返回招募后的团队
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Engineer"
+        "400":
+          description: 团队已满或有同名成员
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: 需要访问口令（只在设置了访问口令时出现）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: 看板或工程师不存在
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/v1/boards/{board_id}/team/{engineer_id}:
+    delete:
+      tags:
+        - admin/工程师
+      summary: 解绑团队成员
+      description: 把工程师从项目团队解绑，返回解绑后的团队。他在这个项目里的任务绑定和占用会被清掉；工程师本人不受影响。已经不在团队里也返回成功。
+      operationId: unbindEngineer
+      parameters:
+        - name: board_id
+          in: path
+          required: true
+          description: 看板编号
+          schema:
+            type: integer
+        - name: engineer_id
+          in: path
+          required: true
+          description: 工程师编号
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 成功，返回解绑后的团队
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Engineer"
+        "401":
+          description: 需要访问口令（只在设置了访问口令时出现）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: 看板不存在
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: 访问口令。只有服务设置了访问口令时才需要；网页登录后也可以只靠会话 cookie。
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: slate_session
+      description: 网页登录后种下的会话 cookie。
+  schemas:
+    Engineer:
+      type: object
+      properties:
+        id:
+          type: integer
+          description: 工程师编号
+        name:
+          type: string
+          description: 工程师名称，最长 30 个字符
+        kind:
+          type: string
+          enum:
+            - dev
+            - frontend
+            - backend
+            - ui
+            - review
+          description: 类型：dev 全栈，frontend 前端，backend 后端，ui UI（这四种都做研发，只是专长不同），review 测试
+        prompt:
+          type: string
+          description: 角色提示词，调度 agent 派子 agent 时使用，最长 2000 个字符
+        avatar:
+          type: string
+          description: 头像的随机种子，网页按它画头像；空表示用工程师编号
+        shelved:
+          type: boolean
+          description: 是否被雪藏。雪藏只是在列表里排到最后，其余行为不变
+      description: 一位工程师。工程师独立于项目，被项目团队招募后才干活；在团队里每位是一个并发名额
+    EngineerInput:
+      type: object
+      properties:
+        name:
+          type: string
+          description: 工程师名称，必填，不区分大小写不能和别人重名，最长 30 个字符
+        kind:
+          type: string
+          enum:
+            - dev
+            - frontend
+            - backend
+            - ui
+            - review
+          description: 类型：dev 全栈，frontend 前端，backend 后端，ui UI，review 测试
+        prompt:
+          type: string
+          description: 角色提示词，必填，最长 2000 个字符
+        avatar:
+          type: string
+          description: 头像随机种子，只能是字母、数字、下划线、连字符，最长 32 个字符；留空由服务端生成
+      description: 培养一位新工程师
+    Error:
+      type: object
+      properties:
+        trace_id:
+          type: string
+          description: 请求追踪编号，排查问题时提供给维护者
+        reason:
+          type: string
+          description: 错误码，例如 ErrInvalidInput、ErrCardNotFound
+        msg:
+          type: string
+          description: 错误说明，可以直接展示给用户
+        details:
+          type: array
+          items:
+            type: string
+            description: 补充信息
+          description: 附加信息，生产模式下不返回
+      description: 所有失败响应的统一结构
+      required:
+        - reason
+        - msg

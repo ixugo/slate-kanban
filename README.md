@@ -40,7 +40,7 @@ cd slate
 ## Shape the harness
 
 - **Column prompts** (**Settings → Columns**) tell agents what they may do in each column.
-- **Engineers** (**Settings → Engineers**) are concurrency slots: one engineer works one task at a time. Recruit full-stack, frontend, backend, UI, and test engineers.
+- **Engineers** are concurrency slots: one engineer works one task at a time. They are independent of projects: cultivate full-stack, frontend, backend, UI, and test engineers on the **Connect agents** page (they can be edited or shelved, never deleted), then recruit them into a project's team under **Settings → Team**. A project can only recruit or unbind engineers, not edit them.
 - **Automation rules** (**Settings → Automation**) move tasks and set fields when something happens.
 
 ## MCP token measurement

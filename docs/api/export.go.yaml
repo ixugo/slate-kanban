@@ -91,7 +91,7 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Engineer"
-          description: 工程师名册，每位是一个并发名额
+          description: 项目团队，每位成员是一个并发名额；雪藏的排在最后
         created_at:
           type: string
           format: date-time
@@ -208,7 +208,7 @@ components:
           description: 工程师编号
         name:
           type: string
-          description: 工程师名称，同一看板内不重名，最长 30 个字符
+          description: 工程师名称，最长 30 个字符
         kind:
           type: string
           enum:
@@ -224,7 +224,10 @@ components:
         avatar:
           type: string
           description: 头像的随机种子，网页按它画头像；空表示用工程师编号
-      description: 看板工程师名册里的一位工程师，每位是一个并发名额
+        shelved:
+          type: boolean
+          description: 是否被雪藏。雪藏只是在列表里排到最后，其余行为不变
+      description: 一位工程师。工程师独立于项目，被项目团队招募后才干活；在团队里每位是一个并发名额
     Error:
       type: object
       properties:
