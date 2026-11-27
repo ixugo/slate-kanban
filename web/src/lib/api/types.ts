@@ -16,7 +16,7 @@ export interface Tag {
 /** 工程师类型：dev 全栈、frontend 前端、backend 后端、ui UI 都做研发，review 测试做审查 */
 export type EngineerKind = 'dev' | 'frontend' | 'backend' | 'ui' | 'review'
 
-/** 看板工程师名册里的一位：每位是一个并发名额，prompt 是调度 agent 派子 agent 时用的角色提示词 */
+/** 一位工程师：在团队里每位是一个并发名额，prompt 是调度 agent 派子 agent 时用的角色提示词 */
 export interface Engineer {
   id: number
   name: string
@@ -24,6 +24,8 @@ export interface Engineer {
   prompt: string
   /** 头像的随机种子，空表示按编号画 */
   avatar: string
+  /** 被雪藏：只是在列表里排到最后，其余行为不变 */
+  shelved: boolean
 }
 
 export interface Board {
@@ -31,7 +33,7 @@ export interface Board {
   name: string
   /** 标签库：新看板自带 6 个标准色标签，可以改、可以加 */
   tags: Tag[]
-  /** 工程师名册：新看板自带 2 个全栈和 1 个测试 */
+  /** 项目团队：新看板自带 2 个全栈和 1 个测试 */
   engineers: Engineer[]
   /** 任务编号的前缀，创建后不能改 */
   slug: string
@@ -387,23 +389,23 @@ export interface TagInput {
   color: string
 }
 
-/** 修改工程师名册的一项：id 为空表示招募；整体替换，名册里有而入参没有的算解聘 */
+/** 培养一位新工程师的入参 */
 export interface EngineerInput {
-  id?: number
   name: string
   kind: EngineerKind
   prompt: string
-  /** 头像随机种子；招募时留空由服务端生成，修改时留空沿用原来的 */
+  /** 头像随机种子；留空由服务端生成 */
   avatar?: string
 }
+
+/** 修改工程师，只提交出现的字段；没有删除，不再需要的用 shelved 雪藏 */
+export type UpdateEngineerInput = Partial<EngineerInput> & { shelved?: boolean }
 
 export interface UpdateBoardInput {
   name?: string
   description?: string
   /** 空串清除工作目录，不传则不改 */
   project_path?: string
-  /** 整体替换工程师名册：解聘的工程师会从所有任务上摘掉 */
-  engineers?: EngineerInput[]
   /** 整体替换标签库：库里原有、这里没有的算删除，顺序就是显示顺序 */
   tags?: TagInput[]
 }

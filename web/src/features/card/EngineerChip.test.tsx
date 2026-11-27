@@ -8,9 +8,9 @@ import { renderApp } from '@/test/renderApp'
 import { EngineerChip } from './EngineerChip'
 
 const engineers: Engineer[] = [
-  { id: 1, name: 'Dev A', kind: 'dev', prompt: 'p', avatar: '' },
-  { id: 2, name: 'Dev B', kind: 'dev', prompt: 'p', avatar: '' },
-  { id: 3, name: 'Rev', kind: 'review', prompt: 'q', avatar: '' },
+  { id: 1, name: 'Dev A', kind: 'dev', prompt: 'p', avatar: '', shelved: false },
+  { id: 2, name: 'Dev B', kind: 'dev', prompt: 'p', avatar: '', shelved: false },
+  { id: 3, name: 'Rev', kind: 'review', prompt: 'q', avatar: '', shelved: false },
 ]
 const card = (engineer_id: number) => ({ ...makeCard({ id: 9, version: 4, engineer_id }) }) as unknown as CardDetail
 
@@ -41,10 +41,10 @@ describe('EngineerChip', () => {
 
   it('前端、后端、UI 也算研发类，都能绑定；测试不能', async () => {
     const list: Engineer[] = [
-      { id: 1, name: 'Fe', kind: 'frontend', prompt: 'p', avatar: '' },
-      { id: 2, name: 'Be', kind: 'backend', prompt: 'p', avatar: '' },
-      { id: 3, name: 'Ui', kind: 'ui', prompt: 'p', avatar: '' },
-      { id: 4, name: 'Qa', kind: 'review', prompt: 'q', avatar: '' },
+      { id: 1, name: 'Fe', kind: 'frontend', prompt: 'p', avatar: '', shelved: false },
+      { id: 2, name: 'Be', kind: 'backend', prompt: 'p', avatar: '', shelved: false },
+      { id: 3, name: 'Ui', kind: 'ui', prompt: 'p', avatar: '', shelved: false },
+      { id: 4, name: 'Qa', kind: 'review', prompt: 'q', avatar: '', shelved: false },
     ]
     renderChip(card(0), list)
     await userEvent.click(screen.getByRole('button', { name: en.card.field.engineer }))

@@ -5,7 +5,6 @@ import {
   COLUMN_INSTRUCTION_MAX,
   COLUMN_NAME_MAX,
   COLUMNS_PER_BOARD_MAX,
-  ENGINEERS_PER_BOARD_MAX,
   WEBHOOK_NAME_MAX,
   WEBHOOK_URL_MAX,
 } from '@/lib/limits'
@@ -81,26 +80,25 @@ export function moveColumnDown(columns: Column[], columnId: number): number[] | 
   return ids
 }
 
-/** 表单里的一位工程师；id 为 0 表示新招募 */
+/** 表单里的一位工程师；id 为 0 表示新培养 */
 export interface Draft {
   id: number
   name: string
   kind: EngineerKind
   prompt: string
-  /** 头像随机种子，空表示沿用原来的（新招募的由服务端生成） */
+  /** 头像随机种子，空表示沿用原来的（新培养的由服务端生成） */
   avatar: string
 }
 
 /** 校验失败的原因，对应 settings.engineers.errors 下的文案键 */
-export type DraftError = 'nameRequired' | 'promptRequired' | 'nameTaken' | 'limitReached'
+export type DraftError = 'nameRequired' | 'promptRequired' | 'nameTaken'
 
-/** 校验一位工程师：名称和提示词必填，名称在名册里不重名（不区分大小写），名册不超过上限 */
+/** 校验一位工程师：名称和提示词必填，名称在全部工程师里不重名（不区分大小写） */
 export function validateDraft(draft: Draft, all: Engineer[]): DraftError | null {
   if (draft.name.trim() === '') return 'nameRequired'
   if (draft.prompt.trim() === '') return 'promptRequired'
   const key = draft.name.trim().toLowerCase()
   if (all.some((e) => e.id !== draft.id && e.name.trim().toLowerCase() === key)) return 'nameTaken'
-  if (draft.id === 0 && all.length >= ENGINEERS_PER_BOARD_MAX) return 'limitReached'
   return null
 }
 

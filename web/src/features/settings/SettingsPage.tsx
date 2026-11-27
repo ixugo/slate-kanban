@@ -14,7 +14,7 @@ import { parseId } from '@/lib/route'
 import { useDocumentTitle } from '@/lib/useDocumentTitle'
 import { AutomationSection } from './AutomationSection'
 import { ColumnsSection } from './ColumnsSection'
-import { EngineersSection } from './EngineersSection'
+import { TeamSection } from './TeamSection'
 import { ExportSection } from './ExportSection'
 import { GeneralSection } from './GeneralSection'
 import { WebhooksSection } from './WebhooksSection'
@@ -72,7 +72,7 @@ export default function SettingsPage() {
         <TabsList className="flex-wrap">
           <TabsTrigger value="general">{t('settings.tabs.general')}</TabsTrigger>
           <TabsTrigger value="columns">{t('settings.tabs.columns')}</TabsTrigger>
-          <TabsTrigger value="engineers">{t('settings.tabs.engineers')}</TabsTrigger>
+          <TabsTrigger value="team">{t('settings.tabs.team')}</TabsTrigger>
           <TabsTrigger value="automation">{t('settings.tabs.automation')}</TabsTrigger>
           <TabsTrigger value="notifications">{t('settings.tabs.notifications')}</TabsTrigger>
           <TabsTrigger value="export">{t('settings.tabs.export')}</TabsTrigger>
@@ -83,8 +83,8 @@ export default function SettingsPage() {
         <TabsContent value="columns">
           <ColumnsSection boardId={boardId} columns={view.columns} cards={data.cards} />
         </TabsContent>
-        <TabsContent value="engineers">
-          <EngineersSection boardId={boardId} engineers={data.engineers} />
+        <TabsContent value="team">
+          <TeamSection boardId={boardId} team={data.engineers} />
         </TabsContent>
         <TabsContent value="automation">
           <AutomationSection boardId={boardId} columns={view.columns} rules={data.rules} />

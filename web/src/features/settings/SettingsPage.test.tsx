@@ -4,6 +4,7 @@ import { Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { en } from '@/i18n/locales/en'
 import SettingsPage from '@/features/settings/SettingsPage'
+import type { Engineer } from '@/lib/api/types'
 import { installFakeApi } from '@/test/fakeApi'
 import { makeSnapshot } from '@/test/factories'
 import { renderApp } from '@/test/renderApp'
@@ -25,6 +26,11 @@ const renderSettings = (id = '1') =>
     </>,
     { route: `/b/${id}/settings` },
   )
+
+/** 团队成员的测试数据 */
+function member(id: number, name: string, kind: Engineer['kind'] = 'dev'): Engineer {
+  return { id, name, kind, prompt: 'p', avatar: '', shelved: false }
+}
 
 describe('SettingsPage', () => {
   it('加载快照并显示看板名', async () => {
@@ -287,77 +293,62 @@ describe('SettingsPage', () => {
     api.expectNoUnmatched()
   })
 
-  it('招募工程师：必填校验通过后整体替换名册，已有工程师带着 id 原样提交', async () => {
-    const api = installFakeApi({
-      'GET /api/v1/boards/:id/snapshot': makeSnapshot({ engineers: [{ id: 5, name: 'Dev A', kind: 'dev', prompt: 'p', avatar: '' }] }),
-      'PATCH /api/v1/boards/:id': {},
+  it('团队：成员只读，只有招募和解绑，没有编辑入口', async () => {
+    installFakeApi({
+      'GET /api/v1/boards/:id/snapshot': makeSnapshot({ engineers: [member(5, 'Dev A')] }),
     })
     renderSettings()
     await screen.findByRole('heading', { name: '示例看板' })
-    await userEvent.click(screen.getByRole('tab', { name: en.settings.tabs.engineers }))
-    await userEvent.click(await screen.findByRole('button', { name: en.settings.engineers.recruit }))
-    const dialog = await screen.findByRole('dialog')
-    await userEvent.type(within(dialog).getByLabelText(en.settings.engineers.name), 'dev a')
-    await userEvent.type(within(dialog).getByLabelText(en.settings.engineers.prompt), '写代码')
-    await userEvent.click(within(dialog).getByRole('button', { name: en.settings.engineers.recruit }))
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent(en.settings.engineers.errors.nameTaken)
-    expect(api.count('PATCH /api/v1/boards/:id')).toBe(0)
-
-    await userEvent.clear(within(dialog).getByLabelText(en.settings.engineers.name))
-    await userEvent.type(within(dialog).getByLabelText(en.settings.engineers.name), 'Dev B')
-    await userEvent.click(within(dialog).getByRole('button', { name: en.settings.engineers.recruit }))
-    await waitFor(() => expect(api.count('PATCH /api/v1/boards/:id')).toBe(1))
-    const patch = api.calls.find((c) => c.method === 'PATCH')
-    expect(patch?.body).toEqual({
-      engineers: [
-        { id: 5, name: 'Dev A', kind: 'dev', prompt: 'p', avatar: '' },
-        { name: 'Dev B', kind: 'dev', prompt: '写代码', avatar: expect.stringMatching(/^[a-z0-9]{1,8}$/) },
-      ],
-    })
+    await userEvent.click(screen.getByRole('tab', { name: en.settings.tabs.team }))
+    expect(await screen.findByText('Dev A')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: en.common.edit })).toBeNull()
+    expect(screen.queryByRole('button', { name: en.common.delete })).toBeNull()
+    expect(screen.getByRole('button', { name: en.settings.team.unbind })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: en.settings.team.recruit })).toBeInTheDocument()
   })
 
-  it('解聘工程师：确认后提交不含他的名册', async () => {
+  it('招募：只列出还不在团队里的工程师，点一位就招募', async () => {
     const api = installFakeApi({
-      'GET /api/v1/boards/:id/snapshot': makeSnapshot({
-        engineers: [
-          { id: 5, name: 'Dev A', kind: 'dev', prompt: 'p', avatar: '' },
-          { id: 6, name: 'Rev', kind: 'review', prompt: 'q', avatar: '' },
-        ],
-      }),
-      'PATCH /api/v1/boards/:id': {},
+      'GET /api/v1/boards/:id/snapshot': makeSnapshot({ engineers: [member(5, 'Dev A')] }),
+      'GET /api/v1/engineers': [member(5, 'Dev A'), member(6, 'Rev B', 'review')],
+      'POST /api/v1/boards/:id/team': [],
     })
     renderSettings()
     await screen.findByRole('heading', { name: '示例看板' })
-    await userEvent.click(screen.getByRole('tab', { name: en.settings.tabs.engineers }))
-    await userEvent.click((await screen.findAllByRole('button', { name: en.settings.engineers.dismiss }))[0])
+    await userEvent.click(screen.getByRole('tab', { name: en.settings.tabs.team }))
+    await userEvent.click(await screen.findByRole('button', { name: en.settings.team.recruit }))
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('Rev B')).toBeInTheDocument()
+    expect(within(dialog).queryByText('Dev A')).toBeNull()
+    await userEvent.click(within(dialog).getByRole('button', { name: en.settings.team.recruit }))
+    await waitFor(() => expect(api.count('POST /api/v1/boards/:id/team')).toBe(1))
+    expect(api.calls.find((c) => c.method === 'POST')?.body).toEqual({ engineer_id: 6 })
+  })
+
+  it('没有可招募的工程师时给出去培养的提示', async () => {
+    installFakeApi({
+      'GET /api/v1/boards/:id/snapshot': makeSnapshot({ engineers: [member(5, 'Dev A')] }),
+      'GET /api/v1/engineers': [member(5, 'Dev A')],
+    })
+    renderSettings()
+    await screen.findByRole('heading', { name: '示例看板' })
+    await userEvent.click(screen.getByRole('tab', { name: en.settings.tabs.team }))
+    await userEvent.click(await screen.findByRole('button', { name: en.settings.team.recruit }))
+    expect(await screen.findByText(en.settings.team.recruitEmpty, { exact: false })).toBeInTheDocument()
+  })
+
+  it('解绑：确认后只解绑这一位', async () => {
+    const api = installFakeApi({
+      'GET /api/v1/boards/:id/snapshot': makeSnapshot({ engineers: [member(5, 'Dev A'), member(6, 'Rev', 'review')] }),
+      'DELETE /api/v1/boards/:id/team/:engineerId': [],
+    })
+    renderSettings()
+    await screen.findByRole('heading', { name: '示例看板' })
+    await userEvent.click(screen.getByRole('tab', { name: en.settings.tabs.team }))
+    await userEvent.click((await screen.findAllByRole('button', { name: en.settings.team.unbind }))[0])
     const dialog = await screen.findByRole('alertdialog')
-    await userEvent.click(within(dialog).getByRole('button', { name: en.settings.engineers.dismiss }))
-    await waitFor(() => expect(api.count('PATCH /api/v1/boards/:id')).toBe(1))
-    expect(api.calls.find((c) => c.method === 'PATCH')?.body).toEqual({ engineers: [{ id: 6, name: 'Rev', kind: 'review', prompt: 'q', avatar: '' }] })
-  })
-
-  it('编辑窗口里点头像角上的骰子换头像，保存后只改这位的头像；列表里没有换头像的按钮', async () => {
-    const api = installFakeApi({
-      'GET /api/v1/boards/:id/snapshot': makeSnapshot({
-        engineers: [
-          { id: 5, name: 'Dev A', kind: 'dev', prompt: 'p', avatar: 'old1' },
-          { id: 6, name: 'Rev', kind: 'review', prompt: 'q', avatar: '' },
-        ],
-      }),
-      'PATCH /api/v1/boards/:id': {},
-    })
-    renderSettings()
-    await screen.findByRole('heading', { name: '示例看板' })
-    await userEvent.click(screen.getByRole('tab', { name: en.settings.tabs.engineers }))
-    expect(screen.queryByRole('button', { name: en.settings.engineers.shuffleAvatar })).toBeNull()
-    await userEvent.click((await screen.findAllByRole('button', { name: en.common.edit }))[0])
-    const dialog = await screen.findByRole('dialog')
-    await userEvent.click(within(dialog).getByRole('button', { name: en.settings.engineers.shuffleAvatar }))
-    await userEvent.click(within(dialog).getByRole('button', { name: en.common.save }))
-    await waitFor(() => expect(api.count('PATCH /api/v1/boards/:id')).toBe(1))
-    const body = api.calls.find((c) => c.method === 'PATCH')?.body as { engineers: { id: number; avatar: string }[] }
-    expect(body.engineers[0].avatar).toMatch(/^[a-z0-9]{1,8}$/)
-    expect(body.engineers[0].avatar).not.toBe('old1')
-    expect(body.engineers[1]).toEqual({ id: 6, name: 'Rev', kind: 'review', prompt: 'q', avatar: '' })
+    await userEvent.click(within(dialog).getByRole('button', { name: en.settings.team.unbind }))
+    await waitFor(() => expect(api.count('DELETE /api/v1/boards/:id/team/:engineerId')).toBe(1))
+    expect(api.calls.find((c) => c.method === 'DELETE')?.path).toBe('/api/v1/boards/1/team/5')
   })
 })

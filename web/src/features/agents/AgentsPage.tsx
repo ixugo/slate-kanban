@@ -19,6 +19,7 @@ import { bindWatchPrompt } from './watchPrompt'
 import { WatchSection } from './WatchSection'
 import { UninstallMcp } from './UninstallMcp'
 import { DesktopDispatch } from './DesktopDispatch'
+import { CultivateSection } from './CultivateSection'
 
 function subscribeDesktopDispatch(onChange: () => void) {
   window.addEventListener('slate-desktop-dispatch', onChange)
@@ -145,6 +146,7 @@ export default function AgentsPage() {
           </TabsContent>
         )}
       </Tabs>
+      <CultivateSection />
     </Page>
   )
 }

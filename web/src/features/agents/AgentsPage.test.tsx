@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { en } from '@/i18n/locales/en'
 import AgentsPage from '@/features/agents/AgentsPage'
 import type { ConnectGuide } from '@/lib/api/types'
-import { installFakeApi } from '@/test/fakeApi'
+import { installFakeApi, type FakeHandler } from '@/test/fakeApi'
 import { makeBoard } from '@/test/factories'
 import { renderApp } from '@/test/renderApp'
 
@@ -12,6 +12,11 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
+
+/** 接入页底部的培养区块会读工程师列表，所以每个用例默认返回空列表 */
+function installAgentsApi(routes: Record<string, FakeHandler>) {
+  return installFakeApi({ 'GET /api/v1/engineers': [], ...routes })
+}
 
 const loopPrompt = '守候 Slate 看板「<看板名>」：调用 get_board 读取返回里的 watch_prompt，照它做。'
 const sameName = "官网 $& '改版"
@@ -73,7 +78,7 @@ const promptTabWithDesktop = 'Method 2 Use a prompt'
 describe('AgentsPage', () => {
   it('在网页上用键盘切换两种接入方式，每次只显示一种', async () => {
     const user = userEvent.setup()
-    installFakeApi({ 'GET /api/v1/connect': guide, 'GET /api/v1/boards': boards })
+    installAgentsApi({ 'GET /api/v1/connect': guide, 'GET /api/v1/boards': boards })
     renderApp(<AgentsPage />, { route: '/agents' })
 
     const prompt = await screen.findByRole('tab', { name: promptTab, selected: true })
@@ -92,7 +97,7 @@ describe('AgentsPage', () => {
   it('桌面桥接就绪后显示派发，切换标签保留未保存的工程师配置', async () => {
     const user = userEvent.setup()
     const bridge = '/desktop-dispatch-fixture'
-    const api = installFakeApi({
+    const api = installAgentsApi({
       'GET /api/v1/connect': guide,
       'GET /api/v1/boards': boards,
       [`GET ${bridge}`]: {
@@ -130,7 +135,7 @@ describe('AgentsPage', () => {
 
   it('桌面派发已启用时只显示停用按钮和带波纹的绿点', async () => {
     const bridge = '/desktop-dispatch-enabled'
-    installFakeApi({
+    installAgentsApi({
       'GET /api/v1/connect': guide,
       'GET /api/v1/boards': boards,
       [`GET ${bridge}`]: {
@@ -154,7 +159,7 @@ describe('AgentsPage', () => {
   it('桌面保存被拒绝时按服务端给出的原因提示，不再统一报同一句话', async () => {
     const user = userEvent.setup()
     const bridge = '/desktop-dispatch-reject'
-    installFakeApi({
+    installAgentsApi({
       'GET /api/v1/connect': guide,
       'GET /api/v1/boards': boards,
       [`GET ${bridge}`]: {
@@ -180,7 +185,7 @@ describe('AgentsPage', () => {
   })
 
   it('渲染片段并按 kind 显示标题', async () => {
-    installFakeApi({ 'GET /api/v1/connect': guide })
+    installAgentsApi({ 'GET /api/v1/connect': guide })
     renderApp(<AgentsPage />, { route: '/agents' })
     await userEvent.click(await screen.findByRole('tab', { name: manualTab }))
     expect(screen.getByText(en.agents.snippets.worker)).toBeInTheDocument()
@@ -191,7 +196,7 @@ describe('AgentsPage', () => {
   })
 
   it('持续监听是可选步骤，手动接入显示独立的配置命令', async () => {
-    installFakeApi({ 'GET /api/v1/connect': guide })
+    installAgentsApi({ 'GET /api/v1/connect': guide })
     renderApp(<AgentsPage />, { route: '/agents' })
     expect(await screen.findByText(en.agents.watch.intro)).toHaveTextContent('Optional.')
     expect(await screen.findByText(en.agents.watch.how.push)).toBeInTheDocument()
@@ -207,7 +212,7 @@ describe('AgentsPage', () => {
 
   it('按宿主提供仅移除 Slate 工作和管理视图的说明及命令', async () => {
     const user = userEvent.setup()
-    installFakeApi({ 'GET /api/v1/connect': guide })
+    installAgentsApi({ 'GET /api/v1/connect': guide })
     renderApp(<AgentsPage />, { route: '/agents' })
     await user.click(await screen.findByRole('tab', { name: manualTab }))
 
@@ -233,7 +238,7 @@ describe('AgentsPage', () => {
   })
 
   it('无 project 参数时，可以按 value 选择两个同名看板', async () => {
-    installFakeApi({ 'GET /api/v1/connect': guide, 'GET /api/v1/boards': boards })
+    installAgentsApi({ 'GET /api/v1/connect': guide, 'GET /api/v1/boards': boards })
     renderApp(<AgentsPage />, { route: '/agents' })
     const promptSelect = await screen.findByRole('combobox', { name: en.agents.watch.board })
     expect(screen.queryByRole('heading', { name: en.agents.watch.loopTitle })).not.toBeInTheDocument()
@@ -251,7 +256,7 @@ describe('AgentsPage', () => {
   })
 
   it.each(boards)('project=$slug 固定同名看板之一的各宿主命令', async ({ id, slug }) => {
-    installFakeApi({ 'GET /api/v1/connect': guide, 'GET /api/v1/boards': boards })
+    installAgentsApi({ 'GET /api/v1/connect': guide, 'GET /api/v1/boards': boards })
     renderApp(<AgentsPage />, { route: `/agents?project=${slug.toLowerCase()}` })
 
     const prompt = boundPrompt(id)
@@ -273,13 +278,13 @@ describe('AgentsPage', () => {
   })
 
   it('project 为空串时当作未指定，仍可选择看板', async () => {
-    installFakeApi({ 'GET /api/v1/connect': guide, 'GET /api/v1/boards': boards })
+    installAgentsApi({ 'GET /api/v1/connect': guide, 'GET /api/v1/boards': boards })
     renderApp(<AgentsPage />, { route: '/agents?project=' })
     expect(await screen.findByRole('combobox', { name: en.agents.watch.board })).toBeInTheDocument()
   })
 
   it.each(['missing'])('project=%s 无法对应看板时提示错误，但下拉框不锁死、仍可选择', async (project) => {
-    installFakeApi({ 'GET /api/v1/connect': guide, 'GET /api/v1/boards': boards })
+    installAgentsApi({ 'GET /api/v1/connect': guide, 'GET /api/v1/boards': boards })
     renderApp(<AgentsPage />, { route: `/agents?project=${project}` })
     expect(await screen.findByRole('alert')).toHaveTextContent('project')
     const select = screen.getByRole('combobox', { name: en.agents.watch.board })
@@ -291,7 +296,7 @@ describe('AgentsPage', () => {
 
   it('复制失败时不抛错', async () => {
     const user = userEvent.setup()
-    installFakeApi({ 'GET /api/v1/connect': guide })
+    installAgentsApi({ 'GET /api/v1/connect': guide })
     const write = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'))
     renderApp(<AgentsPage />, { route: '/agents' })
     await screen.findByText(en.agents.title)
@@ -301,7 +306,7 @@ describe('AgentsPage', () => {
   })
 
   it('加载失败可重试', async () => {
-    const api = installFakeApi({
+    const api = installAgentsApi({
       'GET /api/v1/connect': () => ({ status: 500, body: { reason: 'ErrStore' } }),
     })
     renderApp(<AgentsPage />, { route: '/agents' })
@@ -309,5 +314,67 @@ describe('AgentsPage', () => {
     api.set('GET /api/v1/connect', guide)
     await userEvent.click(retry)
     expect(await screen.findByRole('tab', { name: promptTab, selected: true })).toBeInTheDocument()
+  })
+
+  it('培养工程师：雪藏的排在最后，可以培养、修改和雪藏，没有删除按钮', async () => {
+    const user = userEvent.setup()
+    const list = [
+      { id: 1, name: 'Ada', kind: 'dev', prompt: '写代码', avatar: 'a1', shelved: false },
+      { id: 2, name: 'Old', kind: 'review', prompt: '做测试', avatar: 'a2', shelved: true },
+    ]
+    const api = installAgentsApi({
+      'GET /api/v1/connect': guide,
+      'GET /api/v1/boards': boards,
+      'GET /api/v1/engineers': list,
+      'POST /api/v1/engineers': { id: 3, name: 'Bob', kind: 'backend', prompt: '做后端', avatar: 'a3', shelved: false },
+      'PATCH /api/v1/engineers/:id': {},
+    })
+    renderApp(<AgentsPage />, { route: '/agents' })
+
+    const section = (await screen.findByRole('heading', { name: en.agents.cultivate.title })).closest('section') as HTMLElement
+    expect(await within(section).findByText('Ada')).toBeInTheDocument()
+    expect(within(section).getByText(en.settings.engineers.shelved)).toBeInTheDocument()
+    expect(within(section).queryByRole('button', { name: en.common.delete })).not.toBeInTheDocument()
+
+    await user.click(within(section).getByRole('button', { name: en.agents.cultivate.shelve }))
+    await vi.waitFor(() => expect(api.count('PATCH /api/v1/engineers/:id')).toBe(1))
+    expect(api.calls.find((c) => c.method === 'PATCH')?.body).toEqual({ shelved: true })
+
+    await user.click(within(section).getByRole('button', { name: en.agents.cultivate.action }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: en.agents.cultivate.action }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(en.settings.engineers.errors.nameRequired)
+    await user.type(within(dialog).getByLabelText(en.settings.engineers.name), 'ada')
+    await user.type(within(dialog).getByLabelText(en.settings.engineers.prompt), '做后端')
+    await user.click(within(dialog).getByRole('button', { name: en.agents.cultivate.action }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(en.settings.engineers.errors.nameTaken)
+    expect(api.count('POST /api/v1/engineers')).toBe(0)
+
+    await user.clear(within(dialog).getByLabelText(en.settings.engineers.name))
+    await user.type(within(dialog).getByLabelText(en.settings.engineers.name), 'Bob')
+    await user.click(within(dialog).getByRole('button', { name: en.agents.cultivate.action }))
+    await vi.waitFor(() => expect(api.count('POST /api/v1/engineers')).toBe(1))
+    expect(api.calls.find((c) => c.method === 'POST')?.body).toEqual({
+      name: 'Bob', kind: 'dev', prompt: '做后端', avatar: expect.stringMatching(/^[a-z0-9]{1,8}$/),
+    })
+  })
+
+  it('修改工程师：只提交这一位的字段，不会碰团队', async () => {
+    const user = userEvent.setup()
+    const api = installAgentsApi({
+      'GET /api/v1/connect': guide,
+      'GET /api/v1/boards': boards,
+      'GET /api/v1/engineers': [{ id: 1, name: 'Ada', kind: 'dev', prompt: '写代码', avatar: 'a1', shelved: false }],
+      'PATCH /api/v1/engineers/:id': {},
+    })
+    renderApp(<AgentsPage />, { route: '/agents' })
+
+    await user.click(await screen.findByRole('button', { name: en.common.edit }))
+    const dialog = await screen.findByRole('dialog')
+    await user.clear(within(dialog).getByLabelText(en.settings.engineers.name))
+    await user.type(within(dialog).getByLabelText(en.settings.engineers.name), 'Ada Lovelace')
+    await user.click(within(dialog).getByRole('button', { name: en.common.save }))
+    await vi.waitFor(() => expect(api.count('PATCH /api/v1/engineers/:id')).toBe(1))
+    expect(api.calls.find((c) => c.method === 'PATCH')?.body).toEqual({ name: 'Ada Lovelace', kind: 'dev', prompt: '写代码', avatar: 'a1' })
   })
 })

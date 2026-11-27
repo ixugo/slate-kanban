@@ -39,6 +39,9 @@ import type {
   ProjectTemplateDetail,
   WebhookView,
   CreateWebhookInput,
+  Engineer,
+  EngineerInput,
+  UpdateEngineerInput,
   UpdateWebhookInput,
   TestWebhookResult,
 } from './types'
@@ -310,4 +313,29 @@ export function deleteWebhook(webhookId: number): Promise<Empty> {
 /** 测试发送 webhook */
 export function testWebhook(webhookId: number): Promise<TestWebhookResult> {
   return request<TestWebhookResult>(`/webhooks/${webhookId}/test`, { method: 'POST' })
+}
+
+/** 全部工程师，雪藏的排在最后 */
+export function listEngineers(signal?: Signal): Promise<Engineer[]> {
+  return request<Engineer[]>('/engineers', { signal })
+}
+
+/** 培养一位新工程师，他不属于任何项目 */
+export function cultivateEngineer(input: EngineerInput): Promise<Engineer> {
+  return request<Engineer>('/engineers', { method: 'POST', body: input })
+}
+
+/** 修改工程师或雪藏他，只提交出现的字段 */
+export function updateEngineer(engineerId: number, input: UpdateEngineerInput): Promise<Engineer> {
+  return request<Engineer>(`/engineers/${engineerId}`, { method: 'PATCH', body: input })
+}
+
+/** 把已有的工程师招募进项目团队，返回招募后的团队 */
+export function recruitEngineer(boardId: number, engineerId: number): Promise<Engineer[]> {
+  return request<Engineer[]>(`/boards/${boardId}/team`, { method: 'POST', body: { engineer_id: engineerId } })
+}
+
+/** 把工程师从项目团队解绑，返回解绑后的团队 */
+export function unbindEngineer(boardId: number, engineerId: number): Promise<Engineer[]> {
+  return request<Engineer[]>(`/boards/${boardId}/team/${engineerId}`, { method: 'DELETE' })
 }

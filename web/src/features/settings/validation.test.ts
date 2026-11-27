@@ -23,7 +23,7 @@ describe('列校验与排序', () => {
 })
 
 describe('工程师校验', () => {
-  const all = [{ id: 1, name: 'Dev A', kind: 'dev' as const, prompt: 'p', avatar: '' }]
+  const all = [{ id: 1, name: 'Dev A', kind: 'dev' as const, prompt: 'p', avatar: '', shelved: false }]
   const draft = { id: 0, name: 'Dev B', kind: 'dev' as const, prompt: 'p', avatar: '' }
 
   it('名称、提示词为空（含全空白）被拒绝', () => {
@@ -34,12 +34,6 @@ describe('工程师校验', () => {
   it('重名不分大小写；改自己的名字不算重名', () => {
     expect(validateDraft({ ...draft, name: ' dev a ' }, all)).toBe('nameTaken')
     expect(validateDraft({ ...all[0], name: 'DEV A' }, all)).toBeNull()
-  })
-
-  it('名册满 20 位后不能再招募，但能编辑已有的', () => {
-    const full = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, name: `E${i}`, kind: 'dev' as const, prompt: 'p', avatar: '' }))
-    expect(validateDraft(draft, full)).toBe('limitReached')
-    expect(validateDraft(full[0], full)).toBeNull()
   })
 })
 
