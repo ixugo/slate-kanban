@@ -1718,3 +1718,108 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 		}
 	}
 }
+
+// 宿主执行期间人评论了任务：宿主已完成的改动要存成提交，任务带着暂缓标记重新排队，
+// 不能要求人贴恢复码；下一轮在同一个工作树上接着做，最后一并交接。
+func TestDesktopDispatchHumanCommentDuringRunKeepsWorkAndRequeues(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := newDispatchTestBoard(t)
+	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Edited while running", ColumnID: flow.dev})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var formal atomic.Int32
+	run := dispatchRun{core: core, sessions: t.TempDir(), text: func() desktopText { return desktopTexts["zh-CN"] }}
+	run.host = func(ctx context.Context, _, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+		if readOnly {
+			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
+		}
+		if formal.Add(1) == 1 {
+			if err := os.WriteFile(filepath.Join(dir, "first.txt"), []byte("first"), 0o600); err != nil {
+				return dispatchReply{}, err
+			}
+			if _, err := core.AddComment(ctx, human, card.ID, "Please also handle the second case."); err != nil {
+				return dispatchReply{}, err
+			}
+			return dispatchReply{Outcome: outcomeReady, Summary: "First pass", Items: "- [x] Done"}, nil
+		}
+		if err := os.WriteFile(filepath.Join(dir, "second.txt"), []byte("second"), 0o600); err != nil {
+			return dispatchReply{}, err
+		}
+		return dispatchReply{Outcome: outcomeReady, Summary: "Second pass", Items: "- [x] Done"}, nil
+	}
+	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+	if err := run.handle(ctx, job); !errors.Is(err, errDispatchPlanSuperseded) {
+		t.Fatalf("want superseded, got %v", err)
+	}
+	got, err := core.GetCardDetail(ctx, card.ID)
+	if err != nil || got.ColumnID != flow.dev || got.ClaimActive || got.Branch == "" ||
+		lastDesktopMarker(got) != job.deferredMarker() || desktopDispatchRecovery(got, false) != dispatchAvailable {
+		t.Fatalf("task must be requeued without recovery code: err=%v card=%+v", err, got)
+	}
+	if strings.Contains(lastDesktopComment(got), retryCommandPrefix) {
+		t.Fatalf("no retry code expected: %q", lastDesktopComment(got))
+	}
+	if saved, err := gitOutput(ctx, board.ProjectPath, "ls-tree", "-r", "--name-only", got.Branch); err != nil || saved != "first.txt" {
+		t.Fatalf("first pass must be committed on the task branch: %q %v", saved, err)
+	}
+	if err := run.handle(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	got, err = core.GetCardDetail(ctx, card.ID)
+	if err != nil || got.ColumnID != flow.review || lastDesktopMarker(got) != completedDevelopment {
+		t.Fatalf("second pass must hand off: err=%v card=%+v", err, got)
+	}
+	if files, err := gitOutput(ctx, board.ProjectPath, "ls-tree", "-r", "--name-only", got.Branch); err != nil || files != "first.txt\nsecond.txt" {
+		t.Fatalf("both passes must be on the branch: %q %v", files, err)
+	}
+}
+
+// 上一轮执行没有被确认，工作树里留下了宿主的未提交改动。人贴出恢复码后，
+// 续做前先把这些改动存成提交，任务才能继续，而不是永远卡在"工作树有未提交改动"。
+func TestDesktopDispatchResumeSavesLeftoverWorkAfterRecoveryCode(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := newDispatchTestBoard(t)
+	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Interrupted run", ColumnID: flow.dev})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var formal atomic.Int32
+	run := dispatchRun{core: core, sessions: t.TempDir(), text: func() desktopText { return desktopTexts["zh-CN"] }}
+	run.host = func(_ context.Context, _, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+		if readOnly {
+			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
+		}
+		name := "second.txt"
+		if formal.Add(1) == 1 {
+			name = "leftover.txt"
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o600); err != nil {
+			return dispatchReply{}, err
+		}
+		if name == "leftover.txt" {
+			return dispatchReply{}, errUnconfirmedRun
+		}
+		return dispatchReply{Outcome: outcomeReady, Summary: "Resumed", Items: "- [x] Done"}, nil
+	}
+	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+	_ = run.handle(ctx, job)
+	got, err := core.GetCardDetail(ctx, card.ID)
+	code := job.retryCode(lastDesktopMarker(got))
+	if err != nil || code == "" || desktopDispatchRecovery(got, false) != dispatchAwaitingConfirmation {
+		t.Fatalf("interrupted run must wait for a recovery code: err=%v card=%+v", err, got)
+	}
+	if _, err := core.AddComment(ctx, human, card.ID, retryCommandPrefix+code); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.handle(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	got, err = core.GetCardDetail(ctx, card.ID)
+	if err != nil || got.ColumnID != flow.review || lastDesktopMarker(got) != completedDevelopment {
+		t.Fatalf("resumed run must hand off: err=%v card=%+v", err, got)
+	}
+	if files, err := gitOutput(ctx, board.ProjectPath, "ls-tree", "-r", "--name-only", got.Branch); err != nil || files != "leftover.txt\nsecond.txt" {
+		t.Fatalf("leftover and new work must both be on the branch: %q %v", files, err)
+	}
+}

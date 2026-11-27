@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -162,6 +163,9 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 		return err
 	}
 
+	if !job.review && planDir != workDir {
+		d.saveLeftoverWork(ctx, job, card, planDir)
+	}
 	session, err := taskDispatchSession(d.sessions, job, card.Key)
 	if err != nil {
 		return d.recordDispatchPreparationFailure(ctx, job, err, text.dispatchSession)
@@ -186,6 +190,11 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 	if err != nil {
 		return err
 	}
+	// 合并冲突被退回后研发会变基分支，此时用冲突时的项目提交代替旧提交，判断成果是否有效。
+	ancestor := before
+	if tip := rebaseTarget(card); tip != "" {
+		ancestor = tip
+	}
 	final, started, err := d.hostWithBackoff(ctx, job, workDir, dispatchPrompt(job, card, related, plan.Summary, false, text.dispatchOutputLanguage), false, session, card)
 	if err != nil {
 		if !started {
@@ -194,8 +203,11 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 		return d.recordDispatchFailure(ctx, job, err, text)
 	}
 	latest, err := d.checkJob(ctx, job)
-	if err != nil || latest.Version != card.Version || latest.ColumnID != card.ColumnID || !sameHumanComments(card.Comments, latest.Comments) {
+	if err != nil || latest.ColumnID != card.ColumnID {
 		return d.recordDispatchFailure(ctx, job, errDesktopClaimChanged, text)
+	}
+	if latest.Version != card.Version || !sameHumanComments(card.Comments, latest.Comments) {
+		return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, latest, text)
 	}
 	if job.review {
 		if final.Outcome != "passed" && final.Outcome != "failed" && final.Outcome != "waiting" {
@@ -235,10 +247,6 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 			return d.recordDispatchFailure(ctx, job, err, text)
 		}
 	} else {
-		ancestor := before
-		if tip := rebaseTarget(latest); tip != "" {
-			ancestor = tip
-		}
 		head, err := dispatchCommitAfter(ctx, workDir, branch, before, ancestor, dispatchCommitMessage(latest.Key, latest.Title))
 		if err != nil {
 			return d.recordDispatchFailure(ctx, job, err, text)
@@ -255,6 +263,64 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 	}
 	_, err = d.core.FinishCardWithExt(ctx, job.actor(), job.id, kanban.FinishCardInput{Summary: summary, ColumnID: job.flow.review, Branch: branch, Version: &latest.Version, Top: true}, markerExt(completedDevelopment))
 	return err
+}
+
+// supersedeFormalRun 处理宿主执行期间任务被人改动（评论、描述等）的情况。
+// 宿主没看到新内容，这次结果不能交接；但它已经做的改动不能丢，也不该逼人贴恢复码。
+// 研发阶段先把未提交的改动存成提交；然后留一条带"暂缓"标记的说明并把任务排回队列，
+// 下一轮会带着最新内容在同一个工作树上接着做。审查用的是一次性检出，不需要保存。
+func (d *dispatchRun) supersedeFormalRun(ctx context.Context, job dispatchJob, dir, branch, before, ancestor string, latest *kanban.CardDetail, text desktopText) error {
+	if !job.review {
+		if err := checkoutUnchanged(ctx, dir, before); err != nil {
+			if _, err := dispatchCommitAfter(ctx, dir, branch, before, ancestor, leftoverCommitMessage(latest.Key, latest.Title)); err != nil {
+				return d.recordDispatchFailure(ctx, job, errDesktopClaimChanged, text)
+			}
+		}
+	}
+	if _, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, text.dispatchSuperseded, markerExt(job.deferredMarker())); err != nil {
+		return err
+	}
+	return errDispatchPlanSuperseded
+}
+
+// leftoverCommitMessage 生成"进行中改动"的提交说明，在任务提交说明前加 WIP 前缀以便识别。
+func leftoverCommitMessage(key, title string) string {
+	return "WIP " + dispatchCommitMessage(key, title)
+}
+
+// leftoverFromUnconfirmedRun 判断研发任务最近一次桌面执行是否没有被确认。
+// 从新到旧找本阶段的派发标记：先遇到开始标记或恢复码，说明上次执行被打断后由人确认续做；
+// 先遇到交接或暂缓标记，说明上次已有明确结果，工作树里的改动不是桌面端留下的。
+func leftoverFromUnconfirmedRun(card *kanban.CardDetail, job dispatchJob) bool {
+	for i := len(card.Comments) - 1; i >= 0; i-- {
+		comment := card.Comments[i]
+		if comment.AuthorKind != string(kanban.ActorAgent) {
+			continue
+		}
+		marker := commentMarker(comment)
+		switch {
+		case marker == job.startedMarker() || job.retryCode(marker) != "":
+			return true
+		case marker == completedDevelopment || marker == job.deferredMarker():
+			return false
+		}
+	}
+	return false
+}
+
+// saveLeftoverWork 在续做研发前，把上次被打断的执行留在任务工作树里的改动存成提交。
+// 否则这些未提交的改动会让后续准备工作树的步骤报错，任务永远卡在待核对。
+// 只处理确认由桌面端上次执行留下的改动；保存失败只记日志，后续准备步骤会照常报告原因。
+func (d *dispatchRun) saveLeftoverWork(ctx context.Context, job dispatchJob, card *kanban.CardDetail, dir string) {
+	if !leftoverFromUnconfirmedRun(card, job) {
+		return
+	}
+	if status, err := gitOutput(ctx, dir, "status", "--porcelain", "--untracked-files=all"); err != nil || status == "" {
+		return
+	}
+	if err := commitPendingChanges(ctx, dir, leftoverCommitMessage(card.Key, card.Title)); err != nil {
+		slog.Warn("desktop dispatch could not save leftover work", "card", card.Key, "error", err)
+	}
 }
 
 // keepLease 在后台定期核对任务仍归这位工程师持有，并在租约快到期时续上；

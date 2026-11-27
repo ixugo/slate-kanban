@@ -26,9 +26,9 @@ type desktopText struct {
 	about, settings, hide, hideOthers, showAll                                     string
 	dispatchNode, dispatchContext, dispatchPlan, dispatchSession, dispatchWorktree string
 
-	dispatchOutputLanguage, dispatchProjectPath                 string
-	dispatchPriorUnconfirmed, dispatchUnconfirmed               string
-	dispatchRetryInstruction, dispatchCommit, dispatchTaskItems string
+	dispatchOutputLanguage, dispatchProjectPath                                     string
+	dispatchPriorUnconfirmed, dispatchUnconfirmed                                   string
+	dispatchRetryInstruction, dispatchCommit, dispatchTaskItems, dispatchSuperseded string
 
 	dispatchMerged, dispatchMergeBlocked, dispatchMergeConflict string
 }
@@ -54,6 +54,7 @@ var desktopTexts = map[string]desktopText{
 		dispatchUnconfirmed:      "Desktop dispatch could not confirm the formal execution result.",
 		dispatchRetryInstruction: "Confirm the prior host has stopped, then inspect the task worktree and results. To authorize another dispatch, post this exact text as a new human comment:",
 		dispatchCommit:           "Commit: `%s`.", dispatchTaskItems: "Task items",
+		dispatchSuperseded: "The task changed while the host was running, so this result was not handed off. Work already done is kept in the task worktree, and the task will run again with the latest content.",
 
 		dispatchMerged:        "Slate desktop integrated the reviewed commits into the project's current branch.",
 		dispatchMergeBlocked:  "Slate desktop could not integrate the approved branch:\n\n```\n%s\n```\n\nThe review result is kept and the card stays in Review. Fix the cause, then add a comment on the card to try the integration again.",
@@ -79,6 +80,7 @@ var desktopTexts = map[string]desktopText{
 		dispatchUnconfirmed:      "桌面派发未能确认正式执行结果。",
 		dispatchRetryInstruction: "请确认之前的宿主已停止，然后检查任务工作树和执行结果。要授权重新派发，请复制下方完整文字，作为一条新的人工评论发送：",
 		dispatchCommit:           "提交：`%s`。", dispatchTaskItems: "任务项",
+		dispatchSuperseded: "宿主执行期间任务内容有变化，本次结果没有交接。已完成的改动保留在任务工作树里，任务会按最新内容重新执行。",
 
 		dispatchMerged:        "Slate 桌面端已把审查通过的提交合入项目当前分支。",
 		dispatchMergeBlocked:  "Slate 桌面端无法合并已审查通过的分支：\n\n```\n%s\n```\n\n审查结论已保留，任务停在审查列。处理好原因后，在卡片下留一条评论即可重试合并。",
@@ -104,6 +106,7 @@ var desktopTexts = map[string]desktopText{
 		dispatchUnconfirmed:      "桌面派發未能確認正式執行結果。",
 		dispatchRetryInstruction: "請確認之前的宿主已停止，然後檢查任務工作樹和執行結果。若要授權重新派發，請複製下方完整文字，作為一則新的人工留言送出：",
 		dispatchCommit:           "提交：`%s`。", dispatchTaskItems: "任務項",
+		dispatchSuperseded: "宿主執行期間任務內容有變化，本次結果沒有交接。已完成的改動保留在任務工作樹裡，任務會依最新內容重新執行。",
 
 		dispatchMerged:        "Slate 桌面端已將審查通過的提交合入專案目前分支。",
 		dispatchMergeBlocked:  "Slate 桌面端無法合併已審查通過的分支：\n\n```\n%s\n```\n\n審查結論已保留，任務停在審查列。處理好原因後，在卡片下留一則評論即可重試合併。",
@@ -129,6 +132,7 @@ var desktopTexts = map[string]desktopText{
 		dispatchUnconfirmed:      "デスクトップで正式な実行結果を確認できませんでした。",
 		dispatchRetryInstruction: "以前のホストが停止したことを確認してから、タスクの作業ツリーと実行結果を確認してください。再割り当てを許可するには、次の文字列をそのまま新しい手動コメントとして投稿してください：",
 		dispatchCommit:           "コミット：`%s`。", dispatchTaskItems: "タスク項目",
+		dispatchSuperseded: "ホストの実行中にタスクが変更されたため、今回の結果は引き継ぎませんでした。完了済みの変更はタスクのワークツリーに残り、最新の内容で再実行されます。",
 
 		dispatchMerged:        "Slate デスクトップが、レビュー済みのコミットをプロジェクトの現在のブランチに統合しました。",
 		dispatchMergeBlocked:  "Slate デスクトップは承認済みのブランチを統合できませんでした：\n\n```\n%s\n```\n\nレビュー結果は保持され、カードはレビューに残ります。原因を解消してから、カードにコメントを追加すると統合を再試行します。",
