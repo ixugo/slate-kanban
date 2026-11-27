@@ -1,0 +1,249 @@
+package desktop
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"slate-kanban/internal/core/kanban"
+)
+
+// 假的 claude 命令行程序：按提示词判断当前是规划、研发还是审查阶段，
+// 把每次被调用的阶段、权限模式、工作目录和会话号追加到日志里，再按阶段给出和真实 claude
+// 一致的 `--output-format json` 回执。研发阶段会在工作目录里真的写文件（不提交，由桌面端代提交），
+// 审查阶段会检查被审文件确实在检出里。环境变量可让研发中途失败，或让审查给出指定结论。
+const fakeClaudeScript = `#!/bin/sh
+prompt=$(cat)
+mode=""
+session=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --permission-mode) mode="$2"; shift ;;
+    --session-id|--resume) session="$2"; shift ;;
+  esac
+  shift
+done
+emit() {
+  printf '{"is_error":false,"session_id":"%s","result":"{\\"outcome\\":\\"%s\\",\\"summary\\":\\"%s\\",\\"items\\":\\"%s\\"}"}' "$session" "$1" "$2" "$3"
+}
+case "$prompt" in
+  *"Outcome must be plan or clarify."*) stage=plan ;;
+  *"Outcome must be passed, failed or waiting."*) stage=review ;;
+  *) stage=develop ;;
+esac
+printf '%s|%s|%s|%s\n' "$stage" "$mode" "$(pwd -P)" "$session" >> "$FAKE_CLAUDE_LOG"
+case "$stage" in
+  plan) emit plan "Plan from claude" "" ;;
+  develop)
+    printf 'from claude\n' > feature.txt
+    if [ -n "$FAKE_CLAUDE_FAIL" ]; then exit 1; fi
+    emit ready "Implemented by claude" "- [x] Add feature" ;;
+  review)
+    if [ ! -f feature.txt ]; then emit failed "feature.txt is missing" ""; exit 0; fi
+    emit "${FAKE_CLAUDE_REVIEW:-passed}" "Reviewed by claude" "" ;;
+esac
+`
+
+// installFakeClaude 把假的 claude 放进临时目录并排到 PATH 最前面，返回调用日志的路径。
+// 派发代码通过 exec.CommandContext 启动它，和启动真实 claude 的路径完全相同。
+func installFakeClaude(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("executable fixtures are POSIX shell scripts")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(fakeClaudeScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(dir, "calls.log")
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKE_CLAUDE_LOG", log)
+	return log
+}
+
+// claudeCall 是日志里的一次 claude 调用。
+type claudeCall struct{ stage, mode, dir, session string }
+
+// readClaudeCalls 读出假 claude 的全部调用记录，按发生顺序返回。
+func readClaudeCalls(t *testing.T, log string) []claudeCall {
+	t.Helper()
+	raw, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []claudeCall
+	for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
+		parts := strings.Split(line, "|")
+		if len(parts) != 4 {
+			t.Fatalf("bad call log line %q", line)
+		}
+		calls = append(calls, claudeCall{parts[0], parts[1], parts[2], parts[3]})
+	}
+	return calls
+}
+
+// waitCardColumn 轮询到任务进入指定列，超时则报错。
+func waitCardColumn(t *testing.T, core kanban.Core, id, column int64) *kanban.CardDetail {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		card, err := core.GetCardDetail(t.Context(), id)
+		if err == nil && card.ColumnID == column && !card.ClaimActive {
+			return card
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	card, _ := core.GetCardDetail(t.Context(), id)
+	t.Fatalf("card did not reach column %d: %+v", column, card)
+	return nil
+}
+
+// 完整的自动派发：待办任务由调度器领取，研发工程师通过 exec 启动 claude 规划并写代码，
+// 桌面端代为提交后交接到审查列；审查工程师再启动 claude 审查，通过后桌面端把提交合并进项目分支，
+// 任务进入完成列并清理工作树和分支。全过程用生产代码里的 localDispatchHost，不替换任何一环。
+func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
+	log := installFakeClaude(t)
+	ctx := t.Context()
+	core, human, board, flow := setupMergeTest(t)
+	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Add feature file", ColumnID: flow.todo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, review := board.Engineers[0], board.Engineers[2]
+	snapshot, err := core.BoardSnapshot(ctx, board.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	run := dispatchRun{
+		core:     core,
+		config:   dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{dev.ID: "claude", review.ID: "claude"}},
+		host:     localDispatchHost,
+		sessions: t.TempDir(),
+		update:   func(int64, engineerStatus) {},
+	}
+	go func() {
+		defer close(done)
+		run.run(runCtx, snapshot)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+
+	got := waitCardColumn(t, core, card.ID, flow.done)
+	cancel()
+	<-done
+
+	head := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
+	if !slices.Equal(got.MergedCommits, []string{head[:6]}) {
+		t.Fatalf("merged commits %v, project head %s", got.MergedCommits, head)
+	}
+	if subject := mergeTestGit(t, board.ProjectPath, "log", "-1", "--format=%s"); subject != card.Key+" Add feature file" {
+		t.Fatalf("unexpected merged commit subject %q", subject)
+	}
+	if data, err := os.ReadFile(filepath.Join(board.ProjectPath, "feature.txt")); err != nil || string(data) != "from claude\n" {
+		t.Fatalf("project branch lacks the merged file: %q %v", data, err)
+	}
+	worktree, err := taskWorktreePath(board.ProjectPath, card.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(worktree); !os.IsNotExist(err) || mergeTestGit(t, board.ProjectPath, "branch", "--list", got.Branch) != "" {
+		t.Fatalf("task worktree or branch was not cleaned up: %v", err)
+	}
+	bodies := make([]string, len(got.Comments))
+	for i, comment := range got.Comments {
+		bodies[i] = comment.Body
+	}
+	for _, want := range []string{"Plan from claude", "Implemented by claude", "Reviewed by claude"} {
+		if !slices.ContainsFunc(bodies, func(body string) bool { return strings.Contains(body, want) }) {
+			t.Errorf("card comments lack %q: %q", want, bodies)
+		}
+	}
+
+	calls := readClaudeCalls(t, log)
+	wantStages := []string{"plan", "develop", "plan", "review"}
+	wantModes := []string{"plan", "acceptEdits", "plan", "acceptEdits"}
+	if len(calls) != len(wantStages) {
+		t.Fatalf("want %d claude invocations, got %+v", len(wantStages), calls)
+	}
+	for i, call := range calls {
+		if call.stage != wantStages[i] || call.mode != wantModes[i] {
+			t.Errorf("call %d: want %s/%s, got %s/%s", i, wantStages[i], wantModes[i], call.stage, call.mode)
+		}
+	}
+	if calls[1].dir != worktree {
+		t.Errorf("development must run in the task worktree %q, ran in %q", worktree, calls[1].dir)
+	}
+	if calls[3].dir == worktree || calls[3].dir == board.ProjectPath {
+		t.Errorf("review must run in a disposable checkout, ran in %q", calls[3].dir)
+	}
+	if calls[1].session == "" || calls[3].session == "" || calls[0].session != "" {
+		t.Errorf("formal runs need a persisted session and planning must not have one: %+v", calls)
+	}
+}
+
+// claude 在研发中途异常退出：桌面端不能把半成品当作成果交接，
+// 任务留在进行中并留下恢复码，项目分支不受影响。
+func TestDesktopDispatchClaudeCrashLeavesTaskForHumanRecovery(t *testing.T) {
+	log := installFakeClaude(t)
+	t.Setenv("FAKE_CLAUDE_FAIL", "1")
+	ctx := t.Context()
+	core, human, board, flow := setupMergeTest(t)
+	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Crashing run", ColumnID: flow.dev})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainBefore := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
+	run := dispatchRun{core: core, host: localDispatchHost, sessions: t.TempDir()}
+	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "claude", flow: flow, project: board.ProjectPath}
+	if err := run.handle(ctx, job); err == nil {
+		t.Fatal("a crashed host must not be reported as success")
+	}
+	got, err := core.GetCardDetail(ctx, card.ID)
+	if err != nil || got.ColumnID != flow.dev || got.ClaimActive || job.retryCode(lastDesktopMarker(got)) == "" {
+		t.Fatalf("crashed run must wait for a recovery code: err=%v card=%+v", err, got)
+	}
+	if mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD") != mainBefore {
+		t.Error("project branch moved although development never finished")
+	}
+	if calls := readClaudeCalls(t, log); len(calls) != 2 || calls[1].stage != "develop" {
+		t.Errorf("want one plan and one failed development run, got %+v", calls)
+	}
+}
+
+// 审查的 claude 判定不通过：任务退回进行中，桌面端不合并任何提交。
+func TestDesktopDispatchClaudeReviewFailureReturnsTaskWithoutMerge(t *testing.T) {
+	installFakeClaude(t)
+	t.Setenv("FAKE_CLAUDE_REVIEW", "failed")
+	ctx := t.Context()
+	core, human, board, flow := setupMergeTest(t)
+	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Rejected work", ColumnID: flow.dev})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainBefore := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
+	run := dispatchRun{core: core, host: localDispatchHost, sessions: t.TempDir()}
+	devJob := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "claude", flow: flow, project: board.ProjectPath}
+	if err := run.handle(ctx, devJob); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := core.GetCardDetail(ctx, card.ID); err != nil || got.ColumnID != flow.review {
+		t.Fatalf("development must hand off to review: err=%v card=%+v", err, got)
+	}
+	reviewJob := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "claude", flow: flow, project: board.ProjectPath}
+	if err := run.handle(ctx, reviewJob); err != nil {
+		t.Fatal(err)
+	}
+	got, err := core.GetCardDetail(ctx, card.ID)
+	if err != nil || got.ColumnID != flow.dev || len(got.MergedCommits) != 0 || got.ClaimActive {
+		t.Fatalf("failed review must return the task unmerged: err=%v card=%+v", err, got)
+	}
+	if mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD") != mainBefore {
+		t.Error("project branch moved although review failed")
+	}
+}
