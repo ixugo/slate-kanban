@@ -277,16 +277,49 @@ func localDispatchHost(ctx context.Context, host, dir, prompt string, readOnly b
 	return reply, nil
 }
 
+// parseDispatchReply 把宿主的最终输出解析成回执，格式或长度不合格就按"结果未确认"处理。
+// codex 有 JSON Schema 约束，items 一定是字符串；claude 等没有约束的宿主常把空的 items 写成
+// 空数组或 null，把任务项写成字符串数组。内容合格就接受并换算成换行分隔的字符串，
+// 其余类型（对象、非字符串元素）仍视为不合格。
 func parseDispatchReply(raw []byte) (dispatchReply, error) {
-	var reply dispatchReply
+	var wire struct {
+		Outcome string `json:"outcome"`
+		Summary string `json:"summary"`
+		Items   any    `json:"items"`
+	}
 	raw = bytes.TrimSpace(raw)
 	raw = bytes.TrimPrefix(raw, []byte("\x60\x60\x60json\n"))
 	raw = bytes.TrimSuffix(raw, []byte("\n\x60\x60\x60"))
-	if len(raw) > 64*1024 || json.Unmarshal(raw, &reply, json.RejectUnknownMembers(true)) != nil ||
-		strings.TrimSpace(reply.Summary) == "" || len([]rune(reply.Summary)) > 14000 || len([]rune(reply.Items)) > 6000 {
+	if len(raw) > 64*1024 || json.Unmarshal(raw, &wire, json.RejectUnknownMembers(true)) != nil {
 		return dispatchReply{}, errUnconfirmedRun
 	}
-	return reply, nil
+	items, ok := replyItems(wire.Items)
+	if !ok || strings.TrimSpace(wire.Summary) == "" || len([]rune(wire.Summary)) > 14000 || len([]rune(items)) > 6000 {
+		return dispatchReply{}, errUnconfirmedRun
+	}
+	return dispatchReply{Outcome: wire.Outcome, Summary: wire.Summary, Items: items}, nil
+}
+
+// replyItems 把回执里的 items 统一成字符串：缺省或 null 为空，字符串原样，字符串数组按行拼接；
+// 其他类型返回 false。
+func replyItems(value any) (string, bool) {
+	switch v := value.(type) {
+	case nil:
+		return "", true
+	case string:
+		return v, true
+	case []any:
+		lines := make([]string, len(v))
+		for i, element := range v {
+			line, ok := element.(string)
+			if !ok {
+				return "", false
+			}
+			lines[i] = line
+		}
+		return strings.Join(lines, "\n"), true
+	}
+	return "", false
 }
 
 func providerBackoff(message string) bool {

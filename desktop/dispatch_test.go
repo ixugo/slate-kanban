@@ -1823,3 +1823,37 @@ func TestDesktopDispatchResumeSavesLeftoverWorkAfterRecoveryCode(t *testing.T) {
 		t.Fatalf("leftover and new work must both be on the branch: %q %v", files, err)
 	}
 }
+
+// 没有 JSON Schema 约束的宿主（例如 claude）常把 items 写成数组或 null，而不是字符串。
+// 这类回执内容是合格的，不能因为类型不同就当作"结果无法确认"；真正不合格的回执仍要拒绝。
+func TestParseDispatchReplyAcceptsItemsAsArrayOrNull(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, items string
+		ok               bool
+	}{
+		{"string", `{"outcome":"ready","summary":"s","items":"- [x] a"}`, "- [x] a", true},
+		{"empty array", `{"outcome":"plan","summary":"s","items":[]}`, "", true},
+		{"null", `{"outcome":"plan","summary":"s","items":null}`, "", true},
+		{"missing", `{"outcome":"plan","summary":"s"}`, "", true},
+		{"string array", `{"outcome":"ready","summary":"s","items":["- [x] a","- [ ] b"]}`, "- [x] a\n- [ ] b", true},
+		{"fenced", "```json\n{\"outcome\":\"plan\",\"summary\":\"s\",\"items\":[]}\n```", "", true},
+		{"object items", `{"outcome":"ready","summary":"s","items":{"a":1}}`, "", false},
+		{"non-string element", `{"outcome":"ready","summary":"s","items":[1]}`, "", false},
+		{"empty summary", `{"outcome":"plan","summary":" ","items":[]}`, "", false},
+		{"unknown field", `{"outcome":"plan","summary":"s","items":[],"extra":1}`, "", false},
+		{"not json", `plain text`, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reply, err := parseDispatchReply([]byte(tc.raw))
+			if tc.ok != (err == nil) {
+				t.Fatalf("want ok=%v, got reply=%+v err=%v", tc.ok, reply, err)
+			}
+			if tc.ok && (reply.Items != tc.items || reply.Outcome == "" || reply.Summary != "s") {
+				t.Fatalf("unexpected reply %+v", reply)
+			}
+			if !tc.ok && !errors.Is(err, errUnconfirmedRun) {
+				t.Fatalf("invalid receipt must be unconfirmed, got %v", err)
+			}
+		})
+	}
+}
