@@ -30,6 +30,9 @@ type subscription struct {
 	ch chan struct{}
 }
 
+// 所有看板的订阅使用保留键，与实际看板的正数主键隔离。
+const allBoardsSubscription = -1
+
 // NewHub 创建一个空的唤醒器。
 func NewHub() *Hub {
 	return &Hub{
@@ -60,6 +63,11 @@ func (h *Hub) Subscribe(boardID int64) (<-chan struct{}, func()) {
 	return s.ch, cancel
 }
 
+// SubscribeAll 订阅所有看板的更新信号，用于按工程师而非单个项目调度任务。
+func (h *Hub) SubscribeAll() (<-chan struct{}, func()) {
+	return h.Subscribe(allBoardsSubscription)
+}
+
 // Register 注册一个长期观察者。key 重复会 panic，防止悄悄覆盖；
 // 应该只在程序启动、开始处理请求之前调用。
 func (h *Hub) Register(key string, fn func(context.Context, Published) error) {
@@ -70,10 +78,12 @@ func (h *Hub) Register(key string, fn func(context.Context, Published) error) {
 // 某个等待者没来得及取走上一次信号时，这一次直接合并，不会拖慢提交请求的流程。
 func (h *Hub) publish(ctx context.Context, p Published) error {
 	h.mu.Lock()
-	for s := range h.subs[p.BoardID] {
-		select {
-		case s.ch <- struct{}{}:
-		default:
+	for _, id := range []int64{p.BoardID, allBoardsSubscription} {
+		for s := range h.subs[id] {
+			select {
+			case s.ch <- struct{}{}:
+			default:
+			}
 		}
 	}
 	h.mu.Unlock()

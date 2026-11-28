@@ -69,6 +69,11 @@ func (c Core) Subscribe(boardID int64) (<-chan struct{}, func()) {
 	return c.hub.Subscribe(boardID)
 }
 
+// SubscribeAll 订阅任一看板更新的唤醒信号，调用方结束等待时必须取消订阅。
+func (c Core) SubscribeAll() (<-chan struct{}, func()) {
+	return c.hub.SubscribeAll()
+}
+
 // Observe 注册一个长期观察者，每次有看板提交更新就会被调用，例如 MCP 层据此发资源更新通知。
 // 只能在程序启动、开始处理请求之前调用；key 重复会 panic。
 func (c Core) Observe(key string, fn func(context.Context, Published) error) {

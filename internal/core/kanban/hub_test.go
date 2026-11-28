@@ -39,6 +39,28 @@ func TestHubWakesOnlyTheSameBoard(t *testing.T) {
 	}
 }
 
+// TestHubWakesGlobalSubscriber 验证全局订阅可收到任意看板的更新，取消后不再收到。
+func TestHubWakesGlobalSubscriber(t *testing.T) {
+	hub := kanban.NewHub()
+	ch, cancel := hub.SubscribeAll()
+	defer cancel()
+	for _, id := range []int64{1, 2} {
+		if err := kanban.PublishForTest(hub, kanban.Published{BoardID: id}); err != nil {
+			t.Fatal(err)
+		}
+		if !signaled(ch, time.Second) {
+			t.Fatalf("global subscriber missed board %d", id)
+		}
+	}
+	cancel()
+	if err := kanban.PublishForTest(hub, kanban.Published{BoardID: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if signaled(ch, 50*time.Millisecond) {
+		t.Fatal("global subscription was not canceled")
+	}
+}
+
 // TestHubCoalescesSignals 验证等待者没来得及取信号时，多次广播合并成一次唤醒，
 // 并且广播本身不会因为通道已满而阻塞。
 func TestHubCoalescesSignals(t *testing.T) {
