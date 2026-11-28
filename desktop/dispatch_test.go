@@ -1105,13 +1105,14 @@ func TestDesktopDispatchCrashedExecutionResumesWithoutConfirmation(t *testing.T)
 	}
 	waitDesktopCheck(t, interrupted)
 	time.Sleep(100 * time.Millisecond)
-	if calls.Load() != 2 {
-		t.Fatalf("expected one plan and one failed execution, got %d host calls", calls.Load())
+	// 一次规划，加上第一次执行和用完次数的自动重跑。
+	if want := int32(1 + 1 + dispatchUnconfirmedRetries); calls.Load() != want {
+		t.Fatalf("expected one plan and %d failed executions, got %d host calls", 1+dispatchUnconfirmedRetries, calls.Load())
 	}
 	if _, err := core.AddComment(ctx, human, card.ID, "Please try again."); err != nil {
 		t.Fatal(err)
 	}
-	waitDesktopCheck(t, func() bool { return calls.Load() == 4 })
+	waitDesktopCheck(t, func() bool { return calls.Load() == 2*int32(1+1+dispatchUnconfirmedRetries) })
 }
 
 func TestDesktopDispatchProviderRefusalLeavesNoteOnlyWhenWorktreeChanged(t *testing.T) {
@@ -1866,9 +1867,9 @@ func TestDesktopDispatchHumanCommentDuringRunKeepsWorkAndRequeues(t *testing.T) 
 // 下一次派发不要求任何确认：先把这些改动存成 WIP 提交，宿主在其上继续并交接。
 func TestDesktopDispatchResumeSavesLeftoverWork(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		crash bool
-	}{{"crashed host", true}, {"manual edit", false}} {
+		name    string
+		crashes int // 执行阶段开头连续崩溃几次
+	}{{"crashed host", dispatchUnconfirmedRetries + 1}, {"manual edit", 0}, {"recovers after one crash", 1}} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			core, human, board, flow := newDispatchTestBoard(t)
@@ -1883,7 +1884,7 @@ func TestDesktopDispatchResumeSavesLeftoverWork(t *testing.T) {
 					return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
 				}
 				name := "second.txt"
-				if formal.Add(1) == 1 && tc.crash {
+				if int(formal.Add(1)) <= tc.crashes {
 					name = "leftover.txt"
 				}
 				if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o600); err != nil {
@@ -1896,11 +1897,11 @@ func TestDesktopDispatchResumeSavesLeftoverWork(t *testing.T) {
 			}
 			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
 			want := "leftover.txt\nsecond.txt"
-			if tc.crash {
+			if tc.crashes > dispatchUnconfirmedRetries {
 				if err := run.handle(ctx, job); !errors.Is(err, errUnconfirmedRun) {
 					t.Fatalf("a crashed host must be unconfirmed, got %v", err)
 				}
-			} else {
+			} else if tc.crashes == 0 {
 				// 人手动在任务工作树里留下一个未提交文件：先经一次规划建出工作树。
 				dir, err := taskWorktreePath(board.ProjectPath, "DISP-1")
 				if err != nil {
@@ -1927,7 +1928,9 @@ func TestDesktopDispatchResumeSavesLeftoverWork(t *testing.T) {
 			if files, err := gitOutput(ctx, board.ProjectPath, "ls-tree", "-r", "--name-only", got.Branch); err != nil || files != want {
 				t.Fatalf("leftover and new work must both be on the branch: %q %v", files, err)
 			}
-			if subjects, err := gitOutput(ctx, board.ProjectPath, "log", "--format=%s", "-3", got.Branch); err != nil || !strings.Contains(subjects, "WIP "+got.Key) {
+			// 自动重跑在原工作树上接着做，半成品随最终交付一起提交，不会单独存 WIP。
+			inPlace := tc.crashes > 0 && tc.crashes <= dispatchUnconfirmedRetries
+			if subjects, err := gitOutput(ctx, board.ProjectPath, "log", "--format=%s", "-3", got.Branch); err != nil || (!inPlace && !strings.Contains(subjects, "WIP "+got.Key)) {
 				t.Fatalf("leftover work must be saved as a WIP commit: %q %v", subjects, err)
 			}
 		})
