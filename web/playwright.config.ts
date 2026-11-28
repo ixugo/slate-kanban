@@ -1,0 +1,20 @@
+import { defineConfig } from '@playwright/test'
+
+/** Playwright 只跑 e2e 目录里的 *.e2e.ts，不会进 vitest */
+export default defineConfig({
+  testDir: './e2e',
+  testMatch: '**/*.e2e.ts',
+  fullyParallel: false,
+  workers: 1,
+  reporter: 'list',
+  use: {
+    baseURL: 'http://127.0.0.1:5199',
+    headless: true,
+  },
+  webServer: {
+    command: 'npx vite --config vite.e2e.config.ts',
+    url: 'http://127.0.0.1:5199/e2e/ime.html',
+    reuseExistingServer: !process.env.CI,
+    timeout: 120_000,
+  },
+})

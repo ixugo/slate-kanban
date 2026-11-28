@@ -9,6 +9,7 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",
+    "e2e:ime": "playwright test --config playwright.config.ts",
     "typecheck": "tsc -b",
     "size": "node scripts/check-size.mjs"
   },
