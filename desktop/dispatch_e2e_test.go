@@ -244,8 +244,8 @@ func TestDesktopDispatchClaudeCrashResumesFromLeftoverWork(t *testing.T) {
 	if content := mergeTestGit(t, board.ProjectPath, "show", got.Branch+":feature.txt"); content != "fixed by claude" {
 		t.Fatalf("the resumed run must build on the leftover work, got %q", content)
 	}
-	if calls := readClaudeCalls(t, log); len(calls) != 6 {
-		t.Errorf("want two plans and four development runs (the first dispatch retried twice), got %+v", calls)
+	if calls := readClaudeCalls(t, log); len(calls) != 5 {
+		t.Errorf("want one plan on resume plus the first dispatch plan and four development runs (the first dispatch retried twice), got %+v", calls)
 	}
 }
 

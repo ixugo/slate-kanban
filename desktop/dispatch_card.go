@@ -139,7 +139,19 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 		planDir = selected
 	}
 
-	plan, _, planErr := d.hostWithBackoff(ctx, job, planDir, dispatchPrompt(job, card, related, "", true, text.dispatchOutputLanguage), true, dispatchSession{}, card)
+	var plan dispatchReply
+	var planErr error
+	reusedPlan := false
+	if !job.review {
+		if summary, ok := findReusableDevelopmentPlan(card, job); ok {
+			plan = dispatchReply{Outcome: "plan", Summary: summary}
+			reusedPlan = true
+		} else {
+			plan, _, planErr = d.hostWithBackoff(ctx, job, planDir, dispatchPrompt(job, card, related, "", true, text.dispatchOutputLanguage), true, dispatchSession{}, card)
+		}
+	} else {
+		plan, _, planErr = d.hostWithBackoff(ctx, job, planDir, dispatchPrompt(job, card, related, "", true, text.dispatchOutputLanguage), true, dispatchSession{}, card)
+	}
 	card, err = d.checkDispatchContext(ctx, job, card)
 	if err != nil {
 		return err
@@ -154,8 +166,10 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 	if plan.Outcome != "plan" && plan.Outcome != "clarify" {
 		return d.recordDispatchPreparationFailure(ctx, job, errUnconfirmedRun, text.dispatchPlan)
 	}
-	if _, err := d.core.AddComment(ctx, job.actor(), job.id, plan.Summary); err != nil {
-		return err
+	if !reusedPlan {
+		if _, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, plan.Summary, developmentPlanExt(card.Description)); err != nil {
+			return err
+		}
 	}
 	if plan.Outcome == "clarify" {
 		_, err := d.core.MoveCard(ctx, job.actor(), job.id, kanban.MoveCardInput{ColumnID: job.flow.inbox})
@@ -549,7 +563,11 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			}
 		}
 		if formal && !started {
-			if _, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, "", markerExt(job.startedMarker())); err != nil {
+			ext := markerExt(job.startedMarker())
+			if expected != nil {
+				ext = startedMarkerExt(job.startedMarker(), expected.Description)
+			}
+			if _, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, "", ext); err != nil {
 				return dispatchReply{}, false, err
 			}
 			started = true
