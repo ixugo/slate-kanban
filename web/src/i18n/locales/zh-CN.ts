@@ -163,7 +163,7 @@ export const zhCN: Messages = {
     viewToggle: '看板或列表视图',
     viewBoard: '看板视图',
     viewList: '列表视图',
-    dragDisabledSearch: '搜索或筛选时不能拖拽排序，清空后可拖动。',
+    dragDisabledSearch: '筛选时不能拖拽排序，清除筛选后可拖动。',
     collapseColumn: '收起「{{name}}」',
     expandColumn: '展开「{{name}}」，{{count}} 个任务',
     priority: { none: '无', low: '低', medium: '中', high: '高' },

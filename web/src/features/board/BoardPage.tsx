@@ -65,7 +65,7 @@ export default function BoardPage() {
 
   useDocumentTitle(snapshot?.name)
 
-  const searching = search.visibleIds !== null
+  const dragDisabled = filterCount > 0
 
   const focusFirstAdd = useCallback(() => {
     const first = columns[0]
@@ -163,7 +163,7 @@ export default function BoardPage() {
           onArchiveOpen={() => setArchive({ open: true, loaded: true })}
         />
         <ActiveFilters filters={filters} columns={columns} onChange={setFilters} />
-        {viewMode === 'board' && searching && (
+        {viewMode === 'board' && dragDisabled && (
           <p className="border-b bg-muted/40 px-3 py-1 text-center text-[11px] text-muted-foreground">{t('board.dragDisabledSearch')}</p>
         )}
         {viewMode === 'board' ? (
@@ -173,7 +173,8 @@ export default function BoardPage() {
             cardsById={cardsById}
             visibleIds={search.visibleIds}
             highlights={search.highlights}
-            dragDisabled={searching}
+            dragDisabled={dragDisabled}
+            onDragStart={() => search.setQuery('')}
             onMove={(cardId, plan) => move.mutate({ cardId, plan })}
             addColumnId={addColumnId}
             onAddOpen={setAddColumnId}

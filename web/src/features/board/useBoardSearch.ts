@@ -31,8 +31,13 @@ export interface BoardSearchState {
  */
 export function useBoardSearch(boardId: number | null, filterTerms: readonly string[] = []): BoardSearchState {
   const { t } = useTranslation()
-  const [query, setQuery] = useState('')
+  const [query, setInputQuery] = useState('')
   const [debouncedKeyword, setDebouncedKeyword] = useState('')
+
+  const setQuery = (value: string) => {
+    setInputQuery(value)
+    if (!value.trim()) setDebouncedKeyword('')
+  }
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedKeyword(query.trim()), DEBOUNCE_MS)
@@ -80,7 +85,7 @@ export function useBoardSearch(boardId: number | null, filterTerms: readonly str
     query,
     setQuery,
     visibleIds,
-    truncated: data?.result.truncated ?? false,
+    truncated: enabled && (data?.result.truncated ?? false),
     syntaxError,
     searching: enabled && isFetching,
     highlights,

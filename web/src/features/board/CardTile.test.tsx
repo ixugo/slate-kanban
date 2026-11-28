@@ -162,7 +162,7 @@ describe('CardTile 是指向任务的链接', () => {
     await user.keyboard('{Escape}')
   })
 
-  it('搜索中不能拖，但磁贴仍然是能点开的链接，也不对读屏标成不可用', async () => {
+  it('搜索中普通点击仍能打开任务，也不对读屏标成不可用', async () => {
     const user = userEvent.setup()
     renderBoard('/b/1', {
       'GET /api/v1/boards/:id/cards': { cards: [alpha], total: 1, truncated: false },
@@ -170,13 +170,33 @@ describe('CardTile 是指向任务的链接', () => {
     await screen.findByText('Beta')
     await user.type(screen.getByPlaceholderText(en.search.placeholder), 'alpha')
     await waitFor(() => expect(screen.queryByText('Beta')).toBeNull(), { timeout: 3000 })
-    expect(screen.getByText(en.board.dragDisabledSearch)).toBeInTheDocument()
+    expect(screen.queryByText(en.board.dragDisabledSearch)).toBeNull()
     const link = screen.getByRole('link', { name: '#1 Alpha' })
     expect(link).not.toHaveAttribute('aria-disabled')
     await user.click(link)
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     expect(screen.getByTestId('location')).toHaveTextContent('/b/1?card=1')
   })
+  it('搜索结果进入键盘拖拽时立即清空搜索，取消后保留完整列表', async () => {
+    const user = userEvent.setup()
+    renderBoard('/b/1', {
+      'GET /api/v1/boards/:id/cards': { cards: [alpha], total: 1, truncated: false },
+    })
+    await screen.findByText('Beta')
+    const input = screen.getByPlaceholderText(en.search.placeholder)
+    await user.type(input, 'alpha')
+    await waitFor(() => expect(screen.queryByText('Beta')).toBeNull())
+    const link = screen.getByRole('link', { name: '#1 Alpha' })
+    link.focus()
+    await user.keyboard(' ')
+    expect(input).toHaveValue('')
+    expect(screen.getByText('Beta')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(input).toHaveValue('')
+    expect(screen.getByRole('link', { name: '#1 Alpha' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '#2 Beta' })).toBeInTheDocument()
+  })
+
 })
 
 describe('看板搜索高亮', () => {

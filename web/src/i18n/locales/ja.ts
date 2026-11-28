@@ -163,7 +163,7 @@ export const ja: Messages = {
     viewToggle: 'ボードまたはリスト表示',
     viewBoard: 'ボード表示',
     viewList: 'リスト表示',
-    dragDisabledSearch: '検索や絞り込み中はドラッグできません。解除してください。',
+    dragDisabledSearch: '絞り込み中はドラッグできません。絞り込みを解除してください。',
     collapseColumn: '「{{name}}」を折りたたむ',
     expandColumn: '「{{name}}」を展開（{{count}} 件）',
     priority: { none: 'なし', low: '低', medium: '中', high: '高' },

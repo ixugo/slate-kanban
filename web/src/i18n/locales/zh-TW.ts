@@ -163,7 +163,7 @@ export const zhTW: Messages = {
     viewToggle: '看板或列表檢視',
     viewBoard: '看板檢視',
     viewList: '列表檢視',
-    dragDisabledSearch: '搜尋或篩選時無法拖曳排序，清空後可拖動。',
+    dragDisabledSearch: '篩選時無法拖曳排序，清除篩選後可拖動。',
     collapseColumn: '收合「{{name}}」',
     expandColumn: '展開「{{name}}」，{{count}} 個任務',
     priority: { none: '無', low: '低', medium: '中', high: '高' },

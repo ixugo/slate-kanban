@@ -166,7 +166,7 @@ export const en = {
     viewToggle: 'Board or list view',
     viewBoard: 'Board view',
     viewList: 'List view',
-    dragDisabledSearch: 'Drag and drop is off while searching or filtering. Clear them to reorder.',
+    dragDisabledSearch: 'Drag and drop is off while filtering. Clear filters to reorder.',
     collapseColumn: 'Collapse “{{name}}”',
     expandColumn: 'Expand “{{name}}”, {{count}} tasks',
     priority: { none: 'None', low: 'Low', medium: 'Medium', high: 'High' },

@@ -32,6 +32,7 @@ interface BoardCanvasProps {
   visibleIds: ReadonlySet<number> | null
   highlights?: SearchHighlights
   dragDisabled: boolean
+  onDragStart: () => void
   onMove: (cardId: number, plan: MovePlan) => void
   addColumnId: number | null
   onAddOpen: (columnId: number) => void
@@ -48,6 +49,7 @@ export function BoardCanvas({
   visibleIds,
   highlights,
   dragDisabled,
+  onDragStart: clearSearch,
   onMove,
   addColumnId,
   onAddOpen,
@@ -80,9 +82,11 @@ export function BoardCanvas({
 
   const onDragStart = (e: DragStartEvent) => {
     const id = Number(e.active.id)
-    originalRef.current = shownItems
+    const initialItems = visibleIds === null ? shownItems : buildItems(columns, cards, null)
+    clearSearch()
+    originalRef.current = initialItems
     setSettling(null)
-    setDragItems(shownItems)
+    setDragItems(initialItems)
     setActiveId(id)
   }
 
