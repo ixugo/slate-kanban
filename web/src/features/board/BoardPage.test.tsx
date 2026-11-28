@@ -53,7 +53,7 @@ describe('BoardPage', () => {
     expect(screen.getByText('Beta')).toBeInTheDocument()
   })
 
-  it('在筛选后的更多菜单中提供设置、活动和归档，并支持键盘浏览', async () => {
+  it('在筛选后的更多菜单中提供活动和归档，并支持键盘浏览', async () => {
     installFakeApi({ 'GET /api/v1/boards/:id/snapshot': snapshot })
     const user = userEvent.setup()
     renderBoard()
@@ -67,14 +67,13 @@ describe('BoardPage', () => {
     more.focus()
     await user.keyboard('{ArrowDown}')
     const menu = within(screen.getByRole('menu'))
-    const settings = menu.getByRole('menuitem', { name: en.board.settings })
+    expect(menu.queryByRole('menuitem', { name: en.board.settings })).not.toBeInTheDocument()
     const activity = menu.getByRole('menuitem', { name: en.activity.open })
-    expect(settings).toHaveAttribute('href', '/b/1/settings')
-    expect(settings).toHaveFocus()
-    expect(menu.getByRole('menuitem', { name: en.card.archive.title })).toBeInTheDocument()
+    expect(activity).toHaveFocus()
+    const archive = menu.getByRole('menuitem', { name: en.card.archive.title })
     expect(menu.queryByRole('menuitem', { name: en.settings.tabs.export })).not.toBeInTheDocument()
     await user.keyboard('{ArrowDown}')
-    expect(activity).toHaveFocus()
+    expect(archive).toHaveFocus()
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
     expect(more).toHaveFocus()

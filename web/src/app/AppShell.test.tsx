@@ -65,6 +65,17 @@ async function openSettings() {
 }
 
 describe('AppShell', () => {
+  it('在看板切换器旁打开当前项目的设置', async () => {
+    setup('/b/2')
+    const header = within(await screen.findByRole('banner'))
+    const switcher = await header.findByRole('combobox', { name: en.nav.switchBoard })
+    const settings = header.getByRole('link', { name: en.board.settings })
+    expect(switcher.parentElement?.nextElementSibling).toBe(settings)
+    await userEvent.click(settings)
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/b/2/settings'))
+    expect(screen.getByRole('link', { name: en.board.settings })).toHaveAttribute('aria-current', 'page')
+  })
+
   describe('桌面窗口拖动', () => {
     afterEach(() => {
       document.documentElement.removeAttribute('data-slate-mac')

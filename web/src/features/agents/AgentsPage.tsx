@@ -1,7 +1,7 @@
 // Agent 接入页：按提示词、手动接入和桌面派发展示各自的设置。
 
 import { CopyIcon } from 'lucide-react'
-import { useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from '@/i18n/react'
 import { Button } from '@/components/ui/button'
@@ -11,6 +11,7 @@ import { useBoards } from '@/features/boards/useBoards'
 import type { Board, ConnectGuide } from '@/lib/api/types'
 import { describeError } from '@/lib/errors'
 import { useDocumentTitle } from '@/lib/useDocumentTitle'
+import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
 import { copyWithToast } from './copyText'
 import { SnippetCard } from './SnippetCard'
 import { useConnectGuide } from './useConnectGuide'
@@ -21,11 +22,6 @@ import { UninstallMcp } from './UninstallMcp'
 import { DesktopDispatch } from './DesktopDispatch'
 import { CultivateSection } from './CultivateSection'
 
-function subscribeDesktopDispatch(onChange: () => void) {
-  window.addEventListener('slate-desktop-dispatch', onChange)
-  return () => window.removeEventListener('slate-desktop-dispatch', onChange)
-}
-
 /** 接入页默认导出 */
 export default function AgentsPage() {
   const { t } = useTranslation()
@@ -35,7 +31,7 @@ export default function AgentsPage() {
   const [selectedId, setSelectedId] = useState('')
   // 用户还没选过标签时留空：桌面端优先显示桌面派发，网页版显示提示词。
   const [method, setMethod] = useState('')
-  const desktopBridge = useSyncExternalStore(subscribeDesktopDispatch, () => window.slateDesktopDispatch)
+  const desktopBridge = useDesktopDispatch()
   const { data: boards, error: boardsError, isPending: boardsPending } = useBoards()
   // URL 里的 project 能对应上看板就选中它并锁定下拉框；对应不上时不锁，仍可手动选。
   const paramBoard = project === null ? undefined : boards?.find((b) => b.slug === project)

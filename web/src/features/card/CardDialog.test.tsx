@@ -121,6 +121,56 @@ function openCardReferences(commentBody = 'Comment #25, `#38`, [link #44](https:
 }
 
 describe('CardDialog', () => {
+  it('终端刷新 Agent 输出，并按引用打开的任务隔离记录', async () => {
+    const bridge = '/desktop-transcript'
+    const user = userEvent.setup()
+    installFakeEventSource()
+    const api = openCardReferences()
+    let state = 'running'
+    api.set(`GET ${bridge}`, ({ query }: FakeCall) => {
+      expect(query.get('board_id')).toBe('1')
+      const second = query.get('card_id') === '22'
+      if (second) return { body: {
+        runs: [{ id: 72, phase: 'development', host: 'codex', state, truncated: false }],
+        run_id: 72,
+        text: 'second card output',
+      } }
+      const previous = query.get('run_id') === '70'
+      return { body: {
+        runs: [
+          { id: 71, phase: 'development', host: 'codex', state, truncated: false },
+          { id: 70, phase: 'plan', host: 'codex', state: 'finished', truncated: false },
+        ],
+        run_id: previous ? 70 : 71,
+        text: previous ? 'previous plan' : state === 'running' ? '<b>first card output</b>' : 'first card finished',
+      } }
+    })
+    await within(await screen.findByRole('dialog')).findByText('First card')
+    expect(screen.queryByRole('button', { name: en.card.terminal.title })).not.toBeInTheDocument()
+    act(() => {
+      vi.stubGlobal('slateDesktopDispatch', bridge)
+      window.dispatchEvent(new Event('slate-desktop-dispatch'))
+    })
+    const openTerminal = () => user.click(screen.getByRole('button', { name: en.card.terminal.title }))
+    await openTerminal()
+    const terminal = () => within(screen.getByRole('dialog', { name: /Terminal/ }))
+    const raw = await terminal().findByText('<b>first card output</b>')
+    expect(raw.querySelector('b')).toBeNull()
+    state = 'finished'
+    await terminal().findByText('first card finished', {}, { timeout: 4000 })
+    expect(terminal().getByRole('status')).toHaveTextContent(en.card.terminal.finished)
+    await user.selectOptions(terminal().getByRole('combobox'), '70')
+    await terminal().findByText('previous plan')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: /Terminal/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '#14' }))
+    await within(screen.getByRole('dialog')).findByText('Second card')
+    await openTerminal()
+    await terminal().findByText('second card output')
+    expect(terminal().queryByText('first card finished')).not.toBeInTheDocument()
+    expect(terminal().getByRole('combobox')).toHaveTextContent('#72')
+  })
+
   it('依赖弹层保持打开，首个保存未返回时仍可勾选第二项', async () => {
     const api = openCardReferences()
     let current = { ...baseDetail, waits_on: [] as number[] }

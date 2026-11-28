@@ -3,12 +3,6 @@ import { Button } from '@/components/ui/button'
 import { useTranslation } from '@/i18n/react'
 import type { Board } from '@/lib/api/types'
 
-declare global {
-  interface Window {
-    slateDesktopDispatch?: string
-  }
-}
-
 interface DispatchConfig {
   board_id: number
   hosts: Record<string, string>
@@ -26,7 +20,7 @@ interface DispatchState {
 
 const copy = {
   'zh-CN': {
-    title: '桌面自动派发', board: '选择研发看板', noHost: '暂不派发', unavailable: '未检测到',
+    board: '选择研发看板', noHost: '暂不派发', unavailable: '未检测到',
     unavailableBoard: '此看板需要使用研发模板。', start: '启用并保存', stop: '停用', ready: '未启动',
     idle: '空闲', working: '执行中', unstable: '不稳定', blocked: '待核对', active: '已启用',
     error: '无法保存或读取桌面派发设置。请检查项目路径、选中的宿主和看板。',
@@ -36,7 +30,7 @@ const copy = {
     tech: '研发', review: '审查', choose: '先选择看板，再为工程师选择本机终端工具。',
   },
   'zh-TW': {
-    title: '桌面自動派發', board: '選擇研發看板', noHost: '暫不派發', unavailable: '未偵測到',
+    board: '選擇研發看板', noHost: '暫不派發', unavailable: '未偵測到',
     unavailableBoard: '此看板需要使用研發範本。', start: '啟用並儲存', stop: '停用', ready: '未啟動',
     idle: '閒置', working: '執行中', unstable: '不穩定', blocked: '待確認', active: '已啟用',
     error: '無法儲存或讀取桌面派發設定。請檢查專案路徑、所選工具和看板。',
@@ -46,7 +40,7 @@ const copy = {
     tech: '研發', review: '審查', choose: '先選擇看板，再為工程師選擇本機終端工具。',
   },
   ja: {
-    title: 'デスクトップの自動割り当て', board: '開発ボードを選択', noHost: '割り当てなし', unavailable: '未検出',
+    board: '開発ボードを選択', noHost: '割り当てなし', unavailable: '未検出',
     unavailableBoard: '開発テンプレートのボードが必要です。', start: '有効にして保存', stop: '無効化', ready: '未起動',
     idle: '待機中', working: '実行中', unstable: '不安定', blocked: '確認待ち', active: '有効',
     error: '設定を読み込み、または保存できません。プロジェクトパス、ツールとボードを確認してください。',
@@ -56,7 +50,7 @@ const copy = {
     tech: '開発', review: 'レビュー', choose: 'ボードを選び、担当者ごとにローカルのツールを指定します。',
   },
   en: {
-    title: 'Desktop dispatch', board: 'Select a development board', noHost: 'Skip this engineer', unavailable: 'Not found',
+    board: 'Select a development board', noHost: 'Skip this engineer', unavailable: 'Not found',
     unavailableBoard: 'This board must use the development template.', start: 'Enable and save', stop: 'Disable', ready: 'Disabled',
     idle: 'Idle', working: 'Working', unstable: 'Unstable', blocked: 'Needs attention', active: 'Enabled',
     error: 'Could not load or save dispatch settings. Check the project path, selected tools, and board.',
@@ -68,7 +62,7 @@ const copy = {
 }
 
 export function DesktopDispatch({ bridge, boards = [] }: { bridge: string; boards: Board[] | undefined }) {
-  const { i18n } = useTranslation()
+  const { i18n, t } = useTranslation()
   const language = i18n.language as keyof typeof copy
   const label = copy[language] ?? copy.en
   const [boardId, setBoardId] = useState(0)
@@ -148,11 +142,18 @@ export function DesktopDispatch({ bridge, boards = [] }: { bridge: string; board
   return (
     <section className="space-y-4 rounded-2xl bg-card p-5 shadow-card">
       <header className="flex items-center justify-between gap-3">
-        <h2 className="text-body font-semibold tracking-tight">{label.title}</h2>
+        <h2 className="text-body font-semibold tracking-tight">{t('agents.methods.desktop')}</h2>
         <span role="img" aria-label={live ? label.active : label.ready} title={live ? label.active : label.ready} className="relative flex size-2.5 shrink-0">
           {live && <span aria-hidden="true" className="absolute inline-flex size-full animate-ping rounded-full bg-green-500 opacity-75 motion-reduce:animate-none" />}
           <span aria-hidden="true" className={`relative inline-flex size-2.5 rounded-full ${live ? 'bg-green-500' : 'bg-red-500'}`} />
         </span>
+        <div className="ml-auto shrink-0">
+          {config?.enabled ? (
+            <Button type="button" variant="outline" size="sm" className="text-destructive hover:text-destructive" disabled={pending} onClick={() => void save(false)}>{label.stop}</Button>
+          ) : (
+            <Button type="button" size="sm" disabled={pending || !boardId || loadedBoard !== boardId || !state?.template || !Object.keys(hosts).length} onClick={() => void save(true)}>{label.start}</Button>
+          )}
+        </div>
       </header>
       <label className="grid gap-1 text-ui">
         {label.board}
@@ -193,13 +194,6 @@ export function DesktopDispatch({ bridge, boards = [] }: { bridge: string; board
         </div>
       )}
       {(problem || state?.failure) && <p role="alert" className="text-ui text-destructive">{problem ? problemText : label.error}</p>}
-      <div className="flex gap-3">
-        {config?.enabled ? (
-          <Button type="button" variant="outline" size="sm" disabled={pending} onClick={() => void save(false)}>{label.stop}</Button>
-        ) : (
-          <Button type="button" size="sm" disabled={pending || !boardId || loadedBoard !== boardId || !state?.template || !Object.keys(hosts).length} onClick={() => void save(true)}>{label.start}</Button>
-        )}
-      </div>
     </section>
   )
 }

@@ -220,7 +220,8 @@ func localDispatchHost(ctx context.Context, host, dir, prompt string, readOnly b
 		cmd.Stdin = strings.NewReader(prompt)
 	}
 	stdout, stderr := newDispatchOutput(), newDispatchOutput()
-	cmd.Stdout, cmd.Stderr = stdout, stderr
+	cmd.Stdout = mirrorDispatchOutput(ctx, stdout)
+	cmd.Stderr = mirrorDispatchOutput(ctx, stderr)
 	runErr := cmd.Start()
 	if runErr == nil {
 		untrack := hostTrackerFrom(ctx).add(cmd.Process.Pid)

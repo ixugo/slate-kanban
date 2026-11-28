@@ -25,15 +25,16 @@ type desktopDispatch struct {
 	actor kanban.Actor
 
 	// hosts 登记本应用启动的宿主进程，退出时兜底清理，启动时清扫上次遗留的孤儿。
-	hosts   *hostTracker
-	control sync.Mutex
-	closed  bool
-	cancel  context.CancelFunc
-	done    chan struct{}
-	mu      sync.Mutex
-	config  dispatchConfig
-	status  map[int64]engineerStatus
-	failure string
+	hosts       *hostTracker
+	transcripts dispatchTranscripts
+	control     sync.Mutex
+	closed      bool
+	cancel      context.CancelFunc
+	done        chan struct{}
+	mu          sync.Mutex
+	config      dispatchConfig
+	status      map[int64]engineerStatus
+	failure     string
 }
 
 type dispatchState struct {
@@ -174,7 +175,8 @@ func (d *desktopDispatch) start(snapshot *kanban.Snapshot) {
 	d.cancel, d.done = cancel, done
 	run := &dispatchRun{
 		core: d.core, config: d.config, host: d.host, text: d.text,
-		sessions: filepath.Join(filepath.Dir(d.file), "desktop-dispatch-sessions"),
+		sessions:    filepath.Join(filepath.Dir(d.file), "desktop-dispatch-sessions"),
+		transcripts: &d.transcripts,
 		update: func(id int64, status engineerStatus) {
 			d.mu.Lock()
 			d.status[id] = status
@@ -276,7 +278,18 @@ func (d *desktopDispatch) wrap(origin string, next http.Handler) http.Handler {
 		}
 		switch req.Method {
 		case http.MethodGet:
-			boardID, _ := strconv.ParseInt(req.URL.Query().Get("board_id"), 10, 64)
+			query := req.URL.Query()
+			boardID, _ := strconv.ParseInt(query.Get("board_id"), 10, 64)
+			if query.Has("card_id") {
+				cardID, err := strconv.ParseInt(query.Get("card_id"), 10, 64)
+				if err != nil || cardID <= 0 || boardID <= 0 {
+					http.Error(w, "Invalid board or card ID", http.StatusBadRequest)
+					return
+				}
+				runID, _ := strconv.ParseUint(query.Get("run_id"), 10, 64)
+				_ = json.MarshalWrite(w, d.transcripts.view(dispatchTranscriptKey{boardID, cardID}, runID))
+				return
+			}
 			_ = json.MarshalWrite(w, d.state(req.Context(), boardID))
 		case http.MethodPut:
 			var cfg dispatchConfig

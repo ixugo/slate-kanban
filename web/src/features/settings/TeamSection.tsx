@@ -15,7 +15,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { EngineerCard } from '@/features/engineers/EngineerCard'
 import { useEngineers, useTeamMutations } from '@/features/engineers/useEngineers'
 import type { Engineer } from '@/lib/api/types'
@@ -99,10 +99,9 @@ function RecruitDialog({ team, busy, onClose, onPick }: { team: Engineer[]; busy
 
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t('settings.team.recruitTitle')}</DialogTitle>
-          <DialogDescription>{t('settings.team.recruitHint')}</DialogDescription>
         </DialogHeader>
         {candidates.length === 0 ? (
           <p className="py-4 text-ui text-muted-foreground">

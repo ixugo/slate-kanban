@@ -147,10 +147,10 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 			plan = dispatchReply{Outcome: "plan", Summary: summary}
 			reusedPlan = true
 		} else {
-			plan, _, planErr = d.hostWithBackoff(ctx, job, planDir, dispatchPrompt(job, card, related, "", true, text.dispatchOutputLanguage), true, dispatchSession{}, card)
+			plan, _, planErr = d.hostWithBackoff(ctx, job, planDir, dispatchPrompt(job, card, related, "", true, text.dispatchOutputLanguage), true, dispatchSession{}, card, "plan")
 		}
 	} else {
-		plan, _, planErr = d.hostWithBackoff(ctx, job, planDir, dispatchPrompt(job, card, related, "", true, text.dispatchOutputLanguage), true, dispatchSession{}, card)
+		plan, _, planErr = d.hostWithBackoff(ctx, job, planDir, dispatchPrompt(job, card, related, "", true, text.dispatchOutputLanguage), true, dispatchSession{}, card, "plan")
 	}
 	card, err = d.checkDispatchContext(ctx, job, card)
 	if err != nil {
@@ -208,7 +208,11 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 	if tip := rebaseTarget(card); tip != "" {
 		ancestor = tip
 	}
-	final, started, err := d.hostWithBackoff(ctx, job, workDir, dispatchPrompt(job, card, related, plan.Summary, false, text.dispatchOutputLanguage), false, session, card)
+	phase := "development"
+	if job.review {
+		phase = "review"
+	}
+	final, started, err := d.hostWithBackoff(ctx, job, workDir, dispatchPrompt(job, card, related, plan.Summary, false, text.dispatchOutputLanguage), false, session, card, phase)
 	if err != nil {
 		if !started {
 			return err
@@ -543,7 +547,7 @@ var dispatchBackoff = [...]time.Duration{5 * time.Minute, 10 * time.Minute, 15 *
 
 // expected guards every attempt against stale input; only formal execution writes recovery markers.
 // started reports whether a formal host attempt is still unconfirmed. A verified provider refusal clears it before retrying.
-func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir, prompt string, readOnly bool, session dispatchSession, expected *kanban.CardDetail) (reply dispatchReply, started bool, err error) {
+func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir, prompt string, readOnly bool, session dispatchSession, expected *kanban.CardDetail, phase string) (reply dispatchReply, started bool, err error) {
 	formal := expected != nil && !readOnly
 	failures := 0
 	var before string
@@ -572,7 +576,9 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			}
 			started = true
 		}
-		reply, err = d.host(ctx, job.host, dir, prompt, readOnly, session)
+		hostCtx, finish := d.transcripts.start(ctx, dispatchTranscriptKey{d.config.BoardID, job.id}, phase, job.host)
+		reply, err = d.host(hostCtx, job.host, dir, prompt, readOnly, session)
+		finish(err)
 		if formal && errors.Is(err, errUnconfirmedRun) && ctx.Err() == nil && failures < dispatchUnconfirmedRetries {
 			// Agent 没给出可确认的结果算故障；先在原工作树上让它接着做，用完次数才交给调用方记录故障。
 			failures++

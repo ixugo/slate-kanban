@@ -9,6 +9,7 @@ import { DialogClose, DialogDescription, DialogTitle } from '@/components/ui/dia
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { displayKey } from '@/lib/cardKey'
 import { CardActions } from './CardActions'
+import { CardTerminal } from './CardTerminal'
 
 interface CardHeaderBarProps {
   card: CardDetail | undefined
@@ -52,6 +53,7 @@ export function CardHeaderBar({ card, columns, onColumn, onDelete, onArchive, on
         {card && (
           <CardActions archived={Boolean(card.archived_at)} busy={actionBusy} onFork={onFork} onArchive={onArchive} onDelete={onDelete} />
         )}
+        {card && <CardTerminal key={card.id} card={card} />}
         <DialogClose asChild>
           <Button type="button" variant="secondary" size="icon-sm" aria-label={t('common.close')}>
             <XIcon className="size-3.5" />

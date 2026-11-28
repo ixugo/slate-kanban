@@ -1,0 +1,130 @@
+package desktop
+
+import (
+	"context"
+	"encoding/json/v2"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestDesktopDispatchTranscriptStreamsThroughPrivateBridge(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("executable fixture is a POSIX shell script")
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
+	const host = `#!/bin/sh
+printf 'live stdout\n'
+printf 'live stderr\n' >&2
+while [ ! -f finish ]; do sleep 0.01; done
+while [ "$#" -gt 1 ]; do
+  if [ "$1" = "--output-last-message" ]; then
+    printf '{"outcome":"plan","summary":"Fixture","items":""}' > "$2"
+    printf 'Fixture finished\n'
+    exit 0
+  fi
+  shift
+done
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte(host), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const origin = "http://localhost:4321"
+	d := &desktopDispatch{path: "/dispatch"}
+	bridge := d.wrap(origin, http.NotFoundHandler())
+	read := func(query, from string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, origin+d.path+"?"+query, nil)
+		req.Header.Set("X-Slate-Desktop", "dispatch")
+		req.Header.Set("Origin", from)
+		res := httptest.NewRecorder()
+		bridge.ServeHTTP(res, req)
+		return res
+	}
+	view := func(query string) dispatchTranscriptView {
+		t.Helper()
+		res := read(query, origin)
+		var data dispatchTranscriptView
+		if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &data) != nil {
+			t.Fatalf("transcript request failed: %d %s", res.Code, res.Body.String())
+		}
+		return data
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	run := &dispatchRun{host: localDispatchHost, config: dispatchConfig{BoardID: 12}, transcripts: &d.transcripts}
+	done := make(chan error, 1)
+	go func() {
+		reply, _, err := run.hostWithBackoff(ctx, dispatchJob{id: 34, host: "codex"}, dir, "test", true, dispatchSession{}, nil, "plan")
+		if err == nil && (reply.Outcome != "plan" || reply.Summary != "Fixture") {
+			err = errUnconfirmedRun
+		}
+		done <- err
+	}()
+	const key = "board_id=12&card_id=34"
+	for {
+		live := view(key)
+		if strings.Contains(live.Text, "live stdout") && strings.Contains(live.Text, "live stderr") {
+			if len(live.Runs) != 1 || live.Runs[0].State != "running" || live.Runs[0].Phase != "plan" || live.RunID == 0 {
+				t.Fatalf("invalid live transcript: %+v", live)
+			}
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("host exited before output was observed: %v", err)
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for live output")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	for _, query := range []string{"board_id=13&card_id=34", "board_id=12&card_id=35"} {
+		if other := view(query); len(other.Runs) != 0 || other.Text != "" {
+			t.Fatalf("transcript leaked across cards: %+v", other)
+		}
+	}
+	if res := read(key, "https://other.example"); res.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin response: %d", res.Code)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "finish"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if finished := view(key); finished.Runs[0].State != "finished" || !strings.Contains(finished.Text, "Fixture") {
+		t.Fatalf("invalid completed transcript: %+v", finished)
+	}
+}
+
+func TestDispatchTranscriptBoundsAndKeepsConcurrentRun(t *testing.T) {
+	var store dispatchTranscripts
+	key := dispatchTranscriptKey{1, 2}
+	active, stop := store.start(t.Context(), key, "development", "codex")
+	writer := mirrorDispatchOutput(active, io.Discard)
+	_, _ = io.WriteString(writer, strings.Repeat("a", dispatchTranscriptBytes)+"tail")
+	first := store.view(key, 0)
+	if len(first.Text) != dispatchTranscriptBytes || !strings.HasSuffix(first.Text, "tail") || !first.Runs[0].Truncated {
+		t.Fatal("transcript did not preserve the bounded tail")
+	}
+	for range dispatchTranscriptRuns {
+		_, finish := store.start(t.Context(), key, "review", "pi")
+		finish(errUnconfirmedRun)
+	}
+	if got := store.view(key, first.RunID); got.RunID != first.RunID || got.Text != first.Text || len(got.Runs) != dispatchTranscriptRuns {
+		t.Fatal("retention evicted a running entry or exceeded the run limit")
+	}
+	stop(context.Canceled)
+	if got := store.view(key, first.RunID); got.Runs[len(got.Runs)-1].State != "canceled" || got.Runs[0].State != "failed" {
+		t.Fatal("transcript did not record failed and canceled runs")
+	}
+}

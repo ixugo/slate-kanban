@@ -1,6 +1,6 @@
 // 所有页面共用的外框：顶栏（标志、看板切换、Agents、设置）加页面内容区。
 
-import { BotIcon } from 'lucide-react'
+import { BotIcon, SettingsIcon } from 'lucide-react'
 import { useTranslation } from '@/i18n/react'
 import { Link, Outlet, useLocation, useMatch } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
@@ -15,11 +15,8 @@ import { Logo } from './Logo'
 import { startWindowDrag } from './windowDrag'
 
 /** 根据是否在接入页、当前路由与看板列表，拼出 Agent 导航链接应带的查询串。 */
-function useAgentsLinkSearch(): string {
-  const onAgents = useMatch('/agents') !== null
+function useAgentsLinkSearch(boardId: number | null, onAgents: boolean): string {
   const { search } = useLocation()
-  const boardMatch = useMatch('/b/:boardId/*')
-  const boardId = parseId(boardMatch?.params.boardId)
   const { data: boards } = useBoards()
   const current = boards?.find((b) => b.id === boardId)
   if (onAgents) return search
@@ -30,7 +27,10 @@ function useAgentsLinkSearch(): string {
 export function AppShell() {
   const { t } = useTranslation()
   const onAgents = useMatch('/agents') !== null
-  const agentsSearch = useAgentsLinkSearch()
+  const boardMatch = useMatch('/b/:boardId/*')
+  const boardId = parseId(boardMatch?.params.boardId)
+  const agentsSearch = useAgentsLinkSearch(boardId, onAgents)
+  const onBoardSettings = useMatch('/b/:boardId/settings') !== null
   return (
     <div className="flex h-dvh flex-col">
       <a
@@ -51,6 +51,18 @@ export function AppShell() {
           <span className="hidden sm:inline">{t('app.name')}</span>
         </Link>
         <BoardSwitcher />
+        {boardId !== null && (
+          <Button asChild variant="ghost" size="icon" className={cn('shrink-0', onBoardSettings && 'bg-secondary text-foreground')}>
+            <Link
+              to={`/b/${boardId}/settings`}
+              aria-label={t('board.settings')}
+              title={t('board.settings')}
+              aria-current={onBoardSettings ? 'page' : undefined}
+            >
+              <SettingsIcon aria-hidden />
+            </Link>
+          </Button>
+        )}
         <div className="ml-auto flex items-center gap-0.5" onMouseDown={startWindowDrag}>
           <Button asChild variant="ghost" className={cn(onAgents && 'bg-secondary text-foreground')}>
             <Link to={{ pathname: '/agents', search: agentsSearch }} aria-current={onAgents ? 'page' : undefined}>

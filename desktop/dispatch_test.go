@@ -313,7 +313,7 @@ func TestDesktopDispatchBackoffAndCancellation(t *testing.T) {
 			}
 		},
 	}
-	_, _, err := run.hostWithBackoff(ctx, dispatchJob{}, t.TempDir(), "", true, dispatchSession{}, nil)
+	_, _, err := run.hostWithBackoff(ctx, dispatchJob{}, t.TempDir(), "", true, dispatchSession{}, nil, "plan")
 	if attempts != 2 || !errors.Is(err, context.Canceled) {
 		t.Fatalf("wrong retry behavior: %d %v", attempts, err)
 	}

@@ -1,8 +1,7 @@
-// 看板页顶栏：名称、搜索与筛选、活动、设置、实时状态。
+// 看板页顶栏：名称、搜索与筛选、活动、归档、实时状态。
 
 import type { RefObject } from 'react'
-import { Link } from 'react-router-dom'
-import { ActivityIcon, ArchiveIcon, EllipsisIcon, LayoutGridIcon, ListIcon, SettingsIcon } from 'lucide-react'
+import { ActivityIcon, ArchiveIcon, EllipsisIcon, LayoutGridIcon, ListIcon } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { useTranslation } from '@/i18n/react'
 import { Button } from '@/components/ui/button'
@@ -123,12 +122,6 @@ export function BoardToolbar({
                     collisionPadding={12}
                     className="z-50 min-w-36 rounded-xl material-panel p-1 text-ui text-popover-foreground"
                   >
-                    <DropdownMenu.Item asChild className={menuItemClass}>
-                      <Link to={`/b/${board.id}/settings`}>
-                        <SettingsIcon aria-hidden />
-                        {t('board.settings')}
-                      </Link>
-                    </DropdownMenu.Item>
                     <DropdownMenu.Item className={menuItemClass} onSelect={onActivityOpen}>
                       <ActivityIcon aria-hidden />
                       {t('activity.open')}

@@ -72,7 +72,7 @@ const boards = [
 
 const promptTab = 'Method 1 Use a prompt'
 const manualTab = 'Method 2 Set up manually'
-const desktopTab = 'Method 1 Desktop dispatch'
+const desktopTab = `Method 1 ${en.agents.methods.desktop}`
 const promptTabWithDesktop = 'Method 2 Use a prompt'
 
 describe('AgentsPage', () => {
@@ -149,7 +149,10 @@ describe('AgentsPage', () => {
     vi.stubGlobal('slateDesktopDispatch', bridge)
     renderApp(<AgentsPage />, { route: '/agents' })
     expect(await screen.findByRole('tab', { name: desktopTab, selected: true })).toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: 'Disable' })).toBeEnabled()
+    const disable = await screen.findByRole('button', { name: 'Disable' })
+    expect(disable).toBeEnabled()
+    expect(disable).toHaveClass('text-destructive')
+    expect(disable.closest('header')).toContainElement(screen.getByRole('heading', { name: en.agents.methods.desktop }))
     expect(screen.queryByRole('button', { name: 'Enable and save' })).not.toBeInTheDocument()
     const dot = screen.getByRole('img', { name: 'Enabled' })
     expect(dot.querySelector('.animate-ping')).not.toBeNull()
