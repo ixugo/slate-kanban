@@ -83,13 +83,13 @@ function openBoardWithCard(detail: typeof baseDetail, events: object[] = [], lib
   return api
 }
 
-function openCardReferences(commentBody = 'Comment #25, `#38`, [link #44](https://example.com) and \\#55.') {
+function openCardReferences(commentBody = 'Comment #25, `#38`, [link #44](https://example.com) and \\#55.', commentId = 1) {
   const root = {
     ...baseDetail,
     title: 'First card',
     description: 'Read #14 and #99.',
     comments: [{
-      id: 1,
+      id: commentId,
       board_id: 1,
       card_id: 1,
       author_kind: 'human',
@@ -198,6 +198,32 @@ describe('CardDialog', () => {
     expect(api.count('GET /api/v1/cards/25')).toBe(0)
     await user.keyboard('{Escape}')
     expect(await within(dialog).findByDisplayValue('First card')).toBeInTheDocument()
+  })
+
+  it('同号评论显示为普通文本，任务卡引用仍可悬浮和点击', async () => {
+    const api = openCardReferences([
+      '评论 #25 已确认。',
+      '任务卡 #14 下的评论 ID 25。',
+      '另见 #25。',
+      '`评论 #25`',
+    ].join('\n\n'), 25)
+    const user = userEvent.setup()
+    const dialog = await screen.findByRole('dialog')
+    const legacy = await within(dialog).findByText('评论 ID 25 已确认。')
+    expect(within(dialog).getByText('评论 #25', { selector: 'code' })).toBeInTheDocument()
+    await user.hover(legacy)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    await user.click(legacy)
+    expect(within(dialog).getByDisplayValue('First card')).toBeInTheDocument()
+    expect(api.count('GET /api/v1/cards/33')).toBe(0)
+
+    const crossCard = within(dialog).getByText(/下的评论 ID 25/)
+    expect(within(crossCard).getAllByRole('button')).toEqual([within(crossCard).getByRole('button', { name: '#14' })])
+    const reference = within(dialog).getByRole('button', { name: '#25' })
+    await user.hover(reference)
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Third card')
+    await user.click(reference)
+    expect(await within(dialog).findByDisplayValue('Third card')).toBeInTheDocument()
   })
 
   it('旧同板任务键显示为可预览的编号，普通文本、代码和链接保持原样', async () => {

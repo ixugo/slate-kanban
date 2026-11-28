@@ -32,21 +32,24 @@ interface Ctx {
   renderCardReference?: CardReferenceRenderer
 }
 
-// 旧任务键不能是文件名、路径或标识符的一部分。是否属于本看板由调用方判断。
-const CARD_REFERENCE = /(?<![\w#])#(\d+)(?!\w)|(?<![\w#/@.\\-])[A-Z][A-Z0-9]{1,9}-(\d+)(?![\w/@\\-]|\.\w)/g
+// 先识别旧评论写法，避免它的 #数字 被当作卡号。旧任务键不能是文件名、路径或标识符的一部分。
+const REFERENCE = /评论[ \t]*#(\d+)(?!\w)|(?<![\w#])#(\d+)(?!\w)|(?<![\w#/@.\\-])[A-Z][A-Z0-9]{1,9}-(\d+)(?![\w/@\\-]|\.\w)/g
 
-/** 仅在普通正文中识别 #数字 和旧任务键。 */
+/** 仅在普通正文中识别评论 ID、卡号和旧任务键。 */
 function renderReferences(text: string, key: string, render: CardReferenceRenderer): ReactNode {
   const parts: ReactNode[] = []
   let end = 0
-  for (const match of text.matchAll(CARD_REFERENCE)) {
-    const number = parseId(match[1] ?? match[2])
-    if (number === null) continue
-    parts.push(
-      text.slice(end, match.index),
-      <Fragment key={`${key}.${match.index}`}>{render(number, match[0])}</Fragment>,
-    )
-    end = match.index + match[0].length
+  for (const match of text.matchAll(REFERENCE)) {
+    const [reference, commentId, cardNumber, legacyNumber] = match
+    const before = text.slice(end, match.index)
+    if (commentId !== undefined) {
+      parts.push(`${before}评论 ID ${commentId}`)
+    } else {
+      const number = parseId(cardNumber ?? legacyNumber)
+      if (number === null) continue
+      parts.push(before, <Fragment key={`${key}.${match.index}`}>{render(number, reference)}</Fragment>)
+    }
+    end = match.index + reference.length
   }
   return end === 0 ? text : [...parts, text.slice(end)]
 }

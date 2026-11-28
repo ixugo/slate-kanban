@@ -1591,6 +1591,11 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 		},
 	} {
 		prompt := dispatchPrompt(tt.job, card, "[]", "", tt.planning, desktopTexts["en"].dispatchOutputLanguage)
+		for _, want := range []string{"#167", "评论 ID 801"} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("%s prompt lacks reference format %q", name, want)
+			}
+		}
 		for _, want := range tt.want {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("%s prompt lacks %q", name, want)
