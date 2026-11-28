@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -11,8 +12,14 @@ import (
 )
 
 const (
-	dispatchQueueSize    = 128
-	dispatchLeaseMinutes = 30
+	// dispatchMaxEngineers 是研发或审查一侧同时参与调度的工程师规模上限，
+	// 也用来给完成通知通道留缓冲，避免 worker 交还时堵住调度循环。
+	dispatchMaxEngineers = 128
+	// dispatchCompletionBuffer 容纳工程师同时结束派发的通知，不必与工人数量一一对应。
+	dispatchCompletionBuffer = 2 * dispatchMaxEngineers
+	dispatchLeaseMinutes     = 30
+	// dispatchRefreshInterval 在没收到进程内看板通知时，定时重读数据库以应对共享库多实例。
+	dispatchRefreshInterval = 10 * time.Second
 )
 
 type dispatchConfig struct {
@@ -86,6 +93,15 @@ type dispatchCompletion struct {
 	recheck bool
 }
 
+// dispatchWorkRequest 是空闲工程师向调度循环领取任务的握手。
+// 工程师通过零缓冲 devWork/reviewWork 递交请求后阻塞，直到调度器在 deliver 上发来具体任务。
+type dispatchWorkRequest struct {
+	engineer kanban.Engineer
+	host     string
+	review   bool
+	deliver  chan dispatchJob
+}
+
 type dispatchRun struct {
 	core     dispatchCore
 	config   dispatchConfig
@@ -96,16 +112,17 @@ type dispatchRun struct {
 	// renewEvery 是后台检查任务归属、续租约的间隔，零值用 dispatchRenewEvery；测试里调小以免干等。
 	renewEvery time.Duration
 
-	dev, review chan dispatchJob
-	completed   chan dispatchCompletion
+	devWork, reviewWork chan dispatchWorkRequest
+	completed           chan dispatchCompletion
 }
 
 func (d *dispatchRun) run(ctx context.Context, snapshot *kanban.Snapshot) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	d.dev = make(chan dispatchJob, dispatchQueueSize)
-	d.review = make(chan dispatchJob, dispatchQueueSize)
-	d.completed = make(chan dispatchCompletion, 2*dispatchQueueSize)
+	// 领取侧用零缓冲：只有工程师主动要活时，调度器才查库并按优先级分配。
+	d.devWork = make(chan dispatchWorkRequest)
+	d.reviewWork = make(chan dispatchWorkRequest)
+	d.completed = make(chan dispatchCompletion, dispatchCompletionBuffer)
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	defer cancel()
@@ -114,11 +131,12 @@ func (d *dispatchRun) run(ctx context.Context, snapshot *kanban.Snapshot) {
 		if d.config.Hosts[engineer.ID] == "" {
 			continue
 		}
-		queue := d.dev
-		if engineer.Kind == kanban.EngineerReview {
-			queue = d.review
+		review := engineer.Kind == kanban.EngineerReview
+		workCh := d.devWork
+		if review {
+			workCh = d.reviewWork
 		}
-		workers.Go(func() { d.worker(ctx, queue) })
+		workers.Go(func() { d.worker(ctx, workCh, *engineer, d.config.Hosts[engineer.ID], review) })
 	}
 
 	changed, unsubscribe := d.core.Subscribe(d.config.BoardID)
@@ -131,16 +149,25 @@ func (d *dispatchRun) run(ctx context.Context, snapshot *kanban.Snapshot) {
 	seq := snapshot.Seq
 	active := make(map[int64]int64)
 	blockedVersion := make(map[int64]int64)
+	var waitingDev, waitingReview []dispatchWorkRequest
 	for {
 		flow, err := templateFlow(snapshot.Columns)
 		if err != nil {
 			return
 		}
-		d.schedule(snapshot, flow, active, blockedVersion)
+		waitingDev, waitingReview = d.serveWaiting(ctx, snapshot, flow, waitingDev, waitingReview, active, blockedVersion)
 		needSnapshot := false
 		select {
 		case <-ctx.Done():
 			return
+		case req := <-d.devWork:
+			if !d.tryAssign(ctx, snapshot, flow, req, active, blockedVersion) {
+				waitingDev = append(waitingDev, req)
+			}
+		case req := <-d.reviewWork:
+			if !d.tryAssign(ctx, snapshot, flow, req, active, blockedVersion) {
+				waitingReview = append(waitingReview, req)
+			}
 		case result := <-d.completed:
 			delete(active, result.job.engineer.ID)
 			if result.recheck {
@@ -154,7 +181,7 @@ func (d *dispatchRun) run(ctx context.Context, snapshot *kanban.Snapshot) {
 		case <-changed:
 			// 快照里带着 project_path，看板字段一改就要重拉，不能只等任务事件。
 			needSnapshot = true
-		case <-time.After(10 * time.Second):
+		case <-time.After(dispatchRefreshInterval):
 			// Hub notifications are process-local. Check the event tail
 			// when another desktop writes to a shared database.
 			needSnapshot = true
@@ -183,6 +210,7 @@ func (d *dispatchRun) run(ctx context.Context, snapshot *kanban.Snapshot) {
 			if current, err := d.core.BoardSnapshot(ctx, d.config.BoardID); err == nil {
 				snapshot = current
 			}
+			waitingDev, waitingReview = d.serveWaiting(ctx, snapshot, flow, waitingDev, waitingReview, active, blockedVersion)
 		}
 	}
 }
@@ -201,65 +229,150 @@ func (d *dispatchRun) versionAfterRun(ctx context.Context, job dispatchJob, bloc
 	}
 }
 
-func (d *dispatchRun) schedule(snapshot *kanban.Snapshot, flow dispatchFlow, active, blockedVersion map[int64]int64) {
+// serveWaiting 在看板刷新后重试此前因无任务而挂起的领取请求。
+func (d *dispatchRun) serveWaiting(ctx context.Context, snapshot *kanban.Snapshot, flow dispatchFlow, dev, review []dispatchWorkRequest, active map[int64]int64, blocked map[int64]int64) ([]dispatchWorkRequest, []dispatchWorkRequest) {
+	return d.retainUnassigned(ctx, snapshot, flow, dev, active, blocked),
+		d.retainUnassigned(ctx, snapshot, flow, review, active, blocked)
+}
+
+func (d *dispatchRun) retainUnassigned(ctx context.Context, snapshot *kanban.Snapshot, flow dispatchFlow, waiting []dispatchWorkRequest, active map[int64]int64, blocked map[int64]int64) []dispatchWorkRequest {
+	if len(waiting) == 0 {
+		return waiting
+	}
+	remaining := waiting[:0]
+	for _, req := range waiting {
+		if !d.tryAssign(ctx, snapshot, flow, req, active, blocked) {
+			remaining = append(remaining, req)
+		}
+	}
+	return remaining
+}
+
+// tryAssign 按当前快照为一位工程师选出任务并写入握手通道；成功时记下 active，失败表示暂时无活可干。
+func (d *dispatchRun) tryAssign(ctx context.Context, snapshot *kanban.Snapshot, flow dispatchFlow, req dispatchWorkRequest, active map[int64]int64, blocked map[int64]int64) bool {
+	job, ok := d.pickDispatchJob(snapshot, flow, req, active, blocked)
+	if !ok {
+		return false
+	}
+	select {
+	case req.deliver <- job:
+		active[req.engineer.ID] = job.id
+		return true
+	case <-ctx.Done():
+		return true
+	}
+}
+
+// pickDispatchJob 从快照里挑出一张该工程师可领的任务：优先级高的在前，
+// 同优先级时进行中先于待办，再按列内位置和编号稳定排序。
+func (d *dispatchRun) pickDispatchJob(snapshot *kanban.Snapshot, flow dispatchFlow, req dispatchWorkRequest, active map[int64]int64, blockedVersion map[int64]int64) (dispatchJob, bool) {
+	if active[req.engineer.ID] != 0 {
+		return dispatchJob{}, false
+	}
 	busy := make(map[int64]bool)
 	for _, card := range snapshot.Cards {
 		if card.ClaimActive {
 			busy[card.ClaimEngineerID] = true
 		}
 	}
-	for _, column := range []int64{flow.dev, flow.todo, flow.review} {
-		isReview := column == flow.review
-		for _, card := range snapshot.Cards {
-			version, blocked := blockedVersion[card.ID]
-			if card.ColumnID != column || card.Waiting || card.HumanOnly || card.ClaimActive ||
-				(blocked && version == card.Version) || slices.ContainsFunc(snapshot.Engineers, func(e *kanban.Engineer) bool { return active[e.ID] == card.ID }) {
-				continue
-			}
-			for _, e := range snapshot.Engineers {
-				host := d.config.Hosts[e.ID]
-				if host == "" || (e.Kind == kanban.EngineerReview) != isReview || active[e.ID] != 0 || busy[e.ID] ||
-					(!isReview && card.EngineerID != 0 && card.EngineerID != e.ID) {
-					continue
-				}
-				queue := d.dev
-				if isReview {
-					queue = d.review
-				}
-				select {
-				case queue <- dispatchJob{card.ID, isReview, *e, host, flow, snapshot.ProjectPath}:
-					active[e.ID] = card.ID
-				default:
-				}
-				break
-			}
-		}
+	if busy[req.engineer.ID] {
+		return dispatchJob{}, false
 	}
+	var columns []int64
+	if req.review {
+		columns = []int64{flow.review}
+	} else {
+		columns = []int64{flow.dev, flow.todo}
+	}
+	var candidates []*kanban.CardView
+	columnOK := make(map[int64]bool, len(columns))
+	for _, col := range columns {
+		columnOK[col] = true
+	}
+	for _, card := range snapshot.Cards {
+		if !columnOK[card.ColumnID] {
+			continue
+		}
+		version, blocked := blockedVersion[card.ID]
+		if card.Waiting || card.HumanOnly || card.ClaimActive ||
+			(blocked && version == card.Version) ||
+			slices.ContainsFunc(snapshot.Engineers, func(e *kanban.Engineer) bool { return active[e.ID] == card.ID }) {
+			continue
+		}
+		if !req.review && card.EngineerID != 0 && card.EngineerID != req.engineer.ID {
+			continue
+		}
+		candidates = append(candidates, card)
+	}
+	if len(candidates) == 0 {
+		return dispatchJob{}, false
+	}
+	slices.SortFunc(candidates, func(a, b *kanban.CardView) int {
+		return compareDispatchCards(a, b, flow)
+	})
+	card := candidates[0]
+	return dispatchJob{
+		id: card.ID, review: req.review, engineer: req.engineer, host: req.host,
+		flow: flow, project: snapshot.ProjectPath,
+	}, true
 }
 
-func (d *dispatchRun) worker(ctx context.Context, queue <-chan dispatchJob) {
+// compareDispatchCards 定义桌面自动调度的任务排序，与 MCP NextCard 的语义无关。
+func compareDispatchCards(a, b *kanban.CardView, flow dispatchFlow) int {
+	if a.Priority != b.Priority {
+		return cmp.Compare(b.Priority, a.Priority)
+	}
+	aDev := a.ColumnID == flow.dev
+	bDev := b.ColumnID == flow.dev
+	if aDev != bDev {
+		if aDev {
+			return -1
+		}
+		if bDev {
+			return 1
+		}
+	}
+	if a.Position != b.Position {
+		return cmp.Compare(a.Position, b.Position)
+	}
+	return cmp.Compare(a.ID, b.ID)
+}
+
+func (d *dispatchRun) worker(ctx context.Context, workCh chan<- dispatchWorkRequest, engineer kanban.Engineer, host string, review bool) {
 	for {
+		req := dispatchWorkRequest{
+			engineer: engineer,
+			host:     host,
+			review:   review,
+			deliver:  make(chan dispatchJob),
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case job := <-queue:
-			if ctx.Err() != nil {
-				return
-			}
-			d.update(job.engineer.ID, engineerStatus{State: "working", CardID: job.id})
-			err := d.handle(ctx, job)
-			recheck := errors.Is(err, errDispatchPlanSuperseded)
-			block := err != nil && !errors.Is(err, context.Canceled) && !recheck
-			status := engineerStatus{State: "idle"}
-			if block {
-				status = engineerStatus{State: "blocked", CardID: job.id}
-			}
-			d.update(job.engineer.ID, status)
-			select {
-			case d.completed <- dispatchCompletion{job: job, block: block, recheck: recheck}:
-			case <-ctx.Done():
-				return
-			}
+		case workCh <- req:
+		}
+		var job dispatchJob
+		select {
+		case <-ctx.Done():
+			return
+		case job = <-req.deliver:
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		d.update(job.engineer.ID, engineerStatus{State: "working", CardID: job.id})
+		err := d.handle(ctx, job)
+		recheck := errors.Is(err, errDispatchPlanSuperseded)
+		block := err != nil && !errors.Is(err, context.Canceled) && !recheck
+		status := engineerStatus{State: "idle"}
+		if block {
+			status = engineerStatus{State: "blocked", CardID: job.id}
+		}
+		d.update(job.engineer.ID, status)
+		select {
+		case d.completed <- dispatchCompletion{job: job, block: block, recheck: recheck}:
+		case <-ctx.Done():
+			return
 		}
 	}
 }

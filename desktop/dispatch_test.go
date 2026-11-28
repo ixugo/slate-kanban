@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -330,8 +331,10 @@ func TestDesktopDispatchBridgeRejectsCrossOrigin(t *testing.T) {
 	}
 }
 
-func TestDesktopDispatchQueueSaturationUsesCurrentCards(t *testing.T) {
-	const count = dispatchQueueSize + 2
+// TestDesktopDispatchPullServesManyEngineers 验证拉取模型下大规模空闲工程师都能领到绑定任务，
+// 刷新快照后也会跳过人工专线和已完成列中的卡。
+func TestDesktopDispatchPullServesManyEngineers(t *testing.T) {
+	const count = dispatchMaxEngineers + 2
 	snapshot := &kanban.Snapshot{BoardDetail: &kanban.BoardDetail{Board: &kanban.Board{}}}
 	flow := dispatchFlow{inbox: 1, todo: 2, dev: 3, review: 4, done: 5}
 	hosts := make(map[int64]string)
@@ -341,20 +344,216 @@ func TestDesktopDispatchQueueSaturationUsesCurrentCards(t *testing.T) {
 		snapshot.Engineers = append(snapshot.Engineers, &kanban.Engineer{ID: id, Kind: kanban.EngineerDev})
 		snapshot.Cards = append(snapshot.Cards, &kanban.CardView{Card: &kanban.Card{ID: id, ColumnID: flow.dev, EngineerID: id}})
 	}
-	d := dispatchRun{config: dispatchConfig{Hosts: hosts}, dev: make(chan dispatchJob, dispatchQueueSize), review: make(chan dispatchJob, dispatchQueueSize)}
+	d := dispatchRun{config: dispatchConfig{Hosts: hosts}}
 	active := make(map[int64]int64)
-	d.schedule(snapshot, flow, active, nil)
-	if len(d.dev) != dispatchQueueSize || len(active) != dispatchQueueSize {
-		t.Fatalf("unexpected reservation: %d queued, %d active", len(d.dev), len(active))
+	for _, eng := range snapshot.Engineers {
+		job, ok := d.pickDispatchJob(snapshot, flow, dispatchWorkRequest{engineer: *eng, host: "codex"}, active, nil)
+		if !ok {
+			t.Fatalf("engineer %d should receive a card", eng.ID)
+		}
+		active[eng.ID] = job.id
 	}
-
-	finished := <-d.dev
-	delete(active, finished.engineer.ID)
+	if len(active) != count {
+		t.Fatalf("expected every engineer to receive work: active=%d", len(active))
+	}
+	delete(active, int64(count))
 	snapshot.Cards[0].ColumnID = flow.done
-	snapshot.Cards[dispatchQueueSize].HumanOnly = true // moved to manual while the queue was full
-	d.schedule(snapshot, flow, active, nil)
-	if active[count] != count || active[dispatchQueueSize+1] != 0 {
-		t.Fatalf("saturation did not reconcile the current queue: %v", active)
+	idle := snapshot.Engineers[count-1]
+	job, ok := d.pickDispatchJob(snapshot, flow, dispatchWorkRequest{engineer: *idle, host: "codex"}, active, nil)
+	if !ok || job.id != count {
+		t.Fatalf("idle engineer should take the last open card: ok=%v id=%d want=%d", ok, job.id, count)
+	}
+	snapshot.Cards[dispatchMaxEngineers].HumanOnly = true
+	eng := snapshot.Engineers[dispatchMaxEngineers]
+	if _, ok := d.pickDispatchJob(snapshot, flow, dispatchWorkRequest{engineer: *eng, host: "codex"}, map[int64]int64{}, nil); ok {
+		t.Fatal("human-only card must not be dispatched")
+	}
+}
+
+func TestDesktopDispatchPicksHigherPriorityFirst(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := newDispatchTestBoard(t)
+	low, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Low", ColumnID: flow.todo, Priority: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	high, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "High", ColumnID: flow.todo, Priority: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := core.BoardSnapshot(ctx, board.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := dispatchRun{config: dispatchConfig{Hosts: map[int64]string{board.Engineers[0].ID: "codex"}}}
+	req := dispatchWorkRequest{engineer: *board.Engineers[0], host: "codex", deliver: make(chan dispatchJob, 1)}
+	active := make(map[int64]int64)
+	if !d.tryAssign(ctx, snapshot, flow, req, active, nil) {
+		t.Fatal("expected a card")
+	}
+	job := <-req.deliver
+	if job.id != high.ID {
+		t.Fatalf("high priority card should win: got %d want %d", job.id, high.ID)
+	}
+	delete(active, board.Engineers[0].ID)
+	snapshot.Cards = slices.DeleteFunc(snapshot.Cards, func(c *kanban.CardView) bool { return c.ID == high.ID })
+	req = dispatchWorkRequest{engineer: *board.Engineers[0], host: "codex", deliver: make(chan dispatchJob, 1)}
+	if !d.tryAssign(ctx, snapshot, flow, req, active, nil) {
+		t.Fatal("expected second card")
+	}
+	job = <-req.deliver
+	if job.id != low.ID {
+		t.Fatalf("remaining card should be low priority: got %d want %d", job.id, low.ID)
+	}
+}
+
+func TestDesktopDispatchSamePriorityPrefersInProgress(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := newDispatchTestBoard(t)
+	todoCard, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Todo", ColumnID: flow.todo, Priority: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	devCard, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Dev", ColumnID: flow.dev, Priority: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := core.BoardSnapshot(ctx, board.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := dispatchRun{config: dispatchConfig{Hosts: map[int64]string{board.Engineers[0].ID: "codex"}}}
+	req := dispatchWorkRequest{engineer: *board.Engineers[0], host: "codex", deliver: make(chan dispatchJob, 1)}
+	active := make(map[int64]int64)
+	if !d.tryAssign(ctx, snapshot, flow, req, active, nil) {
+		t.Fatal("expected a card")
+	}
+	job := <-req.deliver
+	if job.id != devCard.ID {
+		t.Fatalf("in-progress column should beat todo at same priority: got %d want %d", job.id, devCard.ID)
+	}
+	_ = todoCard
+}
+
+func TestDesktopDispatchSecondEngineerWaitsWhileCardIsActive(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := newDispatchTestBoard(t)
+	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Shared", ColumnID: flow.dev})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := core.BoardSnapshot(ctx, board.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := dispatchRun{core: core, config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{
+		board.Engineers[0].ID: "codex",
+		board.Engineers[1].ID: "codex",
+	}}}
+	active := make(map[int64]int64)
+	req1 := dispatchWorkRequest{engineer: *board.Engineers[0], host: "codex", deliver: make(chan dispatchJob, 1)}
+	if !d.tryAssign(ctx, snapshot, flow, req1, active, nil) {
+		t.Fatal("first engineer should receive the card")
+	}
+	if job := <-req1.deliver; job.id != card.ID {
+		t.Fatalf("unexpected card %d", job.id)
+	}
+	req2 := dispatchWorkRequest{engineer: *board.Engineers[1], host: "codex", deliver: make(chan dispatchJob, 1)}
+	if d.tryAssign(ctx, snapshot, flow, req2, active, nil) {
+		t.Fatal("second engineer must not receive the same card while the first is active")
+	}
+}
+
+func TestDesktopDispatchWorkerExitsOnCancelWhileWaiting(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	d := dispatchRun{
+		devWork: make(chan dispatchWorkRequest),
+		update:  func(int64, engineerStatus) {},
+	}
+	eng := kanban.Engineer{ID: 1, Name: "Orion", Kind: kanban.EngineerDev}
+	done := make(chan struct{})
+	go func() {
+		d.worker(ctx, d.devWork, eng, "codex", false)
+		close(done)
+	}()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not exit after cancel while blocked on work request")
+	}
+}
+
+func TestDesktopDispatchReviewReturnUnblocksAfterHumanComment(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := newDispatchTestBoard(t)
+	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Review me", ColumnID: flow.review})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewEng := board.Engineers[2]
+	d := dispatchRun{core: core, config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{reviewEng.ID: "pi"}}}
+	snapshot, err := core.BoardSnapshot(ctx, board.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked := map[int64]int64{}
+	active := map[int64]int64{}
+	req := dispatchWorkRequest{engineer: *reviewEng, host: "pi", review: true, deliver: make(chan dispatchJob, 1)}
+	if !d.tryAssign(ctx, snapshot, flow, req, active, blocked) {
+		t.Fatal("review card should be assignable")
+	}
+	job := <-req.deliver
+	d.versionAfterRun(ctx, job, blocked)
+	delete(active, reviewEng.ID)
+	snapshot, _ = core.BoardSnapshot(ctx, board.ID)
+	wait := dispatchWorkRequest{engineer: *reviewEng, host: "pi", review: true, deliver: make(chan dispatchJob, 1)}
+	if d.tryAssign(ctx, snapshot, flow, wait, active, blocked) {
+		t.Fatal("failed review should stay blocked until card changes")
+	}
+	if _, err := core.AddComment(ctx, human, card.ID, "Please rework."); err != nil {
+		t.Fatal(err)
+	}
+	delete(blocked, card.ID) // 调度循环收到人工评论事件后会清掉版本封锁
+	snapshot, _ = core.BoardSnapshot(ctx, board.ID)
+	wait = dispatchWorkRequest{engineer: *reviewEng, host: "pi", review: true, deliver: make(chan dispatchJob, 1)}
+	if !d.tryAssign(ctx, snapshot, flow, wait, active, blocked) {
+		t.Fatal("human comment should clear blocked version")
+	}
+}
+
+func TestDesktopDispatchMergeConflictReturnedToDevIsImmediate(t *testing.T) {
+	core, human, board, flow := setupMergeTest(t)
+	card, source := newMergeTestCard(t, core, human, board, flow)
+	mergeTestCommit(t, source, "feature.txt", "branch\n")
+	mainBefore := mergeTestCommit(t, board.ProjectPath, "feature.txt", "main\n")
+	host, _ := newReviewHost("passed")
+	run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
+	reviewJob := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
+	if err := run.handle(t.Context(), reviewJob); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	d := dispatchRun{core: core}
+	snapshot, err := core.BoardSnapshot(ctx, board.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail, err := core.GetCardDetail(ctx, card.ID)
+	if err != nil || detail.ColumnID != flow.dev || rebaseTarget(detail) != mainBefore {
+		t.Fatalf("expected conflict return to dev with rebase target: %+v err=%v", detail, err)
+	}
+	blocked := map[int64]int64{}
+	d.versionAfterRun(ctx, reviewJob, blocked)
+	if len(blocked) != 0 {
+		t.Fatal("conflict return to dev must not block the card")
+	}
+	req := dispatchWorkRequest{engineer: *board.Engineers[0], host: "codex", deliver: make(chan dispatchJob, 1)}
+	if !d.tryAssign(ctx, snapshot, flow, req, map[int64]int64{}, blocked) {
+		t.Fatal("dev engineer should pick up conflict-returned card")
+	}
+	if got := <-req.deliver; got.id != card.ID {
+		t.Fatalf("wrong card %d", got.id)
 	}
 }
 
