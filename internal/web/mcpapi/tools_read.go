@@ -85,7 +85,6 @@ func (a API) registerReadTools(s *mcp.Server, v view) {
 		name: "get_card", kind: kindRead,
 		desc: "读取任务全文、评论、依赖和列指令。按最新评论及列指令处理。",
 	}, a.getCard)
-
 }
 
 // whoami 返回调用者的身份和当前视图。身份来自 URL 的 ?name= / ?role=，不来自入参，所以没有入参。
@@ -123,7 +122,7 @@ func (a API) getBoard(ctx context.Context, _ kanban.Actor, in boardIn) (any, err
 	if err != nil {
 		return nil, err
 	}
-	out := boardOut{BoardDetail: detail}
+	out := boardOut{BoardDetail: kanban.WithEffectivePrompts(detail)}
 	if in.IncludeWatchPrompt == nil || *in.IncludeWatchPrompt {
 		if skillsAware(ctx) {
 			out.WatchPrompt = skillWatchPromptOf(detail)
