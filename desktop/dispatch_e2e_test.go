@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -115,8 +114,7 @@ func waitCardColumn(t *testing.T, core kanban.Core, id, column int64, timeout ti
 
 // 完整的自动派发：待办任务由调度器领取，研发工程师通过 exec 启动 claude 规划并写代码，
 // 桌面端代为提交后交接到审查列；审查工程师再启动 claude 审查，通过后桌面端把提交合并进项目分支，
-// 任务进入完成列并清理工作树和分支。等待审查工程师完成收尾再停止调度，保留对清理结果的检查。
-// 全过程用生产代码里的 localDispatchHost，不替换任何一环。
+// 任务进入完成列并清理工作树和分支。全过程用生产代码里的 localDispatchHost，不替换任何一环。
 func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
 	log := installFakeClaude(t)
 	ctx := t.Context()
@@ -126,33 +124,22 @@ func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	dev, review := board.Engineers[0], board.Engineers[2]
-	snapshot, err := core.BoardSnapshot(ctx, board.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
-	reviewFinished := make(chan struct{})
-	finishReview := sync.OnceFunc(func() { close(reviewFinished) })
 	run := dispatchRun{
 		core:     core,
-		config:   dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{dev.ID: "claude", review.ID: "claude"}},
+		config:   dispatchConfig{Profiles: testDispatchProfiles(map[int64]string{dev.ID: "claude", review.ID: "claude"})},
 		host:     localDispatchHost,
 		sessions: t.TempDir(),
-		update: func(id int64, status engineerStatus) {
-			if id == review.ID && status.State == "idle" {
-				finishReview()
-			}
-		},
+		update:   func(int64, engineerStatus) {},
 	}
 	go func() {
 		defer close(done)
-		run.run(runCtx, snapshot)
+		run.run(runCtx)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 
 	got := waitCardColumn(t, core, card.ID, flow.done, 60*time.Second)
-	waitDispatchSignal(t, reviewFinished, "review worker did not finish the merge")
 	cancel()
 	<-done
 
@@ -219,7 +206,7 @@ func TestDesktopDispatchClaudeCrashResumesFromLeftoverWork(t *testing.T) {
 	}
 	mainBefore := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
 	run := dispatchRun{core: core, host: localDispatchHost, sessions: t.TempDir()}
-	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "claude", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("claude"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(ctx, job, nil); !errors.Is(err, errUnconfirmedRun) {
 		t.Fatalf("a crashed host must be reported as unconfirmed, got %v", err)
 	}
@@ -270,14 +257,14 @@ func TestDesktopDispatchClaudeReviewFailureReturnsTaskWithoutMerge(t *testing.T)
 	}
 	mainBefore := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
 	run := dispatchRun{core: core, host: localDispatchHost, sessions: t.TempDir()}
-	devJob := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "claude", flow: flow, project: board.ProjectPath}
+	devJob := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("claude"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(ctx, devJob, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := core.GetCardDetail(ctx, card.ID); err != nil || got.ColumnID != flow.review {
 		t.Fatalf("development must hand off to review: err=%v card=%+v", err, got)
 	}
-	reviewJob := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "claude", flow: flow, project: board.ProjectPath}
+	reviewJob := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("claude"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(ctx, reviewJob, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +305,6 @@ func TestDesktopDispatchRealClaudeRunsFullFlowThroughMerge(t *testing.T) {
 	if model == "" {
 		model = "haiku"
 	}
-	t.Setenv("ANTHROPIC_MODEL", model)
 
 	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{
 		Title:       "Create hello file",
@@ -329,26 +315,22 @@ func TestDesktopDispatchRealClaudeRunsFullFlowThroughMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	dev, review := board.Engineers[0], board.Engineers[2]
-	snapshot, err := core.BoardSnapshot(ctx, board.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	run := dispatchRun{
 		core:   core,
-		config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{dev.ID: "claude", review.ID: "claude"}},
-		host: func(ctx context.Context, host, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error) {
+		config: dispatchConfig{Profiles: map[int64]dispatchProfile{dev.ID: {Host: "claude", Model: model}, review.ID: {Host: "claude", Model: model}}},
+		host: func(ctx context.Context, host dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error) {
 			started := time.Now()
 			reply, err := localDispatchHost(ctx, host, dir, prompt, readOnly, session)
-			t.Logf("real %s run in %s (readOnly=%v, %s): outcome=%q err=%v summary=%.200q", host, dir, readOnly, time.Since(started).Round(time.Second), reply.Outcome, err, reply.Summary)
+			t.Logf("real %s run in %s (readOnly=%v, %s): outcome=%q err=%v summary=%.200q", host.Host, dir, readOnly, time.Since(started).Round(time.Second), reply.Outcome, err, reply.Summary)
 			return reply, err
 		},
 		update: func(int64, engineerStatus) {},
 	}
 	go func() {
 		defer close(done)
-		run.run(runCtx, snapshot)
+		run.run(runCtx)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 

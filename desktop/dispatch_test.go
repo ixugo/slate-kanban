@@ -81,6 +81,7 @@ func newDispatchTestBoard(t *testing.T, opts ...kanban.Option) (kanban.Core, kan
 	return core, human, board, flow
 }
 
+// TestDesktopDispatchRunsDevelopmentThenReview 验证研发、审查的完整交接，并核对各阶段收到所选模型配置。
 func TestDesktopDispatchRunsDevelopmentThenReview(t *testing.T) {
 	ctx := t.Context()
 	core, human, board, flow := newDispatchTestBoard(t)
@@ -102,7 +103,10 @@ func TestDesktopDispatchRunsDevelopmentThenReview(t *testing.T) {
 	}
 	var calls atomic.Int32
 	var concurrent atomic.Int32
-	host := func(ctx context.Context, id, dir, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+	host := func(ctx context.Context, id dispatchProfile, dir, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+		if id != testDispatchProfile(id.Host) {
+			t.Errorf("host did not receive the selected model and effort: %+v", id)
+		}
 		if concurrent.Add(1) != 1 {
 			t.Error("same workflow card dispatched concurrently")
 		}
@@ -123,7 +127,7 @@ func TestDesktopDispatchRunsDevelopmentThenReview(t *testing.T) {
 			}
 			return dispatchReply{Outcome: "plan", Summary: "Isolated plan"}, nil
 		}
-		if id == "pi" {
+		if id.Host == "pi" {
 			if readOnly {
 				t.Error("formal review host cannot build or test in its disposable checkout")
 			}
@@ -146,14 +150,10 @@ func TestDesktopDispatchRunsDevelopmentThenReview(t *testing.T) {
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
-	dispatch := dispatchRun{core: core, config: dispatchConfig{BoardID: board.ID, Hosts: hosts}, host: host, update: func(int64, engineerStatus) {}}
-	snapshot, err := core.BoardSnapshot(ctx, board.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	dispatch := dispatchRun{core: core, config: dispatchConfig{Profiles: testDispatchProfiles(hosts)}, host: host, installed: testInstalledHosts, update: func(int64, engineerStatus) {}}
 	go func() {
 		defer close(done)
-		dispatch.run(runCtx, snapshot)
+		dispatch.run(runCtx)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	waitDesktopCheck(t, func() bool {
@@ -294,11 +294,12 @@ func TestDesktopDispatchClaimDoesNotStartTwiceOrReacquireOnHeartbeat(t *testing.
 	}
 }
 
+// TestDesktopDispatchBackoffAndCancellation 验证宿主限流重试、退避及可取消行为。
 func TestDesktopDispatchBackoffAndCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	var attempts int
 	run := dispatchRun{
-		host: func(context.Context, string, string, string, bool, dispatchSession) (dispatchReply, error) {
+		host: func(context.Context, dispatchProfile, string, string, bool, dispatchSession) (dispatchReply, error) {
 			attempts++
 			return dispatchReply{}, errProviderBackoff
 		},
@@ -346,10 +347,10 @@ func TestDesktopDispatchPullServesManyEngineers(t *testing.T) {
 		snapshot.Engineers = append(snapshot.Engineers, &kanban.Engineer{ID: id, Kind: kanban.EngineerDev})
 		snapshot.Cards = append(snapshot.Cards, &kanban.CardView{Card: &kanban.Card{ID: id, ColumnID: flow.dev, EngineerID: id}})
 	}
-	d := dispatchRun{config: dispatchConfig{Hosts: hosts}}
+	d := dispatchRun{config: dispatchConfig{Profiles: testDispatchProfiles(hosts)}}
 	active := make(map[int64]int64)
 	for _, eng := range snapshot.Engineers {
-		job, ok := d.pickDispatchJob(snapshot, flow, dispatchWorkRequest{engineer: *eng, host: "codex"}, active, nil)
+		job, ok := d.pickDispatchJob([]dispatchBoard{{snapshot: snapshot, flow: flow}}, dispatchWorkRequest{engineer: *eng, profile: testDispatchProfile("codex")}, active, nil)
 		if !ok {
 			t.Fatalf("engineer %d should receive a card", eng.ID)
 		}
@@ -361,17 +362,18 @@ func TestDesktopDispatchPullServesManyEngineers(t *testing.T) {
 	delete(active, int64(count))
 	snapshot.Cards[0].ColumnID = flow.done
 	idle := snapshot.Engineers[count-1]
-	job, ok := d.pickDispatchJob(snapshot, flow, dispatchWorkRequest{engineer: *idle, host: "codex"}, active, nil)
+	job, ok := d.pickDispatchJob([]dispatchBoard{{snapshot: snapshot, flow: flow}}, dispatchWorkRequest{engineer: *idle, profile: testDispatchProfile("codex")}, active, nil)
 	if !ok || job.id != count {
 		t.Fatalf("idle engineer should take the last open card: ok=%v id=%d want=%d", ok, job.id, count)
 	}
 	snapshot.Cards[dispatchMaxEngineers].HumanOnly = true
 	eng := snapshot.Engineers[dispatchMaxEngineers]
-	if _, ok := d.pickDispatchJob(snapshot, flow, dispatchWorkRequest{engineer: *eng, host: "codex"}, map[int64]int64{}, nil); ok {
+	if _, ok := d.pickDispatchJob([]dispatchBoard{{snapshot: snapshot, flow: flow}}, dispatchWorkRequest{engineer: *eng, profile: testDispatchProfile("codex")}, map[int64]int64{}, nil); ok {
 		t.Fatal("human-only card must not be dispatched")
 	}
 }
 
+// TestDesktopDispatchPicksHigherPriorityFirst 验证同一工程师优先领取高优先级任务。
 func TestDesktopDispatchPicksHigherPriorityFirst(t *testing.T) {
 	ctx := t.Context()
 	core, human, board, flow := newDispatchTestBoard(t)
@@ -387,10 +389,10 @@ func TestDesktopDispatchPicksHigherPriorityFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := dispatchRun{config: dispatchConfig{Hosts: map[int64]string{board.Engineers[0].ID: "codex"}}}
-	req := dispatchWorkRequest{engineer: *board.Engineers[0], host: "codex", deliver: make(chan dispatchJob, 1)}
+	d := dispatchRun{config: dispatchConfig{Profiles: testDispatchProfiles(map[int64]string{board.Engineers[0].ID: "codex"})}}
+	req := dispatchWorkRequest{engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), deliver: make(chan dispatchJob, 1)}
 	active := make(map[int64]int64)
-	if !d.tryAssign(ctx, snapshot, flow, req, active, nil) {
+	if !d.tryAssign(ctx, []dispatchBoard{{snapshot: snapshot, flow: flow}}, req, active, nil) {
 		t.Fatal("expected a card")
 	}
 	job := <-req.deliver
@@ -399,8 +401,8 @@ func TestDesktopDispatchPicksHigherPriorityFirst(t *testing.T) {
 	}
 	delete(active, board.Engineers[0].ID)
 	snapshot.Cards = slices.DeleteFunc(snapshot.Cards, func(c *kanban.CardView) bool { return c.ID == high.ID })
-	req = dispatchWorkRequest{engineer: *board.Engineers[0], host: "codex", deliver: make(chan dispatchJob, 1)}
-	if !d.tryAssign(ctx, snapshot, flow, req, active, nil) {
+	req = dispatchWorkRequest{engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), deliver: make(chan dispatchJob, 1)}
+	if !d.tryAssign(ctx, []dispatchBoard{{snapshot: snapshot, flow: flow}}, req, active, nil) {
 		t.Fatal("expected second card")
 	}
 	job = <-req.deliver
@@ -409,6 +411,7 @@ func TestDesktopDispatchPicksHigherPriorityFirst(t *testing.T) {
 	}
 }
 
+// TestDesktopDispatchSamePriorityPrefersInProgress 验证优先级相同时先处理进行中的任务。
 func TestDesktopDispatchSamePriorityPrefersInProgress(t *testing.T) {
 	ctx := t.Context()
 	core, human, board, flow := newDispatchTestBoard(t)
@@ -424,10 +427,10 @@ func TestDesktopDispatchSamePriorityPrefersInProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := dispatchRun{config: dispatchConfig{Hosts: map[int64]string{board.Engineers[0].ID: "codex"}}}
-	req := dispatchWorkRequest{engineer: *board.Engineers[0], host: "codex", deliver: make(chan dispatchJob, 1)}
+	d := dispatchRun{config: dispatchConfig{Profiles: testDispatchProfiles(map[int64]string{board.Engineers[0].ID: "codex"})}}
+	req := dispatchWorkRequest{engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), deliver: make(chan dispatchJob, 1)}
 	active := make(map[int64]int64)
-	if !d.tryAssign(ctx, snapshot, flow, req, active, nil) {
+	if !d.tryAssign(ctx, []dispatchBoard{{snapshot: snapshot, flow: flow}}, req, active, nil) {
 		t.Fatal("expected a card")
 	}
 	job := <-req.deliver
@@ -437,6 +440,7 @@ func TestDesktopDispatchSamePriorityPrefersInProgress(t *testing.T) {
 	_ = todoCard
 }
 
+// TestDesktopDispatchSecondEngineerWaitsWhileCardIsActive 验证一张已分配任务不会再发给第二位工程师。
 func TestDesktopDispatchSecondEngineerWaitsWhileCardIsActive(t *testing.T) {
 	ctx := t.Context()
 	core, human, board, flow := newDispatchTestBoard(t)
@@ -448,24 +452,25 @@ func TestDesktopDispatchSecondEngineerWaitsWhileCardIsActive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := dispatchRun{core: core, config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{
+	d := dispatchRun{core: core, config: dispatchConfig{Profiles: testDispatchProfiles(map[int64]string{
 		board.Engineers[0].ID: "codex",
 		board.Engineers[1].ID: "codex",
-	}}}
+	})}}
 	active := make(map[int64]int64)
-	req1 := dispatchWorkRequest{engineer: *board.Engineers[0], host: "codex", deliver: make(chan dispatchJob, 1)}
-	if !d.tryAssign(ctx, snapshot, flow, req1, active, nil) {
+	req1 := dispatchWorkRequest{engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), deliver: make(chan dispatchJob, 1)}
+	if !d.tryAssign(ctx, []dispatchBoard{{snapshot: snapshot, flow: flow}}, req1, active, nil) {
 		t.Fatal("first engineer should receive the card")
 	}
 	if job := <-req1.deliver; job.id != card.ID {
 		t.Fatalf("unexpected card %d", job.id)
 	}
-	req2 := dispatchWorkRequest{engineer: *board.Engineers[1], host: "codex", deliver: make(chan dispatchJob, 1)}
-	if d.tryAssign(ctx, snapshot, flow, req2, active, nil) {
+	req2 := dispatchWorkRequest{engineer: *board.Engineers[1], profile: testDispatchProfile("codex"), deliver: make(chan dispatchJob, 1)}
+	if d.tryAssign(ctx, []dispatchBoard{{snapshot: snapshot, flow: flow}}, req2, active, nil) {
 		t.Fatal("second engineer must not receive the same card while the first is active")
 	}
 }
 
+// TestDesktopDispatchWorkerExitsOnCancelWhileWaiting 验证等待取卡的工程师可随调度取消退出。
 func TestDesktopDispatchWorkerExitsOnCancelWhileWaiting(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	d := dispatchRun{
@@ -475,7 +480,7 @@ func TestDesktopDispatchWorkerExitsOnCancelWhileWaiting(t *testing.T) {
 	eng := kanban.Engineer{ID: 1, Name: "Orion", Kind: kanban.EngineerDev}
 	done := make(chan struct{})
 	go func() {
-		d.worker(ctx, d.devWork, eng, "codex", false)
+		d.worker(ctx, d.devWork, eng, testDispatchProfile("codex"), false)
 		close(done)
 	}()
 	cancel()
@@ -503,12 +508,12 @@ func verifyReviewReturnDispatch(t *testing.T, completionFirst bool) {
 	observed := watchDispatchMove(core, card.ID)
 	observed.allowRead = allowRead
 	allowEvents := sync.OnceFunc(func() { close(allowRead) })
-	reworking := make(chan struct{})
 	run := dispatchRun{
-		core: observed, config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{
+		core: observed,
+		config: dispatchConfig{Profiles: testDispatchProfiles(map[int64]string{
 			dev.ID: "codex", board.Engineers[1].ID: "claude", review.ID: "pi",
-		}},
-		sessions: t.TempDir(), host: reviewReworkHost("failed", reworking),
+		})},
+		sessions: t.TempDir(), installed: testInstalledHosts, host: reviewReworkHostLegacy("failed", nil),
 		update: func(id int64, status engineerStatus) {
 			if !completionFirst && id == review.ID && status.State == "idle" {
 				allowEvents()
@@ -520,7 +525,10 @@ func verifyReviewReturnDispatch(t *testing.T, completionFirst bool) {
 		},
 	}
 	startDispatchRunFixture(t, &run)
-	waitDispatchSignal(t, reworking, "development did not take over the returned card")
+	waitDesktopCheck(t, func() bool {
+		detail, err := core.GetCardDetail(ctx, card.ID)
+		return err == nil && detail.ColumnID == flow.dev && detail.ClaimActive && detail.ClaimEngineerID == dev.ID
+	})
 	if completionFirst {
 		allowEvents()
 	}
@@ -528,17 +536,15 @@ func verifyReviewReturnDispatch(t *testing.T, completionFirst bool) {
 	assertReviewReturnClaim(t, core, card, review.ID, flow.dev)
 }
 
-// reviewReworkHost 返回指定的审查结论，并在研发正式接手后暂时保留领取供测试检查。
-func reviewReworkHost(outcome string, reworking chan struct{}) dispatchHost {
-	started := sync.OnceFunc(func() { close(reworking) })
-	return func(ctx context.Context, id, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+// reviewReworkHostLegacy 返回指定的审查结论；研发接手后阻塞到取消，避免测试重复派发。
+func reviewReworkHostLegacy(outcome string, _ chan struct{}) dispatchHost {
+	return func(ctx context.Context, profile dispatchProfile, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		if readOnly {
 			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
 		}
-		if id == "pi" {
+		if profile.Host == "pi" {
 			return dispatchReply{Outcome: outcome, Summary: "Review evidence"}, nil
 		}
-		started()
 		<-ctx.Done()
 		return dispatchReply{}, ctx.Err()
 	}
@@ -567,27 +573,79 @@ func assertReviewReturnClaim(t *testing.T, core kanban.Core, card *kanban.Card, 
 	}
 }
 
-// TestDesktopDispatchMergeConflictReturnedToDevIsImmediate 验证合并冲突退回后仍可领取。
+// TestDesktopDispatchReviewReturnUnblocksAfterHumanComment 验证人工补充评论后，被挂起的审查任务可以重新领取。
+func TestDesktopDispatchReviewReturnUnblocksAfterHumanComment(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := newDispatchTestBoard(t)
+	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Review me", ColumnID: flow.review})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewEng := board.Engineers[2]
+	d := dispatchRun{core: core, config: dispatchConfig{Profiles: testDispatchProfiles(map[int64]string{reviewEng.ID: "pi"})}}
+	snapshot, err := core.BoardSnapshot(ctx, board.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked := map[int64]*dispatchBlock{}
+	active := map[int64]int64{}
+	req := dispatchWorkRequest{engineer: *reviewEng, profile: testDispatchProfile("pi"), review: true, deliver: make(chan dispatchJob, 1)}
+	if !d.tryAssign(ctx, []dispatchBoard{{snapshot: snapshot, flow: flow}}, req, active, blocked) {
+		t.Fatal("review card should be assignable")
+	}
+	job := <-req.deliver
+	detail, _ := core.GetCardDetail(ctx, card.ID)
+	blocked[job.id] = &dispatchBlock{version: detail.Version}
+	delete(active, reviewEng.ID)
+	snapshot, _ = core.BoardSnapshot(ctx, board.ID)
+	wait := dispatchWorkRequest{engineer: *reviewEng, profile: testDispatchProfile("pi"), review: true, deliver: make(chan dispatchJob, 1)}
+	if d.tryAssign(ctx, []dispatchBoard{{snapshot: snapshot, flow: flow}}, wait, active, blocked) {
+		t.Fatal("failed review should stay blocked until card changes")
+	}
+	if _, err := core.AddComment(ctx, human, card.ID, "Please rework."); err != nil {
+		t.Fatal(err)
+	}
+	delete(blocked, card.ID)
+	snapshot, _ = core.BoardSnapshot(ctx, board.ID)
+	wait = dispatchWorkRequest{engineer: *reviewEng, profile: testDispatchProfile("pi"), review: true, deliver: make(chan dispatchJob, 1)}
+	if !d.tryAssign(ctx, []dispatchBoard{{snapshot: snapshot, flow: flow}}, wait, active, blocked) {
+		t.Fatal("human comment should clear blocked version")
+	}
+}
+
+// TestDesktopDispatchMergeConflictReturnedToDevIsImmediate 验证冲突退回研发后立即恢复领取。
 func TestDesktopDispatchMergeConflictReturnedToDevIsImmediate(t *testing.T) {
 	core, human, board, flow := setupMergeTest(t)
 	card, source := newMergeTestCard(t, core, human, board, flow)
 	mergeTestCommit(t, source, "feature.txt", "branch\n")
 	mainBefore := mergeTestCommit(t, board.ProjectPath, "feature.txt", "main\n")
-	dev, review := board.Engineers[0], board.Engineers[2]
-	reworking := make(chan struct{})
-	run := dispatchRun{
-		core: core, config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{dev.ID: "codex", review.ID: "pi"}},
-		host: reviewReworkHost("passed", reworking), sessions: t.TempDir(), update: func(int64, engineerStatus) {},
+	host, _ := newReviewHost("passed")
+	run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
+	reviewJob := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
+	if err := run.handle(t.Context(), reviewJob, nil); err != nil {
+		t.Fatal(err)
 	}
-	startDispatchRunFixture(t, &run)
-	waitDispatchSignal(t, reworking, "development did not take over the merge conflict")
-	assertReviewReturnClaim(t, core, card, review.ID, flow.dev)
-	detail, err := core.GetCardDetail(t.Context(), card.ID)
+	ctx := t.Context()
+	d := dispatchRun{core: core}
+	snapshot, err := core.BoardSnapshot(ctx, board.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail, err := core.GetCardDetail(ctx, card.ID)
 	if err != nil || detail.ColumnID != flow.dev || rebaseTarget(detail) != mainBefore {
 		t.Fatalf("expected conflict return to dev with rebase target: %+v err=%v", detail, err)
 	}
+	blocked := map[int64]*dispatchBlock{}
+	req := dispatchWorkRequest{engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), deliver: make(chan dispatchJob, 1)}
+	if !d.tryAssign(ctx, []dispatchBoard{{snapshot: snapshot, flow: flow}}, req, map[int64]int64{}, blocked) {
+		t.Fatal("dev engineer should pick up conflict-returned card")
+	}
+	if got := <-req.deliver; got.id != card.ID {
+		t.Fatalf("wrong card %d", got.id)
+	}
 }
 
+// TestDesktopDispatchHostAdaptersWithExecutables 验证四种宿主能通过隔离可执行程序返回合格回执。
 func TestDesktopDispatchHostAdaptersWithExecutables(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("executable fixtures are POSIX shell scripts")
@@ -627,7 +685,7 @@ exit 1
 	}
 	for _, host := range []string{"codex", "claude", "pi", "on-my-pi"} {
 		t.Run(host, func(t *testing.T) {
-			output, err := localDispatchHost(t.Context(), host, dir, "test prompt", true, dispatchSession{})
+			output, err := localDispatchHost(t.Context(), testDispatchProfile(host), dir, "test prompt", true, dispatchSession{})
 			if err != nil || output.Outcome != "plan" || output.Summary != "Fixture" {
 				t.Fatalf("invalid %s receipt: %#v (%v)", host, output, err)
 			}
@@ -665,7 +723,7 @@ exit 1
 	}
 	run := func(readOnly bool) (cache, state string) {
 		t.Helper()
-		reply, err := localDispatchHost(t.Context(), "codex", checkout, "prompt", readOnly, dispatchSession{})
+		reply, err := localDispatchHost(t.Context(), testDispatchProfile("codex"), checkout, "prompt", readOnly, dispatchSession{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -719,7 +777,7 @@ printf '{"is_error":false,"result":"{\\"outcome\\":\\"plan\\",\\"summary\\":\\"o
 		if err := os.WriteFile(log, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := localDispatchHost(t.Context(), host, work, "prompt", readOnly, dispatchSession{}); err != nil {
+		if _, err := localDispatchHost(t.Context(), testDispatchProfile(host), work, "prompt", readOnly, dispatchSession{}); err != nil {
 			t.Fatalf("%s readOnly=%v: %v", host, readOnly, err)
 		}
 		raw, err := os.ReadFile(log)
@@ -743,19 +801,20 @@ printf '{"is_error":false,"result":"{\\"outcome\\":\\"plan\\",\\"summary\\":\\"o
 		}
 	}
 	assert("codex", true,
-		[]string{`sandbox_mode="read-only"`},
+		[]string{`sandbox_mode="read-only"`, "--model fixture-model", `model_reasoning_effort="low"`},
 		[]string{"workspace-write", "dangerously-bypass-approvals-and-sandbox"})
 	assert("codex", false,
-		[]string{"--dangerously-bypass-approvals-and-sandbox"},
-		[]string{"workspace-write", `sandbox_mode="read-only"`, "-c", "sandbox_mode"})
+		[]string{"--dangerously-bypass-approvals-and-sandbox", "--model fixture-model", `model_reasoning_effort="low"`},
+		[]string{"workspace-write", `sandbox_mode="read-only"`, "sandbox_mode"})
 	assert("claude", true,
-		[]string{"--permission-mode", "plan"},
+		[]string{"--permission-mode", "plan", "--model fixture-model", "--effort low"},
 		[]string{"dangerously-skip-permissions", "acceptEdits"})
 	assert("claude", false,
-		[]string{"--dangerously-skip-permissions"},
+		[]string{"--dangerously-skip-permissions", "--model fixture-model", "--effort low"},
 		[]string{"acceptEdits", "workspace-write", "dangerously-bypass"})
 }
 
+// TestDesktopDispatchFindsVersionedHomebrewNode 验证 Finder 环境下可找到 Homebrew 安装的版本化 Node.js。
 func TestDesktopDispatchFindsVersionedHomebrewNode(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("executable fixtures are POSIX shell scripts")
@@ -804,7 +863,7 @@ exit 1
 	t.Setenv("PATH", strings.Join([]string{bin, "/usr/bin", "/bin"}, string(os.PathListSeparator)))
 	t.Setenv("SLATE_FIXTURE_NODE_DIR", nodeBin)
 	run := dispatchRun{core: core, host: localDispatchHost}
-	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(t.Context(), job, nil); err != nil {
 		t.Fatalf("restricted PATH dispatch failed: %v", err)
 	}
@@ -820,6 +879,7 @@ exit 1
 	}
 }
 
+// TestDesktopDispatchExplainsPreparationFailure 验证准备宿主失败时留下可定位的说明。
 func TestDesktopDispatchExplainsPreparationFailure(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("executable fixtures are POSIX shell scripts")
@@ -869,7 +929,7 @@ exit 1`,
 				t.Fatal(err)
 			}
 			run := dispatchRun{core: core, host: localDispatchHost, text: func() desktopText { return desktopTexts["zh-CN"] }}
-			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 			if err := run.handle(t.Context(), job, nil); err == nil {
 				t.Fatal("expected preparation failure")
 			}
@@ -891,6 +951,7 @@ exit 1`,
 	}
 }
 
+// TestDesktopDispatchResumesOnlySameTaskAndStage 验证四种宿主仅续接同任务同阶段会话，并传递更新后的模型和 effort。
 func TestDesktopDispatchResumesOnlySameTaskAndStage(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("executable fixtures are POSIX shell scripts")
@@ -898,16 +959,19 @@ func TestDesktopDispatchResumesOnlySameTaskAndStage(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
-	// Emulate the actual CLI formats and require the second invocation to
-	// address the first invocation's persisted thread or scoped session.
+	// 模拟四种 CLI 的会话协议，同时验证首次运行和续接都收到当前工程师的模型与 effort。
 	const thread = "8f15b56c-cdc3-45e5-8feb-e3b8dd62fd33"
 	codex := `#!/bin/sh
 resume=no
 last=''
 readonly=no
+model=''
+effort=''
 while [ "$#" -gt 0 ]; do
   case "$1" in
     resume) resume=yes ;;
+    --model) model="$2"; shift ;;
+    model_reasoning_effort=*) effort="$1" ;;
     'sandbox_mode="read-only"') readonly=yes ;;
     --output-last-message) last="$2"; shift ;;
     ` + thread + `) test "$resume" = yes || exit 2 ;;
@@ -915,6 +979,7 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 test "$readonly" = yes || exit 2
+test "$model" = "$SLATE_TEST_MODEL" && test "$effort" = "model_reasoning_effort=\"$SLATE_TEST_EFFORT\"" || exit 2
 printf '%s\n' '{"type":"thread.started","thread_id":"` + thread + `"}'
 printf '{"outcome":"ready","summary":"%s","items":""}' "$resume" > "$last"
 `
@@ -922,8 +987,12 @@ printf '{"outcome":"ready","summary":"%s","items":""}' "$resume" > "$last"
 resume=no
 id=''
 mode=''
+model=''
+effort=''
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --model) model="$2"; shift ;;
+    --effort) effort="$2"; shift ;;
     --resume) resume=yes; id="$2"; shift ;;
     --session-id) id="$2"; shift ;;
     --permission-mode) mode="$2"; shift ;;
@@ -933,14 +1002,19 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 test -n "$id" && test "$mode" = plan || exit 2
+test "$model" = "$SLATE_TEST_MODEL" && test "$effort" = "$SLATE_TEST_EFFORT" || exit 2
 printf '{"is_error":false,"session_id":"%s","result":"{\\"outcome\\":\\"ready\\",\\"summary\\":\\"%s\\",\\"items\\":\\"\\"}"}' "$id" "$resume"
 `
 	pi := `#!/bin/sh
 resume=no
 scope=''
 tools=''
+model=''
+effort=''
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --model) model="$2"; shift ;;
+    --thinking) effort="$2"; shift ;;
     --continue) resume=yes ;;
     --session-dir) scope="$2"; shift ;;
     --tools) tools="$2"; shift ;;
@@ -949,6 +1023,7 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 test -d "$scope" && test "$tools" = read,grep,find,ls || exit 2
+test "$model" = "$SLATE_TEST_MODEL" && test "$effort" = "$SLATE_TEST_EFFORT" || exit 2
 if [ "$resume" = yes ]; then
   test -f "$scope/prior" || exit 2
 else
@@ -964,19 +1039,22 @@ printf '{"outcome":"ready","summary":"%s","items":""}' "$resume"
 	}
 	for _, host := range []string{"codex", "claude", "pi", "on-my-pi"} {
 		t.Run(host, func(t *testing.T) {
-			job := dispatchJob{host: host, project: dir, review: true}
+			job := dispatchJob{profile: testDispatchProfile(host), project: dir, review: true}
 			root := filepath.Join(dir, "sessions")
 			run := func(want string) {
 				session, err := taskDispatchSession(root, job, "DISP-42")
 				if err != nil {
 					t.Fatal(err)
 				}
-				reply, err := localDispatchHost(t.Context(), host, dir, "review", true, session)
+				t.Setenv("SLATE_TEST_MODEL", job.profile.Model)
+				t.Setenv("SLATE_TEST_EFFORT", job.profile.Effort)
+				reply, err := localDispatchHost(t.Context(), job.profile, dir, "review", true, session)
 				if err != nil || reply.Summary != want {
 					t.Fatalf("expected resume=%s, got %#v (%v)", want, reply, err)
 				}
 			}
 			run("no")
+			job.profile.Model, job.profile.Effort = "updated-model", "high"
 			run("yes")
 			review, err := taskDispatchSession(root, job, "DISP-42")
 			if err != nil {
@@ -994,7 +1072,7 @@ printf '{"outcome":"ready","summary":"%s","items":""}' "$resume"
 	}
 }
 
-// TestDesktopDispatchRechecksHumanCommentAfterPlanning 确认调度器看见新评论后会重新规划。
+// TestDesktopDispatchRechecksHumanCommentAfterPlanning 验证人工评论使旧方案失效，调度重新读任务。
 func TestDesktopDispatchRechecksHumanCommentAfterPlanning(t *testing.T) {
 	ctx := t.Context()
 	core, human, board, flow := newDispatchTestBoard(t)
@@ -1003,10 +1081,10 @@ func TestDesktopDispatchRechecksHumanCommentAfterPlanning(t *testing.T) {
 		t.Fatal(err)
 	}
 	const latestComment = "Account for the new requirement."
-	watched := watchDispatchHumanComment(core, card.ID)
+	watched := &commentObservedCore{dispatchCore: core, cardID: card.ID, seen: make(chan struct{})}
 	seen := watched.seen
 	var count atomic.Int32
-	host := func(ctx context.Context, _, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+	host := func(ctx context.Context, _ dispatchProfile, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		if !readOnly {
 			t.Error("a stale plan reached execution")
 			return dispatchReply{}, errUnconfirmedRun
@@ -1059,7 +1137,7 @@ func TestDesktopDispatchHumanCommentDuringFailedRunRequeuesOrLeavesNote(t *testi
 	}
 }
 
-// verifyFailedRunAfterHumanComment 控制评论早于执行结束，检查继续派发或停止时的留言。
+// verifyFailedRunAfterHumanComment 验证失败执行期间收到人工评论后的续做行为。
 func verifyFailedRunAfterHumanComment(t *testing.T, stopAfterComment bool) {
 	t.Helper()
 	ctx := t.Context()
@@ -1068,11 +1146,11 @@ func verifyFailedRunAfterHumanComment(t *testing.T, stopAfterComment bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	watched := watchDispatchHumanComment(core, card.ID)
+	watched := &commentObservedCore{dispatchCore: core, cardID: card.ID, seen: make(chan struct{})}
 	seen := watched.seen
 	reached := make(chan struct{})
 	var count atomic.Int32
-	host := func(ctx context.Context, _, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+	host := func(ctx context.Context, _ dispatchProfile, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		attempt := count.Add(1)
 		if readOnly {
 			return dispatchReply{Outcome: "plan", Summary: "Prepared plan"}, nil
@@ -1124,28 +1202,35 @@ func verifyFailedRunAfterHumanComment(t *testing.T, stopAfterComment bool) {
 	}
 }
 
-// startDispatchFixture 启动一位研发工程师，供只测试研发执行的用例复用。
-func startDispatchFixture(t *testing.T, core dispatchCore, board *kanban.BoardDetail, host dispatchHost) func() {
-	t.Helper()
-	return startDispatchRunFixture(t, &dispatchRun{
-		core: core, config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{board.Engineers[0].ID: "codex"}},
-		host: host, update: func(int64, engineerStatus) {},
-	})
-}
-
 // startDispatchRunFixture 启动真实调度循环，并在用例结束时等待订阅和工程师退出。
 func startDispatchRunFixture(t *testing.T, dispatch *dispatchRun) func() {
 	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	snapshot, err := dispatch.core.BoardSnapshot(ctx, dispatch.config.BoardID)
-	if err != nil {
-		cancel()
-		t.Fatal(err)
+	if dispatch.installed == nil {
+		dispatch.installed = testInstalledHosts
 	}
+	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		dispatch.run(ctx, snapshot)
+		dispatch.run(ctx)
+	}()
+	stop := func() { cancel(); <-done }
+	t.Cleanup(stop)
+	return stop
+}
+
+// startDispatchFixture 启动隔离的全局调度夹具，配置指定研发工程师并返回清理函数。
+func startDispatchFixture(t *testing.T, core dispatchCore, board *kanban.BoardDetail, host dispatchHost) func() {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	dispatch := dispatchRun{
+		core: core, config: dispatchConfig{Profiles: testDispatchProfiles(map[int64]string{board.Engineers[0].ID: "codex"})},
+		host: host, installed: testInstalledHosts, update: func(int64, engineerStatus) {},
+	}
+	go func() {
+		defer close(done)
+		dispatch.run(ctx)
 	}()
 	stop := func() { cancel(); <-done }
 	t.Cleanup(stop)
@@ -1194,10 +1279,38 @@ func (c *dispatchObservedCore) ListEvents(ctx context.Context, boardID, seq int6
 
 // BoardSnapshot 在目标事件读到后的首个成功快照上通知测试。
 func (c *dispatchObservedCore) BoardSnapshot(ctx context.Context, boardID int64) (*kanban.Snapshot, error) {
-	read := c.read.Load()
 	snapshot, err := c.dispatchCore.BoardSnapshot(ctx, boardID)
-	if err == nil && read {
+	if err == nil && c.seen != nil && c.read.Load() {
 		c.once.Do(func() { close(c.seen) })
+	}
+	return snapshot, err
+}
+
+// commentObservedCore 保留人工评论读到后再返回快照的行为，用于事件先于完成的竞态测试。
+type commentObservedCore struct {
+	dispatchCore
+	cardID int64
+	seen   chan struct{}
+	dirty  bool
+}
+
+func (c *commentObservedCore) ListEvents(ctx context.Context, boardID, seq int64, limit int) (*kanban.EventPage, error) {
+	page, err := c.dispatchCore.ListEvents(ctx, boardID, seq, limit)
+	if err == nil && c.seen != nil {
+		for _, event := range page.Events {
+			if event.CardID == c.cardID && event.Type == kanban.EventCommentAdded && event.ActorKind == string(kanban.ActorHuman) {
+				c.dirty = true
+			}
+		}
+	}
+	return page, err
+}
+
+func (c *commentObservedCore) BoardSnapshot(ctx context.Context, boardID int64) (*kanban.Snapshot, error) {
+	snapshot, err := c.dispatchCore.BoardSnapshot(ctx, boardID)
+	if err == nil && c.seen != nil && c.dirty {
+		close(c.seen)
+		c.seen = nil
 	}
 	return snapshot, err
 }
@@ -1222,7 +1335,7 @@ func TestDesktopDispatchCrashedExecutionResumesWithoutConfirmation(t *testing.T)
 	}
 	now = now.Add(2 * time.Hour) // The old worker never ran its cleanup.
 	var calls atomic.Int32
-	host := func(_ context.Context, _, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+	host := func(_ context.Context, _ dispatchProfile, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		calls.Add(1)
 		if readOnly {
 			return dispatchReply{Outcome: "plan", Summary: "Resumed without confirmation"}, nil
@@ -1256,6 +1369,7 @@ func TestDesktopDispatchProviderRefusalLeavesNoteOnlyWhenWorktreeChanged(t *test
 	}
 }
 
+// verifyProviderRefusal 验证宿主拒绝执行时依据工作树变化选择恢复处理。
 func verifyProviderRefusal(t *testing.T, dirty bool) {
 	t.Helper()
 	core, human, board, flow := newDispatchTestBoard(t)
@@ -1268,7 +1382,7 @@ func verifyProviderRefusal(t *testing.T, dirty bool) {
 	var attempts int
 	run := dispatchRun{
 		core: core,
-		host: func(_ context.Context, _, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+		host: func(_ context.Context, _ dispatchProfile, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 			if readOnly {
 				return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
 			}
@@ -1289,7 +1403,7 @@ func verifyProviderRefusal(t *testing.T, dirty bool) {
 			}
 		},
 	}
-	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 	err = run.handle(ctx, job, nil)
 	wantAttempts, wantNote, wantErr := 2, false, error(context.Canceled)
 	if dirty {
@@ -1450,52 +1564,31 @@ func TestDispatchCommitMessage(t *testing.T) {
 
 // 保存被拒绝时，桥接接口要返回稳定的原因标识，前端据此显示具体提示。
 func TestDesktopDispatchBridgeReportsRejectionCode(t *testing.T) {
-	ctx := t.Context()
-	core, human, board, _ := newDispatchTestBoard(t)
-	noPath, err := core.CreateBoard(ctx, human, kanban.CreateBoardInput{Name: "No path", Slug: "NOPATH"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	simple, err := core.CreateBoard(ctx, human, kanban.CreateBoardInput{Name: "Simple", Slug: "SIMPLE", Template: "simple", ProjectPath: board.ProjectPath})
-	if err != nil {
-		t.Fatal(err)
-	}
+	core, _, board, _ := newDispatchTestBoard(t)
 	d := newDesktopDispatch(core, t.TempDir(), nil)
 	t.Cleanup(d.close)
 	handler := d.wrap("http://localhost:7070", http.NotFoundHandler())
-	put := func(cfg dispatchConfig) (int, map[string]string) {
-		raw, err := json.Marshal(cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req := httptest.NewRequest(http.MethodPut, d.path, strings.NewReader(string(raw)))
+	id := board.Engineers[0].ID
+	for name, test := range map[string]struct {
+		method, query, body, code string
+	}{
+		"no available engineer": {http.MethodPut, "", `{"enabled":true}`, "host"},
+		"unknown tool":          {http.MethodPatch, fmt.Sprintf("?engineer_id=%d", id), `{"host":"unknown","model":"m"}`, "profile"},
+		"invalid model":         {http.MethodPatch, fmt.Sprintf("?engineer_id=%d", id), `{"host":"codex","model":"--other-flag"}`, "profile"},
+		"unknown effort":        {http.MethodPatch, fmt.Sprintf("?engineer_id=%d", id), `{"host":"claude","model":"sonnet","effort":"ultra"}`, "profile"},
+		"unknown engineer":      {http.MethodPatch, "?engineer_id=999999", `{"host":"codex","model":"m"}`, "engineer"},
+	} {
+		req := httptest.NewRequest(test.method, d.path+test.query, strings.NewReader(test.body))
 		req.Header.Set("Origin", "http://localhost:7070")
 		req.Header.Set("X-Slate-Desktop", "dispatch")
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, req)
 		var body map[string]string
-		_ = json.Unmarshal(res.Body.Bytes(), &body)
-		return res.Code, body
-	}
-	engineer := func(b *kanban.BoardDetail) int64 { return b.Engineers[0].ID }
-	// 起步团队是同一批人，所以另外培养一位不在这个看板团队里的工程师。
-	outsider, err := core.CultivateEngineer(ctx, human, kanban.EngineerInput{Name: "Outsider", Kind: kanban.EngineerDev, Prompt: "x"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, test := range map[string]struct {
-		cfg  dispatchConfig
-		code string
-	}{
-		"missing board":   {dispatchConfig{Enabled: true}, "board"},
-		"no project path": {dispatchConfig{BoardID: noPath.ID, Hosts: map[int64]string{engineer(noPath): "codex"}, Enabled: true}, "project"},
-		"no host":         {dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{}, Enabled: true}, "host"},
-		"unknown host":    {dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{engineer(board): "missing-host"}, Enabled: true}, "host"},
-		"other engineer":  {dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{outsider.ID: "codex"}, Enabled: true}, "engineer"},
-		"not a template":  {dispatchConfig{BoardID: simple.ID, Hosts: map[int64]string{engineer(simple): "codex"}, Enabled: true}, "template"},
-	} {
-		if code, body := put(test.cfg); code != http.StatusBadRequest || body["code"] != test.code {
-			t.Errorf("%s: status %d body %v, want code %q", name, code, body, test.code)
+		if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if res.Code != http.StatusBadRequest || body["code"] != test.code {
+			t.Errorf("%s: status %d body %v, want code %q", name, res.Code, body, test.code)
 		}
 	}
 }
@@ -1536,7 +1629,7 @@ func TestDesktopDispatchReviewOutcomeMovesCard(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			host := func(_ context.Context, _, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+			host := func(_ context.Context, _ dispatchProfile, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 				if !readOnly {
 					t.Error("review planning host was given write capability")
 				}
@@ -1544,7 +1637,7 @@ func TestDesktopDispatchReviewOutcomeMovesCard(t *testing.T) {
 			}
 			formal := false
 			run := dispatchRun{core: core, sessions: t.TempDir()}
-			run.host = func(ctx context.Context, id, dir, prompt string, readOnly bool, s dispatchSession) (dispatchReply, error) {
+			run.host = func(ctx context.Context, id dispatchProfile, dir, prompt string, readOnly bool, s dispatchSession) (dispatchReply, error) {
 				if !strings.Contains(prompt, "Outcome must be plan or clarify.") {
 					formal = true
 					if readOnly {
@@ -1554,7 +1647,7 @@ func TestDesktopDispatchReviewOutcomeMovesCard(t *testing.T) {
 				}
 				return host(ctx, id, dir, prompt, readOnly, s)
 			}
-			job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
+			job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 			if err := run.handle(ctx, job, nil); err != nil {
 				t.Fatal(err)
 			}
@@ -1571,7 +1664,7 @@ func TestDesktopDispatchReviewOutcomeMovesCard(t *testing.T) {
 // （用完后一直回最后一个），同时记下正式审查被调用的次数，用来核对任务有没有被（重新）审查。
 func newReviewHost(outcomes ...string) (dispatchHost, *atomic.Int32) {
 	var formal atomic.Int32
-	host := func(_ context.Context, _, _, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
+	host := func(_ context.Context, _ dispatchProfile, _, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
 		if strings.Contains(prompt, "Outcome must be plan or clarify.") {
 			return dispatchReply{Outcome: "plan", Summary: "Review plan"}, nil
 		}
@@ -1595,7 +1688,7 @@ func TestDesktopDispatchReviewRunsAgainWhenHumanRequeues(t *testing.T) {
 	}
 	host, formal := newReviewHost("waiting", "passed")
 	run := dispatchRun{core: core, sessions: t.TempDir(), host: host}
-	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 
 	if err := run.handle(ctx, job, nil); err != nil {
 		t.Fatal(err)
@@ -1640,7 +1733,7 @@ func TestDesktopDispatchReviewPullsCardParkedByOlderVersion(t *testing.T) {
 	}
 	host, formal := newReviewHost("passed")
 	run := dispatchRun{core: core, sessions: t.TempDir(), host: host}
-	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 
 	if err := run.handle(ctx, job, nil); err != nil {
 		t.Fatalf("a review parked by an older version was not pulled: %v", err)
@@ -1703,7 +1796,7 @@ func TestDesktopDispatchRenewsLeaseWhileProjectAccessIsBlocked(t *testing.T) {
 	stallGitCommonDir(t, "0.5")
 	counting := &renewCountingCore{dispatchCore: core}
 	run := dispatchRun{core: counting, sessions: t.TempDir(), renewEvery: 20 * time.Millisecond}
-	run.host = func(_ context.Context, _, _, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
+	run.host = func(_ context.Context, _ dispatchProfile, _, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
 		if strings.Contains(prompt, "Outcome must be plan or clarify.") {
 			if counting.renewals.Load() == 0 {
 				t.Error("lease was not renewed while the first project access was blocked")
@@ -1712,7 +1805,7 @@ func TestDesktopDispatchRenewsLeaseWhileProjectAccessIsBlocked(t *testing.T) {
 		}
 		return dispatchReply{Outcome: "passed", Summary: "Evidence"}, nil
 	}
-	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(ctx, job, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -1727,7 +1820,7 @@ func TestDesktopDispatchPlanCheckTreatsCancelAsSuperseded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 	if _, err := core.ClaimCard(ctx, job.actor(), card.ID, kanban.ClaimCardInput{EngineerID: job.engineer.ID, LeaseMinutes: dispatchLeaseMinutes}); err != nil {
 		t.Fatal(err)
 	}
@@ -1769,14 +1862,14 @@ func TestDesktopDispatchReviewRejectsChangedCheckout(t *testing.T) {
 				t.Fatal(err)
 			}
 			run := dispatchRun{core: core, sessions: t.TempDir()}
-			run.host = func(_ context.Context, _, dir, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
+			run.host = func(_ context.Context, _ dispatchProfile, dir, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
 				if strings.Contains(prompt, "Outcome must be plan or clarify.") {
 					return dispatchReply{Outcome: "plan", Summary: "Review plan"}, nil
 				}
 				change(t, dir)
 				return dispatchReply{Outcome: "passed", Summary: "Evidence"}, nil
 			}
-			job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
+			job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 			if err := run.handle(ctx, job, nil); err == nil {
 				t.Fatal("a review that changed its checkout was accepted")
 			}
@@ -1830,13 +1923,13 @@ func TestDesktopDispatchReportedOutcomeHandsOffWithoutCommit(t *testing.T) {
 	}
 	const answer = "当前时间：2026-11-25 09:52:20（北京时间）"
 	run := dispatchRun{core: core, sessions: t.TempDir(), text: func() desktopText { return desktopTexts["zh-CN"] }}
-	run.host = func(_ context.Context, _, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+	run.host = func(_ context.Context, _ dispatchProfile, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		if readOnly {
 			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
 		}
 		return dispatchReply{Outcome: "reported", Summary: answer, Items: "- [x] 输出当前时间"}, nil
 	}
-	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(ctx, job, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -1869,7 +1962,7 @@ func TestDesktopDispatchReportedOutcomeRejectsChangedWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := dispatchRun{core: core, sessions: t.TempDir()}
-	run.host = func(_ context.Context, _, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+	run.host = func(_ context.Context, _ dispatchProfile, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		if readOnly {
 			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
 		}
@@ -1878,7 +1971,7 @@ func TestDesktopDispatchReportedOutcomeRejectsChangedWorktree(t *testing.T) {
 		}
 		return dispatchReply{Outcome: "reported", Summary: "Nothing to change", Items: "- [x] Report"}, nil
 	}
-	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(ctx, job, nil); err == nil {
 		t.Fatal("a reported hand-off with a changed worktree was accepted")
 	}
@@ -1952,7 +2045,7 @@ func TestDesktopDispatchHumanCommentDuringRunKeepsWorkAndRequeues(t *testing.T) 
 	}
 	var formal atomic.Int32
 	run := dispatchRun{core: core, sessions: t.TempDir(), text: func() desktopText { return desktopTexts["zh-CN"] }}
-	run.host = func(ctx context.Context, _, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+	run.host = func(ctx context.Context, _ dispatchProfile, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		if readOnly {
 			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
 		}
@@ -1970,7 +2063,7 @@ func TestDesktopDispatchHumanCommentDuringRunKeepsWorkAndRequeues(t *testing.T) 
 		}
 		return dispatchReply{Outcome: outcomeReady, Summary: "Second pass", Items: "- [x] Done"}, nil
 	}
-	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(ctx, job, nil); !errors.Is(err, errDispatchPlanSuperseded) {
 		t.Fatalf("want superseded, got %v", err)
 	}
@@ -2010,7 +2103,7 @@ func TestDesktopDispatchResumeSavesLeftoverWork(t *testing.T) {
 			}
 			var formal atomic.Int32
 			run := dispatchRun{core: core, sessions: t.TempDir(), text: func() desktopText { return desktopTexts["zh-CN"] }}
-			run.host = func(_ context.Context, _, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+			run.host = func(_ context.Context, _ dispatchProfile, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 				if readOnly {
 					return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
 				}
@@ -2026,7 +2119,7 @@ func TestDesktopDispatchResumeSavesLeftoverWork(t *testing.T) {
 				}
 				return dispatchReply{Outcome: outcomeReady, Summary: "Resumed", Items: "- [x] Done"}, nil
 			}
-			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 			want := "leftover.txt\nsecond.txt"
 			if tc.crashes > dispatchUnconfirmedRetries {
 				if err := run.handle(ctx, job, nil); !errors.Is(err, errUnconfirmedRun) {
@@ -2127,13 +2220,13 @@ func TestDesktopDispatchReadyWithoutCommitStaysInDev(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := dispatchRun{core: core, sessions: t.TempDir(), text: func() desktopText { return desktopTexts["zh-CN"] }}
-	run.host = func(_ context.Context, _, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+	run.host = func(_ context.Context, _ dispatchProfile, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		if readOnly {
 			return dispatchReply{Outcome: "plan", Summary: "Plan only"}, nil
 		}
 		return dispatchReply{Outcome: outcomeReady, Summary: "仅有方案、没有实现", Items: "- [x] 实现功能"}, nil
 	}
-	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(ctx, job, nil); !errors.Is(err, errUnconfirmedRun) {
 		t.Fatalf("want undelivered, got %v", err)
 	}
@@ -2152,7 +2245,7 @@ func TestDesktopDispatchUncheckedItemsStaysInDev(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := dispatchRun{core: core, sessions: t.TempDir(), text: func() desktopText { return desktopTexts["en"] }}
-	run.host = func(_ context.Context, _, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+	run.host = func(_ context.Context, _ dispatchProfile, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		if readOnly {
 			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
 		}
@@ -2161,7 +2254,7 @@ func TestDesktopDispatchUncheckedItemsStaysInDev(t *testing.T) {
 		}
 		return dispatchReply{Outcome: outcomeReady, Summary: "Half done", Items: "- [x] A\n- [ ] B"}, nil
 	}
-	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(ctx, job, nil); !errors.Is(err, errUnconfirmedRun) {
 		t.Fatalf("want undelivered, got %v", err)
 	}

@@ -54,23 +54,28 @@ def prune(db):
 
 
 def stage_settings(db, settings):
+    """清理已删除工程师的本机执行配置，同时兼容旧的看板宿主绑定。"""
     if not settings.exists():
         return None
     config = json.loads(settings.read_text(encoding="utf-8"))
     if not isinstance(config, dict):
         raise ValueError("桌面调度的宿主配置格式无效")
-    hosts = config.get("hosts")
-    if hosts is None:
+    key = "profiles" if "profiles" in config else "hosts"
+    bindings = config.get(key)
+    if bindings is None:
         return None
-    if not isinstance(hosts, dict):
+    if not isinstance(bindings, dict):
         raise ValueError("桌面调度的宿主配置格式无效")
-    member_ids = {str(row[0]) for row in db.execute(
-        "SELECT engineer_id FROM board_team WHERE board_id = ?", (config["board_id"],),
-    )}
-    valid = {key: host for key, host in hosts.items() if key in member_ids}
-    if valid == hosts:
+    if key == "profiles":
+        member_ids = {str(row[0]) for row in db.execute("SELECT id FROM engineers")}
+    else:
+        member_ids = {str(row[0]) for row in db.execute(
+            "SELECT engineer_id FROM board_team WHERE board_id = ?", (config.get("board_id", 0),),
+        )}
+    valid = {engineer_id: profile for engineer_id, profile in bindings.items() if engineer_id in member_ids}
+    if valid == bindings:
         return None
-    config["hosts"] = valid
+    config[key] = valid
     if not valid:
         config["enabled"] = False
     temp = None

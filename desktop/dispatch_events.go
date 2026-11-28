@@ -57,7 +57,7 @@ func (o *dispatchBoardObserver) take() dispatchCardChanges {
 }
 
 // observeBoard 订阅进程内通知，按事件序号补读。定期刷新用于识别其他进程的写入和到期租约。
-func (d *dispatchRun) observeBoard(ctx context.Context, changed <-chan struct{}, seq int64, observer *dispatchBoardObserver) {
+func (d *dispatchRun) observeBoard(ctx context.Context, boardID int64, changed <-chan struct{}, seq int64, observer *dispatchBoardObserver) {
 	refresh := time.Tick(dispatchRefreshInterval)
 	for {
 		periodic := false
@@ -68,16 +68,16 @@ func (d *dispatchRun) observeBoard(ctx context.Context, changed <-chan struct{},
 		case <-refresh:
 			periodic = true
 		}
-		seq = d.readBoardChanges(ctx, seq, observer, periodic)
+		seq = d.readBoardChanges(ctx, boardID, seq, observer, periodic)
 	}
 }
 
 // readBoardChanges 逐页消费新事件，重复广播只读游标之后的增量。
 // 使用看板服务的默认分页大小，单次读 200 条，整轮处理开销与新事件数成正比。
-func (d *dispatchRun) readBoardChanges(ctx context.Context, seq int64, observer *dispatchBoardObserver, refresh bool) int64 {
+func (d *dispatchRun) readBoardChanges(ctx context.Context, boardID, seq int64, observer *dispatchBoardObserver, refresh bool) int64 {
 	changes := make(dispatchCardChanges)
 	for {
-		page, err := d.core.ListEvents(ctx, d.config.BoardID, seq, 0)
+		page, err := d.core.ListEvents(ctx, boardID, seq, 0)
 		if err != nil {
 			// 事件暂时读不到时仍重查当前快照，保留游标供下次补读。
 			refresh = true

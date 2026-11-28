@@ -51,7 +51,7 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 			items := "- [x] " + tt.summary
 			outcomes := []string{"plan or clarify", "ready or reported", "plan or clarify", "passed, failed or waiting"}
 			calls := 0
-			run.host = func(_ context.Context, _, dir, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+			run.host = func(_ context.Context, _ dispatchProfile, dir, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 				// 关联检索的两次只读调用不属于规划、研发、审查，不计入阶段调用次数。
 				if strings.Contains(prompt, "Outcome must be keywords.") {
 					return dispatchReply{Outcome: "keywords", Summary: "[]"}, nil
@@ -84,7 +84,7 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 				}
 				return dispatchReply{Outcome: "passed", Summary: tt.review}, nil
 			}
-			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 			if err := run.handle(ctx, job, nil); err != nil {
 				t.Fatal(err)
 			}
@@ -144,9 +144,9 @@ func TestDesktopDispatchLocalizesFailureComments(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+				job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 				run := dispatchRun{core: core, sessions: t.TempDir(), text: func() desktopText { return desktopTexts[tt.code] }}
-				run.host = func(_ context.Context, _, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+				run.host = func(_ context.Context, _ dispatchProfile, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 					if strings.Contains(prompt, "Outcome must be keywords.") {
 						return dispatchReply{Outcome: "keywords", Summary: "[]"}, nil
 					}

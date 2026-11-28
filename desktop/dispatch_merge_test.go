@@ -58,6 +58,7 @@ func setupMergeTest(t *testing.T) (kanban.Core, kanban.Actor, *kanban.BoardDetai
 	return core, human, board, flow
 }
 
+// TestDesktopDispatchReviewIntegratesApprovedBranch 验证通过审查后将已审提交合入项目分支。
 func TestDesktopDispatchReviewIntegratesApprovedBranch(t *testing.T) {
 	core, human, board, flow := setupMergeTest(t)
 	card, source := newMergeTestCard(t, core, human, board, flow)
@@ -65,7 +66,7 @@ func TestDesktopDispatchReviewIntegratesApprovedBranch(t *testing.T) {
 	mainBefore := mergeTestCommit(t, board.ProjectPath, "main.txt", "independent change\n")
 	host, calls := newReviewHost("passed")
 	run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
-	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(t.Context(), job, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +92,7 @@ func TestDesktopDispatchReviewIntegratesApprovedBranch(t *testing.T) {
 	}
 }
 
+// TestDesktopDispatchReviewRetainsDirtyMainAndResumes 验证主工作区有修改时保留现场，恢复后继续合并。
 func TestDesktopDispatchReviewRetainsDirtyMainAndResumes(t *testing.T) {
 	core, human, board, flow := setupMergeTest(t)
 	card, source := newMergeTestCard(t, core, human, board, flow)
@@ -102,7 +104,7 @@ func TestDesktopDispatchReviewRetainsDirtyMainAndResumes(t *testing.T) {
 	}
 	host, calls := newReviewHost("passed")
 	run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
-	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(t.Context(), job, nil); err == nil {
 		t.Fatal("dirty main checkout must block integration")
 	}
@@ -138,13 +140,14 @@ func (c *mergeFinishFailure) FinishCardWithExt(ctx context.Context, actor kanban
 	return c.dispatchCore.FinishCardWithExt(ctx, actor, id, in, ext)
 }
 
+// TestDesktopDispatchReviewResumesPublishedReceipt 验证恢复已经发布的合并回执时不重复集成。
 func TestDesktopDispatchReviewResumesPublishedReceipt(t *testing.T) {
 	core, human, board, flow := setupMergeTest(t)
 	card, source := newMergeTestCard(t, core, human, board, flow)
 	mergeTestCommit(t, source, "feature.txt", "approved\n")
 	host, calls := newReviewHost("passed")
 	run := dispatchRun{core: &mergeFinishFailure{dispatchCore: core, fail: true}, host: host, sessions: t.TempDir()}
-	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(t.Context(), job, nil); err == nil {
 		t.Fatal("simulated handoff failure was not reported")
 	}
@@ -176,7 +179,7 @@ func TestDesktopDispatchReviewReturnsConflictToDevelopment(t *testing.T) {
 	mainBefore := mergeTestCommit(t, board.ProjectPath, "feature.txt", "main\n")
 	host, calls := newReviewHost("passed")
 	run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
-	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(t.Context(), job, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +206,7 @@ func TestDesktopDispatchConflictIsResolvedByRebaseAndMerged(t *testing.T) {
 	mergeTestCommit(t, source, "feature.txt", "branch\n")
 	mainTip := mergeTestCommit(t, board.ProjectPath, "feature.txt", "main\n")
 	var rebased bool
-	host := func(ctx context.Context, _, dir, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
+	host := func(ctx context.Context, _ dispatchProfile, dir, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
 		switch {
 		case strings.Contains(prompt, "Outcome must be plan or clarify."):
 			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
@@ -215,11 +218,11 @@ func TestDesktopDispatchConflictIsResolvedByRebaseAndMerged(t *testing.T) {
 		return dispatchReply{Outcome: "passed", Summary: "Evidence"}, nil
 	}
 	run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
-	review := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
+	review := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(t.Context(), review, nil); err != nil {
 		t.Fatal(err)
 	}
-	develop := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "pi", flow: flow, project: board.ProjectPath}
+	develop := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(t.Context(), develop, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +248,7 @@ func TestDesktopDispatchReviewSkipsIntegrationWithoutNewCommits(t *testing.T) {
 	card, _ := newMergeTestCard(t, core, human, board, flow)
 	host, _ := newReviewHost("passed")
 	run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
-	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(t.Context(), job, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +269,7 @@ func TestDesktopDispatchReviewReviewsAgainWhenBranchMovedAfterApproval(t *testin
 	}
 	host, calls := newReviewHost("passed")
 	run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
-	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(t.Context(), job, nil); err == nil {
 		t.Fatal("dirty main checkout must block integration")
 	}

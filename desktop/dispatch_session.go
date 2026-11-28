@@ -16,6 +16,7 @@ type dispatchSession struct {
 	name string
 }
 
+// taskDispatchSession 按项目、任务、阶段和工具保存会话，续接时仍由当前工程师配置指定模型和 effort。
 func taskDispatchSession(root string, job dispatchJob, key string) (dispatchSession, error) {
 	if root == "" {
 		return dispatchSession{}, nil
@@ -29,7 +30,7 @@ func taskDispatchSession(root string, job dispatchJob, key string) (dispatchSess
 		stage = "review"
 	}
 	project := sha256.Sum256([]byte(filepath.Clean(job.project)))
-	dir := filepath.Join(root, fmt.Sprintf("%x", project[:8]), dirKey, stage, job.host)
+	dir := filepath.Join(root, fmt.Sprintf("%x", project[:8]), dirKey, stage, job.profile.Host)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return dispatchSession{}, err
 	}

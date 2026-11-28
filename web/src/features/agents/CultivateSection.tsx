@@ -12,26 +12,59 @@ import { useEngineerMutations, useEngineers } from '@/features/engineers/useEngi
 import { EngineerAvatar } from '@/features/settings/EngineerAvatar'
 import type { Draft } from '@/features/settings/validation'
 import { describeError } from '@/lib/errors'
+import { dispatchErrorText, dispatchProfileText, useDispatchLabels } from './dispatchLabels'
+import { DispatchAvailability } from './DesktopDispatch'
+import { EMPTY_PROFILE, type DispatchProfile, type DispatchSettings } from './useDispatchSettings'
 
 /** 培养工程师区块 */
-export function CultivateSection() {
+export function CultivateSection({ dispatch }: { dispatch?: DispatchSettings }) {
   const { t } = useTranslation()
+  const label = useDispatchLabels()
   const { data, error, isPending } = useEngineers()
   const { cultivate, update } = useEngineerMutations()
   const [editing, setEditing] = useState<Draft | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [profileError, setProfileError] = useState('')
   const engineers = data ?? []
+  const state = dispatch?.state
 
-  const submit = (d: Draft) => {
-    const done = { onSuccess: () => setEditing(null) }
-    if (d.id === 0) cultivate.mutate({ name: d.name, kind: d.kind, prompt: d.prompt, avatar: d.avatar }, done)
-    else update.mutate({ id: d.id, input: { name: d.name, kind: d.kind, prompt: d.prompt, avatar: d.avatar } }, done)
+  // 工程师资料先保存到服务端，再按返回的 ID 写入本机配置；后一步失败时保留对话框与已创建 ID。
+  const submit = async (d: Draft, profile?: DispatchProfile) => {
+    setSaving(true)
+    setProfileError('')
+    const input = { name: d.name, kind: d.kind, prompt: d.prompt, avatar: d.avatar }
+    try {
+      const engineer = d.id === 0
+        ? await cultivate.mutateAsync(input)
+        : await update.mutateAsync({ id: d.id, input })
+      if (profile && dispatch) {
+        setEditing({ ...d, id: engineer.id })
+        try {
+          await dispatch.saveProfile(engineer.id, profile)
+        } catch (error) {
+          setProfileError(dispatchErrorText(error, label))
+          return
+        }
+      }
+      setEditing(null)
+    } catch {
+      // 工程师接口失败由 useEngineerMutations 显示错误提示。
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  /** 打开新的培养或编辑表单时清理上一次保存错误。 */
+  const edit = (draft: Draft) => {
+    setProfileError('')
+    setEditing(draft)
   }
 
   return (
     <section className="space-y-4 rounded-2xl bg-card p-5 shadow-card">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-body font-semibold tracking-tight">{t('agents.cultivate.title')}</h2>
-        <Button type="button" size="sm" onClick={() => setEditing(newEngineerDraft())}>
+        <Button type="button" size="sm" onClick={() => edit(newEngineerDraft())}>
           <PlusIcon />
           {t('agents.cultivate.action')}
         </Button>
@@ -55,9 +88,15 @@ export function CultivateSection() {
             <EngineerCard
               key={e.id}
               engineer={e}
+              details={state && (
+                <div className="space-y-1 text-xs text-muted-foreground">
+                  <DispatchAvailability available={Boolean(state.status[e.id]?.available)} />
+                  <p className="wrap-anywhere">{dispatchProfileText(state.config.profiles?.[e.id], state.hosts, label)}</p>
+                </div>
+              )}
               actions={
                 <>
-                  <Button type="button" size="icon-sm" variant="ghost" aria-label={t('common.edit')} onClick={() => setEditing({ id: e.id, name: e.name, kind: e.kind, prompt: e.prompt, avatar: e.avatar })}>
+                  <Button type="button" size="icon-sm" variant="ghost" aria-label={t('common.edit')} onClick={() => edit({ id: e.id, name: e.name, kind: e.kind, prompt: e.prompt, avatar: e.avatar })}>
                     <PencilIcon />
                   </Button>
                   <Button
@@ -81,9 +120,11 @@ export function CultivateSection() {
         <EngineerDialog
           draft={editing}
           all={engineers}
-          busy={cultivate.isPending || update.isPending}
+          busy={saving || cultivate.isPending || update.isPending || Boolean(dispatch?.pending)}
+          desktop={state && dispatch?.bridge ? { bridge: dispatch.bridge, hosts: state.hosts, profile: state.config.profiles?.[editing.id] ?? EMPTY_PROFILE } : undefined}
+          submitError={profileError}
           onClose={() => setEditing(null)}
-          onSubmit={submit}
+          onSubmit={(draft, profile) => void submit(draft, profile)}
         />
       )}
     </section>

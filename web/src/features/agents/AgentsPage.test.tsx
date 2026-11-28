@@ -3,10 +3,11 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { en } from '@/i18n/locales/en'
 import AgentsPage from '@/features/agents/AgentsPage'
-import type { ConnectGuide } from '@/lib/api/types'
-import { installFakeApi, type FakeHandler } from '@/test/fakeApi'
+import type { ConnectGuide, Engineer } from '@/lib/api/types'
+import { installFakeApi, type FakeCall, type FakeHandler } from '@/test/fakeApi'
 import { makeBoard } from '@/test/factories'
 import { renderApp } from '@/test/renderApp'
+import type { DispatchProfile, DispatchState } from './useDispatchSettings'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -94,18 +95,35 @@ describe('AgentsPage', () => {
     expect(screen.queryByRole('tabpanel', { name: promptTab })).not.toBeInTheDocument()
   })
 
-  it('桌面桥接就绪后显示派发，切换标签保留未保存的工程师配置', async () => {
+  it('桌面桥接就绪后按工程师显示全局调度，培养页补选模型后才可启用', async () => {
     const user = userEvent.setup()
     const bridge = '/desktop-dispatch-fixture'
+    const atlas: Engineer = { id: 12, name: 'Atlas', kind: 'dev', prompt: 'Develop', avatar: 'a', shelved: false }
+    const selected = { host: 'codex', model: 'gpt-test', effort: 'high' }
+    let state: DispatchState = {
+      config: { profiles: { 12: { host: 'codex', model: '', effort: '' } }, enabled: false },
+      hosts: [{ id: 'codex', name: 'Codex', available: true, efforts: ['low', 'medium', 'high', 'xhigh'] }],
+      status: { 12: { available: false, state: 'idle' } },
+      engineers: [atlas],
+    }
     const api = installAgentsApi({
       'GET /api/v1/connect': guide,
       'GET /api/v1/boards': boards,
-      [`GET ${bridge}`]: {
-        config: { board_id: 0, hosts: {}, enabled: false },
-        hosts: [{ id: 'codex', name: 'Codex', available: true }],
-        status: {},
-        engineers: [{ id: 12, name: 'Atlas', kind: 'dev' }],
-        template: true,
+      'GET /api/v1/engineers': [atlas],
+      'PATCH /api/v1/engineers/:id': atlas,
+      [`GET ${bridge}`]: (call: FakeCall) => ({
+        body: call.query.has('host') ? [{ id: 'gpt-test', efforts: ['low', 'high'] }] : state,
+      }),
+      [`PATCH ${bridge}`]: (call: FakeCall) => {
+        expect(call.query.get('engineer_id')).toBe('12')
+        expect(call.body).toEqual(selected)
+        state = { ...state, config: { ...state.config, profiles: { 12: selected } }, status: { 12: { available: true, state: 'idle' } } }
+        return { body: state }
+      },
+      [`PUT ${bridge}`]: (call: FakeCall) => {
+        expect(call.body).toEqual({ enabled: true })
+        state = { ...state, config: { ...state.config, enabled: true } }
+        return { body: state }
       },
     })
     renderApp(<AgentsPage />, { route: '/agents' })
@@ -116,34 +134,51 @@ describe('AgentsPage', () => {
       vi.stubGlobal('slateDesktopDispatch', bridge)
       window.dispatchEvent(new Event('slate-desktop-dispatch'))
     })
-    // 桌面派发是方法一，桥接就绪后默认选中。
     expect(await screen.findByRole('tab', { name: desktopTab, selected: true })).toBeInTheDocument()
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Select a development board' }), '1')
-    await user.selectOptions(await screen.findByRole('combobox', { name: 'Atlas' }), 'codex')
-    await user.click(screen.getByRole('tab', { name: promptTabWithDesktop }))
-    expect(screen.queryByRole('tabpanel', { name: desktopTab })).not.toBeInTheDocument()
-    expect(screen.queryByRole('combobox', { name: 'Atlas' })).not.toBeInTheDocument()
+    const panel = screen.getByRole('tabpanel', { name: desktopTab })
+    expect(await within(panel).findByText('Unavailable')).toBeInTheDocument()
+    expect(within(panel).queryByRole('combobox')).not.toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'Enable' })).toBeDisabled()
 
+    await user.click(await screen.findByRole('button', { name: en.common.edit }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByLabelText('Tool')).toHaveValue('codex')
+    expect(within(dialog).getByLabelText('Model')).toHaveValue('')
+    await vi.waitFor(() => expect(dialog.querySelector('datalist option[value="gpt-test"]')).not.toBeNull())
+    await user.type(within(dialog).getByLabelText('Model'), 'gpt-test')
+    await user.selectOptions(within(dialog).getByLabelText('Effort'), 'high')
+    expect(within(dialog).queryByRole('option', { name: 'xhigh' })).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: en.common.save }))
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(within(panel).getByText('Available')).toBeInTheDocument()
+    expect(within(panel).getByText('Codex · gpt-test · high')).toBeInTheDocument()
+    expect(api.count(`PATCH ${bridge}`)).toBe(1)
+
+    await user.click(screen.getByRole('tab', { name: promptTabWithDesktop }))
     await user.click(screen.getByRole('tab', { name: desktopTab }))
-    expect(screen.getByRole('combobox', { name: 'Select a development board' })).toHaveValue('1')
-    expect(screen.getByRole('combobox', { name: 'Atlas' })).toHaveValue('codex')
-    expect(screen.getByRole('button', { name: 'Enable and save' })).toBeEnabled()
-    expect(screen.queryByRole('button', { name: 'Disable' })).not.toBeInTheDocument()
-    expect(screen.getByRole('img', { name: 'Disabled' })).toHaveClass('flex')
-    expect(api.count(`PUT ${bridge}`)).toBe(0)
+    await user.click(within(panel).getByRole('button', { name: 'Enable' }))
+    expect(await within(panel).findByRole('button', { name: 'Disable' })).toBeEnabled()
+    expect(api.count(`PUT ${bridge}`)).toBe(1)
   })
 
-  it('桌面派发已启用时只显示停用按钮和带波纹的绿点', async () => {
+  it('全局调度已启用时显示停用按钮和绿点，停用不覆盖工程师配置', async () => {
+    const user = userEvent.setup()
     const bridge = '/desktop-dispatch-enabled'
-    installAgentsApi({
+    const atlas: Engineer = { id: 12, name: 'Atlas', kind: 'dev', prompt: 'Develop', avatar: 'a', shelved: false }
+    let state: DispatchState = {
+      config: { profiles: { 12: { host: 'codex', model: 'model-a', effort: 'high' } }, enabled: true },
+      hosts: [{ id: 'codex', name: 'Codex', available: true, efforts: ['high'] }],
+      status: { 12: { available: true, state: 'working', card_key: 'OTHER-3', board_id: 2 } },
+      engineers: [atlas],
+    }
+    const api = installAgentsApi({
       'GET /api/v1/connect': guide,
       'GET /api/v1/boards': boards,
-      [`GET ${bridge}`]: {
-        config: { board_id: 1, hosts: { 12: 'codex' }, enabled: true },
-        hosts: [{ id: 'codex', name: 'Codex', available: true }],
-        status: {},
-        engineers: [{ id: 12, name: 'Atlas', kind: 'dev' }],
-        template: true,
+      [`GET ${bridge}`]: () => ({ body: state }),
+      [`PUT ${bridge}`]: (call: FakeCall) => {
+        expect(call.body).toEqual({ enabled: false })
+        state = { ...state, config: { ...state.config, enabled: false } }
+        return { body: state }
       },
     })
     vi.stubGlobal('slateDesktopDispatch', bridge)
@@ -153,38 +188,84 @@ describe('AgentsPage', () => {
     expect(disable).toBeEnabled()
     expect(disable).toHaveClass('text-destructive')
     expect(disable.closest('header')).toContainElement(screen.getByRole('heading', { name: en.agents.methods.desktop }))
-    expect(screen.queryByRole('button', { name: 'Enable and save' })).not.toBeInTheDocument()
     const dot = screen.getByRole('img', { name: 'Enabled' })
     expect(dot.querySelector('.animate-ping')).not.toBeNull()
-    expect(dot.querySelector('.bg-green-500')).not.toBeNull()
+    expect(screen.getByText('Working · OTHER-3')).toBeInTheDocument()
+    await user.click(disable)
+    expect(await screen.findByRole('button', { name: 'Enable' })).toBeEnabled()
+    expect(screen.getByText('Codex · model-a · high')).toBeInTheDocument()
+    expect(api.count(`PUT ${bridge}`)).toBe(1)
   })
 
-  it('桌面保存被拒绝时按服务端给出的原因提示，不再统一报同一句话', async () => {
+  it('全局启用被拒绝时按桌面桥接给出的原因提示', async () => {
     const user = userEvent.setup()
     const bridge = '/desktop-dispatch-reject'
+    const state: DispatchState = {
+      config: { profiles: { 12: { host: 'claude', model: 'sonnet', effort: 'high' } }, enabled: false },
+      hosts: [{ id: 'claude', name: 'Claude Code', available: true, efforts: ['high'] }],
+      status: { 12: { available: true, state: 'idle' } },
+      engineers: [{ id: 12, name: 'Atlas', kind: 'dev', prompt: 'Develop', avatar: 'a', shelved: false }],
+    }
     installAgentsApi({
       'GET /api/v1/connect': guide,
       'GET /api/v1/boards': boards,
-      [`GET ${bridge}`]: {
-        config: { board_id: 0, hosts: {}, enabled: false },
-        hosts: [{ id: 'codex', name: 'Codex', available: true }],
-        status: {},
-        engineers: [{ id: 12, name: 'Atlas', kind: 'dev' }],
-        template: true,
-      },
-      [`PUT ${bridge}`]: () => ({ status: 400, body: { error: 'board project path is unavailable', code: 'project' } }),
+      [`GET ${bridge}`]: state,
+      [`PUT ${bridge}`]: () => ({ status: 400, body: { code: 'save' } }),
     })
+    vi.stubGlobal('slateDesktopDispatch', bridge)
     renderApp(<AgentsPage />, { route: '/agents' })
-    await screen.findByRole('tab', { name: promptTab })
-    act(() => {
-      vi.stubGlobal('slateDesktopDispatch', bridge)
-      window.dispatchEvent(new Event('slate-desktop-dispatch'))
+    await user.click(await screen.findByRole('button', { name: 'Enable' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Check write access to the Slate configuration directory')
+  })
+
+  it('培养新工程师后按返回的 ID 保存本机配置，写入失败重试不重复创建', async () => {
+    const user = userEvent.setup()
+    const bridge = '/desktop-dispatch-create'
+    const engineer: Engineer = { id: 54, name: 'Bob', kind: 'dev', prompt: 'New worker', avatar: 'b', shelved: false }
+    let list: Engineer[] = []
+    let state: DispatchState = {
+      config: { profiles: {}, enabled: false },
+      hosts: [{ id: 'pi', name: 'Pi', available: true, efforts: ['low', 'high'] }],
+      status: {},
+      engineers: [],
+    }
+    let attempts = 0
+    const api = installAgentsApi({
+      'GET /api/v1/connect': guide,
+      'GET /api/v1/boards': boards,
+      'GET /api/v1/engineers': () => ({ body: list }),
+      'POST /api/v1/engineers': () => { list = [engineer]; return { body: engineer } },
+      'PATCH /api/v1/engineers/:id': engineer,
+      [`GET ${bridge}`]: (call: FakeCall) => ({ body: call.query.has('host') ? [] : state }),
+      [`PATCH ${bridge}`]: (call: FakeCall) => {
+        expect(call.query.get('engineer_id')).toBe('54')
+        expect(call.body).toEqual({ host: 'pi', model: 'company/model', effort: 'high' })
+        if (++attempts === 1) return { status: 400, body: { code: 'save' } }
+        state = {
+          ...state, engineers: [engineer],
+          config: { ...state.config, profiles: { 54: call.body as DispatchProfile } },
+          status: { 54: { available: true, state: 'idle' } },
+        }
+        return { body: state }
+      },
     })
-    expect(await screen.findByRole('tab', { name: desktopTab, selected: true })).toBeInTheDocument()
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Select a development board' }), '1')
-    await user.selectOptions(await screen.findByRole('combobox', { name: 'Atlas' }), 'codex')
-    await user.click(screen.getByRole('button', { name: 'Enable and save' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('This board has no usable local project path')
+    vi.stubGlobal('slateDesktopDispatch', bridge)
+    renderApp(<AgentsPage />, { route: '/agents' })
+    await screen.findByText('Choose a tool, model, and effort when cultivating an engineer.')
+    await user.click(await screen.findByRole('button', { name: en.agents.cultivate.action }))
+    const dialog = await screen.findByRole('dialog')
+    await user.type(within(dialog).getByLabelText(en.settings.engineers.name), engineer.name)
+    await user.type(within(dialog).getByLabelText(en.settings.engineers.prompt), engineer.prompt)
+    await user.selectOptions(within(dialog).getByLabelText('Tool'), 'pi')
+    await user.type(within(dialog).getByLabelText('Model'), 'company/model')
+    await user.selectOptions(within(dialog).getByLabelText('Effort'), 'high')
+    await user.click(within(dialog).getByRole('button', { name: en.agents.cultivate.action }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Check write access')
+    expect(within(dialog).getByLabelText('Model')).toHaveValue('company/model')
+    await user.click(within(dialog).getByRole('button', { name: en.common.save }))
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(api.count('POST /api/v1/engineers')).toBe(1)
+    expect(api.count(`PATCH ${bridge}`)).toBe(2)
   })
 
   it('渲染片段并按 kind 显示标题', async () => {
@@ -345,6 +426,7 @@ describe('AgentsPage', () => {
 
     await user.click(within(section).getByRole('button', { name: en.agents.cultivate.action }))
     const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).queryByLabelText('Tool')).not.toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: en.agents.cultivate.action }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(en.settings.engineers.errors.nameRequired)
     await user.type(within(dialog).getByLabelText(en.settings.engineers.name), 'ada')

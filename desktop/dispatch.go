@@ -4,6 +4,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -12,8 +15,7 @@ import (
 )
 
 const (
-	// dispatchMaxEngineers 是研发或审查一侧同时参与调度的工程师规模上限，
-	// 也用来给完成通知通道留缓冲，避免 worker 交还时堵住调度循环。
+	// dispatchMaxEngineers 是原来单侧调度规模，沿用它给两个角色的完成通知预留缓冲。
 	dispatchMaxEngineers = 128
 	// dispatchCompletionBuffer 容纳工程师同时结束派发的通知，不必与工人数量一一对应。
 	dispatchCompletionBuffer = 2 * dispatchMaxEngineers
@@ -22,10 +24,10 @@ const (
 	dispatchRefreshInterval = 10 * time.Second
 )
 
+// dispatchConfig 是桌面端的全局调度设置，工程师可以被多个看板招募。
 type dispatchConfig struct {
-	BoardID int64            `json:"board_id"`
-	Hosts   map[int64]string `json:"hosts"`
-	Enabled bool             `json:"enabled"`
+	Profiles map[int64]dispatchProfile `json:"profiles"`
+	Enabled  bool                      `json:"enabled"`
 }
 
 type dispatchFlow struct {
@@ -58,11 +60,12 @@ func templateFlow(columns []*kanban.Column) (dispatchFlow, error) {
 var errDispatchTemplate = errors.New("desktop dispatch requires a development board template")
 
 type dispatchCore interface {
+	ListBoards(context.Context) ([]*kanban.Board, error)
+	ListEngineers(context.Context) ([]*kanban.Engineer, error)
 	BoardSnapshot(context.Context, int64) (*kanban.Snapshot, error)
 	ExportBoard(context.Context, kanban.Actor, int64) (*kanban.BoardExport, error)
-	LatestSeq(context.Context, int64) (int64, error)
 	ListEvents(context.Context, int64, int64, int) (*kanban.EventPage, error)
-	Subscribe(int64) (<-chan struct{}, func())
+	SubscribeAll() (<-chan struct{}, func())
 	GetCardDetail(context.Context, int64) (*kanban.CardDetail, error)
 	ClaimCard(context.Context, kanban.Actor, int64, kanban.ClaimCardInput) (*kanban.CardDetail, error)
 	MoveCard(context.Context, kanban.Actor, int64, kanban.MoveCardInput) (*kanban.Card, error)
@@ -74,23 +77,23 @@ type dispatchCore interface {
 }
 
 type engineerStatus struct {
-	State  string    `json:"state"`
-	CardID int64     `json:"card_id,omitzero"`
-	Retry  time.Time `json:"retry_at,omitzero"`
+	Available bool      `json:"available"`
+	State     string    `json:"state"`
+	CardID    int64     `json:"card_id,omitzero"`
+	CardKey   string    `json:"card_key,omitempty"`
+	BoardID   int64     `json:"board_id,omitzero"`
+	Retry     time.Time `json:"retry_at,omitzero"`
 }
 
 type dispatchJob struct {
 	id       int64
+	boardID  int64
+	cardKey  string
 	review   bool
 	engineer kanban.Engineer
-	host     string
+	profile  dispatchProfile
 	flow     dispatchFlow
 	project  string
-}
-
-type dispatchCompletion struct {
-	job   dispatchJob
-	block *dispatchBlock
 }
 
 // dispatchBlock 记录故障后的任务版本和已发生的事件，区分新变化和迟到通知。
@@ -99,13 +102,67 @@ type dispatchBlock struct {
 	seq     int64
 }
 
+type dispatchCompletion struct {
+	job       dispatchJob
+	block     *dispatchBlock
+	cancelled <-chan struct{}
+}
+
+// dispatchSettingsUpdate 让配置保存等待调度循环完成 worker 调整，再向页面返回成功。
+type dispatchSettingsUpdate struct {
+	config  dispatchConfig
+	applied chan struct{}
+}
+
 // dispatchWorkRequest 是空闲工程师向调度循环领取任务的握手。
 // 工程师通过零缓冲 devWork/reviewWork 递交请求后阻塞，直到调度器在 deliver 上发来具体任务。
 type dispatchWorkRequest struct {
-	engineer kanban.Engineer
-	host     string
-	review   bool
-	deliver  chan dispatchJob
+	engineer  kanban.Engineer
+	profile   dispatchProfile
+	review    bool
+	deliver   chan dispatchJob
+	cancelled <-chan struct{}
+}
+
+// dispatchBoard 保存某个相关看板的最新快照，flow 为空时只用于核对已有租约。
+type dispatchBoard struct {
+	snapshot *kanban.Snapshot
+	flow     dispatchFlow
+}
+
+type dispatchWorker struct {
+	profile   dispatchProfile
+	review    bool
+	cancel    context.CancelFunc
+	cancelled <-chan struct{}
+	done      chan struct{}
+}
+
+// dispatchSchedule 由唯一的调度循环持有，跨看板共享任务占用和工程师名额。
+type dispatchSchedule struct {
+	mu              sync.Mutex
+	boards          []dispatchBoard
+	snapshots       map[int64]*kanban.Snapshot
+	seq             map[int64]int64
+	active          map[int64]int64
+	activeChangeSeq map[int64]int64
+	blocked         map[int64]*dispatchBlock
+	flows           map[int64]dispatchFlow
+	workers         map[int64]dispatchWorker
+}
+
+// eventSeqSnapshot 复制各看板事件游标，供后台补读协程与主循环并发使用。
+func (s *dispatchSchedule) eventSeqSnapshot() map[int64]int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.seq)
+}
+
+// storeEventSeq 写回后台协程读到的新游标。
+func (s *dispatchSchedule) storeEventSeq(id, seq int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seq[id] = seq
 }
 
 type dispatchRun struct {
@@ -116,6 +173,10 @@ type dispatchRun struct {
 	sessions    string
 	transcripts *dispatchTranscripts
 	update      func(int64, engineerStatus)
+	// 运行中的配置变更只重启受影响的工程师，其他工程师继续执行。
+	settings <-chan dispatchSettingsUpdate
+	// installed 在测试中可替换为隔离夹具里的宿主可用性。
+	installed func() map[string]bool
 	// renewEvery 是后台检查任务归属、续租约的间隔，零值用 dispatchRenewEvery；测试里调小以免干等。
 	renewEvery time.Duration
 
@@ -123,90 +184,191 @@ type dispatchRun struct {
 	completed           chan dispatchCompletion
 }
 
-// run 在同一生命周期内启动工程师和看板事件订阅，退出时等待它们停止。
-func (d *dispatchRun) run(ctx context.Context, snapshot *kanban.Snapshot) {
+// run 为全局名册里的每个可用工程师启动 worker，并用观察者衔接全看板事件订阅。
+func (d *dispatchRun) run(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
-	// 领取侧用零缓冲：只有工程师主动要活时，调度器才查库并按优先级分配。
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer cancel()
 	d.devWork = make(chan dispatchWorkRequest)
 	d.reviewWork = make(chan dispatchWorkRequest)
 	d.completed = make(chan dispatchCompletion, dispatchCompletionBuffer)
-	var workers sync.WaitGroup
-	defer func() {
-		cancel()
-		workers.Wait()
-	}()
-
-	for _, engineer := range snapshot.Engineers {
-		if d.config.Hosts[engineer.ID] == "" {
-			continue
-		}
-		review := engineer.Kind == kanban.EngineerReview
-		workCh := d.devWork
-		if review {
-			workCh = d.reviewWork
-		}
-		workers.Go(func() { d.worker(ctx, workCh, *engineer, d.config.Hosts[engineer.ID], review) })
-	}
-
-	changed, unsubscribe := d.core.Subscribe(d.config.BoardID)
+	changed, unsubscribe := d.core.SubscribeAll()
 	defer unsubscribe()
-	// Subscribe before refreshing the initial snapshot to cover the gap.
-	snapshot, err := d.core.BoardSnapshot(ctx, d.config.BoardID)
-	if err != nil {
-		return
-	}
-	seq := snapshot.Seq
-	observer := dispatchBoardObserver{wake: make(chan struct{}, 1)}
-	workers.Go(func() { d.observeBoard(ctx, changed, seq, &observer) })
-	d.schedule(ctx, snapshot, &observer)
-}
 
-// schedule 统一维护任务占位和故障版本，收到完成或看板变化通知后重读快照。
-func (d *dispatchRun) schedule(ctx context.Context, snapshot *kanban.Snapshot, observer *dispatchBoardObserver) {
-	active := make(map[int64]int64)
-	blocked := make(map[int64]*dispatchBlock)
-	activeChangeSeq := make(map[int64]int64)
+	observer := &dispatchBoardObserver{wake: make(chan struct{}, 1)}
+	schedule := dispatchSchedule{
+		seq: make(map[int64]int64), active: make(map[int64]int64),
+		activeChangeSeq: make(map[int64]int64),
+		blocked:         make(map[int64]*dispatchBlock),
+		flows:           make(map[int64]dispatchFlow),
+		snapshots:       make(map[int64]*kanban.Snapshot),
+		workers:         make(map[int64]dispatchWorker),
+	}
 	var waitingDev, waitingReview []dispatchWorkRequest
-	var flow dispatchFlow
+	schedule.mu.Lock()
+	d.refresh(ctx, &schedule, &workers)
+	schedule.mu.Unlock()
+	refreshTick := time.NewTicker(dispatchRefreshInterval)
+	defer refreshTick.Stop()
+	eventTick := time.NewTicker(dispatchRefreshInterval)
+	defer eventTick.Stop()
+	var observing sync.WaitGroup
+	observing.Go(func() { d.pollBoardEvents(ctx, changed, eventTick, &schedule, observer) })
+	defer observing.Wait()
 	for {
-		if snapshot != nil {
-			var err error
-			flow, err = templateFlow(snapshot.Columns)
-			if err != nil {
-				return
-			}
-			waitingDev, waitingReview = d.serveWaiting(ctx, snapshot, flow, waitingDev, waitingReview, active, blocked)
-		}
+		var applied chan struct{}
 		select {
 		case <-ctx.Done():
 			return
 		case req := <-d.devWork:
 			waitingDev = append(waitingDev, req)
-			continue
 		case req := <-d.reviewWork:
 			waitingReview = append(waitingReview, req)
-			continue
 		case result := <-d.completed:
-			delete(active, result.job.engineer.ID)
-			id := result.job.id
-			if result.block == nil || result.block.supersededBy(activeChangeSeq[id]) {
-				delete(blocked, id)
-			} else {
-				blocked[id] = result.block
-			}
-			delete(activeChangeSeq, id)
+			schedule.mu.Lock()
+			d.complete(&schedule, result)
+			schedule.mu.Unlock()
+		case change := <-d.settings:
+			d.config, applied = change.config, change.applied
+		case <-changed:
+		case <-refreshTick.C:
 		case <-observer.wake:
-			observer.take().apply(flow, active, activeChangeSeq, blocked)
+			schedule.mu.Lock()
+			schedule.applyBoardChanges(observer.take())
+			schedule.mu.Unlock()
 		}
-		current, err := d.core.BoardSnapshot(ctx, d.config.BoardID)
-		// 读取失败时保留等待请求，下一次通知或周期刷新后用最新快照选卡。
+		schedule.mu.Lock()
+		d.refresh(ctx, &schedule, &workers)
+		waitingDev = d.retainUnassigned(ctx, schedule.boards, waitingDev, schedule.active, schedule.blocked)
+		waitingReview = d.retainUnassigned(ctx, schedule.boards, waitingReview, schedule.active, schedule.blocked)
+		for _, board := range schedule.boards {
+			fillDispatchBlocks(board.snapshot, schedule.blocked)
+		}
+		schedule.mu.Unlock()
+		if applied != nil {
+			close(applied)
+		}
+	}
+}
+
+// pollBoardEvents 在后台按订阅和定时器补读各看板事件，主循环只处理合并后的唤醒批次。
+func (d *dispatchRun) pollBoardEvents(ctx context.Context, changed <-chan struct{}, ticker *time.Ticker, schedule *dispatchSchedule, observer *dispatchBoardObserver) {
+	for {
+		periodic := false
+		select {
+		case <-ctx.Done():
+			return
+		case <-changed:
+		case <-ticker.C:
+			periodic = true
+		}
+		for boardID, seq := range schedule.eventSeqSnapshot() {
+			next := d.readBoardChanges(ctx, boardID, seq, observer, periodic)
+			schedule.storeEventSeq(boardID, next)
+		}
+	}
+}
+
+// complete 释放完成的工程师名额，并按事件序号核对故障屏蔽是否已被新变化取代。
+func (d *dispatchRun) complete(schedule *dispatchSchedule, result dispatchCompletion) {
+	worker, exists := schedule.workers[result.job.engineer.ID]
+	if !exists || worker.cancelled != result.cancelled {
+		return
+	}
+	delete(schedule.active, result.job.engineer.ID)
+	id := result.job.id
+	if result.block == nil || result.block.supersededBy(schedule.activeChangeSeq[id]) {
+		delete(schedule.blocked, id)
+	} else {
+		schedule.blocked[id] = result.block
+	}
+	delete(schedule.activeChangeSeq, id)
+}
+
+// applyBoardChanges 按各看板流程规则处理合并后的事件批次，解开或记录人工干预。
+func (s *dispatchSchedule) applyBoardChanges(changes dispatchCardChanges) {
+	if len(changes) == 0 {
+		return
+	}
+	byBoard := make(map[int64]dispatchCardChanges)
+	for id, change := range changes {
+		for boardID, snapshot := range s.snapshots {
+			if !slices.ContainsFunc(snapshot.Cards, func(c *kanban.CardView) bool { return c.ID == id }) {
+				continue
+			}
+			if byBoard[boardID] == nil {
+				byBoard[boardID] = make(dispatchCardChanges)
+			}
+			byBoard[boardID][id] = change
+			break
+		}
+	}
+	for boardID, subset := range byBoard {
+		subset.apply(s.flows[boardID], s.active, s.activeChangeSeq, s.blocked)
+	}
+}
+
+// refresh 先刷新工程师，再读取相关看板快照与新增事件；单个项目不可用不会阻塞其他项目。
+func (d *dispatchRun) refresh(ctx context.Context, schedule *dispatchSchedule, workers *sync.WaitGroup) {
+	// 调用方持有 schedule.mu。
+	schedule.boards = nil
+	schedule.snapshots = make(map[int64]*kanban.Snapshot)
+	if !d.refreshWorkers(ctx, schedule, workers) {
+		return
+	}
+	boards, err := d.core.ListBoards(ctx)
+	if err != nil {
+		return
+	}
+	seen := make(map[int64]bool)
+	for _, board := range boards {
+		seen[board.ID] = true
+		snapshot, err := d.core.BoardSnapshot(ctx, board.ID)
 		if err != nil {
-			snapshot = nil
 			continue
 		}
-		snapshot = current
-		fillDispatchBlocks(snapshot, blocked)
+		schedule.snapshots[board.ID] = snapshot
+		flow := dispatchBoardFlow(snapshot)
+		schedule.flows[board.ID] = flow
+		if _, ok := schedule.seq[board.ID]; !ok {
+			schedule.seq[board.ID] = snapshot.Seq
+		}
+		if !slices.ContainsFunc(board.Engineers, func(e *kanban.Engineer) bool {
+			_, ok := schedule.workers[e.ID]
+			return ok
+		}) {
+			continue
+		}
+		if flow.dev == 0 {
+			continue
+		}
+		schedule.boards = append(schedule.boards, dispatchBoard{snapshot: snapshot, flow: flow})
 	}
+	maps.DeleteFunc(schedule.seq, func(id int64, _ int64) bool { return !seen[id] })
+	for id := range schedule.flows {
+		if !seen[id] {
+			delete(schedule.flows, id)
+		}
+	}
+	for id := range schedule.snapshots {
+		if !seen[id] {
+			delete(schedule.snapshots, id)
+		}
+	}
+}
+
+// dispatchBoardFlow 只允许本机项目目录可访问、列结构仍符合研发模板的看板参与取卡。
+func dispatchBoardFlow(snapshot *kanban.Snapshot) dispatchFlow {
+	flow, err := templateFlow(snapshot.Columns)
+	if err != nil || !filepath.IsAbs(snapshot.ProjectPath) {
+		return dispatchFlow{}
+	}
+	info, err := os.Stat(snapshot.ProjectPath)
+	if err != nil || !info.IsDir() {
+		return dispatchFlow{}
+	}
+	return flow
 }
 
 // stampFailureBaseline 在故障说明事务提交后记下该评论对应的事件序号。
@@ -259,29 +421,89 @@ func fillDispatchBlocks(snapshot *kanban.Snapshot, blocked map[int64]*dispatchBl
 	}
 }
 
-// serveWaiting 在看板刷新后重试此前因无任务而挂起的领取请求。
-func (d *dispatchRun) serveWaiting(ctx context.Context, snapshot *kanban.Snapshot, flow dispatchFlow, dev, review []dispatchWorkRequest, active map[int64]int64, blocked map[int64]*dispatchBlock) ([]dispatchWorkRequest, []dispatchWorkRequest) {
-	return d.retainUnassigned(ctx, snapshot, flow, dev, active, blocked),
-		d.retainUnassigned(ctx, snapshot, flow, review, active, blocked)
+// refreshWorkers 根据全局名册和本机配置增减 worker，配置改变时等待旧 worker 退出再启动替代者。
+func (d *dispatchRun) refreshWorkers(ctx context.Context, schedule *dispatchSchedule, workers *sync.WaitGroup) bool {
+	availability := d.installed
+	if availability == nil {
+		availability = desktopHostAvailability
+	}
+	installed := availability()
+	engineers, err := d.core.ListEngineers(ctx)
+	desired := make(map[int64]*kanban.Engineer)
+	for _, engineer := range engineers {
+		if d.config.Profiles[engineer.ID].available(installed) {
+			desired[engineer.ID] = engineer
+		}
+	}
+	for id, worker := range schedule.workers {
+		e := desired[id]
+		profile := d.config.Profiles[id]
+		rosterChanged := err == nil && (e == nil || worker.review != (e.Kind == kanban.EngineerReview))
+		if rosterChanged || worker.profile != profile || !profile.available(installed) {
+			worker.cancel()
+			<-worker.done
+			delete(schedule.workers, id)
+			delete(schedule.active, id)
+			d.update(id, engineerStatus{State: "idle"})
+		}
+	}
+	if err != nil {
+		return false
+	}
+	for _, engineer := range engineers {
+		id := engineer.ID
+		if desired[id] == nil {
+			continue
+		}
+		if _, ok := schedule.workers[id]; ok {
+			continue
+		}
+		schedule.workers[id] = d.startWorker(ctx, workers, *engineer, d.config.Profiles[id])
+	}
+	return true
 }
 
-// retainUnassigned 遍历一轮空闲工程师的请求，保留没领到任务的请求供下次刷新。
-func (d *dispatchRun) retainUnassigned(ctx context.Context, snapshot *kanban.Snapshot, flow dispatchFlow, waiting []dispatchWorkRequest, active map[int64]int64, blocked map[int64]*dispatchBlock) []dispatchWorkRequest {
+// startWorker 只启动对应工程师的一个领取协程，等待结束后才允许替换配置。
+func (d *dispatchRun) startWorker(ctx context.Context, workers *sync.WaitGroup, engineer kanban.Engineer, profile dispatchProfile) dispatchWorker {
+	ctx, cancel := context.WithCancel(ctx)
+	worker := dispatchWorker{
+		profile: profile, review: engineer.Kind == kanban.EngineerReview,
+		cancel: cancel, cancelled: ctx.Done(), done: make(chan struct{}),
+	}
+	workCh := d.devWork
+	if worker.review {
+		workCh = d.reviewWork
+	}
+	d.update(engineer.ID, engineerStatus{State: "idle"})
+	workers.Go(func() {
+		defer close(worker.done)
+		d.worker(ctx, workCh, engineer, profile, worker.review)
+	})
+	return worker
+}
+
+// retainUnassigned 在看板刷新后重试此前因无任务而挂起的领取请求。
+func (d *dispatchRun) retainUnassigned(ctx context.Context, boards []dispatchBoard, waiting []dispatchWorkRequest, active map[int64]int64, blocked map[int64]*dispatchBlock) []dispatchWorkRequest {
 	if len(waiting) == 0 {
 		return waiting
 	}
 	remaining := waiting[:0]
 	for _, req := range waiting {
-		if !d.tryAssign(ctx, snapshot, flow, req, active, blocked) {
+		if !d.tryAssign(ctx, boards, req, active, blocked) {
 			remaining = append(remaining, req)
 		}
 	}
 	return remaining
 }
 
-// tryAssign 按当前快照为一位工程师选出任务并写入握手通道；成功时记下 active，失败表示暂时无活可干。
-func (d *dispatchRun) tryAssign(ctx context.Context, snapshot *kanban.Snapshot, flow dispatchFlow, req dispatchWorkRequest, active map[int64]int64, blocked map[int64]*dispatchBlock) bool {
-	job, ok := d.pickDispatchJob(snapshot, flow, req, active, blocked)
+// tryAssign 按最新快照为一位工程师选任务，成功时记下全局占用；取消的请求直接移除。
+func (d *dispatchRun) tryAssign(ctx context.Context, boards []dispatchBoard, req dispatchWorkRequest, active map[int64]int64, blocked map[int64]*dispatchBlock) bool {
+	select {
+	case <-req.cancelled:
+		return true
+	default:
+	}
+	job, ok := d.pickDispatchJob(boards, req, active, blocked)
 	if !ok {
 		return false
 	}
@@ -289,79 +511,84 @@ func (d *dispatchRun) tryAssign(ctx context.Context, snapshot *kanban.Snapshot, 
 	case req.deliver <- job:
 		active[req.engineer.ID] = job.id
 		return true
+	case <-req.cancelled:
+		return true
 	case <-ctx.Done():
 		return true
 	}
 }
 
-// pickDispatchJob 从快照里挑出一张该工程师可领的任务：优先级高的在前，
-// 同优先级时进行中先于待办，再按列内位置和编号稳定排序。
-func (d *dispatchRun) pickDispatchJob(snapshot *kanban.Snapshot, flow dispatchFlow, req dispatchWorkRequest, active map[int64]int64, blocked map[int64]*dispatchBlock) (dispatchJob, bool) {
+// pickDispatchJob 跨工程师加入的看板比较优先级、进行中状态、位置与编号，任务和工程师占用都全局排除。
+func (d *dispatchRun) pickDispatchJob(boards []dispatchBoard, req dispatchWorkRequest, active map[int64]int64, blocked map[int64]*dispatchBlock) (dispatchJob, bool) {
 	if active[req.engineer.ID] != 0 {
 		return dispatchJob{}, false
 	}
-	busy := make(map[int64]bool)
-	for _, card := range snapshot.Cards {
-		if card.ClaimActive {
-			busy[card.ClaimEngineerID] = true
+	reserved := make(map[int64]bool, len(active))
+	for _, cardID := range active {
+		reserved[cardID] = true
+	}
+	var best *kanban.CardView
+	var job dispatchJob
+	for _, board := range boards {
+		snapshot := board.snapshot
+		if slices.ContainsFunc(snapshot.Cards, func(card *kanban.CardView) bool {
+			return card.ClaimActive && card.ClaimEngineerID == req.engineer.ID
+		}) {
+			return dispatchJob{}, false
 		}
-	}
-	if busy[req.engineer.ID] {
-		return dispatchJob{}, false
-	}
-	var columns []int64
-	if req.review {
-		columns = []int64{flow.review}
-	} else {
-		columns = []int64{flow.dev, flow.todo}
-	}
-	var candidates []*kanban.CardView
-	columnOK := make(map[int64]bool, len(columns))
-	for _, col := range columns {
-		columnOK[col] = true
-	}
-	for _, card := range snapshot.Cards {
-		if !columnOK[card.ColumnID] {
+		if board.flow.dev == 0 {
 			continue
 		}
-		block := blocked[card.ID]
-		if card.Waiting || card.HumanOnly || card.ClaimActive ||
-			(block != nil && (block.version == 0 || card.Version <= block.version)) ||
-			slices.ContainsFunc(snapshot.Engineers, func(e *kanban.Engineer) bool { return active[e.ID] == card.ID }) {
+		index := slices.IndexFunc(snapshot.Engineers, func(e *kanban.Engineer) bool {
+			return e.ID == req.engineer.ID && (e.Kind == kanban.EngineerReview) == req.review
+		})
+		if index < 0 {
 			continue
 		}
-		if !req.review && card.EngineerID != 0 && card.EngineerID != req.engineer.ID {
-			continue
+		for _, card := range snapshot.Cards {
+			if !dispatchCardAvailable(card, board.flow, req, reserved, blocked) {
+				continue
+			}
+			if best == nil || compareDispatchCards(card, board.flow, best, job.flow) < 0 {
+				best = card
+				job = dispatchJob{
+					id: card.ID, boardID: snapshot.ID, cardKey: card.Key,
+					review: req.review, engineer: *snapshot.Engineers[index], profile: req.profile,
+					flow: board.flow, project: snapshot.ProjectPath,
+				}
+			}
 		}
-		candidates = append(candidates, card)
 	}
-	if len(candidates) == 0 {
-		return dispatchJob{}, false
-	}
-	slices.SortFunc(candidates, func(a, b *kanban.CardView) int {
-		return compareDispatchCards(a, b, flow)
-	})
-	card := candidates[0]
-	return dispatchJob{
-		id: card.ID, review: req.review, engineer: req.engineer, host: req.host,
-		flow: flow, project: snapshot.ProjectPath,
-	}, true
+	return job, best != nil
 }
 
-// compareDispatchCards 定义桌面自动调度的任务排序，与 MCP NextCard 的语义无关。
-func compareDispatchCards(a, b *kanban.CardView, flow dispatchFlow) int {
+// dispatchCardAvailable 保留原来的阶段、依赖、人工专线、工程师绑定和失败版本过滤规则。
+func dispatchCardAvailable(card *kanban.CardView, flow dispatchFlow, req dispatchWorkRequest, reserved map[int64]bool, blocked map[int64]*dispatchBlock) bool {
+	if req.review {
+		if card.ColumnID != flow.review {
+			return false
+		}
+	} else if card.ColumnID != flow.dev && card.ColumnID != flow.todo {
+		return false
+	}
+	block := blocked[card.ID]
+	return !card.Waiting && !card.HumanOnly && !card.ClaimActive && !reserved[card.ID] &&
+		(block == nil || (block.version != 0 && card.Version > block.version)) &&
+		(req.review || card.EngineerID == 0 || card.EngineerID == req.engineer.ID)
+}
+
+// compareDispatchCards 定义桌面全局自动调度顺序，与 MCP NextCard 的语义无关。
+func compareDispatchCards(a *kanban.CardView, aFlow dispatchFlow, b *kanban.CardView, bFlow dispatchFlow) int {
 	if a.Priority != b.Priority {
 		return cmp.Compare(b.Priority, a.Priority)
 	}
-	aDev := a.ColumnID == flow.dev
-	bDev := b.ColumnID == flow.dev
+	aDev := a.ColumnID == aFlow.dev
+	bDev := b.ColumnID == bFlow.dev
 	if aDev != bDev {
 		if aDev {
 			return -1
 		}
-		if bDev {
-			return 1
-		}
+		return 1
 	}
 	if a.Position != b.Position {
 		return cmp.Compare(a.Position, b.Position)
@@ -369,14 +596,12 @@ func compareDispatchCards(a, b *kanban.CardView, flow dispatchFlow) int {
 	return cmp.Compare(a.ID, b.ID)
 }
 
-// worker 逐张领取并执行任务，在交回占位前记录需要暂停派发的故障版本。
-func (d *dispatchRun) worker(ctx context.Context, workCh chan<- dispatchWorkRequest, engineer kanban.Engineer, host string, review bool) {
+// worker 反复领取并执行任务；始终只持有一张卡，取消时三个等待位置均可退出。
+func (d *dispatchRun) worker(ctx context.Context, workCh chan<- dispatchWorkRequest, engineer kanban.Engineer, profile dispatchProfile, review bool) {
 	for {
 		req := dispatchWorkRequest{
-			engineer: engineer,
-			host:     host,
-			review:   review,
-			deliver:  make(chan dispatchJob),
+			engineer: engineer, profile: profile, review: review,
+			deliver: make(chan dispatchJob), cancelled: ctx.Done(),
 		}
 		select {
 		case <-ctx.Done():
@@ -392,13 +617,13 @@ func (d *dispatchRun) worker(ctx context.Context, workCh chan<- dispatchWorkRequ
 		if ctx.Err() != nil {
 			return
 		}
-		d.update(job.engineer.ID, engineerStatus{State: "working", CardID: job.id})
+		d.update(job.engineer.ID, engineerStatus{State: "working", CardID: job.id, BoardID: job.boardID, CardKey: job.cardKey})
 		var block *dispatchBlock
 		err := d.handle(ctx, job, &block)
-		result := dispatchCompletion{job: job, block: block}
+		result := dispatchCompletion{job: job, block: block, cancelled: ctx.Done()}
 		status := engineerStatus{State: "idle"}
 		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, errDispatchPlanSuperseded) {
-			status = engineerStatus{State: "blocked", CardID: job.id}
+			status = engineerStatus{State: "blocked", CardID: job.id, BoardID: job.boardID, CardKey: job.cardKey}
 		}
 		d.update(job.engineer.ID, status)
 		select {
@@ -409,8 +634,12 @@ func (d *dispatchRun) worker(ctx context.Context, workCh chan<- dispatchWorkRequ
 	}
 }
 
+// status 保留运行中的任务所属看板和任务编号，供全局调度页面展示。
+func (j dispatchJob) status(state string) engineerStatus {
+	return engineerStatus{State: state, CardID: j.id, BoardID: j.boardID, CardKey: j.cardKey}
+}
+
 // actor 返回这位工程师在看板上留下记录时使用的身份，名字就是工程师名。
-// 每个 worker 只处理自己的工程师，所以领取、移列和评论都直接记在这位工程师名下。
 func (j dispatchJob) actor() kanban.Actor {
 	return kanban.Actor{Kind: kanban.ActorAgent, Name: j.engineer.Name}
 }

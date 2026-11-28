@@ -96,11 +96,14 @@ func TestDesktopDispatchRetrievesRelatedContextBeforeMoving(t *testing.T) {
 	}
 	other := createContextCard(t, core, human, foreign.ID, kanban.CreateCardInput{Title: "FOREIGN RetryLedger"})
 
-	job := dispatchJob{id: current.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: current.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 	var stages []string
 	var relatedAtPlanning string
 	run := dispatchRun{core: core, sessions: t.TempDir()}
-	run.host = func(_ context.Context, _, _, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error) {
+	run.host = func(_ context.Context, profile dispatchProfile, _, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error) {
+		if profile != job.profile {
+			t.Fatalf("context/plan/execution received wrong profile: %+v", profile)
+		}
 		got, err := core.GetCardDetail(ctx, current.ID)
 		if err != nil {
 			return dispatchReply{}, err
@@ -229,6 +232,7 @@ func (c historyExportHookCore) ExportBoard(ctx context.Context, actor kanban.Act
 	return c.dispatchCore.ExportBoard(ctx, actor, boardID)
 }
 
+// TestDesktopDispatchHistoryFailureStillDispatches 验证关联上下文检索失败时仍能按当前任务派发。
 func TestDesktopDispatchHistoryFailureStillDispatches(t *testing.T) {
 	for _, failure := range []string{"database", "keywords", "filter", "fabricated-source"} {
 		t.Run(failure, func(t *testing.T) {
@@ -242,7 +246,7 @@ func TestDesktopDispatchHistoryFailureStillDispatches(t *testing.T) {
 			if failure == "database" {
 				run.core = historyExportFailureCore{dispatchCore: core, err: sourceErr}
 			}
-			run.host = func(_ context.Context, _, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+			run.host = func(_ context.Context, _ dispatchProfile, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 				if failure == "database" && strings.Contains(prompt, "retrieval_failed") {
 					if !strings.Contains(prompt, diagnostic) {
 						t.Errorf("host prompt missing retrieval diagnostic: %s", prompt)
@@ -265,7 +269,7 @@ func TestDesktopDispatchHistoryFailureStillDispatches(t *testing.T) {
 				}
 				return dispatchReply{Outcome: "reported", Summary: "Done despite retrieval failure", Items: "- [x] Delivered"}, nil
 			}
-			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 			if err := run.handle(ctx, job, nil); err != nil {
 				t.Fatalf("retrieval failure must not block dispatch: %v", err)
 			}
@@ -289,6 +293,7 @@ func TestDesktopDispatchHistoryFailureStillDispatches(t *testing.T) {
 	}
 }
 
+// TestDesktopDispatchEmptyRelatedContextDoesNotBlock 验证没有相关历史的任务仍可正常规划和交付。
 func TestDesktopDispatchEmptyRelatedContextDoesNotBlock(t *testing.T) {
 	for _, tc := range []struct {
 		name, previousTitle string
@@ -306,7 +311,7 @@ func TestDesktopDispatchEmptyRelatedContextDoesNotBlock(t *testing.T) {
 			}
 			card := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Add feature", ColumnID: flow.todo})
 			var stages []string
-			run := dispatchRun{core: core, host: func(_ context.Context, _, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+			run := dispatchRun{core: core, host: func(_ context.Context, _ dispatchProfile, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 				switch {
 				case strings.Contains(prompt, "Outcome must be keywords."):
 					stages = append(stages, "keywords")
@@ -325,7 +330,7 @@ func TestDesktopDispatchEmptyRelatedContextDoesNotBlock(t *testing.T) {
 				stages = append(stages, "execute")
 				return dispatchReply{Outcome: "reported", Summary: "Done", Items: "- [x] Task"}, nil
 			}}
-			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 			if err := run.handle(ctx, job, nil); err != nil {
 				t.Fatal(err)
 			}
@@ -349,10 +354,10 @@ func TestDesktopDispatchRequeriesAfterHumanCommentDuringRetrieval(t *testing.T) 
 	updated := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "NewToken history", ColumnID: flow.done})
 	card := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Follow up", Description: "OldToken", ColumnID: flow.todo})
 	const requirement = "改查 NewToken 对应的前序方案。"
-	watched := watchDispatchHumanComment(core, card.ID)
+	watched := &commentObservedCore{dispatchCore: core, cardID: card.ID, seen: make(chan struct{})}
 	seen := watched.seen
 	var keywords, filters, plans, formal atomic.Int32
-	host := func(ctx context.Context, _, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+	host := func(ctx context.Context, _ dispatchProfile, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		switch {
 		case strings.Contains(prompt, "Outcome must be keywords."):
 			if keywords.Add(1) == 1 {
@@ -404,6 +409,7 @@ func TestDesktopDispatchRequeriesAfterHumanCommentDuringRetrieval(t *testing.T) 
 	}
 }
 
+// TestDesktopDispatchSupersedesHistoryAfterTaskOrLeaseChanges 验证检索期间任务或租约变化会使旧派发失效。
 func TestDesktopDispatchSupersedesHistoryAfterTaskOrLeaseChanges(t *testing.T) {
 	for _, change := range []string{"description", "delete earlier comment", "agent comment", "lease"} {
 		t.Run(change, func(t *testing.T) {
@@ -418,9 +424,9 @@ func TestDesktopDispatchSupersedesHistoryAfterTaskOrLeaseChanges(t *testing.T) {
 			if _, err := core.AddComment(ctx, human, card.ID, "Last requirement"); err != nil {
 				t.Fatal(err)
 			}
-			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 			other := kanban.Actor{Kind: kanban.ActorAgent, Name: "another agent"}
-			run := dispatchRun{core: core, host: func(_ context.Context, _, _, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
+			run := dispatchRun{core: core, host: func(_ context.Context, _ dispatchProfile, _, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
 				if strings.Contains(prompt, "Outcome must be keywords.") {
 					return dispatchReply{Outcome: "keywords", Summary: `["feature"]`}, nil
 				}
@@ -468,6 +474,7 @@ func TestDesktopDispatchSupersedesHistoryAfterTaskOrLeaseChanges(t *testing.T) {
 	}
 }
 
+// TestDesktopDispatchRenewsLeaseThroughoutHistoryRetrieval 验证历史检索期间持续保持任务租约。
 func TestDesktopDispatchRenewsLeaseThroughoutHistoryRetrieval(t *testing.T) {
 	ctx := t.Context()
 	core, human, board, flow := newDispatchTestBoard(t, kanban.WithClock(func() time.Time { return time.Now().Add(-25 * time.Minute) }))
@@ -488,7 +495,7 @@ func TestDesktopDispatchRenewsLeaseThroughoutHistoryRetrieval(t *testing.T) {
 	}
 	// 模拟数据库读取和两个只读宿主都被阻塞：在每个阶段都必须能收到后续的真实续租。
 	run := dispatchRun{core: historyExportHookCore{dispatchCore: counting, beforeExport: waitRenewal}, renewEvery: 10 * time.Millisecond}
-	run.host = func(_ context.Context, _, _, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
+	run.host = func(_ context.Context, _ dispatchProfile, _, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
 		if strings.Contains(prompt, "Outcome must be keywords.") || strings.Contains(prompt, "Outcome must be related.") {
 			if err := waitRenewal(); err != nil {
 				return dispatchReply{}, err
@@ -500,7 +507,7 @@ func TestDesktopDispatchRenewsLeaseThroughoutHistoryRetrieval(t *testing.T) {
 		}
 		return dispatchReply{Outcome: "clarify", Summary: "Need clarification"}, nil
 	}
-	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(ctx, job, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -509,6 +516,7 @@ func TestDesktopDispatchRenewsLeaseThroughoutHistoryRetrieval(t *testing.T) {
 	}
 }
 
+// TestDesktopDispatchReviewReceivesHistory 验证审查宿主同样收到相关历史上下文。
 func TestDesktopDispatchReviewReceivesHistory(t *testing.T) {
 	ctx := t.Context()
 	core, human, board, flow := newDispatchTestBoard(t)
@@ -518,7 +526,7 @@ func TestDesktopDispatchReviewReceivesHistory(t *testing.T) {
 	}
 	card := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Feature review", ColumnID: flow.review, Branch: "review-branch"})
 	var planned string
-	run := dispatchRun{core: core, sessions: t.TempDir(), host: func(_ context.Context, _, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+	run := dispatchRun{core: core, sessions: t.TempDir(), host: func(_ context.Context, _ dispatchProfile, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		if strings.Contains(prompt, "Outcome must be keywords.") || strings.Contains(prompt, "Outcome must be related.") {
 			got, err := core.GetCardDetail(ctx, card.ID)
 			if err != nil || got.ColumnID != flow.review || !got.ClaimActive || !readOnly {
@@ -542,7 +550,7 @@ func TestDesktopDispatchReviewReceivesHistory(t *testing.T) {
 		}
 		return dispatchReply{Outcome: "passed", Summary: "Review evidence"}, nil
 	}}
-	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(ctx, job, nil); err != nil {
 		t.Fatal(err)
 	}

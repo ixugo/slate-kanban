@@ -14,6 +14,7 @@ import (
 	"time"
 )
 
+// TestDesktopDispatchTranscriptStreamsThroughPrivateBridge 验证终端输出经私有桥接按任务所属看板和任务隔离。
 func TestDesktopDispatchTranscriptStreamsThroughPrivateBridge(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("executable fixture is a POSIX shell script")
@@ -61,10 +62,10 @@ exit 1
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	run := &dispatchRun{host: localDispatchHost, config: dispatchConfig{BoardID: 12}, transcripts: &d.transcripts}
+	run := &dispatchRun{host: localDispatchHost, transcripts: &d.transcripts}
 	done := make(chan error, 1)
 	go func() {
-		reply, _, err := run.hostWithBackoff(ctx, dispatchJob{id: 34, host: "codex"}, dir, "test", true, dispatchSession{}, nil, "plan")
+		reply, _, err := run.hostWithBackoff(ctx, dispatchJob{id: 34, boardID: 12, profile: testDispatchProfile("codex")}, dir, "test", true, dispatchSession{}, nil, "plan")
 		if err == nil && (reply.Outcome != "plan" || reply.Summary != "Fixture") {
 			err = errUnconfirmedRun
 		}

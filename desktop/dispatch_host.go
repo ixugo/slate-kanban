@@ -19,35 +19,36 @@ import (
 type hostSpec struct {
 	id, name string
 	names    []string
+	efforts  []string
 }
 
 var desktopHosts = []hostSpec{
-	{"claude", "Claude Code", []string{"claude"}},
-	{"codex", "Codex", []string{"codex"}},
-	{"pi", "Pi", []string{"pi"}},
-	{"on-my-pi", "Oh My Pi", []string{"omp", "on-my-pi"}},
+	{"claude", "Claude Code", []string{"claude"}, []string{"low", "medium", "high", "xhigh", "max"}},
+	{"codex", "Codex", []string{"codex"}, []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}},
+	{"pi", "Pi", []string{"pi"}, []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}},
+	{"on-my-pi", "Oh My Pi", []string{"omp", "on-my-pi"}, []string{"off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"}},
 }
 
 type availableHost struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Available bool   `json:"available"`
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Available bool     `json:"available"`
+	Efforts   []string `json:"efforts"`
 }
 
+// lookupDesktopHost 从 PATH 和 Finder 启动应用时常见的安装目录查找工具。
 func lookupDesktopHost(id string) (string, error) {
-	for _, spec := range desktopHosts {
-		if spec.id != id {
-			continue
+	spec := dispatchHostSpec(id)
+	if spec == nil {
+		return "", errHostUnavailable
+	}
+	for _, name := range spec.names {
+		if executable, err := exec.LookPath(name); err == nil {
+			return executable, nil
 		}
-		for _, name := range spec.names {
-			if executable, err := exec.LookPath(name); err == nil {
+		for _, dir := range desktopToolDirs() {
+			if executable, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
 				return executable, nil
-			}
-			// Finder-launched applications may have a minimal PATH.
-			for _, dir := range desktopToolDirs() {
-				if executable, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
-					return executable, nil
-				}
 			}
 		}
 	}
@@ -110,7 +111,7 @@ type dispatchReply struct {
 	Items   string `json:"items"`
 }
 
-type dispatchHost func(ctx context.Context, host, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error)
+type dispatchHost func(ctx context.Context, profile dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error)
 
 var (
 	errHostUnavailable     = errors.New("selected host executable is unavailable")
@@ -124,7 +125,11 @@ var (
 // 为假时可在 dir 里写文件、构建和跑测试（研发和审查）：Codex 与 Claude 在真机上直接跑，不启用沙箱或逐项审批。
 // 可写运行仍单独配一份放在系统临时目录里的私有 GOCACHE，运行结束就删除，避免把编译缓存写进任务工作树。
 // 宿主异常退出、超时或回执不合格都按"结果未确认"处理，由调用方决定怎么恢复。
-func localDispatchHost(ctx context.Context, host, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error) {
+func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error) {
+	if !profile.valid() || profile.Model == "" {
+		return dispatchReply{}, errHostUnavailable
+	}
+	host := profile.Host
 	executable, err := lookupDesktopHost(host)
 	if err != nil {
 		return dispatchReply{}, err
@@ -163,6 +168,7 @@ func localDispatchHost(ctx context.Context, host, dir, prompt string, readOnly b
 		} else if session.dir == "" {
 			args = append(args, "--ephemeral")
 		}
+		args = append(args, profile.modelArgs()...)
 		args = append(args, "--json", "--output-last-message", finalFile, "--output-schema", schema)
 		if threadID != "" {
 			args = append(args, threadID)
@@ -170,6 +176,7 @@ func localDispatchHost(ctx context.Context, host, dir, prompt string, readOnly b
 		args = append(args, "-")
 	case "claude":
 		args = []string{"--print", "--output-format", "json"}
+		args = append(args, profile.modelArgs()...)
 		if session.dir == "" {
 			args = append(args, "--no-session-persistence")
 		} else if threadID != "" {
@@ -193,6 +200,7 @@ func localDispatchHost(ctx context.Context, host, dir, prompt string, readOnly b
 			return dispatchReply{}, err
 		}
 		args = []string{"--print", "--mode", "text"}
+		args = append(args, profile.modelArgs()...)
 		sessionArgs, err := session.piArgs(host)
 		if err != nil {
 			return dispatchReply{}, err

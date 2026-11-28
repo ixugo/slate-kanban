@@ -106,13 +106,14 @@ func TestFindReusableDevelopmentPlan(t *testing.T) {
 	}
 }
 
+// TestDesktopDispatchDevelopmentPlanReuse 验证任务输入未变时复用已有研发方案。
 func TestDesktopDispatchDevelopmentPlanReuse(t *testing.T) {
 	ctx := t.Context()
 	core, human, board, flow := newDispatchTestBoard(t)
 	const planText = "Stable implementation plan"
 
 	var planCalls atomic.Int32
-	countingHost := func(ctx context.Context, _, dir, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+	countingHost := func(ctx context.Context, _ dispatchProfile, dir, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		if strings.Contains(prompt, "Outcome must be keywords.") {
 			return dispatchReply{Outcome: "keywords", Summary: "[]"}, nil
 		}
@@ -283,14 +284,14 @@ func TestDesktopDispatchDevelopmentPlanReuse(t *testing.T) {
 			t.Fatal(err)
 		}
 		run := dispatchRun{core: core, sessions: t.TempDir()}
-		run.host = func(_ context.Context, _, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+		run.host = func(_ context.Context, _ dispatchProfile, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 			if isPlanningPrompt(prompt) {
 				planCalls.Add(1)
 				return dispatchReply{Outcome: "plan", Summary: "Review plan"}, nil
 			}
 			return dispatchReply{Outcome: "passed", Summary: "Reviewed"}, nil
 		}
-		job.host = "pi"
+		job.profile = testDispatchProfile("pi")
 		job.flow = flow
 		job.review = true
 		job.project = board.ProjectPath

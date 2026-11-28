@@ -15,34 +15,49 @@ import { ENGINEER_KINDS, KIND_META } from '@/features/settings/engineerKinds'
 import { validateDraft, type Draft, type DraftError } from '@/features/settings/validation'
 import type { Engineer, EngineerKind } from '@/lib/api/types'
 import { ENGINEER_NAME_MAX, ENGINEER_PROMPT_MAX } from '@/lib/limits'
+import { useDispatchLabels } from '@/features/agents/dispatchLabels'
+import { EMPTY_PROFILE, validDispatchProfile, type DispatchHost, type DispatchProfile } from '@/features/agents/useDispatchSettings'
+import { EngineerDispatchFields } from './EngineerDispatchFields'
 
 interface Props {
   draft: Draft
   /** 全部工程师，用来检查重名 */
   all: Engineer[]
   busy: boolean
+  desktop?: { bridge: string; hosts: DispatchHost[]; profile: DispatchProfile }
+  submitError?: string
   onClose: () => void
-  onSubmit: (draft: Draft) => void
+  onSubmit: (draft: Draft, profile?: DispatchProfile) => void
 }
 
 /** 培养（draft.id 为 0）或修改一位工程师 */
-export function EngineerDialog({ draft, all, busy, onClose, onSubmit }: Props) {
+export function EngineerDialog({ draft, all, busy, desktop, submitError, onClose, onSubmit }: Props) {
   const { t } = useTranslation()
+  const label = useDispatchLabels()
   const [values, setValues] = useState<Draft>(draft)
   const [error, setError] = useState<DraftError | null>(null)
+  // 桌面设置可能晚到，只有用户实际修改后才用本地草稿覆盖已保存的配置。
+  const [profileDraft, setProfileDraft] = useState<DispatchProfile | null>(null)
+  const [profileError, setProfileError] = useState(false)
+  const profile = profileDraft ?? desktop?.profile ?? EMPTY_PROFILE
   const isNew = draft.id === 0
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    const found = validateDraft(values, all)
+    // 创建成功后若本机设置写入失败，重试使用已经创建的工程师 ID。
+    const next = { ...values, id: draft.id, name: values.name.trim(), prompt: values.prompt.trim() }
+    const found = validateDraft(next, all)
     setError(found)
     if (found) return
-    onSubmit({ ...values, name: values.name.trim(), prompt: values.prompt.trim() })
+    const selected = { ...profile, model: profile.model.trim() }
+    const invalid = desktop !== undefined && !validDispatchProfile(selected, desktop.hosts.find((host) => host.id === selected.host))
+    setProfileError(invalid)
+    if (!invalid) onSubmit(next, desktop ? selected : undefined)
   }
 
   return (
-    <Dialog open onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="sm:max-w-lg">
+    <Dialog open onOpenChange={(v) => !v && !busy && onClose()}>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{isNew ? t('agents.cultivate.createTitle') : t('agents.cultivate.editTitle')}</DialogTitle>
         </DialogHeader>
@@ -81,13 +96,15 @@ export function EngineerDialog({ draft, all, busy, onClose, onSubmit }: Props) {
             <Label htmlFor="eng-prompt">{t('settings.engineers.prompt')}</Label>
             <Textarea id="eng-prompt" rows={6} value={values.prompt} maxLength={ENGINEER_PROMPT_MAX} onChange={(e) => setValues({ ...values, prompt: e.target.value })} />
           </div>
+          {desktop && <EngineerDispatchFields bridge={desktop.bridge} hosts={desktop.hosts} profile={profile} onChange={(next) => { setProfileError(false); setProfileDraft(next) }} />}
           {error && (
             <p role="alert" className="text-xs text-destructive">
               {t(`settings.engineers.errors.${error}`)}
             </p>
           )}
+          {(profileError || submitError) && <p role="alert" className="text-xs text-destructive">{profileError ? label.errorProfile : submitError}</p>}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
               {t('common.cancel')}
             </Button>
             <Button type="submit" disabled={busy}>

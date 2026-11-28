@@ -8,7 +8,7 @@ import { KIND_META } from '@/features/settings/engineerKinds'
 import type { Engineer } from '@/lib/api/types'
 
 /** 工程师卡片；雪藏的工程师整体变淡并带「已雪藏」标记 */
-export function EngineerCard({ engineer, actions }: { engineer: Engineer; actions?: ReactNode }) {
+export function EngineerCard({ engineer, actions, details }: { engineer: Engineer; actions?: ReactNode; details?: ReactNode }) {
   const { t } = useTranslation()
   return (
     <li className={`flex items-start gap-3 rounded-2xl bg-card p-4 shadow-card ${engineer.shelved ? 'opacity-60' : ''}`}>
@@ -19,6 +19,7 @@ export function EngineerCard({ engineer, actions }: { engineer: Engineer; action
           <Badge className={KIND_META[engineer.kind].color}>{t(KIND_META[engineer.kind].label)}</Badge>
           {engineer.shelved && <Badge variant="outline">{t('settings.engineers.shelved')}</Badge>}
         </p>
+        {details}
         <p className="line-clamp-3 text-xs leading-relaxed text-muted-foreground">{engineer.prompt}</p>
       </div>
       {actions && <div className="flex shrink-0 gap-0.5">{actions}</div>}

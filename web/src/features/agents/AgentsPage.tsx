@@ -21,6 +21,7 @@ import { WatchSection } from './WatchSection'
 import { UninstallMcp } from './UninstallMcp'
 import { DesktopDispatch } from './DesktopDispatch'
 import { CultivateSection } from './CultivateSection'
+import { useDispatchSettings } from './useDispatchSettings'
 
 /** 接入页默认导出 */
 export default function AgentsPage() {
@@ -32,6 +33,7 @@ export default function AgentsPage() {
   // 用户还没选过标签时留空：桌面端优先显示桌面派发，网页版显示提示词。
   const [method, setMethod] = useState('')
   const desktopBridge = useDesktopDispatch()
+  const dispatch = useDispatchSettings(desktopBridge)
   const { data: boards, error: boardsError, isPending: boardsPending } = useBoards()
   // URL 里的 project 能对应上看板就选中它并锁定下拉框；对应不上时不锁，仍可手动选。
   const paramBoard = project === null ? undefined : boards?.find((b) => b.slug === project)
@@ -138,11 +140,11 @@ export default function AgentsPage() {
         </TabsContent>
         {desktopBridge && (
           <TabsContent value="desktop" forceMount hidden={activeMethod !== 'desktop'}>
-            <DesktopDispatch bridge={desktopBridge} boards={boards} />
+            <DesktopDispatch settings={dispatch} />
           </TabsContent>
         )}
       </Tabs>
-      <CultivateSection />
+      <CultivateSection dispatch={desktopBridge ? dispatch : undefined} />
     </Page>
   )
 }

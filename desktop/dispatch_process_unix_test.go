@@ -115,7 +115,7 @@ wait
 	ctx, cancel := context.WithCancel(withHostTracker(t.Context(), tracker))
 	done := make(chan error, 1)
 	go func() {
-		_, err := localDispatchHost(ctx, "claude", work, "prompt", true, dispatchSession{})
+		_, err := localDispatchHost(ctx, testDispatchProfile("claude"), work, "prompt", true, dispatchSession{})
 		done <- err
 	}()
 	child, escaped := readPIDFile(t, filepath.Join(work, "child.pid")), readPIDFile(t, filepath.Join(work, "escaped.pid"))

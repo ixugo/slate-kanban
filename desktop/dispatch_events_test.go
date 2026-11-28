@@ -44,7 +44,8 @@ func TestDesktopDispatchMoveWakeCoalesces(t *testing.T) {
 	}}
 	run := dispatchRun{core: core}
 	observer := dispatchBoardObserver{wake: make(chan struct{}, 1)}
-	seq := run.readBoardChanges(ctx, 10, &observer, false)
+	boardID := int64(1)
+	seq := run.readBoardChanges(ctx, boardID, 10, &observer, false)
 	if seq != 11 || len(observer.wake) != 1 {
 		t.Fatalf("expected one wake from the move, got cursor=%d wakes=%d", seq, len(observer.wake))
 	}
@@ -54,11 +55,11 @@ func TestDesktopDispatchMoveWakeCoalesces(t *testing.T) {
 		{ID: 12, CardID: 2, Type: kanban.EventCardMoved, Payload: `{"to_id":3}`},
 		{ID: 13, CardID: 2, Type: kanban.EventCardMoved, Payload: `{"to_id":"invalid"}`},
 	}}
-	seq = run.readBoardChanges(ctx, seq, &observer, false)
+	seq = run.readBoardChanges(ctx, boardID, seq, &observer, false)
 	if changes := observer.take(); seq != 13 || len(changes) != 1 || changes[2].toColumn != 3 || len(observer.wake) != 0 {
 		t.Fatalf("move batch was not coalesced: cursor=%d changes=%v wakes=%d", seq, changes, len(observer.wake))
 	}
-	if got := run.readBoardChanges(ctx, seq, &observer, false); got != seq || len(observer.wake) != 0 {
+	if got := run.readBoardChanges(ctx, boardID, seq, &observer, false); got != seq || len(observer.wake) != 0 {
 		t.Fatalf("duplicate event advanced the cursor or woke the scheduler: cursor=%d wakes=%d", got, len(observer.wake))
 	}
 }
@@ -70,41 +71,36 @@ func TestDesktopDispatchMoveWakeAssignsWaitingDeveloper(t *testing.T) {
 	}
 }
 
-// verifyDispatchMoveWake 保持调度循环无完成通知，只有事件能在测试超时前使任务可领。
+// verifyDispatchMoveWake 保持宿主阻塞，只有看板事件能在测试超时前触发领取。
 func verifyDispatchMoveWake(t *testing.T, toTodo bool) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	core, human, board, flow := newDispatchTestBoard(t)
 	card := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Moved by a person", ColumnID: flow.inbox})
-	changed, unsubscribe := core.Subscribe(board.ID)
-	t.Cleanup(unsubscribe)
-	snapshot, err := core.BoardSnapshot(ctx, board.ID)
-	if err != nil {
-		t.Fatal(err)
+	assigned := make(chan int64, 1)
+	run := dispatchRun{
+		core:      core,
+		config:    dispatchConfig{Profiles: testDispatchProfiles(map[int64]string{board.Engineers[0].ID: "codex"})},
+		installed: testInstalledHosts,
+		sessions:  t.TempDir(),
+		host: func(ctx context.Context, _ dispatchProfile, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+			if readOnly {
+				return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
+			}
+			<-ctx.Done()
+			return dispatchReply{}, ctx.Err()
+		},
+		update: func(_ int64, status engineerStatus) {
+			if status.State == "working" {
+				select {
+				case assigned <- status.CardID:
+				case <-ctx.Done():
+				}
+			}
+		},
 	}
-	run := dispatchRun{core: core, config: dispatchConfig{BoardID: board.ID}, devWork: make(chan dispatchWorkRequest)}
-	observer := dispatchBoardObserver{wake: make(chan struct{}, 1)}
-	observing, scheduling := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(observing)
-		run.observeBoard(ctx, changed, snapshot.Seq, &observer)
-	}()
-	go func() {
-		defer close(scheduling)
-		run.schedule(ctx, snapshot, &observer)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		<-observing
-		<-scheduling
-	})
-	deliver := make(chan dispatchJob, 1)
-	select {
-	case run.devWork <- dispatchWorkRequest{engineer: *board.Engineers[0], host: "codex", deliver: deliver}:
-	case <-time.After(dispatchNoticeTestTimeout):
-		t.Fatal("scheduler did not receive the idle worker")
-	}
+	startDispatchRunFixture(t, &run)
 	to := flow.dev
 	if toTodo {
 		to = flow.todo
@@ -112,14 +108,7 @@ func verifyDispatchMoveWake(t *testing.T, toTodo bool) {
 	if _, err := core.MoveCard(ctx, human, card.ID, kanban.MoveCardInput{ColumnID: to}); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case job := <-deliver:
-		if job.id != card.ID {
-			t.Fatalf("assigned card %d, want %d", job.id, card.ID)
-		}
-	case <-time.After(dispatchNoticeTestTimeout):
-		t.Fatal("move did not wake the waiting worker")
-	}
+	assertNextDispatch(t, assigned, card.ID)
 }
 
 // TestDesktopDispatchOldMoveKeepsFailureBlocked 验证故障或缺少交付提交时，迟到的移列不会造成重复派发。
@@ -140,8 +129,10 @@ func verifyDispatchOldMove(t *testing.T, missingCommit bool) {
 	observed.allowRead = deliverEvents
 	assigned := make(chan int64)
 	run := dispatchRun{
-		core: observed, config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{board.Engineers[0].ID: "codex"}},
-		sessions: t.TempDir(), host: faultDispatchHost(missingCommit, finishProbe, failed.Title),
+		core:     observed,
+		config:   dispatchConfig{Profiles: testDispatchProfiles(map[int64]string{board.Engineers[0].ID: "codex"})},
+		sessions: t.TempDir(), installed: testInstalledHosts,
+		host: faultDispatchHost(missingCommit, finishProbe, failed.Title),
 		update: func(_ int64, status engineerStatus) {
 			if status.State == "working" {
 				select {
@@ -178,7 +169,7 @@ func verifyDispatchOldMove(t *testing.T, missingCommit bool) {
 
 // faultDispatchHost 让指定任务出错，其他卡片等待旧事件处理完后正常交接。
 func faultDispatchHost(missingCommit bool, proceed <-chan struct{}, failedTitle string) dispatchHost {
-	return func(ctx context.Context, _, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+	return func(ctx context.Context, _ dispatchProfile, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		switch {
 		case strings.Contains(prompt, "Outcome must be keywords."):
 			return dispatchReply{Outcome: "keywords", Summary: "[]"}, nil
@@ -224,8 +215,9 @@ func TestDesktopDispatchMoveBeforeFailureCompletionRequeues(t *testing.T) {
 	recordBlock := sync.OnceFunc(func() { close(blockRecorded) })
 	assigned := make(chan int64, 4)
 	run := dispatchRun{
-		core: observed, config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{board.Engineers[0].ID: "codex"}},
-		sessions: t.TempDir(),
+		core:     observed,
+		config:   dispatchConfig{Profiles: testDispatchProfiles(map[int64]string{board.Engineers[0].ID: "codex"})},
+		sessions: t.TempDir(), installed: testInstalledHosts,
 		update: func(_ int64, status engineerStatus) {
 			if status.State == "working" {
 				select {
@@ -235,14 +227,13 @@ func TestDesktopDispatchMoveBeforeFailureCompletionRequeues(t *testing.T) {
 			}
 			if status.State == "blocked" {
 				recordBlock()
-				// 等人工移列提交后再让完成通知出队，保证"移列先于完成通知"的顺序稳定。
 				select {
 				case <-moved:
 				case <-ctx.Done():
 				}
 			}
 		},
-		host: func(ctx context.Context, _, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+		host: func(ctx context.Context, _ dispatchProfile, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 			if readOnly {
 				return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
 			}
@@ -271,8 +262,9 @@ func TestDesktopDispatchCommentBeforeFailureCompletionRequeues(t *testing.T) {
 	recordBlock := sync.OnceFunc(func() { close(blockRecorded) })
 	var formal atomic.Int32
 	run := dispatchRun{
-		core: observed, config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{board.Engineers[0].ID: "codex"}},
-		sessions: t.TempDir(),
+		core:     observed,
+		config:   dispatchConfig{Profiles: testDispatchProfiles(map[int64]string{board.Engineers[0].ID: "codex"})},
+		sessions: t.TempDir(), installed: testInstalledHosts,
 		update: func(_ int64, status engineerStatus) {
 			if status.State == "blocked" {
 				recordBlock()
@@ -282,7 +274,7 @@ func TestDesktopDispatchCommentBeforeFailureCompletionRequeues(t *testing.T) {
 				}
 			}
 		},
-		host: func(ctx context.Context, _, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+		host: func(ctx context.Context, _ dispatchProfile, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 			if readOnly {
 				return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
 			}

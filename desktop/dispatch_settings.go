@@ -6,10 +6,12 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 
@@ -31,6 +33,7 @@ type desktopDispatch struct {
 	closed      bool
 	cancel      context.CancelFunc
 	done        chan struct{}
+	settings    chan dispatchSettingsUpdate
 	mu          sync.Mutex
 	config      dispatchConfig
 	status      map[int64]engineerStatus
@@ -43,9 +46,9 @@ type dispatchState struct {
 	Status    map[int64]engineerStatus `json:"status"`
 	Failure   string                   `json:"failure,omitempty"`
 	Engineers []*kanban.Engineer       `json:"engineers"`
-	Template  bool                     `json:"template"`
 }
 
+// newDesktopDispatch 恢复本机的全局调度设置，只在已启用时启动调度循环。
 func newDesktopDispatch(core dispatchCore, dir string, text func() desktopText) *desktopDispatch {
 	d := &desktopDispatch{
 		core: core, host: localDispatchHost, text: text,
@@ -54,24 +57,47 @@ func newDesktopDispatch(core dispatchCore, dir string, text func() desktopText) 
 		hosts:  newHostTracker(filepath.Join(dir, "desktop-dispatch-hosts.json")),
 	}
 	d.hosts.sweepStale()
-	raw, err := os.ReadFile(d.file)
-	if errors.Is(err, os.ErrNotExist) {
-		return d
-	}
-	if err != nil || json.Unmarshal(raw, &d.config, json.RejectUnknownMembers(true)) != nil {
-		d.config = dispatchConfig{}
+	cfg, err := loadDispatchConfig(d.file)
+	if err != nil {
 		d.failure = "settings"
-		return d
 	}
-	if d.config.Enabled {
-		snapshot, err := d.validate(context.Background(), d.config)
-		if err != nil {
-			d.failure = "startup"
-		} else {
-			d.start(snapshot)
-		}
+	d.config = cfg
+	if cfg.Enabled {
+		d.start(cfg)
 	}
 	return d
+}
+
+// loadDispatchConfig 兼容按看板保存的旧设置。旧工具绑定仍可编辑，但没有模型，必须由用户重新配置、启用全局调度。
+func loadDispatchConfig(file string) (dispatchConfig, error) {
+	cfg := dispatchConfig{Profiles: make(map[int64]dispatchProfile)}
+	raw, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return cfg, nil
+	}
+	if err != nil {
+		return cfg, err
+	}
+	var stored struct {
+		Profiles map[int64]dispatchProfile `json:"profiles"`
+		Enabled  bool                      `json:"enabled"`
+		BoardID  int64                     `json:"board_id"`
+		Hosts    map[int64]string          `json:"hosts"`
+	}
+	if err := json.Unmarshal(raw, &stored, json.RejectUnknownMembers(true)); err != nil {
+		return cfg, err
+	}
+	if stored.Profiles == nil && (stored.BoardID != 0 || stored.Hosts != nil) {
+		for id, host := range stored.Hosts {
+			cfg.Profiles[id] = dispatchProfile{Host: host}
+		}
+		return cfg, nil
+	}
+	if stored.Profiles != nil {
+		cfg.Profiles = stored.Profiles
+	}
+	cfg.Enabled = stored.Enabled
+	return cfg, nil
 }
 
 // dispatchSettingsError 是保存派发设置时可以告诉用户的失败原因。
@@ -94,87 +120,115 @@ func dispatchSettingsCode(err error) string {
 	return ""
 }
 
-// validate 在启用前核对看板、模板、项目路径和宿主，让不可用的配置在保存时就失败，
-// 而不是等到真正派发才发现。
-func (d *desktopDispatch) validate(ctx context.Context, cfg dispatchConfig) (*kanban.Snapshot, error) {
-	if cfg.BoardID <= 0 {
-		return nil, &dispatchSettingsError{"board", "board is required"}
+// desktopHostAvailability 检查本机安装的四种工具，供状态展示和 worker 使用同一判断规则。
+func desktopHostAvailability() map[string]bool {
+	installed := make(map[string]bool, len(desktopHosts))
+	for _, host := range desktopHosts {
+		_, err := lookupDesktopHost(host.id)
+		installed[host.id] = err == nil
 	}
-	snapshot, err := d.core.BoardSnapshot(ctx, cfg.BoardID)
-	if err != nil {
-		return nil, &dispatchSettingsError{"board", "board is unavailable"}
-	}
-	if _, err := templateFlow(snapshot.Columns); err != nil {
-		return nil, err
-	}
-	if !cfg.Enabled {
-		return snapshot, nil
-	}
-	if len(cfg.Hosts) == 0 {
-		return nil, &dispatchSettingsError{"host", "enabled dispatch needs at least one host"}
-	}
-	if !filepath.IsAbs(snapshot.ProjectPath) {
-		return nil, &dispatchSettingsError{"project", "enabled dispatch needs an absolute Git project path"}
-	}
-	if _, err := os.Stat(snapshot.ProjectPath); err != nil {
-		return nil, &dispatchSettingsError{"project", "board project path is unavailable"}
-	}
-	ids := make(map[int64]bool)
-	for _, engineer := range snapshot.Engineers {
-		ids[engineer.ID] = true
-	}
-	for id, host := range cfg.Hosts {
-		if !ids[id] {
-			return nil, &dispatchSettingsError{"engineer", "engineer is no longer on the board"}
-		}
-		if _, err := lookupDesktopHost(host); err != nil {
-			return nil, err
-		}
-	}
-	return snapshot, nil
+	return installed
 }
 
-func (d *desktopDispatch) apply(ctx context.Context, cfg dispatchConfig) error {
+// toggle 启停全局调度。启用时至少有一位可用工程师，不再要求选择看板。
+func (d *desktopDispatch) toggle(ctx context.Context, enabled bool) error {
 	d.control.Lock()
 	defer d.control.Unlock()
 	if d.closed {
 		return errors.New("desktop dispatch is shutting down")
 	}
 	d.mu.Lock()
-	same := cfg.BoardID == d.config.BoardID && cfg.Enabled == d.config.Enabled && maps.Equal(cfg.Hosts, d.config.Hosts) && d.failure == ""
+	cfg := d.config
+	d.mu.Unlock()
+	if enabled && !cfg.Enabled {
+		engineers, err := d.core.ListEngineers(ctx)
+		if err != nil {
+			return &dispatchSettingsError{"engineer", "engineer roster is unavailable"}
+		}
+		installed := desktopHostAvailability()
+		if !slices.ContainsFunc(engineers, func(e *kanban.Engineer) bool { return cfg.Profiles[e.ID].available(installed) }) {
+			return &dispatchSettingsError{"host", "enabled dispatch needs at least one available engineer"}
+		}
+	}
+	cfg.Enabled = enabled
+	return d.applyConfig(cfg)
+}
+
+// setProfile 保存一位工程师的本机执行配置，不覆盖其他工程师或启停状态。
+func (d *desktopDispatch) setProfile(ctx context.Context, id int64, profile dispatchProfile) error {
+	d.control.Lock()
+	defer d.control.Unlock()
+	if d.closed {
+		return errors.New("desktop dispatch is shutting down")
+	}
+	if !profile.valid() {
+		return &dispatchSettingsError{"profile", "invalid host, model or effort"}
+	}
+	engineers, err := d.core.ListEngineers(ctx)
+	if err != nil || !slices.ContainsFunc(engineers, func(e *kanban.Engineer) bool { return e.ID == id }) {
+		return &dispatchSettingsError{"engineer", "engineer is unavailable"}
+	}
+	d.mu.Lock()
+	cfg := d.config
+	cfg.Profiles = maps.Clone(cfg.Profiles)
+	d.mu.Unlock()
+	if profile == (dispatchProfile{}) {
+		delete(cfg.Profiles, id)
+	} else {
+		cfg.Profiles[id] = profile
+	}
+	return d.applyConfig(cfg)
+}
+
+// applyConfig 在控制锁内原子保存配置，再更新内存状态与调度循环。配置 map 发布后不再修改。
+func (d *desktopDispatch) applyConfig(cfg dispatchConfig) error {
+	d.mu.Lock()
+	same := cfg.Enabled == d.config.Enabled && maps.Equal(cfg.Profiles, d.config.Profiles) && d.failure == ""
 	d.mu.Unlock()
 	if same {
 		return nil
 	}
-	var snapshot *kanban.Snapshot
-	if cfg.Enabled {
-		var err error
-		snapshot, err = d.validate(ctx, cfg)
-		if err != nil {
-			return err
-		}
-	}
 	if err := saveDispatchConfig(d.file, cfg); err != nil {
 		return &dispatchSettingsError{"save", "could not save desktop settings"}
 	}
-	d.stop()
+	if !cfg.Enabled {
+		d.stop()
+	}
 	d.mu.Lock()
-	d.config = cfg
-	d.status = make(map[int64]engineerStatus)
-	d.failure = ""
+	d.config, d.failure = cfg, ""
+	if !cfg.Enabled {
+		clear(d.status)
+	}
 	d.mu.Unlock()
 	if cfg.Enabled {
-		d.start(snapshot)
+		if d.cancel == nil {
+			d.start(cfg)
+		} else {
+			// 等待调度循环撤销旧配置对应的 worker，避免保存成功后继续领取旧模型的任务。
+			change := dispatchSettingsUpdate{config: cfg, applied: make(chan struct{})}
+			select {
+			case d.settings <- change:
+			case <-d.done:
+				return errors.New("desktop dispatch stopped")
+			}
+			select {
+			case <-change.applied:
+			case <-d.done:
+				return errors.New("desktop dispatch stopped")
+			}
+		}
 	}
 	return nil
 }
 
-func (d *desktopDispatch) start(snapshot *kanban.Snapshot) {
+// start 创建唯一的全局调度循环，工程师名册和任务状态由循环自行刷新。
+func (d *desktopDispatch) start(cfg dispatchConfig) {
 	ctx, cancel := context.WithCancel(withHostTracker(context.Background(), d.hosts))
 	done := make(chan struct{})
 	d.cancel, d.done = cancel, done
+	d.settings = make(chan dispatchSettingsUpdate)
 	run := &dispatchRun{
-		core: d.core, config: d.config, host: d.host, text: d.text,
+		core: d.core, config: cfg, host: d.host, text: d.text, settings: d.settings,
 		sessions:    filepath.Join(filepath.Dir(d.file), "desktop-dispatch-sessions"),
 		transcripts: &d.transcripts,
 		update: func(id int64, status engineerStatus) {
@@ -185,7 +239,7 @@ func (d *desktopDispatch) start(snapshot *kanban.Snapshot) {
 	}
 	go func() {
 		defer close(done)
-		run.run(ctx, snapshot)
+		run.run(ctx)
 		if ctx.Err() == nil {
 			d.mu.Lock()
 			d.failure = "stopped"
@@ -194,11 +248,12 @@ func (d *desktopDispatch) start(snapshot *kanban.Snapshot) {
 	}()
 }
 
+// stop 等待调度循环及全部工程师退出之后才返回，避免再次启用时重复启动。
 func (d *desktopDispatch) stop() {
 	if d.cancel != nil {
 		d.cancel()
 		<-d.done
-		d.cancel, d.done = nil, nil
+		d.cancel, d.done, d.settings = nil, nil, nil
 	}
 }
 
@@ -228,26 +283,29 @@ func saveDispatchConfig(file string, cfg dispatchConfig) error {
 	return os.Rename(tmp.Name(), file)
 }
 
-func (d *desktopDispatch) state(ctx context.Context, boardID int64) dispatchState {
+// state 返回全部工程师的本机配置和可用性，同时保留执行中、退避等运行状态。
+func (d *desktopDispatch) state(ctx context.Context) dispatchState {
 	d.mu.Lock()
 	state := dispatchState{Config: d.config, Failure: d.failure, Status: make(map[int64]engineerStatus), Engineers: []*kanban.Engineer{}}
-	for id, status := range d.status {
-		state.Status[id] = status
-	}
+	statuses := maps.Clone(d.status)
 	d.mu.Unlock()
+	installed := desktopHostAvailability()
 	for _, host := range desktopHosts {
-		_, err := lookupDesktopHost(host.id)
-		state.Hosts = append(state.Hosts, availableHost{host.id, host.name, err == nil})
+		state.Hosts = append(state.Hosts, availableHost{ID: host.id, Name: host.name, Available: installed[host.id], Efforts: host.efforts})
 	}
-	if boardID == 0 {
-		boardID = state.Config.BoardID
+	engineers, err := d.core.ListEngineers(ctx)
+	if err != nil {
+		state.Failure = "engineer"
+		return state
 	}
-	if boardID > 0 {
-		if snapshot, err := d.core.BoardSnapshot(ctx, boardID); err == nil {
-			state.Engineers = snapshot.Engineers
-			_, err := templateFlow(snapshot.Columns)
-			state.Template = err == nil
+	state.Engineers = engineers
+	for _, engineer := range engineers {
+		status := statuses[engineer.ID]
+		status.Available = state.Config.Profiles[engineer.ID].available(installed)
+		if status.State == "" {
+			status.State = "idle"
 		}
+		state.Status[engineer.ID] = status
 	}
 	return state
 }
@@ -260,6 +318,7 @@ func (d *desktopDispatch) script(origin string) string {
 	})()`, origin, d.path)
 }
 
+// wrap 通过桌面专有桥接路径提供全局设置、模型目录和任务终端，所有写请求核对来源。
 func (d *desktopDispatch) wrap(origin string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path != d.path {
@@ -287,24 +346,55 @@ func (d *desktopDispatch) wrap(origin string, next http.Handler) http.Handler {
 					return
 				}
 				runID, _ := strconv.ParseUint(query.Get("run_id"), 10, 64)
-				_ = json.MarshalWrite(w, d.transcripts.view(dispatchTranscriptKey{boardID, cardID}, runID))
+				writeDispatchJSON(w, d.transcripts.view(dispatchTranscriptKey{boardID, cardID}, runID))
 				return
 			}
-			_ = json.MarshalWrite(w, d.state(req.Context(), boardID))
+			if query.Has("host") {
+				host := query.Get("host")
+				if dispatchHostSpec(host) == nil {
+					http.Error(w, "Invalid host", http.StatusBadRequest)
+					return
+				}
+				writeDispatchJSON(w, listDispatchModels(req.Context(), host))
+				return
+			}
+			writeDispatchJSON(w, d.state(req.Context()))
 		case http.MethodPut:
-			var cfg dispatchConfig
-			if err := json.UnmarshalRead(http.MaxBytesReader(w, req.Body, 32<<10), &cfg, json.RejectUnknownMembers(true)); err != nil {
+			var input struct {
+				Enabled *bool `json:"enabled"`
+			}
+			if err := json.UnmarshalRead(http.MaxBytesReader(w, req.Body, 32<<10), &input, json.RejectUnknownMembers(true)); err != nil || input.Enabled == nil {
 				http.Error(w, "Invalid settings", http.StatusBadRequest)
 				return
 			}
-			if err := d.apply(req.Context(), cfg); err != nil {
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.MarshalWrite(w, map[string]string{"error": err.Error(), "code": dispatchSettingsCode(err)})
+			d.writeSettingsResult(w, req, d.toggle(req.Context(), *input.Enabled))
+		case http.MethodPatch:
+			id, err := strconv.ParseInt(req.URL.Query().Get("engineer_id"), 10, 64)
+			var profile dispatchProfile
+			if err != nil || id <= 0 || json.UnmarshalRead(http.MaxBytesReader(w, req.Body, 32<<10), &profile, json.RejectUnknownMembers(true)) != nil {
+				http.Error(w, "Invalid engineer settings", http.StatusBadRequest)
 				return
 			}
-			_ = json.MarshalWrite(w, d.state(req.Context(), cfg.BoardID))
+			d.writeSettingsResult(w, req, d.setProfile(req.Context(), id, profile))
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
 	})
+}
+
+// writeSettingsResult 返回操作后的全局状态，或可供前端本地化的设置错误。
+func (d *desktopDispatch) writeSettingsResult(w http.ResponseWriter, req *http.Request, err error) {
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		writeDispatchJSON(w, map[string]string{"error": err.Error(), "code": dispatchSettingsCode(err)})
+		return
+	}
+	writeDispatchJSON(w, d.state(req.Context()))
+}
+
+// writeDispatchJSON 写出私有桥接的响应；客户端断开等写入错误只记录错误本身。
+func writeDispatchJSON(w http.ResponseWriter, value any) {
+	if err := json.MarshalWrite(w, value); err != nil {
+		slog.Debug("desktop dispatch bridge response failed", "error", err)
+	}
 }

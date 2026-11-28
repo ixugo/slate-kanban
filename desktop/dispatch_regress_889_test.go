@@ -52,12 +52,12 @@ func TestDesktopDispatchFailedClaimDoesNotReleaseLease(t *testing.T) {
 		dispatchCore: core, start: make(chan struct{}), release: make(chan struct{}),
 	}
 	job := dispatchJob{
-		id: card.ID, engineer: *board.Engineers[0], host: "codex",
+		id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"),
 		flow: flow, project: board.ProjectPath,
 	}
 	run := dispatchRun{
 		core: contest, sessions: t.TempDir(),
-		host: func(ctx context.Context, _, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+		host: func(ctx context.Context, _ dispatchProfile, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 			if readOnly {
 				return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
 			}
@@ -128,7 +128,7 @@ func TestDesktopDispatchFailureBaselineSurvivesDetailReadFailure(t *testing.T) {
 	assigned := make(chan int64, 4)
 	var round atomic.Int32
 	run := dispatchRun{
-		core: flaky, config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{board.Engineers[0].ID: "codex"}},
+		core: flaky, config: dispatchConfig{Profiles: testDispatchProfiles(map[int64]string{board.Engineers[0].ID: "codex"})}, installed: testInstalledHosts,
 		sessions: t.TempDir(),
 		update: func(_ int64, status engineerStatus) {
 			if status.State == "working" {
@@ -138,7 +138,7 @@ func TestDesktopDispatchFailureBaselineSurvivesDetailReadFailure(t *testing.T) {
 				}
 			}
 		},
-		host: func(ctx context.Context, _, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+		host: func(ctx context.Context, _ dispatchProfile, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 			if readOnly {
 				return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
 			}
@@ -202,7 +202,7 @@ func TestDesktopDispatchMoveBetweenFailureCommentAndReleaseRequeues(t *testing.T
 	recordBlock := sync.OnceFunc(func() { close(blockRecorded) })
 	assigned := make(chan int64, 4)
 	run := dispatchRun{
-		core: delayed, config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{board.Engineers[0].ID: "codex"}},
+		core: delayed, config: dispatchConfig{Profiles: testDispatchProfiles(map[int64]string{board.Engineers[0].ID: "codex"})}, installed: testInstalledHosts,
 		sessions: t.TempDir(),
 		update: func(_ int64, status engineerStatus) {
 			if status.State == "working" {
@@ -215,7 +215,7 @@ func TestDesktopDispatchMoveBetweenFailureCommentAndReleaseRequeues(t *testing.T
 				recordBlock()
 			}
 		},
-		host: func(ctx context.Context, _, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+		host: func(ctx context.Context, _ dispatchProfile, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 			if readOnly {
 				return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
 			}

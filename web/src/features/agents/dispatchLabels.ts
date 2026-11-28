@@ -1,0 +1,70 @@
+import { useTranslation } from '@/i18n/react'
+import type { DispatchProfile, DispatchHost } from './useDispatchSettings'
+
+const copy = {
+  'zh-CN': {
+    tool: '工具', noHost: '未选择工具', notInstalled: '未检测到', model: '模型', modelHint: '选择或输入模型 ID',
+    effort: 'Effort', defaultEffort: '工具默认', available: '可用', unavailable: '不可用', noModel: '未选择模型', catalogUnavailable: '模型列表暂不可用，可直接输入模型 ID。',
+    start: '启用', stop: '停用', ready: '未启动', idle: '空闲', working: '执行中', unstable: '不稳定', blocked: '待核对', active: '已启用',
+    error: '无法保存或读取桌面调度设置。',
+    errorHost: '请先为至少一位工程师选择本机已安装的工具和模型。',
+    errorProfile: '请检查模型 ID 和所选工具支持的 effort。',
+    errorSave: '无法写入桌面调度设置。请检查 Slate 配置目录的写入权限。',
+    configure: '在培养工程师中选择工具、模型和 effort。',
+    tech: '研发', review: '审查',
+  },
+  'zh-TW': {
+    tool: '工具', noHost: '未選擇工具', notInstalled: '未偵測到', model: '模型', modelHint: '選擇或輸入模型 ID',
+    effort: 'Effort', defaultEffort: '工具預設', available: '可用', unavailable: '不可用', noModel: '未選擇模型', catalogUnavailable: '模型清單暫不可用，可以直接輸入模型 ID。',
+    start: '啟用', stop: '停用', ready: '未啟動', idle: '閒置', working: '執行中', unstable: '不穩定', blocked: '待確認', active: '已啟用',
+    error: '無法儲存或讀取桌面調度設定。',
+    errorHost: '請先為至少一位工程師選擇本機已安裝的工具和模型。',
+    errorProfile: '請檢查模型 ID 和所選工具支援的 effort。',
+    errorSave: '無法寫入桌面調度設定。請檢查 Slate 設定目錄的寫入權限。',
+    configure: '在培養工程師中選擇工具、模型和 effort。',
+    tech: '研發', review: '審查',
+  },
+  ja: {
+    tool: 'ツール', noHost: 'ツール未選択', notInstalled: '未検出', model: 'モデル', modelHint: 'モデル ID を選択、または入力',
+    effort: 'Effort', defaultEffort: 'ツールの既定値', available: '利用可能', unavailable: '利用不可', noModel: 'モデル未選択', catalogUnavailable: 'モデル一覧を取得できません。モデル ID を直接入力できます。',
+    start: '有効化', stop: '無効化', ready: '未起動', idle: '待機中', working: '実行中', unstable: '不安定', blocked: '確認待ち', active: '有効',
+    error: 'デスクトップの設定を読み込み、または保存できません。',
+    errorHost: '少なくとも 1 人の担当者にインストール済みのツールとモデルを選択してください。',
+    errorProfile: 'モデル ID とツールが対応する effort を確認してください。',
+    errorSave: 'デスクトップの設定を書き込めません。Slate の設定ディレクトリの書き込み権限を確認してください。',
+    configure: '担当者の育成画面でツール、モデル、effort を選択します。',
+    tech: '開発', review: 'レビュー',
+  },
+  en: {
+    tool: 'Tool', noHost: 'No tool selected', notInstalled: 'Not found', model: 'Model', modelHint: 'Choose or enter a model ID',
+    effort: 'Effort', defaultEffort: 'Tool default', available: 'Available', unavailable: 'Unavailable', noModel: 'No model selected', catalogUnavailable: 'Model list unavailable. Enter a model ID directly.',
+    start: 'Enable', stop: 'Disable', ready: 'Disabled', idle: 'Idle', working: 'Working', unstable: 'Unstable', blocked: 'Needs attention', active: 'Enabled',
+    error: 'Could not load or save desktop dispatch settings.',
+    errorHost: 'Select an installed local tool and a model for at least one engineer first.',
+    errorProfile: 'Check the model ID and the effort supported by the selected tool.',
+    errorSave: 'Could not write the dispatch settings. Check write access to the Slate configuration directory.',
+    configure: 'Choose a tool, model, and effort when cultivating an engineer.',
+    tech: 'Development', review: 'Review',
+  },
+}
+
+/** 桌面调度使用与当前界面一致的语言。 */
+export function useDispatchLabels() {
+  const { i18n } = useTranslation()
+  return copy[i18n.language as keyof typeof copy] ?? copy.en
+}
+
+export type DispatchLabels = ReturnType<typeof useDispatchLabels>
+
+/** 工具与模型配置的简要展示。配置尚未完成时仍显示当前选择。 */
+export function dispatchProfileText(profile: DispatchProfile | undefined, hosts: DispatchHost[], label: DispatchLabels) {
+  if (!profile?.host) return label.noHost
+  const tool = hosts.find((host) => host.id === profile.host)?.name ?? profile.host
+  return [tool, profile.model || label.noModel, profile.effort || label.defaultEffort].join(' · ')
+}
+
+/** 根据桌面桥接返回的原因展示对应的设置错误。 */
+export function dispatchErrorText(error: unknown, label: DispatchLabels) {
+  const code = error instanceof Error ? error.message : ''
+  return ({ host: label.errorHost, profile: label.errorProfile, save: label.errorSave } as Record<string, string>)[code] ?? label.error
+}

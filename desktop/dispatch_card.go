@@ -61,6 +61,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	if !job.matches(card) || card.ClaimActive {
 		return nil
 	}
+	job.boardID, job.cardKey = card.BoardID, card.Key
 
 	lease := kanban.ClaimCardInput{EngineerID: job.engineer.ID, LeaseMinutes: dispatchLeaseMinutes, DesktopDispatch: true}
 	card, err = d.core.ClaimCard(ctx, job.actor(), job.id, lease)
@@ -564,8 +565,8 @@ const dispatchUnconfirmedRetries = 2
 
 var dispatchBackoff = [...]time.Duration{5 * time.Minute, 10 * time.Minute, 15 * time.Minute, 30 * time.Minute}
 
-// expected guards every attempt against stale input; only formal execution writes recovery markers.
-// started reports whether a formal host attempt is still unconfirmed. A verified provider refusal clears it before retrying.
+// hostWithBackoff 在每次调用前核对任务输入，检索、规划和正式执行都使用工程师选定的模型配置。
+// 只有正式执行会写恢复标记；确认宿主因额度拒绝运行时，清除未确认标记再按原规则退避。
 func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir, prompt string, readOnly bool, session dispatchSession, expected *kanban.CardDetail, phase string) (reply dispatchReply, started bool, err error) {
 	formal := expected != nil && !readOnly
 	failures := 0
@@ -595,8 +596,8 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			}
 			started = true
 		}
-		hostCtx, finish := d.transcripts.start(ctx, dispatchTranscriptKey{d.config.BoardID, job.id}, phase, job.host)
-		reply, err = d.host(hostCtx, job.host, dir, prompt, readOnly, session)
+		hostCtx, finish := d.transcripts.start(ctx, dispatchTranscriptKey{job.boardID, job.id}, phase, job.profile.Host)
+		reply, err = d.host(hostCtx, job.profile, dir, prompt, readOnly, session)
 		finish(err)
 		if formal && errors.Is(err, errUnconfirmedRun) && ctx.Err() == nil && failures < dispatchUnconfirmedRetries {
 			// Agent 没给出可确认的结果算故障；先在原工作树上让它接着做，用完次数才交给调用方记录故障。
@@ -625,7 +626,9 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		if attempt > 0 {
 			wait = dispatchBackoff[min(attempt-1, len(dispatchBackoff)-1)]
 		}
-		d.update(job.engineer.ID, engineerStatus{State: "unstable", CardID: job.id, Retry: time.Now().Add(wait)})
+		status := job.status("unstable")
+		status.Retry = time.Now().Add(wait)
+		d.update(job.engineer.ID, status)
 		select {
 		case <-ctx.Done():
 			return dispatchReply{}, started, ctx.Err()
