@@ -352,3 +352,16 @@ func (d *dispatchRun) retrieveHistory(ctx context.Context, job dispatchJob, card
 	raw, err := json.Marshal(items)
 	return string(raw), err
 }
+
+// historyRetrievalFailureContext 把检索失败诊断写进提示词里的关联上下文字段；给人看的评论里不含原始错误详情。
+func historyRetrievalFailureContext(err error) string {
+	payload := struct {
+		RetrievalFailed bool   `json:"retrieval_failed"`
+		Diagnostic      string `json:"diagnostic"`
+	}{true, err.Error()}
+	raw, marshalErr := json.Marshal(payload)
+	if marshalErr != nil {
+		return `{"retrieval_failed":true,"diagnostic":"marshal failed"}`
+	}
+	return string(raw)
+}

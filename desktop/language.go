@@ -26,8 +26,8 @@ type desktopText struct {
 	about, settings, hide, hideOthers, showAll                                     string
 	dispatchNode, dispatchContext, dispatchPlan, dispatchSession, dispatchWorktree string
 
-	dispatchOutputLanguage, dispatchProjectPath                                string
-	dispatchInterrupted, dispatchCommit, dispatchTaskItems, dispatchSuperseded string
+	dispatchOutputLanguage, dispatchProjectPath                                                     string
+	dispatchInterrupted, dispatchUndelivered, dispatchCommit, dispatchTaskItems, dispatchSuperseded string
 
 	dispatchMerged, dispatchMergeBlocked, dispatchMergeConflict string
 }
@@ -42,7 +42,7 @@ var desktopTexts = map[string]desktopText{
 		edit:              "Edit", undo: "Undo", redo: "Redo", cut: "Cut", copy: "Copy", paste: "Paste", selectAll: "Select All",
 		about: "About Slate", settings: "Settings…", hide: "Hide Slate", hideOthers: "Hide Others", showAll: "Show All",
 		dispatchNode:     "The desktop host launcher could not find Node.js. Install Node.js or make it available to Slate, then retry dispatch.",
-		dispatchContext:  "Slate could not retrieve reliable related task context. Check the database and the selected host CLI, then retry dispatch.",
+		dispatchContext:  "Slate could not retrieve reliable related task context. Dispatch continues from this card only. Check the database and the selected host CLI if this keeps happening.",
 		dispatchPlan:     "The desktop host did not produce a usable task plan. Check that the selected host CLI starts and that its account is configured, then retry dispatch.",
 		dispatchSession:  "Slate could not prepare the local task session. Check write access to the Slate configuration directory, then retry dispatch.",
 		dispatchWorktree: "Slate could not prepare the task worktree. Check the board's Git project path, task branch and worktree changes before retrying dispatch.",
@@ -50,6 +50,7 @@ var desktopTexts = map[string]desktopText{
 		dispatchOutputLanguage: "English",
 		dispatchProjectPath:    "Desktop dispatch needs this board's absolute local project path.",
 		dispatchInterrupted:    "The desktop host ended without a confirmed result. Any changes it left in the task worktree are kept and saved as a WIP commit when development resumes. Dispatch waits for the next change to this task.",
+		dispatchUndelivered:    "The host reported completion, but the desktop could not confirm a handoff: no new commit for a code task, the worktree changed, or required task items are still unchecked. The task stays in In Progress; finish the work, then hand off again.",
 		dispatchCommit:         "Commit: `%s`.", dispatchTaskItems: "Task items",
 		dispatchSuperseded: "The task changed while the host was running, so this result was not handed off. Work already done is kept in the task worktree, and the task will run again with the latest content.",
 
@@ -66,7 +67,7 @@ var desktopTexts = map[string]desktopText{
 		edit:              "编辑", undo: "撤销", redo: "重做", cut: "剪切", copy: "复制", paste: "粘贴", selectAll: "全选",
 		about: "关于 Slate", settings: "设置…", hide: "隐藏 Slate", hideOthers: "隐藏其他", showAll: "显示全部",
 		dispatchNode:     "桌面宿主启动时找不到 Node.js。请安装 Node.js 或让 Slate 能找到它，再重试派发。",
-		dispatchContext:  "Slate 无法检索到可靠的关联任务上下文。请检查数据库和所选宿主命令行，再重试派发。",
+		dispatchContext:  "Slate 无法检索到可靠的关联任务上下文，将仅按本卡内容继续派发。若反复出现请检查数据库和所选宿主命令行。",
 		dispatchPlan:     "桌面宿主未生成可用的任务方案。请检查所选宿主命令行能否启动、账号是否已配置，再重试派发。",
 		dispatchSession:  "Slate 无法准备本地任务会话。请检查 Slate 配置目录的写入权限，再重试派发。",
 		dispatchWorktree: "Slate 无法准备任务工作树。请检查看板的 Git 项目路径、任务分支和工作树改动，再重试派发。",
@@ -74,6 +75,7 @@ var desktopTexts = map[string]desktopText{
 		dispatchOutputLanguage: "Simplified Chinese (简体中文)",
 		dispatchProjectPath:    "桌面派发需要此看板配置本地项目的绝对路径。",
 		dispatchInterrupted:    "宿主结束时没有给出可确认的结果。它留在任务工作树里的改动会保留，下次研发开始时存成 WIP 提交再续做。桌面端会等这张任务有新变化后再派发。",
+		dispatchUndelivered:    "宿主声称已交付，但桌面端无法确认交接：代码任务没有新提交、工作树有改动，或任务项未全部勾选完成。任务留在进行中，请做完后再交接。",
 		dispatchCommit:         "提交：`%s`。", dispatchTaskItems: "任务项",
 		dispatchSuperseded: "宿主执行期间任务内容有变化，本次结果没有交接。已完成的改动保留在任务工作树里，任务会按最新内容重新执行。",
 
@@ -90,7 +92,7 @@ var desktopTexts = map[string]desktopText{
 		edit:              "編輯", undo: "復原", redo: "重做", cut: "剪下", copy: "複製", paste: "貼上", selectAll: "全選",
 		about: "關於 Slate", settings: "設定…", hide: "隱藏 Slate", hideOthers: "隱藏其他", showAll: "顯示全部",
 		dispatchNode:     "桌面宿主啟動時找不到 Node.js。請安裝 Node.js 或讓 Slate 能找到它，再重試派發。",
-		dispatchContext:  "Slate 無法檢索到可靠的關聯任務上下文。請檢查資料庫和所選宿主命令列，再重試派發。",
+		dispatchContext:  "Slate 無法檢索到可靠的關聯任務上下文，將僅依本卡內容繼續派發。若反覆出現請檢查資料庫和所選宿主命令列。",
 		dispatchPlan:     "桌面宿主未產生可用的任務方案。請檢查所選宿主命令列能否啟動、帳號是否已設定，再重試派發。",
 		dispatchSession:  "Slate 無法準備本機任務工作階段。請檢查 Slate 設定目錄的寫入權限，再重試派發。",
 		dispatchWorktree: "Slate 無法準備任務工作樹。請檢查看板的 Git 專案路徑、任務分支和工作樹變更，再重試派發。",
@@ -98,6 +100,7 @@ var desktopTexts = map[string]desktopText{
 		dispatchOutputLanguage: "Traditional Chinese (繁體中文)",
 		dispatchProjectPath:    "桌面派發需要此看板設定本機專案的絕對路徑。",
 		dispatchInterrupted:    "宿主結束時沒有給出可確認的結果。它留在任務工作樹裡的改動會保留，下次研發開始時存成 WIP 提交再續做。桌面端會等這張任務有新變化後再派發。",
+		dispatchUndelivered:    "宿主聲稱已交付，但桌面端無法確認交接：程式碼任務沒有新提交、工作樹有改動，或任務項未全部勾選完成。任務留在進行中，請做完後再交接。",
 		dispatchCommit:         "提交：`%s`。", dispatchTaskItems: "任務項",
 		dispatchSuperseded: "宿主執行期間任務內容有變化，本次結果沒有交接。已完成的改動保留在任務工作樹裡，任務會依最新內容重新執行。",
 
@@ -114,7 +117,7 @@ var desktopTexts = map[string]desktopText{
 		edit:              "編集", undo: "取り消す", redo: "やり直す", cut: "切り取り", copy: "コピー", paste: "貼り付け", selectAll: "すべてを選択",
 		about: "Slate について", settings: "設定…", hide: "Slate を隠す", hideOthers: "ほかを隠す", showAll: "すべてを表示",
 		dispatchNode:     "デスクトップホストの起動時に Node.js が見つかりません。Node.js をインストールするか、Slate が見つけられるようにしてから再試行してください。",
-		dispatchContext:  "Slate は信頼できる関連タスクのコンテキストを取得できませんでした。データベースと選択したホストの CLI を確認してから再試行してください。",
+		dispatchContext:  "Slate は信頼できる関連タスクのコンテキストを取得できませんでした。このカードの内容だけで割り当てを続けます。繰り返す場合はデータベースと選択したホストの CLI を確認してください。",
 		dispatchPlan:     "デスクトップホストが有効なタスク計画を生成できませんでした。選択したホストの CLI が起動し、アカウントが設定されていることを確認してから再試行してください。",
 		dispatchSession:  "Slate はローカルのタスクセッションを準備できませんでした。設定ディレクトリの書き込み権限を確認してから再試行してください。",
 		dispatchWorktree: "Slate はタスクの作業ツリーを準備できませんでした。ボードの Git プロジェクトパス、タスクブランチ、作業ツリーの変更を確認してから再試行してください。",
@@ -122,6 +125,7 @@ var desktopTexts = map[string]desktopText{
 		dispatchOutputLanguage: "Japanese (日本語)",
 		dispatchProjectPath:    "デスクトップからタスクを割り当てるには、ボードのローカルプロジェクトの絶対パスが必要です。",
 		dispatchInterrupted:    "ホストは確認できる結果を返さずに終了しました。作業ツリーに残った変更は保持され、次の開発開始時に WIP コミットとして保存されます。このタスクに次の変更があるまで割り当てを待ちます。",
+		dispatchUndelivered:    "ホストは完了を報告しましたが、デスクトップは引き継ぎを確認できませんでした。コードタスクに新しいコミットがない、作業ツリーが変わった、またはタスク項目が未チェックのままです。タスクは進行中のままです。仕上げてから再度引き継いでください。",
 		dispatchCommit:         "コミット：`%s`。", dispatchTaskItems: "タスク項目",
 		dispatchSuperseded: "ホストの実行中にタスクが変更されたため、今回の結果は引き継ぎませんでした。完了済みの変更はタスクのワークツリーに残り、最新の内容で再実行されます。",
 

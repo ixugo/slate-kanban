@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -35,7 +36,7 @@ var (
 )
 
 // handle 处理一张任务的一次派发：先领取、只读检索关联任务，再只读规划，规划通过后到任务专属工作树里正式执行，
-// 最后按角色交接。研发把结果交到审查列，审查按结论放行或退回；
+// 最后按角色交接。研发确认有提交或不需要改仓库的完整交付后才进审查；只给方案、没有实现或验收未勾完则留在进行中；
 // 结论为待补验（waiting）时要人去补验，留言后把任务移进收件箱，不停在审查列等人评论。
 // 审查在可丢弃的独立副本里进行，宿主可以构建和跑测试，跑完必须核对副本原样不动。
 // 待办里的任务检索完上下文后带着租约移入进行中，整个过程只领取一次。
@@ -99,7 +100,15 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 		if errors.Is(retrievalErr, errHostNodeUnavailable) {
 			message = text.dispatchNode
 		}
-		return d.recordDispatchPreparationFailure(ctx, job, retrievalErr, message)
+		if _, err := d.core.AddComment(ctx, job.actor(), job.id, message); err != nil {
+			return err
+		}
+		related = historyRetrievalFailureContext(retrievalErr)
+		// 留言会抬高版本，用最新任务状态继续，不把这则说明当作人改任务而重排。
+		card, err = d.checkJob(ctx, job)
+		if err != nil {
+			return err
+		}
 	}
 	if card.ColumnID == job.flow.todo {
 		moved, err := d.core.MoveCard(ctx, job.actor(), job.id, kanban.MoveCardInput{
@@ -235,15 +244,33 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 	if (final.Outcome != outcomeReady && final.Outcome != outcomeReported) || !validTaskItems(final.Items) {
 		return d.recordDispatchFailure(ctx, job, errUnconfirmedRun, text)
 	}
+	if !deliveredTaskItems(final.Items) {
+		if strings.TrimSpace(final.Summary) != "" {
+			if _, err := d.core.AddComment(ctx, job.actor(), job.id, final.Summary); err != nil {
+				return err
+			}
+		}
+		return d.recordDevelopmentUndelivered(ctx, job, text)
+	}
 	summary := final.Summary
 	if final.Outcome == outcomeReported {
 		if err := dispatchUnchanged(ctx, workDir, branch, before); err != nil {
-			return d.recordDispatchFailure(ctx, job, err, text)
+			if strings.TrimSpace(final.Summary) != "" {
+				if _, addErr := d.core.AddComment(ctx, job.actor(), job.id, final.Summary); addErr != nil {
+					return errors.Join(err, addErr)
+				}
+			}
+			return d.recordDevelopmentUndelivered(ctx, job, text)
 		}
 	} else {
 		head, err := dispatchCommitAfter(ctx, workDir, branch, before, ancestor, dispatchCommitMessage(latest.Key, latest.Title))
 		if err != nil {
-			return d.recordDispatchFailure(ctx, job, err, text)
+			if strings.TrimSpace(final.Summary) != "" {
+				if _, addErr := d.core.AddComment(ctx, job.actor(), job.id, final.Summary); addErr != nil {
+					return errors.Join(err, addErr)
+				}
+			}
+			return d.recordDevelopmentUndelivered(ctx, job, text)
 		}
 		summary += "\n\n" + fmt.Sprintf(text.dispatchCommit, head[:6])
 	}
@@ -428,6 +455,20 @@ func (d *dispatchRun) recordDispatchPreparationFailure(ctx context.Context, job 
 // recordDispatchFailure 在正式执行结果无法确认时，用本次派发的语言留一条说明，不要求人确认。
 // 宿主留在工作树里的改动保持原样，下一次研发开始前会存成 WIP 提交再续做；
 // 返回的错误让调度器在卡片有新变化前不再重复派发，避免坏掉的宿主被不停重试。
+// recordDevelopmentUndelivered 处理宿主声称已交付但桌面端核对不通过的情况：任务留在进行中，等人有新变化后再派。
+func (d *dispatchRun) recordDevelopmentUndelivered(ctx context.Context, job dispatchJob, text desktopText) error {
+	if ctx.Err() != nil {
+		writeCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stop()
+		ctx = writeCtx
+	}
+	if _, err := d.checkJob(ctx, job); err != nil {
+		return errors.Join(errUnconfirmedRun, err)
+	}
+	_, err := d.core.AddComment(ctx, job.actor(), job.id, text.dispatchUndelivered)
+	return errors.Join(errUnconfirmedRun, err)
+}
+
 func (d *dispatchRun) recordDispatchFailure(ctx context.Context, job dispatchJob, cause error, text desktopText) error {
 	if ctx.Err() != nil {
 		// 正常停止时也要写下说明，且排在执行期间到达的人工评论之后。
@@ -453,6 +494,31 @@ func validTaskItems(items string) bool {
 		}
 	}
 	return true
+}
+
+// deliveredTaskItems 确认任务项清单里每一项都勾成已完成；只有方案或做了一半不能拿未勾完的项去交接。
+func deliveredTaskItems(items string) bool {
+	found := false
+	for line := range strings.SplitSeq(items, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if !strings.HasPrefix(line, "- [x] ") {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+// dispatchCardDataForHost 把任务详情编成给宿主看的 JSON，描述和全部评论都保留，评论按 id 升序排列。
+func dispatchCardDataForHost(card *kanban.CardDetail) ([]byte, error) {
+	ordered := append([]*kanban.Comment(nil), card.Comments...)
+	slices.SortFunc(ordered, func(a, b *kanban.Comment) int { return cmp.Compare(a.ID, b.ID) })
+	snapshot := *card
+	snapshot.Comments = ordered
+	return json.Marshal(&snapshot)
 }
 
 var dispatchBackoff = [...]time.Duration{5 * time.Minute, 10 * time.Minute, 15 * time.Minute, 30 * time.Minute}
@@ -520,8 +586,8 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 // 否则它会把"在评论区写内容"这类要求留给桌面端，结果没人去做。
 // 面向人的回复跟随界面语言，JSON 字段、结论标识和任务项格式不变。
 func dispatchPrompt(job dispatchJob, card *kanban.CardDetail, related, plan string, planning bool, outputLanguage string) string {
-	detail, _ := json.Marshal(card)
-	task := "Implement only in this task's Git worktree. Run relevant checks. Commit and leave a clean tree. Do not push or merge. If the card needs no repository change, such as only posting text on the card, change no files and return " + outcomeReported + "."
+	detail, _ := dispatchCardDataForHost(card)
+	task := "Implement only in this task's Git worktree. Run relevant checks. Commit and leave a clean tree. Do not push or merge. Return " + outcomeReady + " only after a new commit on the task branch covers the work. Return " + outcomeReported + " only when the card needs no repository change, such as only posting text on the card, and every delivered task item is done—change no files in that case. Do not return " + outcomeReady + " or " + outcomeReported + " for a plan, a proposal without implementation, or unfinished work; keep implementing or explain what blocks you while leaving items unchecked."
 	if job.review {
 		task = "Independently review this branch in a separate, disposable checkout. You may build and run tests there, but do not edit files in it, create commits, merge or push. Keep build and test output outside the checkout and delete anything your checks leave inside it: the desktop inspects the checkout afterwards and rejects the review if anything changed. Run the checks the card needs and report evidence. Mark required checks you cannot run as unverified and return waiting. When the development handoff says no repository change was needed, check the requested result on the card instead of in the code."
 	}

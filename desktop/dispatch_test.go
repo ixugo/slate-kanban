@@ -1751,7 +1751,7 @@ func TestDesktopDispatchReportedOutcomeRejectsChangedWorktree(t *testing.T) {
 		t.Fatal("a reported hand-off with a changed worktree was accepted")
 	}
 	got, err := core.GetCardDetail(ctx, card.ID)
-	if err != nil || got.ColumnID != flow.dev || got.ClaimActive || lastDesktopComment(got) != desktopTexts["en"].dispatchInterrupted {
+	if err != nil || got.ColumnID != flow.dev || got.ClaimActive || lastDesktopComment(got) != desktopTexts["en"].dispatchUndelivered {
 		t.Fatalf("unexpected state after rejected report: err=%v card=%+v", err, got)
 	}
 }
@@ -1771,7 +1771,8 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 			job: dispatchJob{engineer: engineer},
 			want: []string{
 				"Outcome must be ready or reported.", "posts your summary on the card as a comment",
-				"a shell command like date", "return reported", "ready or reported result, items has one Markdown checkbox",
+				"a shell command like date", "Return " + outcomeReported, "ready or reported result, items has one Markdown checkbox",
+				"only after a new commit", "Do not return " + outcomeReady, "proposal without implementation",
 			},
 			missing: []string{"Outcome must be plan or clarify."},
 		},
@@ -1930,5 +1931,108 @@ func TestDesktopDispatchResumeSavesLeftoverWork(t *testing.T) {
 				t.Fatalf("leftover work must be saved as a WIP commit: %q %v", subjects, err)
 			}
 		})
+	}
+}
+
+// Card data 给宿主时必须带上描述和全部评论，评论按 id 升序，方便宿主按时间读完整上下文。
+func TestDispatchCardDataIncludesDescriptionAndComments(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := newDispatchTestBoard(t)
+	const desc = "需求正文"
+	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Card data", Description: desc, ColumnID: flow.todo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"first human note", "second human note", "third note"} {
+		if _, err := core.AddComment(ctx, human, card.ID, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	detail, err := core.GetCardDetail(ctx, card.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := dispatchCardDataForHost(detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Description string `json:"description"`
+		Comments    []struct {
+			ID   int64  `json:"id"`
+			Body string `json:"body"`
+		} `json:"comments"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Description != desc {
+		t.Fatalf("description missing: %q", payload.Description)
+	}
+	if len(payload.Comments) != len(detail.Comments) {
+		t.Fatalf("comments count %d, want %d", len(payload.Comments), len(detail.Comments))
+	}
+	for i := 1; i < len(payload.Comments); i++ {
+		if payload.Comments[i].ID <= payload.Comments[i-1].ID {
+			t.Fatalf("comments not sorted by id: %+v", payload.Comments)
+		}
+	}
+	for i, comment := range detail.Comments {
+		if payload.Comments[i].Body != comment.Body {
+			t.Fatalf("comment %d body %q, want %q", i, payload.Comments[i].Body, comment.Body)
+		}
+	}
+}
+
+// 宿主回报 ready 却没有新提交时不能进审查，应留在进行中并说明未真正交付。
+func TestDesktopDispatchReadyWithoutCommitStaysInDev(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := newDispatchTestBoard(t)
+	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "No commit", ColumnID: flow.dev})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := dispatchRun{core: core, sessions: t.TempDir(), text: func() desktopText { return desktopTexts["zh-CN"] }}
+	run.host = func(_ context.Context, _, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+		if readOnly {
+			return dispatchReply{Outcome: "plan", Summary: "Plan only"}, nil
+		}
+		return dispatchReply{Outcome: outcomeReady, Summary: "仅有方案、没有实现", Items: "- [x] 实现功能"}, nil
+	}
+	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+	if err := run.handle(ctx, job); !errors.Is(err, errUnconfirmedRun) {
+		t.Fatalf("want undelivered, got %v", err)
+	}
+	got, err := core.GetCardDetail(ctx, card.ID)
+	if err != nil || got.ColumnID != flow.dev || got.ClaimActive || lastDesktopComment(got) != desktopTexts["zh-CN"].dispatchUndelivered {
+		t.Fatalf("ready without commit must stay in dev: err=%v card=%+v", err, got)
+	}
+}
+
+// 任务项未全部勾选完成时视为研发未完成，不能进审查。
+func TestDesktopDispatchUncheckedItemsStaysInDev(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := newDispatchTestBoard(t)
+	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Partial", ColumnID: flow.dev})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := dispatchRun{core: core, sessions: t.TempDir(), text: func() desktopText { return desktopTexts["en"] }}
+	run.host = func(_ context.Context, _, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+		if readOnly {
+			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
+		}
+		if err := os.WriteFile(filepath.Join(dir, "done.txt"), []byte("ok"), 0o600); err != nil {
+			return dispatchReply{}, err
+		}
+		return dispatchReply{Outcome: outcomeReady, Summary: "Half done", Items: "- [x] A\n- [ ] B"}, nil
+	}
+	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
+	if err := run.handle(ctx, job); !errors.Is(err, errUnconfirmedRun) {
+		t.Fatalf("want undelivered, got %v", err)
+	}
+	got, err := core.GetCardDetail(ctx, card.ID)
+	if err != nil || got.ColumnID != flow.dev || got.ClaimActive || lastDesktopComment(got) != desktopTexts["en"].dispatchUndelivered {
+		t.Fatalf("unchecked items must stay in dev: err=%v card=%+v", err, got)
 	}
 }

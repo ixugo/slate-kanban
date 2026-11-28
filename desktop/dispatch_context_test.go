@@ -5,7 +5,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -230,7 +229,7 @@ func (c historyExportHookCore) ExportBoard(ctx context.Context, actor kanban.Act
 	return c.dispatchCore.ExportBoard(ctx, actor, boardID)
 }
 
-func TestDesktopDispatchHistoryFailureKeepsTaskInTodo(t *testing.T) {
+func TestDesktopDispatchHistoryFailureStillDispatches(t *testing.T) {
 	for _, failure := range []string{"database", "keywords", "filter", "fabricated-source"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx := t.Context()
@@ -239,14 +238,15 @@ func TestDesktopDispatchHistoryFailureKeepsTaskInTodo(t *testing.T) {
 			card := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Shared follow-up", ColumnID: flow.todo})
 			const diagnostic = "private diagnostic"
 			sourceErr := errors.New(diagnostic)
-			run := dispatchRun{core: core, text: func() desktopText { return desktopTexts["zh-CN"] }}
+			run := dispatchRun{core: core, sessions: t.TempDir(), text: func() desktopText { return desktopTexts["zh-CN"] }}
 			if failure == "database" {
 				run.core = historyExportFailureCore{dispatchCore: core, err: sourceErr}
 			}
 			run.host = func(_ context.Context, _, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
-				if !readOnly || failure == "database" {
-					t.Error("host should not run here")
-					return dispatchReply{}, sourceErr
+				if failure == "database" && strings.Contains(prompt, "retrieval_failed") {
+					if !strings.Contains(prompt, diagnostic) {
+						t.Errorf("host prompt missing retrieval diagnostic: %s", prompt)
+					}
 				}
 				if strings.Contains(prompt, "Outcome must be keywords.") {
 					if failure == "keywords" {
@@ -260,29 +260,30 @@ func TestDesktopDispatchHistoryFailureKeepsTaskInTodo(t *testing.T) {
 					}
 					return dispatchReply{Outcome: "related", Summary: fmt.Sprintf(`[{"key":%q,"finding":"Unsubstantiated result","certainty":"fact","field":"description","quote":"fabricated quote"}]`, previous.Key)}, nil
 				}
-				t.Error("planning or execution ran despite failed retrieval")
-				return dispatchReply{}, sourceErr
+				if readOnly {
+					return dispatchReply{Outcome: "plan", Summary: "Plan after failed retrieval"}, nil
+				}
+				return dispatchReply{Outcome: "reported", Summary: "Done despite retrieval failure", Items: "- [x] Delivered"}, nil
 			}
 			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
-			if err := run.handle(ctx, job); err == nil || errors.Is(err, errDispatchPlanSuperseded) {
-				t.Fatalf("expected a preparation failure, got %v", err)
+			if err := run.handle(ctx, job); err != nil {
+				t.Fatalf("retrieval failure must not block dispatch: %v", err)
 			}
 			got, err := core.GetCardDetail(ctx, card.ID)
-			if err != nil || got.ColumnID != flow.todo || got.ClaimActive || got.StartedAt != nil || got.Branch != "" {
-				t.Fatalf("failed retrieval moved or changed the task: %+v %v", got, err)
+			if err != nil || got.ColumnID != flow.review || got.ClaimActive {
+				t.Fatalf("failed retrieval should still hand off: %+v %v", got, err)
 			}
-			if gotComment := lastDesktopComment(got); !strings.Contains(gotComment, "无法检索到可靠的关联任务上下文") || strings.Contains(gotComment, diagnostic) {
-				t.Errorf("expected a safe preparation failure comment, got %q", gotComment)
+			var sawSafeNote bool
+			for _, comment := range got.Comments {
+				if strings.Contains(comment.Body, "无法检索到可靠的关联任务上下文") {
+					if strings.Contains(comment.Body, diagnostic) {
+						t.Errorf("public comment must not expose retrieval diagnostic: %q", comment.Body)
+					}
+					sawSafeNote = true
+				}
 			}
-			if moves := countCardEvents(t, core, board.ID, card.ID, kanban.EventCardMoved); moves != 0 {
-				t.Errorf("failed retrieval emitted %d movement events", moves)
-			}
-			dir, err := taskWorktreePath(board.ProjectPath, card.Key)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("failed retrieval created a task worktree: %v", err)
+			if !sawSafeNote {
+				t.Error("expected a safe retrieval failure comment on the card")
 			}
 		})
 	}
@@ -552,7 +553,8 @@ func TestDesktopDispatchReviewReceivesHistory(t *testing.T) {
 }
 
 func TestVerifiedHistoryChecksCandidateAndOriginalEvidence(t *testing.T) {
-	card := historyCard{Key: "DISP-1", Title: "Message", Description: "Original details", Tags: []string{"ACK"}, Done: true,
+	card := historyCard{
+		Key: "DISP-1", Title: "Message", Description: "Original details", Tags: []string{"ACK"}, Done: true,
 		Comments: []historyComment{{ID: 31, Author: "Atlas", AuthorKind: "agent", Body: "Only online ACK completed."}, {ID: 32, Author: "human", AuthorKind: "human", Body: "Please add offline delivery."}},
 	}
 	candidates := []historyCandidate{{Card: card}}
