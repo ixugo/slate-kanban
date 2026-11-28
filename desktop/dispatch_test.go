@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -604,8 +605,7 @@ exit 1
 	}
 }
 
-// 可写的运行要在沙箱里构建和测试，而 Go 默认的构建缓存在用户目录下，沙箱不让写，go test 会直接失败；
-// 所以可写运行拿到一个放在系统临时目录里的私有 GOCACHE（运行时存在且可写，结束后删除）；只读运行不改环境。
+// 可写运行拿到一个放在系统临时目录里的私有 GOCACHE（运行时存在且可写，结束后删除）；只读运行不改环境。
 func TestLocalDispatchHostGivesWritableRunsAPrivateGoCache(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("executable fixtures are POSIX shell scripts")
@@ -652,6 +652,78 @@ exit 1
 	if _, err := os.Stat(cache); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the private cache was not removed after the run: %v", err)
 	}
+}
+
+// TestLocalDispatchHostPassesExpectedCLIFlags 断言传给 Codex 和 Claude 的命令行：
+// 研发和审查（可写）不用旧沙箱参数，改用 dangerously 开关；规划（只读）仍用只读限制且不带 dangerously。
+func TestLocalDispatchHostPassesExpectedCLIFlags(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("executable fixtures are POSIX shell scripts")
+	}
+	bin, work := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", bin)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
+	log := filepath.Join(bin, "argv.log")
+	codex := fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$*" >> %q
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--output-last-message" ]; then
+    printf '{"outcome":"plan","summary":"ok","items":""}' > "$2"
+    exit 0
+  fi
+  shift
+done
+exit 1
+`, log)
+	claude := fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$*" >> %q
+printf '{"is_error":false,"result":"{\\"outcome\\":\\"plan\\",\\"summary\\":\\"ok\\",\\"items\\":\\"\\"}"}'
+`, log)
+	for name, content := range map[string]string{"codex": codex, "claude": claude} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(content), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	invoke := func(host string, readOnly bool) string {
+		t.Helper()
+		if err := os.WriteFile(log, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := localDispatchHost(t.Context(), host, work, "prompt", readOnly, dispatchSession{}); err != nil {
+			t.Fatalf("%s readOnly=%v: %v", host, readOnly, err)
+		}
+		raw, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	assert := func(host string, readOnly bool, must, mustNot []string) {
+		t.Helper()
+		joined := invoke(host, readOnly)
+		for _, s := range must {
+			if !strings.Contains(joined, s) {
+				t.Errorf("%s readOnly=%v: argv %q must contain %q", host, readOnly, joined, s)
+			}
+		}
+		for _, s := range mustNot {
+			if strings.Contains(joined, s) {
+				t.Errorf("%s readOnly=%v: argv %q must not contain %q", host, readOnly, joined, s)
+			}
+		}
+	}
+	assert("codex", true,
+		[]string{`sandbox_mode="read-only"`},
+		[]string{"workspace-write", "dangerously-bypass-approvals-and-sandbox"})
+	assert("codex", false,
+		[]string{"--dangerously-bypass-approvals-and-sandbox"},
+		[]string{"workspace-write", `sandbox_mode="read-only"`, "-c", "sandbox_mode"})
+	assert("claude", true,
+		[]string{"--permission-mode", "plan"},
+		[]string{"dangerously-skip-permissions", "acceptEdits"})
+	assert("claude", false,
+		[]string{"--dangerously-skip-permissions"},
+		[]string{"acceptEdits", "workspace-write", "dangerously-bypass"})
 }
 
 func TestDesktopDispatchFindsVersionedHomebrewNode(t *testing.T) {
@@ -825,6 +897,7 @@ while [ "$#" -gt 0 ]; do
     --resume) resume=yes; id="$2"; shift ;;
     --session-id) id="$2"; shift ;;
     --permission-mode) mode="$2"; shift ;;
+    --dangerously-skip-permissions) mode=dangerously-skip-permissions ;;
     --name) test "$2" = "DISP-42 · review" || exit 2; shift ;;
   esac
   shift

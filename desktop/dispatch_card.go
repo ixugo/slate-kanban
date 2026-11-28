@@ -756,9 +756,8 @@ func verifyTaskWorktree(ctx context.Context, project, dir, branch string) error 
 }
 
 // dispatchCommit 确认开发结果已落到任务分支，返回最新提交。
-// 宿主的沙箱（例如 Codex 的 workspace-write）不允许写工作树的 Git 元数据，
-// 宿主改完文件后往往无法自己提交。所以工作树里还有未提交改动时，由桌面端代为提交，
-// 这样结果不依赖宿主能否执行 git commit。没有任何新提交也没有改动时仍视为未交付；
+// 宿主有时只改文件、不自行 git commit；工作树里还有未提交改动时，由桌面端代为提交作为兜底。
+// 宿主已经自己提交的，桌面端直接使用它的提交。没有任何新提交也没有改动时仍视为未交付；
 // 宿主明确声明任务不需要改仓库（reported）时不走这里，见 dispatchUnchanged。
 func dispatchCommit(ctx context.Context, dir, branch, before, message string) (string, error) {
 	return dispatchCommitAfter(ctx, dir, branch, before, before, message)

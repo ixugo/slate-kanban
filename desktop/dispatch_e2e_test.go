@@ -26,6 +26,7 @@ session=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --permission-mode) mode="$2"; shift ;;
+    --dangerously-skip-permissions) mode=dangerously-skip-permissions ;;
     --session-id|--resume) session="$2"; shift ;;
   esac
   shift
@@ -175,7 +176,7 @@ func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
 
 	calls := readClaudeCalls(t, log)
 	wantStages := []string{"plan", "develop", "plan", "review"}
-	wantModes := []string{"plan", "acceptEdits", "plan", "acceptEdits"}
+	wantModes := []string{"plan", "dangerously-skip-permissions", "plan", "dangerously-skip-permissions"}
 	if len(calls) != len(wantStages) {
 		t.Fatalf("want %d claude invocations, got %+v", len(wantStages), calls)
 	}
