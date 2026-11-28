@@ -163,7 +163,7 @@ export const ja: Messages = {
     viewToggle: 'ボードまたはリスト表示',
     viewBoard: 'ボード表示',
     viewList: 'リスト表示',
-    dragDisabledSearch: '絞り込み中はドラッグできません。絞り込みを解除してください。',
+    dragDisabledFilters: '絞り込み中はドラッグできません。絞り込みを解除してください。',
     collapseColumn: '「{{name}}」を折りたたむ',
     expandColumn: '「{{name}}」を展開（{{count}} 件）',
     priority: { none: 'なし', low: '低', medium: '中', high: '高' },
@@ -263,7 +263,6 @@ export const ja: Messages = {
     syntaxTitle: '検索構文',
     noResults: '一致するタスクがありません',
     truncated: '最初の {{limit}} 件のみ表示',
-    dragOff: '検索をクリアするとドラッグできます',
     clear: '検索をクリア',
     terms: {
       number: '#164 または 164 — 番号の完全一致、またはタイトル・説明・タグに 164 を含む',

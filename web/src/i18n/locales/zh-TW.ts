@@ -163,7 +163,7 @@ export const zhTW: Messages = {
     viewToggle: '看板或列表檢視',
     viewBoard: '看板檢視',
     viewList: '列表檢視',
-    dragDisabledSearch: '篩選時無法拖曳排序，清除篩選後可拖動。',
+    dragDisabledFilters: '篩選時無法拖曳排序，清除篩選後可拖動。',
     collapseColumn: '收合「{{name}}」',
     expandColumn: '展開「{{name}}」，{{count}} 個任務',
     priority: { none: '無', low: '低', medium: '中', high: '高' },
@@ -263,7 +263,6 @@ export const zhTW: Messages = {
     syntaxTitle: '搜尋語法',
     noResults: '沒有符合的任務',
     truncated: '僅顯示前 {{limit}} 筆符合結果',
-    dragOff: '清空搜尋後可拖曳任務',
     clear: '清空搜尋',
     terms: {
       number: '#164 或 164 — 精確比對編號，或標題、描述、標籤包含 164',

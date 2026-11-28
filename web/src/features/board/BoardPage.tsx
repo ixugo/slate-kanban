@@ -164,7 +164,7 @@ export default function BoardPage() {
         />
         <ActiveFilters filters={filters} columns={columns} onChange={setFilters} />
         {viewMode === 'board' && dragDisabled && (
-          <p className="border-b bg-muted/40 px-3 py-1 text-center text-[11px] text-muted-foreground">{t('board.dragDisabledSearch')}</p>
+          <p className="border-b bg-muted/40 px-3 py-1 text-center text-[11px] text-muted-foreground">{t('board.dragDisabledFilters')}</p>
         )}
         {viewMode === 'board' ? (
           <BoardCanvas
@@ -174,7 +174,7 @@ export default function BoardPage() {
             visibleIds={search.visibleIds}
             highlights={search.highlights}
             dragDisabled={dragDisabled}
-            onDragStart={() => search.setQuery('')}
+            onClearSearch={search.query ? () => search.setQuery('') : undefined}
             onMove={(cardId, plan) => move.mutate({ cardId, plan })}
             addColumnId={addColumnId}
             onAddOpen={setAddColumnId}

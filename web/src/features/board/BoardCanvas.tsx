@@ -7,6 +7,7 @@ import {
   KeyboardSensor,
   PointerSensor,
   TouchSensor,
+  useDndContext,
   useSensor,
   useSensors,
   type DragEndEvent,
@@ -14,7 +15,7 @@ import {
   type DragStartEvent,
 } from '@dnd-kit/core'
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable'
-import { useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Card, CardView, Column } from '@/lib/api/types'
 import { buildItems, findColumnOf, moveToColumn, pickShownItems, type Items, type MovePlan, type Settling } from './dnd'
 import { boardCollision } from './collision'
@@ -32,13 +33,44 @@ interface BoardCanvasProps {
   visibleIds: ReadonlySet<number> | null
   highlights?: SearchHighlights
   dragDisabled: boolean
-  onDragStart: () => void
+  /** 搜索框有文字时提供清空回调，拾起卡片后恢复完整看板 */
+  onClearSearch?: () => void
   onMove: (cardId: number, plan: MovePlan) => void
   addColumnId: number | null
   onAddOpen: (columnId: number) => void
   onAddClose: () => void
   onAddCard: (columnId: number, title: string) => Promise<Card>
   addBusy?: boolean
+}
+
+/** 浮层完成初次测量后再恢复搜索隐藏的任务，避免卡片回到原列位置时浮层跟着跳动。 */
+function DragOverlayReady({ onReady }: { onReady: () => void }) {
+  const { active, dragOverlay } = useDndContext()
+  const ready = active !== null && dragOverlay.rect !== null
+  useLayoutEffect(() => {
+    if (ready) onReady()
+  }, [ready, onReady])
+  return null
+}
+
+/**
+ * dnd-kit 激活指针拖拽后会阻止 click 传播，链接的浏览器默认跳转仍需取消。
+ * 保护这一次指针操作直到 click 或下一次按下，Escape 取消后再松手也不会误开任务。
+ */
+function guardDragLinkClick(): () => void {
+  const controller = new AbortController()
+  /** 一次操作结束后移除所有临时监听器。 */
+  const stop = () => controller.abort()
+  const options = { capture: true, signal: controller.signal }
+  document.addEventListener('click', (event) => {
+    if (event.detail > 0 && event.target instanceof Element && event.target.closest('a[data-card-id]')) {
+      event.preventDefault()
+    }
+    stop()
+  }, options)
+  document.addEventListener('pointerdown', stop, options)
+  document.addEventListener('touchstart', stop, options)
+  return stop
 }
 
 /** 看板列与拖拽上下文 */
@@ -49,7 +81,7 @@ export function BoardCanvas({
   visibleIds,
   highlights,
   dragDisabled,
-  onDragStart: clearSearch,
+  onClearSearch,
   onMove,
   addColumnId,
   onAddOpen,
@@ -63,9 +95,13 @@ export function BoardCanvas({
   const [dragItems, setDragItems] = useState<Items | null>(null)
   const [settling, setSettling] = useState<Settling | null>(null)
   const [activeId, setActiveId] = useState<number | null>(null)
+  const [waitingForOverlay, setWaitingForOverlay] = useState(false)
   const originalRef = useRef<Items>(baseItems)
+  const stopDragClickGuard = useRef<(() => void) | null>(null)
   const shownItems = pickShownItems(dragItems, settling, baseItems)
   const dropAnimation = useMemo(() => createDropAnimation(prefersReducedMotion()), [])
+
+  useLayoutEffect(() => () => stopDragClickGuard.current?.(), [])
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -80,20 +116,34 @@ export function BoardCanvas({
     }),
   )
 
+  /** 拖动前记住完整排列。鼠标和触摸需要先固定浮层位置，键盘拾起则直接定位到任务原位。 */
   const onDragStart = (e: DragStartEvent) => {
     const id = Number(e.active.id)
     const initialItems = visibleIds === null ? shownItems : buildItems(columns, cards, null)
-    clearSearch()
     originalRef.current = initialItems
+    const pointerDrag = !(e.activatorEvent instanceof KeyboardEvent)
+    stopDragClickGuard.current?.()
+    stopDragClickGuard.current = pointerDrag ? guardDragLinkClick() : null
+    const waitForOverlay = onClearSearch !== undefined && pointerDrag
+    setWaitingForOverlay(waitForOverlay)
+    if (!waitForOverlay) onClearSearch?.()
     setSettling(null)
-    setDragItems(initialItems)
+    setDragItems(waitForOverlay ? shownItems : initialItems)
     setActiveId(id)
   }
 
+  /** 初次浮层坐标已固定，立即清空搜索并用完整排列开始拖拽。 */
+  const onOverlayReady = () => {
+    onClearSearch?.()
+    setDragItems(originalRef.current)
+    setWaitingForOverlay(false)
+  }
+
+  /** 浮层尚未固定时忽略过渡落点；恢复完整排列后按真实任务位置预览拖动。 */
   const onDragOver = (e: DragOverEvent) => {
     const active = Number(e.active.id)
     const over = e.over
-    if (!over || dragDisabled || dragItems === null) return
+    if (!over || dragDisabled || waitingForOverlay || dragItems === null) return
     const overData = over.data.current as { type?: string; columnId?: number } | undefined
     const targetColumnId = overData?.columnId
     if (overData?.type === 'column' && targetColumnId !== undefined) {
@@ -110,16 +160,22 @@ export function BoardCanvas({
     )
   }
 
+  /** 取消拖拽或过快松手时清空已激活的搜索，并恢复任务排列。 */
   const endDrag = (restore: boolean) => {
+    if (waitingForOverlay) {
+      onClearSearch?.()
+      setWaitingForOverlay(false)
+    }
     setActiveId(null)
     if (restore) setDragItems(null)
   }
 
+  /** 松手时用完整的拖动前后顺序计算移动参数，取消未完成测量的拖动。 */
   const onDragEnd = (e: DragEndEvent) => {
     const active = Number(e.active.id)
     const over = e.over
     const workItems = dragItems ?? baseItems
-    if (!over || dragDisabled) {
+    if (!over || dragDisabled || waitingForOverlay) {
       endDrag(true)
       return
     }
@@ -176,6 +232,7 @@ export function BoardCanvas({
       <DragOverlay dropAnimation={dropAnimation}>
         {activeCard ? <CardTileOverlay card={activeCard} /> : null}
       </DragOverlay>
+      {waitingForOverlay && <DragOverlayReady onReady={onOverlayReady} />}
     </DndContext>
   )
 }

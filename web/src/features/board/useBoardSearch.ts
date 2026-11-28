@@ -1,7 +1,7 @@
 // 看板搜索：关键字 300 毫秒防抖，再和点选的筛选词合成一条查询，调用 searchCards，把命中的任务 id 集合交给画布过滤。
 
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { searchCards } from '@/lib/api/endpoints'
 import { describeError, isAbortError } from '@/lib/errors'
 import { FILTER_MAX, SEARCH_LIMIT } from '@/lib/limits'
@@ -34,13 +34,16 @@ export function useBoardSearch(boardId: number | null, filterTerms: readonly str
   const [query, setInputQuery] = useState('')
   const [debouncedKeyword, setDebouncedKeyword] = useState('')
 
-  const setQuery = (value: string) => {
+  /** 输入框清空时立即撤销关键字过滤，拖动时可以直接显示完整列表。 */
+  const setQuery = useCallback((value: string) => {
     setInputQuery(value)
     if (!value.trim()) setDebouncedKeyword('')
-  }
+  }, [])
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedKeyword(query.trim()), DEBOUNCE_MS)
+    const keyword = query.trim()
+    if (!keyword) return
+    const timer = setTimeout(() => setDebouncedKeyword(keyword), DEBOUNCE_MS)
     return () => clearTimeout(timer)
   }, [query])
 

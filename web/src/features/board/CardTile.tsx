@@ -133,7 +133,7 @@ export function CardTile({ card, dragDisabled, highlights }: CardTileProps) {
       )}
       {...attributes}
       {...listeners}
-      // 搜索时 dnd-kit 会标记 disabled，但链接仍然能点，不能让读屏说它不可用
+      // 点选筛选时 dnd-kit 会标记 disabled，但链接仍然能点，不能让读屏说它不可用
       aria-disabled={undefined}
       aria-label={`${displayKey(card.key)} ${card.title}`}
       // 键盘拖拽中按 Enter 会触发链接点击，这时不能打开任务

@@ -166,7 +166,7 @@ export const en = {
     viewToggle: 'Board or list view',
     viewBoard: 'Board view',
     viewList: 'List view',
-    dragDisabledSearch: 'Drag and drop is off while filtering. Clear filters to reorder.',
+    dragDisabledFilters: 'Drag and drop is off while filtering. Clear filters to reorder.',
     collapseColumn: 'Collapse “{{name}}”',
     expandColumn: 'Expand “{{name}}”, {{count}} tasks',
     priority: { none: 'None', low: 'Low', medium: 'Medium', high: 'High' },
@@ -266,7 +266,6 @@ export const en = {
     syntaxTitle: 'Search syntax',
     noResults: 'No tasks match',
     truncated: 'Showing the first {{limit}} matches only',
-    dragOff: 'Clear search to drag tasks',
     clear: 'Clear search',
     terms: {
       number: '#164 or 164 — exact task number, or 164 in the title, description or tags',

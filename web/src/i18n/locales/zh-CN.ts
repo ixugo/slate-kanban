@@ -163,7 +163,7 @@ export const zhCN: Messages = {
     viewToggle: '看板或列表视图',
     viewBoard: '看板视图',
     viewList: '列表视图',
-    dragDisabledSearch: '筛选时不能拖拽排序，清除筛选后可拖动。',
+    dragDisabledFilters: '筛选时不能拖拽排序，清除筛选后可拖动。',
     collapseColumn: '收起「{{name}}」',
     expandColumn: '展开「{{name}}」，{{count}} 个任务',
     priority: { none: '无', low: '低', medium: '中', high: '高' },
@@ -263,7 +263,6 @@ export const zhCN: Messages = {
     syntaxTitle: '搜索语法',
     noResults: '没有匹配的任务',
     truncated: '仅显示前 {{limit}} 条匹配',
-    dragOff: '清空搜索后可拖动任务',
     clear: '清空搜索',
     terms: {
       number: '#164 或 164 — 精确匹配编号，或标题、描述、标签包含 164',

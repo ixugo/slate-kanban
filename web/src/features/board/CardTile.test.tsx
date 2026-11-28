@@ -1,8 +1,9 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Route, Routes, useLocation } from 'react-router-dom'
 import { en } from '@/i18n/locales/en'
+import { SEARCH_LIMIT } from '@/lib/limits'
 import { installFakeApi, type FakeCall, type FakeHandler } from '@/test/fakeApi'
 import { makeCard, makeSnapshot } from '@/test/factories'
 import { renderApp } from '@/test/renderApp'
@@ -47,15 +48,15 @@ const renderBoard = (route = '/b/1', extraRoutes: Record<string, FakeHandler> = 
   )
 }
 
-/** 记下每一次点击到达 document 时是否已被页面拦截（拦截了才不会触发浏览器的整页跳转），并把默认行为一并取消，避免 jsdom 报“未实现导航” */
-function recordClickDefaults() {
+/** 记下点击的默认行为是否已取消；拖拽时在捕获阶段记录，避免 jsdom 触发未实现的整页跳转。 */
+function recordClickDefaults(capture = false) {
   const seen: boolean[] = []
   const onClick = (e: MouseEvent) => {
     seen.push(e.defaultPrevented)
     e.preventDefault()
   }
-  document.addEventListener('click', onClick)
-  return { seen, stop: () => document.removeEventListener('click', onClick) }
+  document.addEventListener('click', onClick, capture)
+  return { seen, stop: () => document.removeEventListener('click', onClick, capture) }
 }
 
 describe('CardTile 是指向任务的链接', () => {
@@ -170,14 +171,39 @@ describe('CardTile 是指向任务的链接', () => {
     await screen.findByText('Beta')
     await user.type(screen.getByPlaceholderText(en.search.placeholder), 'alpha')
     await waitFor(() => expect(screen.queryByText('Beta')).toBeNull(), { timeout: 3000 })
-    expect(screen.queryByText(en.board.dragDisabledSearch)).toBeNull()
+    expect(screen.queryByText(en.board.dragDisabledFilters)).toBeNull()
     const link = screen.getByRole('link', { name: '#1 Alpha' })
     expect(link).not.toHaveAttribute('aria-disabled')
     await user.click(link)
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     expect(screen.getByTestId('location')).toHaveTextContent('/b/1?card=1')
+    expect(screen.getByPlaceholderText(en.search.placeholder)).toHaveValue('alpha')
   })
+
   it('搜索结果进入键盘拖拽时立即清空搜索，取消后保留完整列表', async () => {
+    const user = userEvent.setup()
+    renderBoard('/b/1', {
+      'GET /api/v1/boards/:id/cards': { cards: [alpha], total: SEARCH_LIMIT + 1, truncated: true },
+    })
+    await screen.findByText('Beta')
+    const input = screen.getByPlaceholderText(en.search.placeholder)
+    await user.type(input, 'alpha')
+    await waitFor(() => expect(screen.queryByText('Beta')).toBeNull())
+    const truncated = en.search.truncated.replace('{{limit}}', String(SEARCH_LIMIT))
+    expect(screen.getByText(truncated)).toBeInTheDocument()
+    const link = screen.getByRole('link', { name: '#1 Alpha' })
+    link.focus()
+    await user.keyboard(' ')
+    expect(input).toHaveValue('')
+    expect(screen.getByText('Beta')).toBeInTheDocument()
+    expect(screen.queryByText(truncated)).toBeNull()
+    await user.keyboard('{Escape}')
+    expect(input).toHaveValue('')
+    expect(screen.getByRole('link', { name: '#1 Alpha' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '#2 Beta' })).toBeInTheDocument()
+  })
+
+  it('鼠标移动达到拖拽阈值才清空搜索，取消拖拽时仍显示完整列表', async () => {
     const user = userEvent.setup()
     renderBoard('/b/1', {
       'GET /api/v1/boards/:id/cards': { cards: [alpha], total: 1, truncated: false },
@@ -187,16 +213,95 @@ describe('CardTile 是指向任务的链接', () => {
     await user.type(input, 'alpha')
     await waitFor(() => expect(screen.queryByText('Beta')).toBeNull())
     const link = screen.getByRole('link', { name: '#1 Alpha' })
-    link.focus()
-    await user.keyboard(' ')
+
+    await user.pointer({ keys: '[MouseLeft>]', target: link, coords: { clientX: 10, clientY: 10 } })
+    expect(input).toHaveValue('alpha')
+    await user.pointer({ target: link, coords: { clientX: 13, clientY: 10 } })
+    expect(input).toHaveValue('alpha')
+    await user.pointer({ target: link, coords: { clientX: 20, clientY: 10 } })
     expect(input).toHaveValue('')
-    expect(screen.getByText('Beta')).toBeInTheDocument()
-    await user.keyboard('{Escape}')
+    expect(screen.getByRole('link', { name: '#2 Beta' })).toBeInTheDocument()
+
+    const clicks = recordClickDefaults(true)
+    try {
+      await user.keyboard('{Escape}')
+      await user.pointer({ keys: '[/MouseLeft]', target: link })
+      expect(clicks.seen).toEqual([true])
+    } finally {
+      clicks.stop()
+    }
     expect(input).toHaveValue('')
     expect(screen.getByRole('link', { name: '#1 Alpha' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '#2 Beta' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('关键字仍在防抖时拾起任务，不会在清空后再发出旧查询', async () => {
+    const search = vi.fn(() => ({ body: { cards: [alpha], total: 1, truncated: false } }))
+    renderBoard('/b/1', { 'GET /api/v1/boards/:id/cards': search })
+    const link = await screen.findByRole('link', { name: '#1 Alpha' })
+    const input = screen.getByPlaceholderText(en.search.placeholder)
+    vi.useFakeTimers()
+    try {
+      fireEvent.change(input, { target: { value: 'alpha' } })
+      link.focus()
+      fireEvent.keyDown(link, { key: ' ', code: 'Space' })
+      expect(input).toHaveValue('')
+      await act(async () => { await vi.advanceTimersByTimeAsync(350) })
+      expect(search).not.toHaveBeenCalled()
+      fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' })
+      expect(screen.getByRole('link', { name: '#2 Beta' })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('搜索请求尚未返回时拾起任务，迟到的结果不会再次隐藏任务', async () => {
+    const user = userEvent.setup()
+    renderBoard('/b/1', {
+      'GET /api/v1/boards/:id/cards': { cards: [alpha], total: 1, truncated: true },
+    })
+    const fetch = globalThis.fetch
+    let finishSearch!: () => void
+    const searchPending = new Promise<void>((resolve) => { finishSearch = resolve })
+    let searchSignal: AbortSignal | null | undefined
+    let responseDelivered: Promise<Response> | undefined
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = fetch(input, init)
+      if (new URL(String(input), 'http://localhost').pathname === '/api/v1/boards/1/cards') {
+        searchSignal = init?.signal
+        // 假服务忽略取消信号，模拟已经在返回途中的旧查询结果。
+        responseDelivered = searchPending.then(() => response)
+        return responseDelivered
+      }
+      return response
+    })
+
+    try {
+      const link = await screen.findByRole('link', { name: '#1 Alpha' })
+      const input = screen.getByPlaceholderText(en.search.placeholder)
+      await user.type(input, 'alpha')
+      await waitFor(() => expect(searchSignal).toBeDefined())
+
+      link.focus()
+      await user.keyboard(' ')
+      expect(input).toHaveValue('')
+      expect(searchSignal?.aborted).toBe(true)
+      await user.keyboard('{Escape}')
+      await act(async () => {
+        finishSearch()
+        await responseDelivered
+      })
+
+      expect(input).toHaveValue('')
+      expect(screen.getByRole('link', { name: '#1 Alpha' })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: '#2 Beta' })).toBeInTheDocument()
+      expect(link.querySelector('mark')).toBeNull()
+    } finally {
+      finishSearch()
+      vi.stubGlobal('fetch', fetch)
+    }
+  })
 })
 
 describe('看板搜索高亮', () => {

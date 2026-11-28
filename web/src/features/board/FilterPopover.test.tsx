@@ -139,6 +139,29 @@ describe('筛选弹层', () => {
     await waitFor(() => expect(lastQuery(api)).toBe('Alpha is:open'), { timeout: 2000 })
   })
 
+  it('点选筛选仍然禁止拖拽，尝试拾起任务不会清空关键字和筛选条件', async () => {
+    const { api } = installBoard([alpha])
+    const user = userEvent.setup()
+    renderBoard()
+    await screen.findByText('Gamma')
+
+    const search = screen.getByPlaceholderText(en.search.placeholder)
+    await user.type(search, 'Alpha')
+    await openFilter(user)
+    await user.click(screen.getByRole('button', { name: 'Backlog' }))
+    await waitFor(() => expect(lastQuery(api)).toBe('Alpha col:1'))
+    await user.keyboard('{Escape}')
+
+    const link = screen.getByRole('link', { name: '#1 Alpha' })
+    link.focus()
+    await user.keyboard(' ')
+    expect(search).toHaveValue('Alpha')
+    expect(screen.getByText(en.board.dragDisabledFilters)).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: en.filter.active })).toHaveTextContent('Column: Backlog')
+    expect(screen.queryByText('Gamma')).toBeNull()
+    expect(api.count('POST /api/v1/cards/:id/move')).toBe(0)
+  })
+
   it('未完成和已完成互斥：选「已完成」会取消「未完成」', async () => {
     installBoard([])
     const user = userEvent.setup()
