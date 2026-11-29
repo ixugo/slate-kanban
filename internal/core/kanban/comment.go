@@ -37,10 +37,16 @@ type CommentStorer interface {
 	DeleteByBoard(context.Context, int64) error
 }
 
+// CommentWriteResult 是写评论事务提交后的评论正文与活动事件序号（无活动事件时为 0）。
+type CommentWriteResult struct {
+	*Comment
+	EventSeq int64
+}
+
 // AddComment 在任务下写一条评论。人和 agent 都可以写，agent 不必持有这个任务，
 // 这样 agent 能随时回复人留下的问题；评论只能新增和删除，不能修改。
 // 正文去掉首尾空白后必须有 1 到 20000 个字符。
-func (c Core) AddComment(ctx context.Context, actor Actor, cardID int64, body string) (*Comment, error) {
+func (c Core) AddComment(ctx context.Context, actor Actor, cardID int64, body string) (*CommentWriteResult, error) {
 	return c.AddCommentWithExt(ctx, actor, cardID, body, "")
 }
 
@@ -48,7 +54,7 @@ func (c Core) AddComment(ctx context.Context, actor Actor, cardID int64, body st
 // HTTP 和 MCP 的写评论入口不接收扩展字段，所以外部写不出带扩展字段的评论。
 // 扩展字段必须是 JSON 对象文本，网页不显示，读取评论时随正文一起返回。
 // 带扩展字段时正文可以为空：这样的评论只是一条内部标识，不写活动事件，网页也不显示。
-func (c Core) AddCommentWithExt(ctx context.Context, actor Actor, cardID int64, body, ext string) (*Comment, error) {
+func (c Core) AddCommentWithExt(ctx context.Context, actor Actor, cardID int64, body, ext string) (*CommentWriteResult, error) {
 	if err := requireWriter(actor); err != nil {
 		return nil, err
 	}
@@ -65,7 +71,7 @@ func (c Core) AddCommentWithExt(ctx context.Context, actor Actor, cardID int64, 
 	if err != nil {
 		return nil, err
 	}
-	var out *Comment
+	var result CommentWriteResult
 	err = c.run(ctx, boardID, func(u *unit) error {
 		card, err := u.loadCard(ctx, boardID, cardID)
 		if err != nil {
@@ -75,13 +81,13 @@ func (c Core) AddCommentWithExt(ctx context.Context, actor Actor, cardID int64, 
 		if err := u.saveRenewedLease(ctx, actor, card); err != nil {
 			return err
 		}
-		out, err = u.addComment(ctx, actor, card, body, ext)
+		result.Comment, result.EventSeq, err = u.addComment(ctx, actor, card, body, ext)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &result, nil
 }
 
 // checkCommentExt 校验扩展字段：空表示没有，否则必须是不超过上限的 JSON 对象文本。
@@ -101,9 +107,9 @@ func checkCommentExt(ext string) error {
 
 // addComment 在事务里保存评论并追加 comment.added 事件，事件里只放评论的摘要。
 // 正文为空的评论只是内部标识，不写事件，免得活动里出现一条没有内容的“评论了”。
-func (u *unit) addComment(ctx context.Context, actor Actor, card *Card, body, ext string) (*Comment, error) {
+func (u *unit) addComment(ctx context.Context, actor Actor, card *Card, body, ext string) (*Comment, int64, error) {
 	if err := checkCardUnarchived(card); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	now := u.now()
 	comment := &Comment{
@@ -111,13 +117,13 @@ func (u *unit) addComment(ctx context.Context, actor Actor, card *Card, body, ex
 		Body: body, Ext: ext, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := u.comment.Create(ctx, comment); err != nil {
-		return nil, wrapDB("保存评论", err)
+		return nil, 0, wrapDB("保存评论", err)
 	}
 	if body == "" {
-		return comment, nil
+		return comment, 0, nil
 	}
 	if err := u.commitImages(ctx, card.BoardID, body); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	err := u.emit(ctx, actor, newEvent{
 		BoardID: card.BoardID, CardID: card.ID, Type: EventCommentAdded,
@@ -127,9 +133,9 @@ func (u *unit) addComment(ctx context.Context, actor Actor, card *Card, body, ex
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return comment, nil
+	return comment, u.touched[card.BoardID], nil
 }
 
 // snippet 取文本的前 n 个字符（按字符而不是字节，不会把中文截成乱码）。

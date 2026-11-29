@@ -23,6 +23,9 @@ func TestAddComment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("写评论失败: %v", err)
 	}
+	if got.EventSeq <= 0 {
+		t.Fatalf("写评论应返回事件序号，实际 %+v", got)
+	}
 	if got.ID == 0 || got.Body != "请在周五前完成" || got.Author != "admin" || got.AuthorKind != "human" ||
 		got.BoardID != e.board.ID || got.CardID != c.ID || !got.CreatedAt.Equal(fixed) {
 		t.Fatalf("评论的字段不对: %+v", got)

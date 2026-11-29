@@ -130,7 +130,11 @@ func (a API) markCardRead(ctx context.Context, _ kanban.Actor, in *cardPath) (em
 
 // addComment 在任务下写一条评论，人和 agent 都能写。
 func (a API) addComment(ctx context.Context, actor kanban.Actor, in *addCommentInput) (*kanban.Comment, error) {
-	return a.core.AddComment(ctx, actor, in.CardID, in.Body)
+	written, err := a.core.AddComment(ctx, actor, in.CardID, in.Body)
+	if err != nil {
+		return nil, err
+	}
+	return written.Comment, err
 }
 
 // deleteComment 删除一条评论，只有人能做；评论已经不存在也返回成功。

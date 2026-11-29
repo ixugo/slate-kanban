@@ -67,8 +67,8 @@ type dispatchCore interface {
 	ClaimCard(context.Context, kanban.Actor, int64, kanban.ClaimCardInput) (*kanban.CardDetail, error)
 	MoveCard(context.Context, kanban.Actor, int64, kanban.MoveCardInput) (*kanban.Card, error)
 	UpdateCard(context.Context, kanban.Actor, int64, kanban.UpdateCardInput) (*kanban.Card, error)
-	AddComment(context.Context, kanban.Actor, int64, string) (*kanban.Comment, error)
-	AddCommentWithExt(context.Context, kanban.Actor, int64, string, string) (*kanban.Comment, error)
+	AddComment(context.Context, kanban.Actor, int64, string) (*kanban.CommentWriteResult, error)
+	AddCommentWithExt(context.Context, kanban.Actor, int64, string, string) (*kanban.CommentWriteResult, error)
 	FinishCardWithExt(context.Context, kanban.Actor, int64, kanban.FinishCardInput, string) (*kanban.CardDetail, error)
 	ReleaseCard(context.Context, kanban.Actor, int64) (kanban.ReleaseCardSnapshot, error)
 }
@@ -209,21 +209,17 @@ func (d *dispatchRun) schedule(ctx context.Context, snapshot *kanban.Snapshot, o
 	}
 }
 
-// stampFailureBaseline 在故障说明刚写入数据库后记下当时的事件序号，供完成通知核对。
-func (d *dispatchRun) stampFailureBaseline(ctx context.Context, baseline **dispatchBlock) {
-	if baseline == nil || *baseline != nil {
+// stampFailureBaseline 在故障说明事务提交后记下该评论对应的事件序号。
+func (d *dispatchRun) stampFailureBaseline(eventSeq int64, baseline **dispatchBlock) {
+	if baseline == nil || *baseline != nil || eventSeq <= 0 {
 		return
 	}
-	block := new(dispatchBlock)
-	if seq, err := d.core.LatestSeq(ctx, d.config.BoardID); err == nil {
-		block.seq = seq
-	}
-	*baseline = block
+	*baseline = &dispatchBlock{seq: eventSeq}
 }
 
-// finalizeFailureBaseline 用故障留言时刻的事件序号和租约释放事务后的版本拼出屏蔽基准。
-// 序号只认留言落库那一刻，以免完成通知排队期间的人工移列抬高基准、吞掉解封机会。
-func (d *dispatchRun) finalizeFailureBaseline(ctx context.Context, job dispatchJob, baseline *dispatchBlock, snap kanban.ReleaseCardSnapshot) *dispatchBlock {
+// bindFailureBaseline 把留言事务的事件序号与租约释放事务的版本拼成屏蔽基准。
+// 详情暂时读不到时保留已有字段，留给 fillDispatchBlocks 用下一次快照补齐。
+func (d *dispatchRun) bindFailureBaseline(ctx context.Context, job dispatchJob, baseline *dispatchBlock, snap kanban.ReleaseCardSnapshot) *dispatchBlock {
 	block := baseline
 	if block == nil {
 		block = new(dispatchBlock)
@@ -238,7 +234,10 @@ func (d *dispatchRun) finalizeFailureBaseline(ctx context.Context, job dispatchJ
 		return nil
 	}
 	card, err := d.core.GetCardDetail(ctx, job.id)
-	if err != nil || !job.matches(card) {
+	if err != nil {
+		return block
+	}
+	if !job.matches(card) {
 		return nil
 	}
 	if block.version == 0 {

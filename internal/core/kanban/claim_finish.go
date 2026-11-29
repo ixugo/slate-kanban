@@ -65,7 +65,7 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 		}
 		card.MergedCommits = in.MergedCommits
 	}
-	if _, err := u.addComment(ctx, actor, card, summary, ext); err != nil {
+	if _, _, err := u.addComment(ctx, actor, card, summary, ext); err != nil {
 		return err
 	}
 	if err := u.recordLinks(ctx, actor, card, in); err != nil {

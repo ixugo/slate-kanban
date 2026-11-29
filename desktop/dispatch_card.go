@@ -52,12 +52,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		}
 		release, stop := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 		defer stop()
-		*completion = d.finalizeFailureBaseline(release, job, failureBaseline, releaseSnap)
-	}()
-	defer func() {
-		release, stop := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
-		defer stop()
-		releaseSnap, _ = d.core.ReleaseCard(release, job.actor(), job.id)
+		*completion = d.bindFailureBaseline(release, job, failureBaseline, releaseSnap)
 	}()
 	card, err := d.core.GetCardDetail(ctx, job.id)
 	if err != nil {
@@ -79,6 +74,11 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	if !job.matches(card) {
 		return nil
 	}
+	defer func() {
+		release, stop := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
+		defer stop()
+		releaseSnap, _ = d.core.ReleaseCard(release, job.actor(), job.id)
+	}()
 	// 每次派发读取当前界面语言，让规划、正式执行和桌面端生成的留言使用同一种语言。
 	text := desktopTexts["en"]
 	if d.text != nil {
@@ -475,9 +475,9 @@ func (d *dispatchRun) recordDispatchPreparationFailure(ctx context.Context, job 
 	if _, err := d.checkJob(ctx, job); err != nil {
 		return errors.Join(cause, err)
 	}
-	_, err := d.core.AddComment(ctx, job.actor(), job.id, message)
+	written, err := d.core.AddComment(ctx, job.actor(), job.id, message)
 	if err == nil {
-		d.stampFailureBaseline(ctx, baseline)
+		d.stampFailureBaseline(written.EventSeq, baseline)
 	}
 	return errors.Join(cause, err)
 }
@@ -495,9 +495,9 @@ func (d *dispatchRun) recordDevelopmentUndelivered(ctx context.Context, job disp
 	if _, err := d.checkJob(ctx, job); err != nil {
 		return errors.Join(errUnconfirmedRun, err)
 	}
-	_, err := d.core.AddComment(ctx, job.actor(), job.id, text.dispatchUndelivered)
+	written, err := d.core.AddComment(ctx, job.actor(), job.id, text.dispatchUndelivered)
 	if err == nil {
-		d.stampFailureBaseline(ctx, baseline)
+		d.stampFailureBaseline(written.EventSeq, baseline)
 	}
 	return errors.Join(errUnconfirmedRun, err)
 }
@@ -512,9 +512,9 @@ func (d *dispatchRun) recordDispatchFailure(ctx context.Context, job dispatchJob
 	if _, err := d.checkJob(ctx, job); err != nil {
 		return errors.Join(cause, err)
 	}
-	_, err := d.core.AddComment(ctx, job.actor(), job.id, text.dispatchInterrupted)
+	written, err := d.core.AddComment(ctx, job.actor(), job.id, text.dispatchInterrupted)
 	if err == nil {
-		d.stampFailureBaseline(ctx, baseline)
+		d.stampFailureBaseline(written.EventSeq, baseline)
 	}
 	return errors.Join(cause, err)
 }
