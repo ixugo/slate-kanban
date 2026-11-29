@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -114,7 +115,8 @@ func waitCardColumn(t *testing.T, core kanban.Core, id, column int64, timeout ti
 
 // 完整的自动派发：待办任务由调度器领取，研发工程师通过 exec 启动 claude 规划并写代码，
 // 桌面端代为提交后交接到审查列；审查工程师再启动 claude 审查，通过后桌面端把提交合并进项目分支，
-// 任务进入完成列并清理工作树和分支。全过程用生产代码里的 localDispatchHost，不替换任何一环。
+// 任务进入完成列并清理工作树和分支。等待审查工程师完成收尾再停止调度，保留对清理结果的检查。
+// 全过程用生产代码里的 localDispatchHost，不替换任何一环。
 func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
 	log := installFakeClaude(t)
 	ctx := t.Context()
@@ -130,12 +132,18 @@ func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
+	reviewFinished := make(chan struct{})
+	finishReview := sync.OnceFunc(func() { close(reviewFinished) })
 	run := dispatchRun{
 		core:     core,
 		config:   dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{dev.ID: "claude", review.ID: "claude"}},
 		host:     localDispatchHost,
 		sessions: t.TempDir(),
-		update:   func(int64, engineerStatus) {},
+		update: func(id int64, status engineerStatus) {
+			if id == review.ID && status.State == "idle" {
+				finishReview()
+			}
+		},
 	}
 	go func() {
 		defer close(done)
@@ -144,6 +152,7 @@ func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
 	t.Cleanup(func() { cancel(); <-done })
 
 	got := waitCardColumn(t, core, card.ID, flow.done, 60*time.Second)
+	waitDispatchSignal(t, reviewFinished, "review worker did not finish the merge")
 	cancel()
 	<-done
 
