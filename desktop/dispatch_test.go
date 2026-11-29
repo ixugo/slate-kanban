@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -485,76 +486,105 @@ func TestDesktopDispatchWorkerExitsOnCancelWhileWaiting(t *testing.T) {
 	}
 }
 
-func TestDesktopDispatchReviewReturnUnblocksAfterHumanComment(t *testing.T) {
+// TestDesktopDispatchReviewReturnRequeuesDevelopment 验证两种通知顺序下研发都能立即接手。
+func TestDesktopDispatchReviewReturnRequeuesDevelopment(t *testing.T) {
+	t.Run("event before completion", func(t *testing.T) { verifyReviewReturnDispatch(t, false) })
+	t.Run("completion before event", func(t *testing.T) { verifyReviewReturnDispatch(t, true) })
+}
+
+// verifyReviewReturnDispatch 用通道控制事件和完成通知的次序，研发开始后核对实际领取记录。
+func verifyReviewReturnDispatch(t *testing.T, completionFirst bool) {
+	t.Helper()
 	ctx := t.Context()
 	core, human, board, flow := newDispatchTestBoard(t)
-	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Review me", ColumnID: flow.review})
-	if err != nil {
-		t.Fatal(err)
+	card, _ := newMergeTestCard(t, core, human, board, flow)
+	dev, review := board.Engineers[0], board.Engineers[2]
+	allowRead := make(chan struct{})
+	observed := watchDispatchMove(core, card.ID)
+	observed.allowRead = allowRead
+	allowEvents := sync.OnceFunc(func() { close(allowRead) })
+	reworking := make(chan struct{})
+	run := dispatchRun{
+		core: observed, config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{
+			dev.ID: "codex", board.Engineers[1].ID: "claude", review.ID: "pi",
+		}},
+		sessions: t.TempDir(), host: reviewReworkHost("failed", reworking),
+		update: func(id int64, status engineerStatus) {
+			if !completionFirst && id == review.ID && status.State == "idle" {
+				allowEvents()
+				select {
+				case <-observed.seen:
+				case <-ctx.Done():
+				}
+			}
+		},
 	}
-	reviewEng := board.Engineers[2]
-	d := dispatchRun{core: core, config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{reviewEng.ID: "pi"}}}
-	snapshot, err := core.BoardSnapshot(ctx, board.ID)
-	if err != nil {
-		t.Fatal(err)
+	startDispatchRunFixture(t, &run)
+	waitDispatchSignal(t, reworking, "development did not take over the returned card")
+	if completionFirst {
+		allowEvents()
 	}
-	blocked := map[int64]int64{}
-	active := map[int64]int64{}
-	req := dispatchWorkRequest{engineer: *reviewEng, host: "pi", review: true, deliver: make(chan dispatchJob, 1)}
-	if !d.tryAssign(ctx, snapshot, flow, req, active, blocked) {
-		t.Fatal("review card should be assignable")
-	}
-	job := <-req.deliver
-	d.versionAfterRun(ctx, job, blocked)
-	delete(active, reviewEng.ID)
-	snapshot, _ = core.BoardSnapshot(ctx, board.ID)
-	wait := dispatchWorkRequest{engineer: *reviewEng, host: "pi", review: true, deliver: make(chan dispatchJob, 1)}
-	if d.tryAssign(ctx, snapshot, flow, wait, active, blocked) {
-		t.Fatal("failed review should stay blocked until card changes")
-	}
-	if _, err := core.AddComment(ctx, human, card.ID, "Please rework."); err != nil {
-		t.Fatal(err)
-	}
-	delete(blocked, card.ID) // 调度循环收到人工评论事件后会清掉版本封锁
-	snapshot, _ = core.BoardSnapshot(ctx, board.ID)
-	wait = dispatchWorkRequest{engineer: *reviewEng, host: "pi", review: true, deliver: make(chan dispatchJob, 1)}
-	if !d.tryAssign(ctx, snapshot, flow, wait, active, blocked) {
-		t.Fatal("human comment should clear blocked version")
+	waitDispatchSignal(t, observed.seen, "scheduler did not observe the return move")
+	assertReviewReturnClaim(t, core, card, review.ID, flow.dev)
+}
+
+// reviewReworkHost 返回指定的审查结论，并在研发正式接手后暂时保留领取供测试检查。
+func reviewReworkHost(outcome string, reworking chan struct{}) dispatchHost {
+	started := sync.OnceFunc(func() { close(reworking) })
+	return func(ctx context.Context, id, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+		if readOnly {
+			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
+		}
+		if id == "pi" {
+			return dispatchReply{Outcome: outcome, Summary: "Review evidence"}, nil
+		}
+		started()
+		<-ctx.Done()
+		return dispatchReply{}, ctx.Err()
 	}
 }
 
+// assertReviewReturnClaim 核对审查和返工各领取一次，且无人为评论介入。
+func assertReviewReturnClaim(t *testing.T, core kanban.Core, card *kanban.Card, reviewID, devColumn int64) {
+	t.Helper()
+	ctx := t.Context()
+	detail, err := core.GetCardDetail(ctx, card.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.ColumnID != devColumn || !detail.ClaimActive || detail.ClaimEngineerID == reviewID {
+		t.Fatalf("returned card was not claimed by development: column=%d, active=%v, engineer=%d", detail.ColumnID, detail.ClaimActive, detail.ClaimEngineerID)
+	}
+	if slices.ContainsFunc(detail.Comments, func(c *kanban.Comment) bool { return c.AuthorKind == string(kanban.ActorHuman) }) {
+		t.Fatal("rework should not require a human comment")
+	}
+	claims, err := core.ListActivity(ctx, card.BoardID, kanban.ActivityQuery{ActivityFilter: kanban.ActivityFilter{Types: []string{kanban.EventCardClaimed}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claims.Events) != 2 || claims.Events[0].CardID != card.ID || claims.Events[1].CardID != card.ID {
+		t.Fatalf("expected exactly one review and one development claim, got %+v", claims.Events)
+	}
+}
+
+// TestDesktopDispatchMergeConflictReturnedToDevIsImmediate 验证合并冲突退回后仍可领取。
 func TestDesktopDispatchMergeConflictReturnedToDevIsImmediate(t *testing.T) {
 	core, human, board, flow := setupMergeTest(t)
 	card, source := newMergeTestCard(t, core, human, board, flow)
 	mergeTestCommit(t, source, "feature.txt", "branch\n")
 	mainBefore := mergeTestCommit(t, board.ProjectPath, "feature.txt", "main\n")
-	host, _ := newReviewHost("passed")
-	run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
-	reviewJob := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
-	if err := run.handle(t.Context(), reviewJob); err != nil {
-		t.Fatal(err)
+	dev, review := board.Engineers[0], board.Engineers[2]
+	reworking := make(chan struct{})
+	run := dispatchRun{
+		core: core, config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{dev.ID: "codex", review.ID: "pi"}},
+		host: reviewReworkHost("passed", reworking), sessions: t.TempDir(), update: func(int64, engineerStatus) {},
 	}
-	ctx := t.Context()
-	d := dispatchRun{core: core}
-	snapshot, err := core.BoardSnapshot(ctx, board.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	detail, err := core.GetCardDetail(ctx, card.ID)
+	startDispatchRunFixture(t, &run)
+	waitDispatchSignal(t, reworking, "development did not take over the merge conflict")
+	assertReviewReturnClaim(t, core, card, review.ID, flow.dev)
+	detail, err := core.GetCardDetail(t.Context(), card.ID)
 	if err != nil || detail.ColumnID != flow.dev || rebaseTarget(detail) != mainBefore {
 		t.Fatalf("expected conflict return to dev with rebase target: %+v err=%v", detail, err)
-	}
-	blocked := map[int64]int64{}
-	d.versionAfterRun(ctx, reviewJob, blocked)
-	if len(blocked) != 0 {
-		t.Fatal("conflict return to dev must not block the card")
-	}
-	req := dispatchWorkRequest{engineer: *board.Engineers[0], host: "codex", deliver: make(chan dispatchJob, 1)}
-	if !d.tryAssign(ctx, snapshot, flow, req, map[int64]int64{}, blocked) {
-		t.Fatal("dev engineer should pick up conflict-returned card")
-	}
-	if got := <-req.deliver; got.id != card.ID {
-		t.Fatalf("wrong card %d", got.id)
 	}
 }
 
@@ -964,6 +994,7 @@ printf '{"outcome":"ready","summary":"%s","items":""}' "$resume"
 	}
 }
 
+// TestDesktopDispatchRechecksHumanCommentAfterPlanning 确认调度器看见新评论后会重新规划。
 func TestDesktopDispatchRechecksHumanCommentAfterPlanning(t *testing.T) {
 	ctx := t.Context()
 	core, human, board, flow := newDispatchTestBoard(t)
@@ -972,7 +1003,7 @@ func TestDesktopDispatchRechecksHumanCommentAfterPlanning(t *testing.T) {
 		t.Fatal(err)
 	}
 	const latestComment = "Account for the new requirement."
-	watched := &commentObservedCore{dispatchCore: core, cardID: card.ID, seen: make(chan struct{})}
+	watched := watchDispatchHumanComment(core, card.ID)
 	seen := watched.seen
 	var count atomic.Int32
 	host := func(ctx context.Context, _, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
@@ -1028,6 +1059,7 @@ func TestDesktopDispatchHumanCommentDuringFailedRunRequeuesOrLeavesNote(t *testi
 	}
 }
 
+// verifyFailedRunAfterHumanComment 控制评论早于执行结束，检查继续派发或停止时的留言。
 func verifyFailedRunAfterHumanComment(t *testing.T, stopAfterComment bool) {
 	t.Helper()
 	ctx := t.Context()
@@ -1036,7 +1068,7 @@ func verifyFailedRunAfterHumanComment(t *testing.T, stopAfterComment bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	watched := &commentObservedCore{dispatchCore: core, cardID: card.ID, seen: make(chan struct{})}
+	watched := watchDispatchHumanComment(core, card.ID)
 	seen := watched.seen
 	reached := make(chan struct{})
 	var count atomic.Int32
@@ -1092,19 +1124,25 @@ func verifyFailedRunAfterHumanComment(t *testing.T, stopAfterComment bool) {
 	}
 }
 
+// startDispatchFixture 启动一位研发工程师，供只测试研发执行的用例复用。
 func startDispatchFixture(t *testing.T, core dispatchCore, board *kanban.BoardDetail, host dispatchHost) func() {
 	t.Helper()
+	return startDispatchRunFixture(t, &dispatchRun{
+		core: core, config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{board.Engineers[0].ID: "codex"}},
+		host: host, update: func(int64, engineerStatus) {},
+	})
+}
+
+// startDispatchRunFixture 启动真实调度循环，并在用例结束时等待订阅和工程师退出。
+func startDispatchRunFixture(t *testing.T, dispatch *dispatchRun) func() {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
-	snapshot, err := core.BoardSnapshot(ctx, board.ID)
+	snapshot, err := dispatch.core.BoardSnapshot(ctx, dispatch.config.BoardID)
 	if err != nil {
 		cancel()
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
-	dispatch := dispatchRun{
-		core: core, config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{board.Engineers[0].ID: "codex"}},
-		host: host, update: func(int64, engineerStatus) {},
-	}
 	go func() {
 		defer close(done)
 		dispatch.run(ctx, snapshot)
@@ -1114,32 +1152,52 @@ func startDispatchFixture(t *testing.T, core dispatchCore, board *kanban.BoardDe
 	return stop
 }
 
-// The fixture holds the host until the scheduler has refreshed its snapshot
-// after the human comment. This drives the event-before-worker race directly.
-type commentObservedCore struct {
+// dispatchObservedCore 在指定事件读到后标记快照刷新，可选地延迟事件读取以控制通知时序。
+type dispatchObservedCore struct {
 	dispatchCore
-	cardID int64
-	seen   chan struct{}
-	dirty  bool
+	match     func(*kanban.Event) bool
+	allowRead <-chan struct{}
+	seen      chan struct{}
+	read      atomic.Bool
+	once      sync.Once
 }
 
-func (c *commentObservedCore) ListEvents(ctx context.Context, boardID, seq int64, limit int) (*kanban.EventPage, error) {
-	page, err := c.dispatchCore.ListEvents(ctx, boardID, seq, limit)
-	if err == nil && c.seen != nil {
-		for _, event := range page.Events {
-			if event.CardID == c.cardID && event.Type == kanban.EventCommentAdded && event.ActorKind == string(kanban.ActorHuman) {
-				c.dirty = true
-			}
+// watchDispatchHumanComment 观察指定任务的人工评论，让宿主可等到调度器看见新要求。
+func watchDispatchHumanComment(core dispatchCore, cardID int64) *dispatchObservedCore {
+	return &dispatchObservedCore{dispatchCore: core, seen: make(chan struct{}), match: func(ev *kanban.Event) bool {
+		return ev.CardID == cardID && ev.Type == kanban.EventCommentAdded && ev.ActorKind == string(kanban.ActorHuman)
+	}}
+}
+
+// watchDispatchMove 观察指定任务的移列，让测试能确定移列事件已被读取。
+func watchDispatchMove(core dispatchCore, cardID int64) *dispatchObservedCore {
+	return &dispatchObservedCore{dispatchCore: core, seen: make(chan struct{}), match: func(ev *kanban.Event) bool {
+		return ev.CardID == cardID && ev.Type == kanban.EventCardMoved
+	}}
+}
+
+// ListEvents 保留真实事件查询，仅按测试需要拦住读入或记录事件到达。
+func (c *dispatchObservedCore) ListEvents(ctx context.Context, boardID, seq int64, limit int) (*kanban.EventPage, error) {
+	if c.allowRead != nil {
+		select {
+		case <-c.allowRead:
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
+	}
+	page, err := c.dispatchCore.ListEvents(ctx, boardID, seq, limit)
+	if err == nil && slices.ContainsFunc(page.Events, c.match) {
+		c.read.Store(true)
 	}
 	return page, err
 }
 
-func (c *commentObservedCore) BoardSnapshot(ctx context.Context, boardID int64) (*kanban.Snapshot, error) {
+// BoardSnapshot 在目标事件读到后的首个成功快照上通知测试。
+func (c *dispatchObservedCore) BoardSnapshot(ctx context.Context, boardID int64) (*kanban.Snapshot, error) {
+	read := c.read.Load()
 	snapshot, err := c.dispatchCore.BoardSnapshot(ctx, boardID)
-	if err == nil && c.seen != nil && c.dirty {
-		close(c.seen)
-		c.seen = nil
+	if err == nil && read {
+		c.once.Do(func() { close(c.seen) })
 	}
 	return snapshot, err
 }

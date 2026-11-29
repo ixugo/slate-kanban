@@ -60,6 +60,7 @@ var errDispatchTemplate = errors.New("desktop dispatch requires a development bo
 type dispatchCore interface {
 	BoardSnapshot(context.Context, int64) (*kanban.Snapshot, error)
 	ExportBoard(context.Context, kanban.Actor, int64) (*kanban.BoardExport, error)
+	LatestSeq(context.Context, int64) (int64, error)
 	ListEvents(context.Context, int64, int64, int) (*kanban.EventPage, error)
 	Subscribe(int64) (<-chan struct{}, func())
 	GetCardDetail(context.Context, int64) (*kanban.CardDetail, error)
@@ -88,9 +89,14 @@ type dispatchJob struct {
 }
 
 type dispatchCompletion struct {
-	job     dispatchJob
-	block   bool
-	recheck bool
+	job   dispatchJob
+	block *dispatchBlock
+}
+
+// dispatchBlock 记录故障后的任务版本和已发生的事件，区分新变化和迟到通知。
+type dispatchBlock struct {
+	version int64
+	seq     int64
 }
 
 // dispatchWorkRequest 是空闲工程师向调度循环领取任务的握手。
@@ -117,16 +123,18 @@ type dispatchRun struct {
 	completed           chan dispatchCompletion
 }
 
+// run 在同一生命周期内启动工程师和看板事件订阅，退出时等待它们停止。
 func (d *dispatchRun) run(ctx context.Context, snapshot *kanban.Snapshot) {
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	// 领取侧用零缓冲：只有工程师主动要活时，调度器才查库并按优先级分配。
 	d.devWork = make(chan dispatchWorkRequest)
 	d.reviewWork = make(chan dispatchWorkRequest)
 	d.completed = make(chan dispatchCompletion, dispatchCompletionBuffer)
 	var workers sync.WaitGroup
-	defer workers.Wait()
-	defer cancel()
+	defer func() {
+		cancel()
+		workers.Wait()
+	}()
 
 	for _, engineer := range snapshot.Engineers {
 		if d.config.Hosts[engineer.ID] == "" {
@@ -148,95 +156,98 @@ func (d *dispatchRun) run(ctx context.Context, snapshot *kanban.Snapshot) {
 		return
 	}
 	seq := snapshot.Seq
+	observer := dispatchBoardObserver{wake: make(chan struct{}, 1)}
+	workers.Go(func() { d.observeBoard(ctx, changed, seq, &observer) })
+	d.schedule(ctx, snapshot, &observer)
+}
+
+// schedule 统一维护任务占位和故障版本，收到完成或看板变化通知后重读快照。
+func (d *dispatchRun) schedule(ctx context.Context, snapshot *kanban.Snapshot, observer *dispatchBoardObserver) {
 	active := make(map[int64]int64)
-	blockedVersion := make(map[int64]int64)
+	blocked := make(map[int64]*dispatchBlock)
+	activeChangeSeq := make(map[int64]int64)
 	var waitingDev, waitingReview []dispatchWorkRequest
+	var flow dispatchFlow
 	for {
-		flow, err := templateFlow(snapshot.Columns)
-		if err != nil {
-			return
+		if snapshot != nil {
+			var err error
+			flow, err = templateFlow(snapshot.Columns)
+			if err != nil {
+				return
+			}
+			waitingDev, waitingReview = d.serveWaiting(ctx, snapshot, flow, waitingDev, waitingReview, active, blocked)
 		}
-		waitingDev, waitingReview = d.serveWaiting(ctx, snapshot, flow, waitingDev, waitingReview, active, blockedVersion)
-		needSnapshot := false
 		select {
 		case <-ctx.Done():
 			return
 		case req := <-d.devWork:
-			if !d.tryAssign(ctx, snapshot, flow, req, active, blockedVersion) {
-				waitingDev = append(waitingDev, req)
-			}
+			waitingDev = append(waitingDev, req)
+			continue
 		case req := <-d.reviewWork:
-			if !d.tryAssign(ctx, snapshot, flow, req, active, blockedVersion) {
-				waitingReview = append(waitingReview, req)
-			}
+			waitingReview = append(waitingReview, req)
+			continue
 		case result := <-d.completed:
 			delete(active, result.job.engineer.ID)
-			if result.recheck {
-				// A change may already have been consumed while the card
-				// was active. Let the fresh snapshot schedule it again.
-				delete(blockedVersion, result.job.id)
-			} else if result.block || result.job.review {
-				d.versionAfterRun(ctx, result.job, blockedVersion)
+			id := result.job.id
+			if result.block == nil || result.block.supersededBy(activeChangeSeq[id]) {
+				delete(blocked, id)
+			} else {
+				blocked[id] = result.block
 			}
-			needSnapshot = true
-		case <-changed:
-			// 快照里带着 project_path，看板字段一改就要重拉，不能只等任务事件。
-			needSnapshot = true
-		case <-time.After(dispatchRefreshInterval):
-			// Hub notifications are process-local. Check the event tail
-			// when another desktop writes to a shared database.
-			needSnapshot = true
+			delete(activeChangeSeq, id)
+		case <-observer.wake:
+			observer.take().apply(flow, active, activeChangeSeq, blocked)
 		}
-		for {
-			page, err := d.core.ListEvents(ctx, d.config.BoardID, seq, 200)
-			if err != nil {
-				break
-			}
-			needSnapshot = needSnapshot || page.Truncated
-			for _, ev := range page.Events {
-				seq = ev.ID
-				if ev.Type != kanban.EventCommentAdded || ev.ActorKind == string(kanban.ActorHuman) {
-					needSnapshot = true
-				}
-				if ev.ActorKind == string(kanban.ActorHuman) {
-					delete(blockedVersion, ev.CardID)
-				}
-			}
-			if !page.HasMore {
-				seq = max(seq, page.Latest)
-				break
-			}
+		current, err := d.core.BoardSnapshot(ctx, d.config.BoardID)
+		// 读取失败时保留等待请求，下一次通知或周期刷新后用最新快照选卡。
+		if err != nil {
+			snapshot = nil
+			continue
 		}
-		if needSnapshot {
-			if current, err := d.core.BoardSnapshot(ctx, d.config.BoardID); err == nil {
-				snapshot = current
-			}
-			waitingDev, waitingReview = d.serveWaiting(ctx, snapshot, flow, waitingDev, waitingReview, active, blockedVersion)
-		}
+		snapshot = current
+		fillDispatchBlocks(snapshot, blocked)
 	}
 }
 
-// versionAfterRun 在一次派发结束后记下任务当前版本，调度器在版本变化前不再重复派发它，
-// 避免失败或退回的任务被不停地重新领取。研发交接到审查列的任务例外，要让审查马上看到。
-func (d *dispatchRun) versionAfterRun(ctx context.Context, job dispatchJob, blocked map[int64]int64) {
+// failureBlock 在释放租约后先取事件序号，再读任务版本，给完成通知排队期间的变化留下重派机会。
+// 临时读不到基准时先暂停派发，待下一次成功的快照补齐。
+func (d *dispatchRun) failureBlock(ctx context.Context, job dispatchJob) *dispatchBlock {
+	block := new(dispatchBlock)
+	if seq, err := d.core.LatestSeq(ctx, d.config.BoardID); err == nil {
+		block.seq = seq
+	}
 	card, err := d.core.GetCardDetail(ctx, job.id)
-	// 合并冲突退回研发的任务要让研发立刻接手，不能按"审查退回"等人来动它。
-	conflictReturned := err == nil && job.review && card.ColumnID == job.flow.dev && rebaseTarget(card) != ""
-	if err == nil && !conflictReturned && (card.ColumnID == job.flow.dev || card.ColumnID == job.flow.todo || card.ColumnID == job.flow.review) {
-		// Development handoff must be visible to a review worker immediately.
-		if job.review || card.ColumnID != job.flow.review {
-			blocked[job.id] = card.Version
+	if err != nil {
+		return block
+	}
+	if !job.matches(card) {
+		return nil
+	}
+	block.version = card.Version
+	return block
+}
+
+// fillDispatchBlocks 用首个可用快照补齐故障时没读到的基准，最多遍历看板任务一次。
+func fillDispatchBlocks(snapshot *kanban.Snapshot, blocked map[int64]*dispatchBlock) {
+	if len(blocked) == 0 {
+		return
+	}
+	for _, card := range snapshot.Cards {
+		if block := blocked[card.ID]; block != nil {
+			block.version = cmp.Or(block.version, card.Version)
+			block.seq = cmp.Or(block.seq, snapshot.Seq)
 		}
 	}
 }
 
 // serveWaiting 在看板刷新后重试此前因无任务而挂起的领取请求。
-func (d *dispatchRun) serveWaiting(ctx context.Context, snapshot *kanban.Snapshot, flow dispatchFlow, dev, review []dispatchWorkRequest, active map[int64]int64, blocked map[int64]int64) ([]dispatchWorkRequest, []dispatchWorkRequest) {
+func (d *dispatchRun) serveWaiting(ctx context.Context, snapshot *kanban.Snapshot, flow dispatchFlow, dev, review []dispatchWorkRequest, active map[int64]int64, blocked map[int64]*dispatchBlock) ([]dispatchWorkRequest, []dispatchWorkRequest) {
 	return d.retainUnassigned(ctx, snapshot, flow, dev, active, blocked),
 		d.retainUnassigned(ctx, snapshot, flow, review, active, blocked)
 }
 
-func (d *dispatchRun) retainUnassigned(ctx context.Context, snapshot *kanban.Snapshot, flow dispatchFlow, waiting []dispatchWorkRequest, active map[int64]int64, blocked map[int64]int64) []dispatchWorkRequest {
+// retainUnassigned 遍历一轮空闲工程师的请求，保留没领到任务的请求供下次刷新。
+func (d *dispatchRun) retainUnassigned(ctx context.Context, snapshot *kanban.Snapshot, flow dispatchFlow, waiting []dispatchWorkRequest, active map[int64]int64, blocked map[int64]*dispatchBlock) []dispatchWorkRequest {
 	if len(waiting) == 0 {
 		return waiting
 	}
@@ -250,7 +261,7 @@ func (d *dispatchRun) retainUnassigned(ctx context.Context, snapshot *kanban.Sna
 }
 
 // tryAssign 按当前快照为一位工程师选出任务并写入握手通道；成功时记下 active，失败表示暂时无活可干。
-func (d *dispatchRun) tryAssign(ctx context.Context, snapshot *kanban.Snapshot, flow dispatchFlow, req dispatchWorkRequest, active map[int64]int64, blocked map[int64]int64) bool {
+func (d *dispatchRun) tryAssign(ctx context.Context, snapshot *kanban.Snapshot, flow dispatchFlow, req dispatchWorkRequest, active map[int64]int64, blocked map[int64]*dispatchBlock) bool {
 	job, ok := d.pickDispatchJob(snapshot, flow, req, active, blocked)
 	if !ok {
 		return false
@@ -266,7 +277,7 @@ func (d *dispatchRun) tryAssign(ctx context.Context, snapshot *kanban.Snapshot, 
 
 // pickDispatchJob 从快照里挑出一张该工程师可领的任务：优先级高的在前，
 // 同优先级时进行中先于待办，再按列内位置和编号稳定排序。
-func (d *dispatchRun) pickDispatchJob(snapshot *kanban.Snapshot, flow dispatchFlow, req dispatchWorkRequest, active map[int64]int64, blockedVersion map[int64]int64) (dispatchJob, bool) {
+func (d *dispatchRun) pickDispatchJob(snapshot *kanban.Snapshot, flow dispatchFlow, req dispatchWorkRequest, active map[int64]int64, blocked map[int64]*dispatchBlock) (dispatchJob, bool) {
 	if active[req.engineer.ID] != 0 {
 		return dispatchJob{}, false
 	}
@@ -294,9 +305,9 @@ func (d *dispatchRun) pickDispatchJob(snapshot *kanban.Snapshot, flow dispatchFl
 		if !columnOK[card.ColumnID] {
 			continue
 		}
-		version, blocked := blockedVersion[card.ID]
+		block := blocked[card.ID]
 		if card.Waiting || card.HumanOnly || card.ClaimActive ||
-			(blocked && version == card.Version) ||
+			(block != nil && (block.version == 0 || card.Version <= block.version)) ||
 			slices.ContainsFunc(snapshot.Engineers, func(e *kanban.Engineer) bool { return active[e.ID] == card.ID }) {
 			continue
 		}
@@ -339,6 +350,7 @@ func compareDispatchCards(a, b *kanban.CardView, flow dispatchFlow) int {
 	return cmp.Compare(a.ID, b.ID)
 }
 
+// worker 逐张领取并执行任务，在交回占位前记录需要暂停派发的故障版本。
 func (d *dispatchRun) worker(ctx context.Context, workCh chan<- dispatchWorkRequest, engineer kanban.Engineer, host string, review bool) {
 	for {
 		req := dispatchWorkRequest{
@@ -363,15 +375,15 @@ func (d *dispatchRun) worker(ctx context.Context, workCh chan<- dispatchWorkRequ
 		}
 		d.update(job.engineer.ID, engineerStatus{State: "working", CardID: job.id})
 		err := d.handle(ctx, job)
-		recheck := errors.Is(err, errDispatchPlanSuperseded)
-		block := err != nil && !errors.Is(err, context.Canceled) && !recheck
+		result := dispatchCompletion{job: job}
 		status := engineerStatus{State: "idle"}
-		if block {
+		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, errDispatchPlanSuperseded) {
+			result.block = d.failureBlock(ctx, job)
 			status = engineerStatus{State: "blocked", CardID: job.id}
 		}
 		d.update(job.engineer.ID, status)
 		select {
-		case d.completed <- dispatchCompletion{job: job, block: block, recheck: recheck}:
+		case d.completed <- result:
 		case <-ctx.Done():
 			return
 		}
