@@ -27,34 +27,67 @@ var (
 )
 
 type dispatchCatalogEntry struct {
-	models []dispatchModel
-	at     time.Time
+	models    []dispatchModel
+	at        time.Time
+	diskMtime time.Time
 }
 
-// cachedDispatchModels 带短时内存缓存地读取模型目录，避免调度循环频繁拉起 CLI。
-func cachedDispatchModels(ctx context.Context, host string) []dispatchModel {
-	now := time.Now()
-	dispatchCatalogMu.RLock()
-	if entry, ok := dispatchCatalogCache[host]; ok && now.Sub(entry.at) < dispatchCatalogTTL {
-		models := entry.models
-		dispatchCatalogMu.RUnlock()
-		return models
+// codexModelsCachePath 返回 Codex 本地 models_cache.json 的路径，找不到时返回空串。
+func codexModelsCachePath() string {
+	dir := os.Getenv("CODEX_HOME")
+	if dir == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			dir = filepath.Join(home, ".codex")
+		}
 	}
-	dispatchCatalogMu.RUnlock()
-	models := listDispatchModels(ctx, host)
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "models_cache.json")
+}
+
+// codexModelsCacheMtime 读取 Codex 磁盘目录的修改时间，文件不存在时返回零值。
+func codexModelsCacheMtime() time.Time {
+	path := codexModelsCachePath()
+	if path == "" {
+		return time.Time{}
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
+}
+
+// dispatchCatalogDiskMtime 返回会改变模型档位的本地目录标记，供快照失效判断使用。
+func dispatchCatalogDiskMtime(host string) time.Time {
+	if host == "codex" {
+		return codexModelsCacheMtime()
+	}
+	return time.Time{}
+}
+
+// dispatchCatalogStale 判断内存快照是否已落后于磁盘或超过 TTL。
+func dispatchCatalogStale(host string, entry dispatchCatalogEntry, now time.Time) bool {
+	if now.Sub(entry.at) >= dispatchCatalogTTL {
+		return true
+	}
+	return !dispatchCatalogDiskMtime(host).Equal(entry.diskMtime)
+}
+
+// storeDispatchCatalogSnapshot 把最新目录写进统一快照，展示、保存和调度都读这一份。
+func storeDispatchCatalogSnapshot(host string, models []dispatchModel) {
 	dispatchCatalogMu.Lock()
-	dispatchCatalogCache[host] = dispatchCatalogEntry{models: models, at: now}
+	dispatchCatalogCache[host] = dispatchCatalogEntry{
+		models:    models,
+		at:        time.Now(),
+		diskMtime: dispatchCatalogDiskMtime(host),
+	}
 	dispatchCatalogMu.Unlock()
-	return models
 }
 
-type dispatchModel struct {
-	ID      string   `json:"id"`
-	Efforts []string `json:"efforts,omitempty"`
-}
-
-// listDispatchModels 读取工具提供的模型建议。目录不可用时仍允许用户填写明确的模型 ID。
-func listDispatchModels(ctx context.Context, host string) []dispatchModel {
+// loadDispatchModels 从工具、磁盘和 CLI 拉取最新模型目录，不读写内存快照。
+func loadDispatchModels(ctx context.Context, host string) []dispatchModel {
 	models := []dispatchModel{}
 	if _, err := lookupDesktopHost(host); err != nil {
 		return models
@@ -75,42 +108,58 @@ func listDispatchModels(ctx context.Context, host string) []dispatchModel {
 	return slices.CompactFunc(models, func(a, b dispatchModel) bool { return a.ID == b.ID })
 }
 
-// codexDispatchModelsFromDisk 只读 Codex 本地 models_cache.json，不拉起 CLI。
-func codexDispatchModelsFromDisk() []dispatchModel {
-	dir := os.Getenv("CODEX_HOME")
-	if dir == "" {
-		if home, err := os.UserHomeDir(); err == nil {
-			dir = filepath.Join(home, ".codex")
-		}
+// refreshDispatchCatalog 强制刷新目录并更新快照，模型选择器每次展示都走这里。
+func refreshDispatchCatalog(ctx context.Context, host string) []dispatchModel {
+	models := loadDispatchModels(ctx, host)
+	storeDispatchCatalogSnapshot(host, models)
+	return models
+}
+
+// snapshotDispatchModels 返回统一目录快照；过期或磁盘变更时自动刷新，调度热路径共用。
+func snapshotDispatchModels(ctx context.Context, host string) []dispatchModel {
+	now := time.Now()
+	dispatchCatalogMu.RLock()
+	entry, ok := dispatchCatalogCache[host]
+	if ok && !dispatchCatalogStale(host, entry, now) {
+		models := entry.models
+		dispatchCatalogMu.RUnlock()
+		return models
 	}
-	if dir == "" {
-		return nil
+	dispatchCatalogMu.RUnlock()
+	return refreshDispatchCatalog(ctx, host)
+}
+
+type dispatchModel struct {
+	ID      string   `json:"id"`
+	Efforts []string `json:"efforts,omitempty"`
+}
+
+// listDispatchModels 读取工具提供的模型建议。目录不可用时仍允许用户填写明确的模型 ID。
+func listDispatchModels(ctx context.Context, host string) []dispatchModel {
+	return refreshDispatchCatalog(ctx, host)
+}
+
+// codexDispatchModelsFromDisk 只读 Codex 本地 models_cache.json；第二个返回值表示文件是否成功读出（含空表）。
+func codexDispatchModelsFromDisk() ([]dispatchModel, bool) {
+	path := codexModelsCachePath()
+	if path == "" {
+		return nil, false
 	}
-	file, err := os.Open(filepath.Join(dir, "models_cache.json"))
+	file, err := os.Open(path)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	raw, readErr := io.ReadAll(io.LimitReader(file, dispatchCatalogMax+1))
 	closeErr := file.Close()
 	if readErr != nil || closeErr != nil || len(raw) > dispatchCatalogMax {
-		return nil
+		return nil, false
 	}
-	return parseCodexDispatchModels(raw)
+	return parseCodexDispatchModels(raw), true
 }
 
-// dispatchModelsFromDisk 供调度热路径查模型档位，避免频繁拉起 CLI。
-func dispatchModelsFromDisk(host string) []dispatchModel {
-	switch host {
-	case "codex":
-		return codexDispatchModelsFromDisk()
-	default:
-		return nil
-	}
-}
-
-// codexDispatchModels 优先使用 Codex 已有的本地模型缓存，缺失时读 CLI 内置目录，不请求远程刷新。
+// codexDispatchModels 优先使用磁盘目录；只有文件缺失时才读 CLI 内置目录，空表不回落到内置目录。
 func codexDispatchModels(ctx context.Context) []dispatchModel {
-	if models := codexDispatchModelsFromDisk(); len(models) > 0 {
+	if models, ok := codexDispatchModelsFromDisk(); ok {
 		return models
 	}
 	return parseCodexDispatchModels(runDispatchCatalog(ctx, "codex", "debug", "models", "--bundled"))

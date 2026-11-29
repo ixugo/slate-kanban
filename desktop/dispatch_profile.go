@@ -35,19 +35,13 @@ func dispatchHostSpec(id string) *hostSpec {
 	return nil
 }
 
-// allowedEfforts 返回当前配置允许的 effort 档位；fullCatalog 为真时会按需读完整目录（保存时用）。
-func (p dispatchProfile) allowedEfforts(ctx context.Context, fullCatalog bool) []string {
+// allowedEfforts 返回当前配置允许的 effort 档位；展示、保存、可用性和宿主启动共用同一份目录快照。
+func (p dispatchProfile) allowedEfforts(ctx context.Context) []string {
 	host := dispatchHostSpec(p.Host)
 	if host == nil || p.Model == "" {
 		return nil
 	}
-	var models []dispatchModel
-	if fullCatalog {
-		models = cachedDispatchModels(ctx, p.Host)
-	} else {
-		models = dispatchModelsFromDisk(p.Host)
-	}
-	for _, model := range models {
+	for _, model := range snapshotDispatchModels(ctx, p.Host) {
 		if model.ID == p.Model && len(model.Efforts) > 0 {
 			return model.Efforts
 		}
@@ -70,10 +64,10 @@ func (p dispatchProfile) valid(ctx context.Context) bool {
 	if p.Effort == "" {
 		return true
 	}
-	return slices.Contains(p.allowedEfforts(ctx, true), p.Effort)
+	return slices.Contains(p.allowedEfforts(ctx), p.Effort)
 }
 
-// available 只在模型明确、配置合法且本机能找到工具时返回可用；热路径只读磁盘缓存里的目录。
+// available 只在模型明确、配置合法且本机能找到工具时返回可用；档位判断与保存和调度共用快照。
 func (p dispatchProfile) available(ctx context.Context, installed map[string]bool) bool {
 	if p.Model == "" || !installed[p.Host] {
 		return false
@@ -88,7 +82,7 @@ func (p dispatchProfile) available(ctx context.Context, installed map[string]boo
 	if p.Effort == "" {
 		return true
 	}
-	return slices.Contains(p.allowedEfforts(ctx, false), p.Effort)
+	return slices.Contains(p.allowedEfforts(ctx), p.Effort)
 }
 
 // modelArgs 将选定的推理档位映射到四种 CLI 的会话级参数，空档位沿用工具默认值。
