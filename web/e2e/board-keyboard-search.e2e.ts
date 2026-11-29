@@ -1,0 +1,151 @@
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { en } from '../src/i18n/locales/en'
+
+interface BoardDetail {
+  id: number
+  columns: { id: number; name: string; is_done: boolean }[]
+}
+
+interface CardRow {
+  id: number
+  column_id: number
+  title: string
+  position: number
+}
+
+interface EventPage {
+  events: { type: string; card_id?: number }[]
+}
+
+/** 生成 2～10 位的看板标识，满足服务端的 slug 长度校验 */
+function e2eSlug(): string {
+  return `KE${Math.floor(Math.random() * 1_000_000)
+    .toString()
+    .padStart(6, '0')}`
+}
+
+/** 用 REST 建一块看板，返回前两个未完成列；服务由 e2e-board-server.mjs 启动，库在临时目录里 */
+async function seedBoard(request: APIRequestContext) {
+  const board = await request.post('/api/v1/boards', {
+    data: { name: 'Keyboard E2E', slug: e2eSlug(), locale: 'en' },
+  })
+  expect(board.ok(), await board.text()).toBeTruthy()
+  const detail = (await board.json()) as BoardDetail
+  const open = detail.columns.filter((column) => !column.is_done)
+  expect(open.length).toBeGreaterThanOrEqual(2)
+  return { boardId: detail.id, colA: open[0]!.id, colB: open[1]!.id }
+}
+
+/** 在指定列创建一张任务卡 */
+async function createCard(request: APIRequestContext, boardId: number, columnId: number, title: string) {
+  const res = await request.post(`/api/v1/boards/${boardId}/cards`, { data: { title, column_id: columnId } })
+  expect(res.ok()).toBeTruthy()
+}
+
+/**
+ * 按一个键，再等界面稳定：dnd-kit 的键盘移动要等测量和重排完成才生效，
+ * 紧接着按下一个键会被丢掉，真人操作的间隔足够长，测试要模拟这个间隔。
+ */
+async function press(page: Page, key: string) {
+  await page.keyboard.press(key)
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  await page.waitForTimeout(150)
+}
+
+/** 读取看板快照里的全部任务，按列和位置排好 */
+async function snapshotCards(request: APIRequestContext, boardId: number): Promise<CardRow[]> {
+  const snap = await request.get(`/api/v1/boards/${boardId}/snapshot`)
+  const cards = ((await snap.json()) as { cards: CardRow[] }).cards
+  return cards.sort((a, b) => a.column_id - b.column_id || a.position - b.position)
+}
+
+/** 取某张任务在快照里的当前状态 */
+async function cardNamed(request: APIRequestContext, boardId: number, title: string): Promise<CardRow> {
+  const hit = (await snapshotCards(request, boardId)).find((card) => card.title === title)
+  expect(hit, title).toBeTruthy()
+  return hit!
+}
+
+/** 统计某张任务产生的指定类型事件个数 */
+async function eventCount(request: APIRequestContext, boardId: number, cardId: number, type: string): Promise<number> {
+  const res = await request.get(`/api/v1/boards/${boardId}/events?after=0&limit=200`)
+  return ((await res.json()) as EventPage).events.filter((e) => e.type === type && e.card_id === cardId).length
+}
+
+/** 建 First、Second、Probe、Last 四张在左列、Right One、Right Two 两张在右列，并搜索 Probe。 */
+async function seedSearchedBoard(page: Page, request: APIRequestContext) {
+  const { boardId, colA, colB } = await seedBoard(request)
+  for (const title of ['First', 'Second', 'Probe', 'Last']) await createCard(request, boardId, colA, title)
+  for (const title of ['Right One', 'Right Two']) await createCard(request, boardId, colB, title)
+  await page.goto(`/b/${boardId}`)
+  const search = page.getByPlaceholder(en.search.placeholder)
+  const searched = page.waitForResponse(
+    (r) => r.url().includes('/cards?') && r.request().method() === 'GET' && r.ok(),
+  )
+  await search.fill('Probe')
+  await searched
+  await expect(page.getByRole('link', { name: /First/ })).toHaveCount(0)
+  return { boardId, colA, colB, search }
+}
+
+/** 聚焦搜索结果里的 Probe，按一次空格拾起，等整块看板恢复且浮层就绪。 */
+async function pickUpProbe(page: Page, search: ReturnType<Page['getByPlaceholder']>) {
+  const probe = page.getByRole('link', { name: /Probe/ })
+  await probe.focus()
+  await press(page, 'Space')
+  await expect(search).toHaveValue('')
+  await expect(page.getByRole('link', { name: /First/ })).toBeVisible()
+  await expect(probe).toHaveClass(/opacity-35/)
+  await page.waitForFunction(() => document.body.querySelector('.shadow-float') !== null)
+}
+
+test.describe('搜索后用键盘拖动任务', () => {
+  test('无搜索时键盘右移能跨列', async ({ page, request }) => {
+    const { boardId, colA, colB } = await seedBoard(request)
+    await createCard(request, boardId, colA, 'Solo')
+    await createCard(request, boardId, colB, 'Target')
+    await page.goto(`/b/${boardId}`)
+    await page.getByRole('link', { name: /Solo/ }).focus()
+    await press(page, 'Space')
+    await press(page, 'ArrowRight')
+    await press(page, 'Space')
+    await expect.poll(async () => (await cardNamed(request, boardId, 'Solo')).column_id).toBe(colB)
+  })
+
+  test('搜索后空格、右方向键、空格：跨列落下并写入 card.moved，刷新后位置一致', async ({ page, request }) => {
+    const { boardId, colB, search } = await seedSearchedBoard(page, request)
+    const probeId = (await cardNamed(request, boardId, 'Probe')).id
+    await pickUpProbe(page, search)
+    await press(page, 'ArrowRight')
+    await press(page, 'Space')
+    await expect.poll(async () => (await cardNamed(request, boardId, 'Probe')).column_id).toBe(colB)
+    expect(await eventCount(request, boardId, probeId, 'card.moved')).toBe(1)
+    await page.reload()
+    await expect(page.getByRole('link', { name: /Probe/ })).toBeVisible()
+    expect((await cardNamed(request, boardId, 'Probe')).column_id).toBe(colB)
+  })
+
+  test('搜索后空格拾起再空格放下，没有方向键输入时位置不变且不写事件', async ({ page, request }) => {
+    const { boardId, colA, search } = await seedSearchedBoard(page, request)
+    const before = await snapshotCards(request, boardId)
+    const probeId = (await cardNamed(request, boardId, 'Probe')).id
+    await pickUpProbe(page, search)
+    await press(page, 'Space')
+    await expect(page.getByRole('link', { name: /Probe/ })).not.toHaveClass(/opacity-35/)
+    const after = await snapshotCards(request, boardId)
+    expect(after.map((c) => [c.title, c.column_id])).toEqual(before.map((c) => [c.title, c.column_id]))
+    expect((await cardNamed(request, boardId, 'Probe')).column_id).toBe(colA)
+    expect(await eventCount(request, boardId, probeId, 'card.reordered')).toBe(0)
+    expect(await eventCount(request, boardId, probeId, 'card.moved')).toBe(0)
+  })
+
+  test('搜索后空格拾起，下方向键，空格：在原列内下移一位', async ({ page, request }) => {
+    const { boardId, colA, search } = await seedSearchedBoard(page, request)
+    await pickUpProbe(page, search)
+    await press(page, 'ArrowDown')
+    await press(page, 'Space')
+    await expect
+      .poll(async () => (await snapshotCards(request, boardId)).filter((c) => c.column_id === colA).map((c) => c.title))
+      .toEqual(['First', 'Second', 'Last', 'Probe'])
+  })
+})

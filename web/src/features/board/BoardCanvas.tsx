@@ -14,11 +14,11 @@ import {
   type DragOverEvent,
   type DragStartEvent,
 } from '@dnd-kit/core'
-import { sortableKeyboardCoordinates } from '@dnd-kit/sortable'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { flushSync } from 'react-dom'
 import type { Card, CardView, Column } from '@/lib/api/types'
 import { buildItems, findColumnOf, moveToColumn, pickShownItems, type Items, type MovePlan, type Settling } from './dnd'
-import { boardCollision } from './collision'
+import { boardCollision, boardKeyboardCoordinates } from './collision'
 import { handleDragEnd } from './handleDragEnd'
 import { createDropAnimation, prefersReducedMotion } from './dropAnimation'
 import { ColumnView } from './ColumnView'
@@ -107,7 +107,7 @@ export function BoardCanvas({
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } }),
     useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
+      coordinateGetter: boardKeyboardCoordinates,
       keyboardCodes: {
         start: [KeyboardCode.Space],
         cancel: [KeyboardCode.Esc],
@@ -130,6 +130,16 @@ export function BoardCanvas({
     setSettling(null)
     setDragItems(waitForOverlay ? shownItems : initialItems)
     setActiveId(id)
+  }
+
+  /**
+   * 搜索中用键盘拾起任务时，先同步清空搜索，让完整看板在 dnd-kit 测量位置前渲染完。
+   * 之后的测量、方向键和落点计算就和没搜索时完全一样，不会在拾起后才重排导致落点错位。
+   */
+  const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.code !== KeyboardCode.Space || activeId !== null || dragDisabled || !onClearSearch) return
+    if (!(event.target instanceof Element) || !event.target.closest('[data-card-id]')) return
+    flushSync(onClearSearch)
   }
 
   /** 初次浮层坐标已固定，立即清空搜索并用完整排列开始拖拽。 */
@@ -203,7 +213,10 @@ export function BoardCanvas({
       onDragEnd={onDragEnd}
       onDragCancel={() => endDrag(true)}
     >
-      <div className="flex min-h-0 flex-1 snap-x snap-mandatory gap-3 overflow-x-auto px-4 pt-1 pb-4 sm:px-6">
+      <div
+        className="flex min-h-0 flex-1 snap-x snap-mandatory gap-3 overflow-x-auto px-4 pt-1 pb-4 sm:px-6"
+        onKeyDownCapture={onKeyDownCapture}
+      >
         {columns.map((column, columnIndex) => {
           const ids = shownItems[column.id] ?? []
           const columnCards = ids.map((id) => cardsById.get(id)).filter((c): c is CardView => c !== undefined)

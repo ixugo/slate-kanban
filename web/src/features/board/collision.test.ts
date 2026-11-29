@@ -1,6 +1,6 @@
 import { closestCorners, type ClientRect, type Collision, type DroppableContainer } from '@dnd-kit/core'
 import { describe, expect, it } from 'vitest'
-import { boardCollision } from './collision'
+import { boardCollision, unscaledCollisionRect } from './collision'
 
 type Args = Parameters<typeof boardCollision>[0]
 
@@ -58,5 +58,30 @@ describe('boardCollision', () => {
     const open: Entry = { ...rail, data: { ...railData, collapsed: false } }
 
     expect(firstId(boardCollision(makeArgs([card, open], floating, onRail)))).toBe(5)
+  })
+})
+
+describe('键盘拖动用收回槽位大小的外框', () => {
+  const slot = rect(30, 343, 268, 75)
+  // 浮层放大旋转后外框左缘跑到槽位左边 5 像素
+  const overlay = rect(25, 339, 278, 83)
+
+  it('外框收回槽位大小且中心不变', () => {
+    const got = unscaledCollisionRect(overlay, slot)
+    expect([got.left, got.top, got.width, got.height]).toEqual([30, 343, 268, 75])
+    expect([got.right, got.bottom]).toEqual([298, 418])
+  })
+
+  it('没有槽位信息时原样返回', () => {
+    expect(unscaledCollisionRect(overlay, undefined)).toBe(overlay)
+  })
+
+  it('键盘拖动落在自己的槽位上，不被同列上方的邻居抢走', () => {
+    const entries: Entry[] = [
+      { id: 2, data: {}, rect: rect(30, 261, 268, 75) },
+      { id: 99, data: {}, rect: slot },
+      { id: 4, data: {}, rect: rect(30, 426, 268, 75) },
+    ]
+    expect(firstId(boardCollision(makeArgs(entries, overlay, null)))).toBe(99)
   })
 })
