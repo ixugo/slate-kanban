@@ -356,7 +356,7 @@ func TestClaimAssignsEngineer(t *testing.T) {
 	if _, err := e.core.ClaimCard(ctx, claude, c.ID, kanban.ClaimCardInput{}); !errors.Is(err, kanban.ErrNoIdleEngineer) {
 		t.Fatalf("名额占满应该返回 ErrNoIdleEngineer，实际 %v", err)
 	}
-	if err := e.core.ReleaseCard(ctx, claude, a.ID); err != nil {
+	if _, err := e.core.ReleaseCard(ctx, claude, a.ID); err != nil {
 		t.Fatalf("释放失败: %v", err)
 	}
 	if got := e.stored(t, a.ID); got.ClaimEngineerID != 0 || got.EngineerID != da.EngineerID {
@@ -383,7 +383,7 @@ func TestClaimEngineerRules(t *testing.T) {
 	if _, err := e.core.ClaimCard(ctx, claude, a.ID, kanban.ClaimCardInput{EngineerID: rev.ID}); err != nil {
 		t.Fatalf("提示词决定角色，显式选择测试工程师应允许领取: %v", err)
 	}
-	if err := e.core.ReleaseCard(ctx, claude, a.ID); err != nil {
+	if _, err := e.core.ReleaseCard(ctx, claude, a.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.core.ClaimCard(ctx, claude, a.ID, kanban.ClaimCardInput{EngineerID: 9999}); !errors.Is(err, kanban.ErrInvalidInput) {
@@ -448,7 +448,7 @@ func TestClaimReviewEngineer(t *testing.T) {
 		t.Fatalf("审查应该用测试工程师并保留绑定: %+v %v", d, err)
 	}
 	e.setEngineers(t, []member{{ID: dev1.ID, Name: dev1.Name, Kind: dev1.Kind, Prompt: dev1.Prompt}})
-	if err := e.core.ReleaseCard(ctx, agentNamed("reviewer"), c.ID); err != nil {
+	if _, err := e.core.ReleaseCard(ctx, agentNamed("reviewer"), c.ID); err != nil {
 		t.Fatalf("释放失败: %v", err)
 	}
 	if d, err := e.core.ClaimCard(ctx, agentNamed("reviewer"), c.ID, kanban.ClaimCardInput{EngineerID: rev.ID}); !errors.Is(err, kanban.ErrInvalidInput) {
@@ -539,7 +539,7 @@ func TestDevKindsShareStage(t *testing.T) {
 	if dt, err := e.core.ClaimCard(ctx, claude, a.ID, kanban.ClaimCardInput{EngineerID: tid}); err != nil || dt.ClaimEngineerID != tid {
 		t.Fatalf("显式指定测试应该由测试承担: %+v %v", dt, err)
 	}
-	if err := e.core.ReleaseCard(ctx, claude, a.ID); err != nil {
+	if _, err := e.core.ReleaseCard(ctx, claude, a.ID); err != nil {
 		t.Fatalf("释放失败: %v", err)
 	}
 	da, err := e.core.ClaimCard(ctx, claude, a.ID, kanban.ClaimCardInput{})

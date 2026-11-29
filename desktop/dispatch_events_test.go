@@ -212,6 +212,48 @@ func assertNextDispatch(t *testing.T, assigned <-chan int64, want int64) {
 	}
 }
 
+// TestDesktopDispatchMoveBeforeFailureCompletionRequeues 验证故障留言和租约释放已落库后、完成通知排队前的人工移列仍能唤醒重派。
+func TestDesktopDispatchMoveBeforeFailureCompletionRequeues(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := newDispatchTestBoard(t)
+	failed := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Race on failure", ColumnID: flow.dev, Priority: 2})
+	createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Lower priority", ColumnID: flow.dev, Priority: 1})
+	deliverEvents, blockRecorded := make(chan struct{}), make(chan struct{})
+	observed := watchDispatchMove(core, failed.ID)
+	observed.allowRead = deliverEvents
+	recordBlock := sync.OnceFunc(func() { close(blockRecorded) })
+	assigned := make(chan int64, 4)
+	run := dispatchRun{
+		core: observed, config: dispatchConfig{BoardID: board.ID, Hosts: map[int64]string{board.Engineers[0].ID: "codex"}},
+		sessions: t.TempDir(),
+		update: func(_ int64, status engineerStatus) {
+			if status.State == "working" {
+				select {
+				case assigned <- status.CardID:
+				case <-ctx.Done():
+				}
+			}
+			if status.State == "blocked" {
+				recordBlock()
+			}
+		},
+		host: func(ctx context.Context, _, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+			if readOnly {
+				return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
+			}
+			return dispatchReply{}, errors.New("fixture host failed")
+		},
+	}
+	startDispatchRunFixture(t, &run)
+	assertNextDispatch(t, assigned, failed.ID)
+	waitDispatchSignal(t, blockRecorded, "worker did not record the failure")
+	if _, err := core.MoveCard(ctx, human, failed.ID, kanban.MoveCardInput{ColumnID: flow.todo}); err != nil {
+		t.Fatal(err)
+	}
+	close(deliverEvents)
+	assertNextDispatch(t, assigned, failed.ID)
+}
+
 // TestDesktopDispatchCommentBeforeFailureCompletionRequeues 验证故障后新增的评论可以先于完成通知到达。
 func TestDesktopDispatchCommentBeforeFailureCompletionRequeues(t *testing.T) {
 	ctx := t.Context()

@@ -70,7 +70,7 @@ type dispatchCore interface {
 	AddComment(context.Context, kanban.Actor, int64, string) (*kanban.Comment, error)
 	AddCommentWithExt(context.Context, kanban.Actor, int64, string, string) (*kanban.Comment, error)
 	FinishCardWithExt(context.Context, kanban.Actor, int64, kanban.FinishCardInput, string) (*kanban.CardDetail, error)
-	ReleaseCard(context.Context, kanban.Actor, int64) error
+	ReleaseCard(context.Context, kanban.Actor, int64) (kanban.ReleaseCardSnapshot, error)
 }
 
 type engineerStatus struct {
@@ -209,21 +209,41 @@ func (d *dispatchRun) schedule(ctx context.Context, snapshot *kanban.Snapshot, o
 	}
 }
 
-// failureBlock 在释放租约后先取事件序号，再读任务版本，给完成通知排队期间的变化留下重派机会。
-// 临时读不到基准时先暂停派发，待下一次成功的快照补齐。
-func (d *dispatchRun) failureBlock(ctx context.Context, job dispatchJob) *dispatchBlock {
+// stampFailureBaseline 在故障说明刚写入数据库后记下当时的事件序号，供完成通知核对。
+func (d *dispatchRun) stampFailureBaseline(ctx context.Context, baseline **dispatchBlock) {
+	if baseline == nil || *baseline != nil {
+		return
+	}
 	block := new(dispatchBlock)
 	if seq, err := d.core.LatestSeq(ctx, d.config.BoardID); err == nil {
 		block.seq = seq
 	}
-	card, err := d.core.GetCardDetail(ctx, job.id)
-	if err != nil {
-		return block
+	*baseline = block
+}
+
+// finalizeFailureBaseline 用故障留言时刻的事件序号和租约释放事务后的版本拼出屏蔽基准。
+// 序号只认留言落库那一刻，以免完成通知排队期间的人工移列抬高基准、吞掉解封机会。
+func (d *dispatchRun) finalizeFailureBaseline(ctx context.Context, job dispatchJob, baseline *dispatchBlock, snap kanban.ReleaseCardSnapshot) *dispatchBlock {
+	block := baseline
+	if block == nil {
+		block = new(dispatchBlock)
+		if snap.Changed {
+			block.seq = snap.EventSeq
+		}
 	}
-	if !job.matches(card) {
+	if snap.Changed {
+		block.version = snap.Version
+	}
+	if block.version == 0 && block.seq == 0 {
 		return nil
 	}
-	block.version = card.Version
+	card, err := d.core.GetCardDetail(ctx, job.id)
+	if err != nil || !job.matches(card) {
+		return nil
+	}
+	if block.version == 0 {
+		block.version = card.Version
+	}
 	return block
 }
 
@@ -374,11 +394,11 @@ func (d *dispatchRun) worker(ctx context.Context, workCh chan<- dispatchWorkRequ
 			return
 		}
 		d.update(job.engineer.ID, engineerStatus{State: "working", CardID: job.id})
-		err := d.handle(ctx, job)
-		result := dispatchCompletion{job: job}
+		var block *dispatchBlock
+		err := d.handle(ctx, job, &block)
+		result := dispatchCompletion{job: job, block: block}
 		status := engineerStatus{State: "idle"}
 		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, errDispatchPlanSuperseded) {
-			result.block = d.failureBlock(ctx, job)
 			status = engineerStatus{State: "blocked", CardID: job.id}
 		}
 		d.update(job.engineer.ID, status)

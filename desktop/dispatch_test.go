@@ -805,7 +805,7 @@ exit 1
 	t.Setenv("SLATE_FIXTURE_NODE_DIR", nodeBin)
 	run := dispatchRun{core: core, host: localDispatchHost}
 	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
-	if err := run.handle(t.Context(), job); err != nil {
+	if err := run.handle(t.Context(), job, nil); err != nil {
 		t.Fatalf("restricted PATH dispatch failed: %v", err)
 	}
 	got, err := core.GetCardDetail(t.Context(), card.ID)
@@ -870,7 +870,7 @@ exit 1`,
 			}
 			run := dispatchRun{core: core, host: localDispatchHost, text: func() desktopText { return desktopTexts["zh-CN"] }}
 			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
-			if err := run.handle(t.Context(), job); err == nil {
+			if err := run.handle(t.Context(), job, nil); err == nil {
 				t.Fatal("expected preparation failure")
 			}
 			got, err := core.GetCardDetail(t.Context(), card.ID)
@@ -1290,7 +1290,7 @@ func verifyProviderRefusal(t *testing.T, dirty bool) {
 		},
 	}
 	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
-	err = run.handle(ctx, job)
+	err = run.handle(ctx, job, nil)
 	wantAttempts, wantNote, wantErr := 2, false, error(context.Canceled)
 	if dirty {
 		wantAttempts, wantNote, wantErr = 1, true, errUnconfirmedRun
@@ -1555,7 +1555,7 @@ func TestDesktopDispatchReviewOutcomeMovesCard(t *testing.T) {
 				return host(ctx, id, dir, prompt, readOnly, s)
 			}
 			job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
-			if err := run.handle(ctx, job); err != nil {
+			if err := run.handle(ctx, job, nil); err != nil {
 				t.Fatal(err)
 			}
 			got, err := core.GetCardDetail(ctx, card.ID)
@@ -1597,7 +1597,7 @@ func TestDesktopDispatchReviewRunsAgainWhenHumanRequeues(t *testing.T) {
 	run := dispatchRun{core: core, sessions: t.TempDir(), host: host}
 	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
 
-	if err := run.handle(ctx, job); err != nil {
+	if err := run.handle(ctx, job, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := core.GetCardDetail(ctx, card.ID)
@@ -1610,7 +1610,7 @@ func TestDesktopDispatchReviewRunsAgainWhenHumanRequeues(t *testing.T) {
 	if _, err := core.MoveCard(ctx, human, card.ID, kanban.MoveCardInput{ColumnID: flow.review}); err != nil {
 		t.Fatal(err)
 	}
-	if err := run.handle(ctx, job); err != nil {
+	if err := run.handle(ctx, job, nil); err != nil {
 		t.Fatalf("a card the human put back into review must be reviewed again without a comment: %v", err)
 	}
 	got, err = core.GetCardDetail(ctx, card.ID)
@@ -1642,7 +1642,7 @@ func TestDesktopDispatchReviewPullsCardParkedByOlderVersion(t *testing.T) {
 	run := dispatchRun{core: core, sessions: t.TempDir(), host: host}
 	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
 
-	if err := run.handle(ctx, job); err != nil {
+	if err := run.handle(ctx, job, nil); err != nil {
 		t.Fatalf("a review parked by an older version was not pulled: %v", err)
 	}
 	got, err := core.GetCardDetail(ctx, card.ID)
@@ -1713,7 +1713,7 @@ func TestDesktopDispatchRenewsLeaseWhileProjectAccessIsBlocked(t *testing.T) {
 		return dispatchReply{Outcome: "passed", Summary: "Evidence"}, nil
 	}
 	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
-	if err := run.handle(ctx, job); err != nil {
+	if err := run.handle(ctx, job, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -1777,7 +1777,7 @@ func TestDesktopDispatchReviewRejectsChangedCheckout(t *testing.T) {
 				return dispatchReply{Outcome: "passed", Summary: "Evidence"}, nil
 			}
 			job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
-			if err := run.handle(ctx, job); err == nil {
+			if err := run.handle(ctx, job, nil); err == nil {
 				t.Fatal("a review that changed its checkout was accepted")
 			}
 			got, err := core.GetCardDetail(ctx, card.ID)
@@ -1837,7 +1837,7 @@ func TestDesktopDispatchReportedOutcomeHandsOffWithoutCommit(t *testing.T) {
 		return dispatchReply{Outcome: "reported", Summary: answer, Items: "- [x] 输出当前时间"}, nil
 	}
 	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
-	if err := run.handle(ctx, job); err != nil {
+	if err := run.handle(ctx, job, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := core.GetCardDetail(ctx, card.ID)
@@ -1879,7 +1879,7 @@ func TestDesktopDispatchReportedOutcomeRejectsChangedWorktree(t *testing.T) {
 		return dispatchReply{Outcome: "reported", Summary: "Nothing to change", Items: "- [x] Report"}, nil
 	}
 	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
-	if err := run.handle(ctx, job); err == nil {
+	if err := run.handle(ctx, job, nil); err == nil {
 		t.Fatal("a reported hand-off with a changed worktree was accepted")
 	}
 	got, err := core.GetCardDetail(ctx, card.ID)
@@ -1971,7 +1971,7 @@ func TestDesktopDispatchHumanCommentDuringRunKeepsWorkAndRequeues(t *testing.T) 
 		return dispatchReply{Outcome: outcomeReady, Summary: "Second pass", Items: "- [x] Done"}, nil
 	}
 	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
-	if err := run.handle(ctx, job); !errors.Is(err, errDispatchPlanSuperseded) {
+	if err := run.handle(ctx, job, nil); !errors.Is(err, errDispatchPlanSuperseded) {
 		t.Fatalf("want superseded, got %v", err)
 	}
 	got, err := core.GetCardDetail(ctx, card.ID)
@@ -1982,7 +1982,7 @@ func TestDesktopDispatchHumanCommentDuringRunKeepsWorkAndRequeues(t *testing.T) 
 	if saved, err := gitOutput(ctx, board.ProjectPath, "ls-tree", "-r", "--name-only", got.Branch); err != nil || saved != "first.txt" {
 		t.Fatalf("first pass must be committed on the task branch: %q %v", saved, err)
 	}
-	if err := run.handle(ctx, job); err != nil {
+	if err := run.handle(ctx, job, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err = core.GetCardDetail(ctx, card.ID)
@@ -2029,7 +2029,7 @@ func TestDesktopDispatchResumeSavesLeftoverWork(t *testing.T) {
 			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
 			want := "leftover.txt\nsecond.txt"
 			if tc.crashes > dispatchUnconfirmedRetries {
-				if err := run.handle(ctx, job); !errors.Is(err, errUnconfirmedRun) {
+				if err := run.handle(ctx, job, nil); !errors.Is(err, errUnconfirmedRun) {
 					t.Fatalf("a crashed host must be unconfirmed, got %v", err)
 				}
 			} else if tc.crashes == 0 {
@@ -2049,7 +2049,7 @@ func TestDesktopDispatchResumeSavesLeftoverWork(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := run.handle(ctx, job); err != nil {
+			if err := run.handle(ctx, job, nil); err != nil {
 				t.Fatal(err)
 			}
 			got, err := core.GetCardDetail(ctx, card.ID)
@@ -2134,7 +2134,7 @@ func TestDesktopDispatchReadyWithoutCommitStaysInDev(t *testing.T) {
 		return dispatchReply{Outcome: outcomeReady, Summary: "仅有方案、没有实现", Items: "- [x] 实现功能"}, nil
 	}
 	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
-	if err := run.handle(ctx, job); !errors.Is(err, errUnconfirmedRun) {
+	if err := run.handle(ctx, job, nil); !errors.Is(err, errUnconfirmedRun) {
 		t.Fatalf("want undelivered, got %v", err)
 	}
 	got, err := core.GetCardDetail(ctx, card.ID)
@@ -2162,7 +2162,7 @@ func TestDesktopDispatchUncheckedItemsStaysInDev(t *testing.T) {
 		return dispatchReply{Outcome: outcomeReady, Summary: "Half done", Items: "- [x] A\n- [ ] B"}, nil
 	}
 	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
-	if err := run.handle(ctx, job); !errors.Is(err, errUnconfirmedRun) {
+	if err := run.handle(ctx, job, nil); !errors.Is(err, errUnconfirmedRun) {
 		t.Fatalf("want undelivered, got %v", err)
 	}
 	got, err := core.GetCardDetail(ctx, card.ID)

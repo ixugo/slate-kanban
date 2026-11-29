@@ -294,7 +294,7 @@ func TestDesktopDispatchDevelopmentPlanReuse(t *testing.T) {
 		job.flow = flow
 		job.review = true
 		job.project = board.ProjectPath
-		if err := run.handle(ctx, job); err != nil {
+		if err := run.handle(ctx, job, nil); err != nil {
 			t.Fatal(err)
 		}
 		if planCalls.Load() != 1 {

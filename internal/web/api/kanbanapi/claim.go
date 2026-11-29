@@ -56,7 +56,8 @@ func (a API) claimCard(ctx context.Context, actor kanban.Actor, in *claimCardInp
 
 // releaseCard 释放任务上的领取。agent 只能释放自己的，人可以收回任何一张；已经没有领取也返回成功。
 func (a API) releaseCard(ctx context.Context, actor kanban.Actor, in *cardPath) (empty, error) {
-	return empty{}, a.core.ReleaseCard(ctx, actor, in.CardID)
+	_, err := a.core.ReleaseCard(ctx, actor, in.CardID)
+	return empty{}, err
 }
 
 // finishCard 完成交接：写总结、记录分支和链接、移到下一列并清除领取。

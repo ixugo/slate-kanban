@@ -104,10 +104,10 @@ func rebaseTarget(card *kanban.CardDetail) string {
 
 // completeReviewPassed 处理审查通过的结论：需要合并的分支先留下带审批行的评论再合并，
 // 不需要合并的任务沿用原来的做法，留证据后直接移入完成列。
-func (d *dispatchRun) completeReviewPassed(ctx context.Context, job dispatchJob, card *kanban.CardDetail, summary, head string, text desktopText) error {
+func (d *dispatchRun) completeReviewPassed(ctx context.Context, job dispatchJob, card *kanban.CardDetail, summary, head string, text desktopText, baseline **dispatchBlock) error {
 	base, merge, err := reviewedMergeBase(ctx, job.project, card.Key, card.Branch, head)
 	if err != nil {
-		return d.recordDispatchFailure(ctx, job, err, text)
+		return d.recordDispatchFailure(ctx, job, err, text, baseline)
 	}
 	if !merge {
 		if _, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, summary, markerExt(completedReview)); err != nil {

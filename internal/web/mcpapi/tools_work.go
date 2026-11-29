@@ -243,7 +243,8 @@ func (a API) claimCard(ctx context.Context, actor kanban.Actor, in claimCardIn) 
 
 // releaseCard 释放领取。
 func (a API) releaseCard(ctx context.Context, actor kanban.Actor, in cardIn) (any, error) {
-	return finished(a.core.ReleaseCard(ctx, actor, in.CardID))
+	_, err := a.core.ReleaseCard(ctx, actor, in.CardID)
+	return finished(err)
 }
 
 // finishCard 完成交接，返回交接后的任务摘要（带着新的所在列），不回显评论和描述。

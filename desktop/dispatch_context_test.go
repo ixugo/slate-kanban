@@ -189,7 +189,7 @@ func TestDesktopDispatchRetrievesRelatedContextBeforeMoving(t *testing.T) {
 			return dispatchReply{Outcome: "reported", Summary: "Historical context used", Items: "- [x] Verified context"}, nil
 		}
 	}
-	if err := run.handle(ctx, job); err != nil {
+	if err := run.handle(ctx, job, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(stages, []string{"keywords", "related", "plan", "execute"}) {
@@ -266,7 +266,7 @@ func TestDesktopDispatchHistoryFailureStillDispatches(t *testing.T) {
 				return dispatchReply{Outcome: "reported", Summary: "Done despite retrieval failure", Items: "- [x] Delivered"}, nil
 			}
 			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
-			if err := run.handle(ctx, job); err != nil {
+			if err := run.handle(ctx, job, nil); err != nil {
 				t.Fatalf("retrieval failure must not block dispatch: %v", err)
 			}
 			got, err := core.GetCardDetail(ctx, card.ID)
@@ -326,7 +326,7 @@ func TestDesktopDispatchEmptyRelatedContextDoesNotBlock(t *testing.T) {
 				return dispatchReply{Outcome: "reported", Summary: "Done", Items: "- [x] Task"}, nil
 			}}
 			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
-			if err := run.handle(ctx, job); err != nil {
+			if err := run.handle(ctx, job, nil); err != nil {
 				t.Fatal(err)
 			}
 			if !slices.Equal(stages, tc.want) {
@@ -441,7 +441,7 @@ func TestDesktopDispatchSupersedesHistoryAfterTaskOrLeaseChanges(t *testing.T) {
 						t.Fatal(err)
 					}
 				case "lease":
-					if err := core.ReleaseCard(ctx, human, card.ID); err != nil {
+					if _, err := core.ReleaseCard(ctx, human, card.ID); err != nil {
 						t.Fatal(err)
 					}
 					if _, err := core.ClaimCard(ctx, other, card.ID, kanban.ClaimCardInput{EngineerID: job.engineer.ID}); err != nil {
@@ -450,7 +450,7 @@ func TestDesktopDispatchSupersedesHistoryAfterTaskOrLeaseChanges(t *testing.T) {
 				}
 				return historyTitleReply(previous, "Stale result"), nil
 			}}
-			if err := run.handle(ctx, job); !errors.Is(err, errDispatchPlanSuperseded) {
+			if err := run.handle(ctx, job, nil); !errors.Is(err, errDispatchPlanSuperseded) {
 				t.Fatalf("expected the stale retrieval to be discarded, got %v", err)
 			}
 			got, err := core.GetCardDetail(ctx, card.ID)
@@ -501,7 +501,7 @@ func TestDesktopDispatchRenewsLeaseThroughoutHistoryRetrieval(t *testing.T) {
 		return dispatchReply{Outcome: "clarify", Summary: "Need clarification"}, nil
 	}
 	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
-	if err := run.handle(ctx, job); err != nil {
+	if err := run.handle(ctx, job, nil); err != nil {
 		t.Fatal(err)
 	}
 	if claims := countCardEvents(t, core, board.ID, card.ID, kanban.EventCardClaimed); claims != 1 {
@@ -543,7 +543,7 @@ func TestDesktopDispatchReviewReceivesHistory(t *testing.T) {
 		return dispatchReply{Outcome: "passed", Summary: "Review evidence"}, nil
 	}}
 	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
-	if err := run.handle(ctx, job); err != nil {
+	if err := run.handle(ctx, job, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := core.GetCardDetail(ctx, card.ID)

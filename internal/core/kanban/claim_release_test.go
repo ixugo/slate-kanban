@@ -18,7 +18,7 @@ func TestReleaseCardByHolder(t *testing.T) {
 		t.Fatalf("领取失败: %v", err)
 	}
 
-	if err := e.core.ReleaseCard(ctx, testAgent, c.ID); err != nil {
+	if _, err := e.core.ReleaseCard(ctx, testAgent, c.ID); err != nil {
 		t.Fatalf("释放失败: %v", err)
 	}
 	got := e.stored(t, c.ID)
@@ -40,7 +40,7 @@ func TestReleaseCardRevokedByHuman(t *testing.T) {
 		t.Fatalf("领取失败: %v", err)
 	}
 
-	if err := e.core.ReleaseCard(ctx, testActor, c.ID); err != nil {
+	if _, err := e.core.ReleaseCard(ctx, testActor, c.ID); err != nil {
 		t.Fatalf("收回失败: %v", err)
 	}
 	want := `{"agent":"claude","key":"TST-1","title":"任务","why":"revoked"}`
@@ -62,7 +62,7 @@ func TestReleaseCardIsIdempotent(t *testing.T) {
 	if _, err := e.core.ClaimCard(ctx, testAgent, held.ID, kanban.ClaimCardInput{}); err != nil {
 		t.Fatalf("领取失败: %v", err)
 	}
-	if err := e.core.ReleaseCard(ctx, testAgent, held.ID); err != nil {
+	if _, err := e.core.ReleaseCard(ctx, testAgent, held.ID); err != nil {
 		t.Fatalf("第一次释放失败: %v", err)
 	}
 	events := len(e.events(t))
@@ -71,7 +71,7 @@ func TestReleaseCardIsIdempotent(t *testing.T) {
 		actor kanban.Actor
 		id    int64
 	}{{testAgent, held.ID}, {testActor, held.ID}, {testAgent, free.ID}, {testActor, free.ID}, {testAgent, 9999}, {testActor, 9999}} {
-		if err := e.core.ReleaseCard(ctx, c.actor, c.id); err != nil {
+		if _, err := e.core.ReleaseCard(ctx, c.actor, c.id); err != nil {
 			t.Errorf("%s 释放 %d 应该成功: %v", c.actor.Name, c.id, err)
 		}
 	}
@@ -87,13 +87,13 @@ func TestReleaseCardByOtherAgent(t *testing.T) {
 	c := e.card(t, colDoing, "任务")
 
 	e.holdUntil(t, c.ID, "codex", claimNow.Add(time.Hour))
-	if err := e.core.ReleaseCard(ctx, testAgent, c.ID); !errors.Is(err, kanban.ErrNotHolder) {
+	if _, err := e.core.ReleaseCard(ctx, testAgent, c.ID); !errors.Is(err, kanban.ErrNotHolder) {
 		t.Fatalf("对方租约有效应该得到 ErrNotHolder，实际 %v", err)
 	}
 
 	e.holdUntil(t, c.ID, "codex", claimNow.Add(-time.Hour))
 	events := len(e.events(t))
-	if err := e.core.ReleaseCard(ctx, testAgent, c.ID); err != nil {
+	if _, err := e.core.ReleaseCard(ctx, testAgent, c.ID); err != nil {
 		t.Fatalf("对方租约过期应该成功: %v", err)
 	}
 	if got := e.stored(t, c.ID); got.ClaimedBy != "codex" || len(e.events(t)) != events {
@@ -108,7 +108,7 @@ func TestReleaseCardOfExpiredClaim(t *testing.T) {
 	c := e.card(t, colDoing, "任务")
 	e.holdUntil(t, c.ID, "claude", claimNow.Add(-time.Hour))
 
-	if err := e.core.ReleaseCard(ctx, testAgent, c.ID); err != nil {
+	if _, err := e.core.ReleaseCard(ctx, testAgent, c.ID); err != nil {
 		t.Fatalf("释放失败: %v", err)
 	}
 	if got := e.stored(t, c.ID); got.ClaimedBy != "" {
@@ -124,10 +124,10 @@ func TestReleaseCardRejects(t *testing.T) {
 	ctx := context.Background()
 	e := newClaimEnv(t)
 	c := e.card(t, colDoing, "任务")
-	if err := e.core.ReleaseCard(ctx, kanban.Actor{Kind: kanban.ActorSystem, Name: "automation"}, c.ID); !errors.Is(err, kanban.ErrHumanOnly) {
+	if _, err := e.core.ReleaseCard(ctx, kanban.Actor{Kind: kanban.ActorSystem, Name: "automation"}, c.ID); !errors.Is(err, kanban.ErrHumanOnly) {
 		t.Errorf("自动化应该得到 ErrHumanOnly，实际 %v", err)
 	}
-	if err := e.core.ReleaseCard(ctx, kanban.Actor{}, c.ID); !errors.Is(err, kanban.ErrInvalidActor) {
+	if _, err := e.core.ReleaseCard(ctx, kanban.Actor{}, c.ID); !errors.Is(err, kanban.ErrInvalidActor) {
 		t.Errorf("身份无效应该得到 ErrInvalidActor，实际 %v", err)
 	}
 }

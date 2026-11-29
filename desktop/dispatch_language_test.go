@@ -85,7 +85,7 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 				return dispatchReply{Outcome: "passed", Summary: tt.review}, nil
 			}
 			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "codex", flow: flow, project: board.ProjectPath}
-			if err := run.handle(ctx, job); err != nil {
+			if err := run.handle(ctx, job, nil); err != nil {
 				t.Fatal(err)
 			}
 			got, err := core.GetCardDetail(ctx, card.ID)
@@ -107,7 +107,7 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 			}
 
 			job.review, job.engineer = true, *board.Engineers[2]
-			if err := run.handle(ctx, job); err != nil {
+			if err := run.handle(ctx, job, nil); err != nil {
 				t.Fatal(err)
 			}
 			got, err = core.GetCardDetail(ctx, card.ID)
@@ -164,7 +164,7 @@ func TestDesktopDispatchLocalizesFailureComments(t *testing.T) {
 				if failure.name == "missing-project" {
 					job.project = "relative-project"
 				}
-				if err := run.handle(ctx, job); err == nil {
+				if err := run.handle(ctx, job, nil); err == nil {
 					t.Fatal("expected dispatch failure")
 				}
 				got, err := core.GetCardDetail(ctx, card.ID)

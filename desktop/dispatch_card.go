@@ -41,9 +41,24 @@ var (
 // 审查在可丢弃的独立副本里进行，宿主可以构建和跑测试，跑完必须核对副本原样不动。
 // 待办里的任务检索完上下文后带着租约移入进行中，整个过程只领取一次。
 // 任何一步无法确认结果，都留下恢复留言交给人核对，不自动重试。
-func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
+func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion **dispatchBlock) (err error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	var failureBaseline *dispatchBlock
+	var releaseSnap kanban.ReleaseCardSnapshot
+	defer func() {
+		if completion == nil || err == nil || errors.Is(err, context.Canceled) || errors.Is(err, errDispatchPlanSuperseded) {
+			return
+		}
+		release, stop := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
+		defer stop()
+		*completion = d.finalizeFailureBaseline(release, job, failureBaseline, releaseSnap)
+	}()
+	defer func() {
+		release, stop := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
+		defer stop()
+		releaseSnap, _ = d.core.ReleaseCard(release, job.actor(), job.id)
+	}()
 	card, err := d.core.GetCardDetail(ctx, job.id)
 	if err != nil {
 		return err
@@ -61,12 +76,6 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 		}
 		return err
 	}
-	defer func() {
-		// Do not use the canceled scheduler context for lease cleanup.
-		release, stop := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
-		defer stop()
-		_ = d.core.ReleaseCard(release, job.actor(), job.id)
-	}()
 	if !job.matches(card) {
 		return nil
 	}
@@ -161,10 +170,10 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 		if errors.Is(planErr, errHostNodeUnavailable) {
 			message = text.dispatchNode
 		}
-		return d.recordDispatchPreparationFailure(ctx, job, planErr, message)
+		return d.recordDispatchPreparationFailure(ctx, job, planErr, message, &failureBaseline)
 	}
 	if plan.Outcome != "plan" && plan.Outcome != "clarify" {
-		return d.recordDispatchPreparationFailure(ctx, job, errUnconfirmedRun, text.dispatchPlan)
+		return d.recordDispatchPreparationFailure(ctx, job, errUnconfirmedRun, text.dispatchPlan, &failureBaseline)
 	}
 	if !reusedPlan {
 		if _, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, plan.Summary, developmentPlanExt(card.Description)); err != nil {
@@ -181,11 +190,11 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 	}
 	session, err := taskDispatchSession(d.sessions, job, card.Key)
 	if err != nil {
-		return d.recordDispatchPreparationFailure(ctx, job, err, text.dispatchSession)
+		return d.recordDispatchPreparationFailure(ctx, job, err, text.dispatchSession, &failureBaseline)
 	}
 	workDir, branch, before, cleanup, err := prepareDispatchWorktree(ctx, job.project, card.Key, branch, job.review, session)
 	if err != nil {
-		return d.recordDispatchPreparationFailure(ctx, job, err, text.dispatchWorktree)
+		return d.recordDispatchPreparationFailure(ctx, job, err, text.dispatchWorktree, &failureBaseline)
 	}
 	defer cleanup()
 	if !job.review && branch != card.Branch {
@@ -221,25 +230,25 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 		if latest, changed := d.changedDuringRun(ctx, job, card); changed {
 			return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, latest, text)
 		}
-		return d.recordDispatchFailure(ctx, job, err, text)
+		return d.recordDispatchFailure(ctx, job, err, text, &failureBaseline)
 	}
 	latest, err := d.checkJob(ctx, job)
 	if err != nil || latest.ColumnID != card.ColumnID {
-		return d.recordDispatchFailure(ctx, job, errDesktopClaimChanged, text)
+		return d.recordDispatchFailure(ctx, job, errDesktopClaimChanged, text, &failureBaseline)
 	}
 	if latest.Version != card.Version || !sameHumanComments(card.Comments, latest.Comments) {
 		return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, latest, text)
 	}
 	if job.review {
 		if final.Outcome != "passed" && final.Outcome != "failed" && final.Outcome != "waiting" {
-			return d.recordDispatchFailure(ctx, job, errUnconfirmedRun, text)
+			return d.recordDispatchFailure(ctx, job, errUnconfirmedRun, text, &failureBaseline)
 		}
 		// The reviewer may build and test in its disposable checkout, but must
 		// leave it exactly as it found it. A passed review is the board's only
 		// path to the done column, so the desktop leaves the evidence, integrates
 		// the reviewed commits and only then completes the card.
 		if err := checkoutUnchanged(ctx, workDir, before); err != nil {
-			return d.recordDispatchFailure(ctx, job, errUnconfirmedRun, text)
+			return d.recordDispatchFailure(ctx, job, errUnconfirmedRun, text, &failureBaseline)
 		}
 		if final.Outcome == "failed" {
 			if _, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, final.Summary, markerExt(completedReview)); err != nil {
@@ -249,7 +258,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 			return err
 		}
 		if final.Outcome == "passed" {
-			return d.completeReviewPassed(ctx, job, latest, final.Summary, before, text)
+			return d.completeReviewPassed(ctx, job, latest, final.Summary, before, text, &failureBaseline)
 		}
 		if _, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, final.Summary, markerExt(completedReview)); err != nil {
 			return err
@@ -260,7 +269,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 		return err
 	}
 	if (final.Outcome != outcomeReady && final.Outcome != outcomeReported) || !validTaskItems(final.Items) {
-		return d.recordDispatchFailure(ctx, job, errUnconfirmedRun, text)
+		return d.recordDispatchFailure(ctx, job, errUnconfirmedRun, text, &failureBaseline)
 	}
 	if !deliveredTaskItems(final.Items) {
 		if strings.TrimSpace(final.Summary) != "" {
@@ -268,7 +277,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 				return err
 			}
 		}
-		return d.recordDevelopmentUndelivered(ctx, job, text)
+		return d.recordDevelopmentUndelivered(ctx, job, text, &failureBaseline)
 	}
 	summary := final.Summary
 	if final.Outcome == outcomeReported {
@@ -278,7 +287,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 					return errors.Join(err, addErr)
 				}
 			}
-			return d.recordDevelopmentUndelivered(ctx, job, text)
+			return d.recordDevelopmentUndelivered(ctx, job, text, &failureBaseline)
 		}
 	} else {
 		head, err := dispatchCommitAfter(ctx, workDir, branch, before, ancestor, dispatchCommitMessage(latest.Key, latest.Title))
@@ -288,7 +297,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob) error {
 					return errors.Join(err, addErr)
 				}
 			}
-			return d.recordDevelopmentUndelivered(ctx, job, text)
+			return d.recordDevelopmentUndelivered(ctx, job, text, &failureBaseline)
 		}
 		summary += "\n\n" + fmt.Sprintf(text.dispatchCommit, head[:6])
 	}
@@ -325,7 +334,7 @@ func (d *dispatchRun) supersedeFormalRun(ctx context.Context, job dispatchJob, d
 	if !job.review {
 		if err := checkoutUnchanged(ctx, dir, before); err != nil {
 			if _, err := dispatchCommitAfter(ctx, dir, branch, before, ancestor, leftoverCommitMessage(latest.Key, latest.Title)); err != nil {
-				return d.recordDispatchFailure(ctx, job, errDesktopClaimChanged, text)
+				return d.recordDispatchFailure(ctx, job, errDesktopClaimChanged, text, nil)
 			}
 		}
 	}
@@ -459,7 +468,7 @@ func (d *dispatchRun) checkJob(ctx context.Context, job dispatchJob) (*kanban.Ca
 	return card, nil
 }
 
-func (d *dispatchRun) recordDispatchPreparationFailure(ctx context.Context, job dispatchJob, cause error, message string) error {
+func (d *dispatchRun) recordDispatchPreparationFailure(ctx context.Context, job dispatchJob, cause error, message string, baseline **dispatchBlock) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -467,6 +476,9 @@ func (d *dispatchRun) recordDispatchPreparationFailure(ctx context.Context, job 
 		return errors.Join(cause, err)
 	}
 	_, err := d.core.AddComment(ctx, job.actor(), job.id, message)
+	if err == nil {
+		d.stampFailureBaseline(ctx, baseline)
+	}
 	return errors.Join(cause, err)
 }
 
@@ -474,7 +486,7 @@ func (d *dispatchRun) recordDispatchPreparationFailure(ctx context.Context, job 
 // 宿主留在工作树里的改动保持原样，下一次研发开始前会存成 WIP 提交再续做；
 // 返回的错误让调度器在卡片有新变化前不再重复派发，避免坏掉的宿主被不停重试。
 // recordDevelopmentUndelivered 处理宿主声称已交付但桌面端核对不通过的情况：任务留在进行中，等人有新变化后再派。
-func (d *dispatchRun) recordDevelopmentUndelivered(ctx context.Context, job dispatchJob, text desktopText) error {
+func (d *dispatchRun) recordDevelopmentUndelivered(ctx context.Context, job dispatchJob, text desktopText, baseline **dispatchBlock) error {
 	if ctx.Err() != nil {
 		writeCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer stop()
@@ -484,10 +496,13 @@ func (d *dispatchRun) recordDevelopmentUndelivered(ctx context.Context, job disp
 		return errors.Join(errUnconfirmedRun, err)
 	}
 	_, err := d.core.AddComment(ctx, job.actor(), job.id, text.dispatchUndelivered)
+	if err == nil {
+		d.stampFailureBaseline(ctx, baseline)
+	}
 	return errors.Join(errUnconfirmedRun, err)
 }
 
-func (d *dispatchRun) recordDispatchFailure(ctx context.Context, job dispatchJob, cause error, text desktopText) error {
+func (d *dispatchRun) recordDispatchFailure(ctx context.Context, job dispatchJob, cause error, text desktopText, baseline **dispatchBlock) error {
 	if ctx.Err() != nil {
 		// 正常停止时也要写下说明，且排在执行期间到达的人工评论之后。
 		writeCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -498,6 +513,9 @@ func (d *dispatchRun) recordDispatchFailure(ctx context.Context, job dispatchJob
 		return errors.Join(cause, err)
 	}
 	_, err := d.core.AddComment(ctx, job.actor(), job.id, text.dispatchInterrupted)
+	if err == nil {
+		d.stampFailureBaseline(ctx, baseline)
+	}
 	return errors.Join(cause, err)
 }
 

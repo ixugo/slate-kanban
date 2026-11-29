@@ -66,7 +66,7 @@ func TestDesktopDispatchReviewIntegratesApprovedBranch(t *testing.T) {
 	host, calls := newReviewHost("passed")
 	run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
 	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
-	if err := run.handle(t.Context(), job); err != nil {
+	if err := run.handle(t.Context(), job, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := core.GetCardDetail(t.Context(), card.ID)
@@ -103,7 +103,7 @@ func TestDesktopDispatchReviewRetainsDirtyMainAndResumes(t *testing.T) {
 	host, calls := newReviewHost("passed")
 	run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
 	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
-	if err := run.handle(t.Context(), job); err == nil {
+	if err := run.handle(t.Context(), job, nil); err == nil {
 		t.Fatal("dirty main checkout must block integration")
 	}
 	got, err := core.GetCardDetail(t.Context(), card.ID)
@@ -116,7 +116,7 @@ func TestDesktopDispatchReviewRetainsDirtyMainAndResumes(t *testing.T) {
 	if err := os.Remove(dirty); err != nil {
 		t.Fatal(err)
 	}
-	if err := run.handle(t.Context(), job); err != nil {
+	if err := run.handle(t.Context(), job, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err = core.GetCardDetail(t.Context(), card.ID)
@@ -145,7 +145,7 @@ func TestDesktopDispatchReviewResumesPublishedReceipt(t *testing.T) {
 	host, calls := newReviewHost("passed")
 	run := dispatchRun{core: &mergeFinishFailure{dispatchCore: core, fail: true}, host: host, sessions: t.TempDir()}
 	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
-	if err := run.handle(t.Context(), job); err == nil {
+	if err := run.handle(t.Context(), job, nil); err == nil {
 		t.Fatal("simulated handoff failure was not reported")
 	}
 	published := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
@@ -157,7 +157,7 @@ func TestDesktopDispatchReviewResumesPublishedReceipt(t *testing.T) {
 		t.Fatal("Git integration did not reach main before failed handoff", err)
 	}
 	restarted := dispatchRun{core: core, host: host, sessions: run.sessions}
-	if err := restarted.handle(t.Context(), job); err != nil {
+	if err := restarted.handle(t.Context(), job, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err = core.GetCardDetail(t.Context(), card.ID)
@@ -177,7 +177,7 @@ func TestDesktopDispatchReviewReturnsConflictToDevelopment(t *testing.T) {
 	host, calls := newReviewHost("passed")
 	run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
 	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
-	if err := run.handle(t.Context(), job); err != nil {
+	if err := run.handle(t.Context(), job, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := core.GetCardDetail(t.Context(), card.ID)
@@ -216,18 +216,18 @@ func TestDesktopDispatchConflictIsResolvedByRebaseAndMerged(t *testing.T) {
 	}
 	run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
 	review := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
-	if err := run.handle(t.Context(), review); err != nil {
+	if err := run.handle(t.Context(), review, nil); err != nil {
 		t.Fatal(err)
 	}
 	develop := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "pi", flow: flow, project: board.ProjectPath}
-	if err := run.handle(t.Context(), develop); err != nil {
+	if err := run.handle(t.Context(), develop, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := core.GetCardDetail(t.Context(), card.ID)
 	if err != nil || !rebased || got.ColumnID != flow.review {
 		t.Fatalf("rebased development was not handed off to review: column=%d rebased=%v err=%v", got.ColumnID, rebased, err)
 	}
-	if err := run.handle(t.Context(), review); err != nil {
+	if err := run.handle(t.Context(), review, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err = core.GetCardDetail(t.Context(), card.ID)
@@ -246,7 +246,7 @@ func TestDesktopDispatchReviewSkipsIntegrationWithoutNewCommits(t *testing.T) {
 	host, _ := newReviewHost("passed")
 	run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
 	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
-	if err := run.handle(t.Context(), job); err != nil {
+	if err := run.handle(t.Context(), job, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := core.GetCardDetail(t.Context(), card.ID)
@@ -267,14 +267,14 @@ func TestDesktopDispatchReviewReviewsAgainWhenBranchMovedAfterApproval(t *testin
 	host, calls := newReviewHost("passed")
 	run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
 	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "pi", flow: flow, project: board.ProjectPath}
-	if err := run.handle(t.Context(), job); err == nil {
+	if err := run.handle(t.Context(), job, nil); err == nil {
 		t.Fatal("dirty main checkout must block integration")
 	}
 	if err := os.Remove(dirty); err != nil {
 		t.Fatal(err)
 	}
 	mergeTestCommit(t, source, "more.txt", "unreviewed\n")
-	if err := run.handle(t.Context(), job); err != nil {
+	if err := run.handle(t.Context(), job, nil); err != nil {
 		t.Fatal(err)
 	}
 	if calls.Load() != 2 {

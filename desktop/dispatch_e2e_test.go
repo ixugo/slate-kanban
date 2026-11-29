@@ -220,7 +220,7 @@ func TestDesktopDispatchClaudeCrashResumesFromLeftoverWork(t *testing.T) {
 	mainBefore := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
 	run := dispatchRun{core: core, host: localDispatchHost, sessions: t.TempDir()}
 	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "claude", flow: flow, project: board.ProjectPath}
-	if err := run.handle(ctx, job); !errors.Is(err, errUnconfirmedRun) {
+	if err := run.handle(ctx, job, nil); !errors.Is(err, errUnconfirmedRun) {
 		t.Fatalf("a crashed host must be reported as unconfirmed, got %v", err)
 	}
 	got, err := core.GetCardDetail(ctx, card.ID)
@@ -240,7 +240,7 @@ func TestDesktopDispatchClaudeCrashResumesFromLeftoverWork(t *testing.T) {
 
 	t.Setenv("FAKE_CLAUDE_FAIL", "")
 	t.Setenv("FAKE_CLAUDE_CONTENT", "fixed by claude")
-	if err := run.handle(ctx, job); err != nil {
+	if err := run.handle(ctx, job, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err = core.GetCardDetail(ctx, card.ID)
@@ -271,14 +271,14 @@ func TestDesktopDispatchClaudeReviewFailureReturnsTaskWithoutMerge(t *testing.T)
 	mainBefore := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
 	run := dispatchRun{core: core, host: localDispatchHost, sessions: t.TempDir()}
 	devJob := dispatchJob{id: card.ID, engineer: *board.Engineers[0], host: "claude", flow: flow, project: board.ProjectPath}
-	if err := run.handle(ctx, devJob); err != nil {
+	if err := run.handle(ctx, devJob, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := core.GetCardDetail(ctx, card.ID); err != nil || got.ColumnID != flow.review {
 		t.Fatalf("development must hand off to review: err=%v card=%+v", err, got)
 	}
 	reviewJob := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], host: "claude", flow: flow, project: board.ProjectPath}
-	if err := run.handle(ctx, reviewJob); err != nil {
+	if err := run.handle(ctx, reviewJob, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := core.GetCardDetail(ctx, card.ID)
