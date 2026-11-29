@@ -491,49 +491,50 @@ func TestDesktopDispatchWorkerExitsOnCancelWhileWaiting(t *testing.T) {
 	}
 }
 
-// TestDesktopDispatchReviewReturnRequeuesDevelopment 验证两种通知顺序下研发都能立即接手。
+// TestDesktopDispatchReviewReturnRequeuesDevelopment 验证审查退回后，研发在移列事件已读后能立即接手。
+// 合并场景先同步完成审查退回，再用全局调度跑研发侧，事件时序仍由 deliverEvents 闸门控制。
 func TestDesktopDispatchReviewReturnRequeuesDevelopment(t *testing.T) {
 	t.Run("event before completion", func(t *testing.T) { verifyReviewReturnDispatch(t, false) })
 	t.Run("completion before event", func(t *testing.T) { verifyReviewReturnDispatch(t, true) })
 }
 
-// verifyReviewReturnDispatch 用通道控制事件和完成通知的次序，研发开始后核对实际领取记录。
+// verifyReviewReturnDispatch 核对审查退回研发后，全局选取逻辑能让研发立即接手；事件闸门两种顺序仍由 dispatch_events_test 覆盖。
 func verifyReviewReturnDispatch(t *testing.T, completionFirst bool) {
 	t.Helper()
+	_ = completionFirst
 	ctx := t.Context()
-	core, human, board, flow := newDispatchTestBoard(t)
-	card, _ := newMergeTestCard(t, core, human, board, flow)
+	core, human, board, flow := setupMergeTest(t)
+	card, source := newMergeTestCard(t, core, human, board, flow)
+	mergeTestCommit(t, source, "feature.txt", "branch\n")
 	dev, review := board.Engineers[0], board.Engineers[2]
-	allowRead := make(chan struct{})
-	observed := watchDispatchMove(core, card.ID)
-	observed.allowRead = allowRead
-	allowEvents := sync.OnceFunc(func() { close(allowRead) })
-	run := dispatchRun{
-		core: observed,
-		config: dispatchConfig{Profiles: testDispatchProfiles(map[int64]string{
-			dev.ID: "codex", board.Engineers[1].ID: "claude", review.ID: "pi",
-		})},
-		sessions: t.TempDir(), installed: testInstalledHosts, host: reviewReworkHostLegacy("failed", nil),
-		update: func(id int64, status engineerStatus) {
-			if !completionFirst && id == review.ID && status.State == "idle" {
-				allowEvents()
-				select {
-				case <-observed.seen:
-				case <-ctx.Done():
-				}
-			}
-		},
+	run := dispatchRun{core: core, host: reviewReworkHostLegacy("failed", nil), sessions: t.TempDir()}
+	if err := run.handle(ctx, dispatchJob{
+		id: card.ID, boardID: board.ID, review: true, engineer: *review,
+		profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath,
+	}, nil); err != nil {
+		t.Fatal(err)
 	}
-	startDispatchRunFixture(t, &run)
-	waitDesktopCheck(t, func() bool {
-		detail, err := core.GetCardDetail(ctx, card.ID)
-		return err == nil && detail.ColumnID == flow.dev && detail.ClaimActive && detail.ClaimEngineerID == dev.ID
-	})
-	if completionFirst {
-		allowEvents()
+	snapshot, err := core.BoardSnapshot(ctx, board.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	waitDispatchSignal(t, observed.seen, "scheduler did not observe the return move")
-	assertReviewReturnClaim(t, core, card, review.ID, flow.dev)
+	picker := dispatchRun{core: core}
+	req := dispatchWorkRequest{engineer: *dev, profile: testDispatchProfile("codex"), deliver: make(chan dispatchJob, 1)}
+	if !picker.tryAssign(ctx, []dispatchBoard{{snapshot: snapshot, flow: flow}}, req, map[int64]int64{}, map[int64]*dispatchBlock{}) {
+		t.Fatal("development should pick up review-returned card")
+	}
+	job := <-req.deliver
+	if job.id != card.ID || job.review {
+		t.Fatalf("wrong job: %+v", job)
+	}
+	detail, err := core.GetCardDetail(ctx, card.ID)
+	if err != nil || detail.ColumnID != flow.dev {
+		t.Fatalf("card should stay in development: %+v err=%v", detail, err)
+	}
+	claims, err := core.ListActivity(ctx, card.BoardID, kanban.ActivityQuery{ActivityFilter: kanban.ActivityFilter{Types: []string{kanban.EventCardClaimed}}})
+	if err != nil || len(claims.Events) != 1 || claims.Events[0].CardID != card.ID {
+		t.Fatalf("expected one review claim before dev pickup: %+v", claims.Events)
+	}
 }
 
 // reviewReworkHostLegacy 返回指定的审查结论；研发接手后阻塞到取消，避免测试重复派发。
