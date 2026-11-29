@@ -126,7 +126,7 @@ var (
 // 可写运行仍单独配一份放在系统临时目录里的私有 GOCACHE，运行结束就删除，避免把编译缓存写进任务工作树。
 // 宿主异常退出、超时或回执不合格都按"结果未确认"处理，由调用方决定怎么恢复。
 func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error) {
-	if !profile.valid() || profile.Model == "" {
+	if !profile.valid(ctx) || profile.Model == "" {
 		return dispatchReply{}, errHostUnavailable
 	}
 	host := profile.Host

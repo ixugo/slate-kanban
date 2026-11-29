@@ -146,7 +146,7 @@ func (d *desktopDispatch) toggle(ctx context.Context, enabled bool) error {
 			return &dispatchSettingsError{"engineer", "engineer roster is unavailable"}
 		}
 		installed := desktopHostAvailability()
-		if !slices.ContainsFunc(engineers, func(e *kanban.Engineer) bool { return cfg.Profiles[e.ID].available(installed) }) {
+		if !slices.ContainsFunc(engineers, func(e *kanban.Engineer) bool { return cfg.Profiles[e.ID].available(ctx, installed) }) {
 			return &dispatchSettingsError{"host", "enabled dispatch needs at least one available engineer"}
 		}
 	}
@@ -161,7 +161,7 @@ func (d *desktopDispatch) setProfile(ctx context.Context, id int64, profile disp
 	if d.closed {
 		return errors.New("desktop dispatch is shutting down")
 	}
-	if !profile.valid() {
+	if !profile.valid(ctx) {
 		return &dispatchSettingsError{"profile", "invalid host, model or effort"}
 	}
 	engineers, err := d.core.ListEngineers(ctx)
@@ -301,7 +301,7 @@ func (d *desktopDispatch) state(ctx context.Context) dispatchState {
 	state.Engineers = engineers
 	for _, engineer := range engineers {
 		status := statuses[engineer.ID]
-		status.Available = state.Config.Profiles[engineer.ID].available(installed)
+		status.Available = state.Config.Profiles[engineer.ID].available(ctx, installed)
 		if status.State == "" {
 			status.State = "idle"
 		}

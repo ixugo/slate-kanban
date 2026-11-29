@@ -16,7 +16,7 @@ import { validateDraft, type Draft, type DraftError } from '@/features/settings/
 import type { Engineer, EngineerKind } from '@/lib/api/types'
 import { ENGINEER_NAME_MAX, ENGINEER_PROMPT_MAX } from '@/lib/limits'
 import { useDispatchLabels } from '@/features/agents/dispatchLabels'
-import { EMPTY_PROFILE, validDispatchProfile, type DispatchHost, type DispatchProfile } from '@/features/agents/useDispatchSettings'
+import { EMPTY_PROFILE, useDispatchModels, validDispatchProfile, type DispatchHost, type DispatchProfile } from '@/features/agents/useDispatchSettings'
 import { EngineerDispatchFields } from './EngineerDispatchFields'
 
 interface Props {
@@ -40,6 +40,9 @@ export function EngineerDialog({ draft, all, busy, desktop, submitError, onClose
   const [profileDraft, setProfileDraft] = useState<DispatchProfile | null>(null)
   const [profileError, setProfileError] = useState(false)
   const profile = profileDraft ?? desktop?.profile ?? EMPTY_PROFILE
+  const dialogHost = desktop?.hosts.find((item) => item.id === profile.host)
+  const { data: catalogModels } = useDispatchModels(desktop?.bridge ?? '', dialogHost)
+  const catalogModel = catalogModels?.find((item) => item.id === profile.model)
   const isNew = draft.id === 0
 
   const submit = (e: FormEvent) => {
@@ -50,7 +53,7 @@ export function EngineerDialog({ draft, all, busy, desktop, submitError, onClose
     setError(found)
     if (found) return
     const selected = { ...profile, model: profile.model.trim() }
-    const invalid = desktop !== undefined && !validDispatchProfile(selected, desktop.hosts.find((host) => host.id === selected.host))
+    const invalid = desktop !== undefined && !validDispatchProfile(selected, dialogHost, catalogModel)
     setProfileError(invalid)
     if (!invalid) onSubmit(next, desktop ? selected : undefined)
   }

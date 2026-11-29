@@ -431,7 +431,7 @@ func (d *dispatchRun) refreshWorkers(ctx context.Context, schedule *dispatchSche
 	engineers, err := d.core.ListEngineers(ctx)
 	desired := make(map[int64]*kanban.Engineer)
 	for _, engineer := range engineers {
-		if d.config.Profiles[engineer.ID].available(installed) {
+		if d.config.Profiles[engineer.ID].available(ctx, installed) {
 			desired[engineer.ID] = engineer
 		}
 	}
@@ -439,7 +439,7 @@ func (d *dispatchRun) refreshWorkers(ctx context.Context, schedule *dispatchSche
 		e := desired[id]
 		profile := d.config.Profiles[id]
 		rosterChanged := err == nil && (e == nil || worker.review != (e.Kind == kanban.EngineerReview))
-		if rosterChanged || worker.profile != profile || !profile.available(installed) {
+		if rosterChanged || worker.profile != profile || !profile.available(ctx, installed) {
 			worker.cancel()
 			<-worker.done
 			delete(schedule.workers, id)

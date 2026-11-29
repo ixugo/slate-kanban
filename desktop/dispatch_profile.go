@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"regexp"
 	"slices"
 )
@@ -34,19 +35,60 @@ func dispatchHostSpec(id string) *hostSpec {
 	return nil
 }
 
-// valid 允许保存未完成配置，但有值的字段必须符合所选工具的参数格式。
-func (p dispatchProfile) valid() bool {
+// allowedEfforts 返回当前配置允许的 effort 档位；fullCatalog 为真时会按需读完整目录（保存时用）。
+func (p dispatchProfile) allowedEfforts(ctx context.Context, fullCatalog bool) []string {
+	host := dispatchHostSpec(p.Host)
+	if host == nil || p.Model == "" {
+		return nil
+	}
+	var models []dispatchModel
+	if fullCatalog {
+		models = cachedDispatchModels(ctx, p.Host)
+	} else {
+		models = dispatchModelsFromDisk(p.Host)
+	}
+	for _, model := range models {
+		if model.ID == p.Model && len(model.Efforts) > 0 {
+			return model.Efforts
+		}
+	}
+	return host.efforts
+}
+
+// valid 允许保存未完成配置；目录已知模型档位时 effort 必须在模型列表里，否则仍按工具档位校验。
+func (p dispatchProfile) valid(ctx context.Context) bool {
 	if p.Host == "" {
 		return p.Model == "" && p.Effort == ""
 	}
 	host := dispatchHostSpec(p.Host)
-	return host != nil && (p.Model == "" || validDispatchModel(p.Model)) &&
-		(p.Effort == "" || slices.Contains(host.efforts, p.Effort))
+	if host == nil {
+		return false
+	}
+	if p.Model != "" && !validDispatchModel(p.Model) {
+		return false
+	}
+	if p.Effort == "" {
+		return true
+	}
+	return slices.Contains(p.allowedEfforts(ctx, true), p.Effort)
 }
 
-// available 只在模型明确、配置合法且本机能找到工具时返回可用。
-func (p dispatchProfile) available(installed map[string]bool) bool {
-	return p.Model != "" && p.valid() && installed[p.Host]
+// available 只在模型明确、配置合法且本机能找到工具时返回可用；热路径只读磁盘缓存里的目录。
+func (p dispatchProfile) available(ctx context.Context, installed map[string]bool) bool {
+	if p.Model == "" || !installed[p.Host] {
+		return false
+	}
+	host := dispatchHostSpec(p.Host)
+	if host == nil {
+		return false
+	}
+	if !validDispatchModel(p.Model) {
+		return false
+	}
+	if p.Effort == "" {
+		return true
+	}
+	return slices.Contains(p.allowedEfforts(ctx, false), p.Effort)
 }
 
 // modelArgs 将选定的推理档位映射到四种 CLI 的会话级参数，空档位沿用工具默认值。

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -17,7 +18,35 @@ const (
 	// 模型目录只在编辑工程师时按需读取，限制等待时间及缓存文件大小。
 	dispatchCatalogTimeout = 10 * time.Second
 	dispatchCatalogMax     = 4 << 20
+	dispatchCatalogTTL     = time.Minute
 )
+
+var (
+	dispatchCatalogMu    sync.RWMutex
+	dispatchCatalogCache = map[string]dispatchCatalogEntry{}
+)
+
+type dispatchCatalogEntry struct {
+	models []dispatchModel
+	at     time.Time
+}
+
+// cachedDispatchModels 带短时内存缓存地读取模型目录，避免调度循环频繁拉起 CLI。
+func cachedDispatchModels(ctx context.Context, host string) []dispatchModel {
+	now := time.Now()
+	dispatchCatalogMu.RLock()
+	if entry, ok := dispatchCatalogCache[host]; ok && now.Sub(entry.at) < dispatchCatalogTTL {
+		models := entry.models
+		dispatchCatalogMu.RUnlock()
+		return models
+	}
+	dispatchCatalogMu.RUnlock()
+	models := listDispatchModels(ctx, host)
+	dispatchCatalogMu.Lock()
+	dispatchCatalogCache[host] = dispatchCatalogEntry{models: models, at: now}
+	dispatchCatalogMu.Unlock()
+	return models
+}
 
 type dispatchModel struct {
 	ID      string   `json:"id"`
@@ -46,24 +75,43 @@ func listDispatchModels(ctx context.Context, host string) []dispatchModel {
 	return slices.CompactFunc(models, func(a, b dispatchModel) bool { return a.ID == b.ID })
 }
 
-// codexDispatchModels 优先使用 Codex 已有的本地模型缓存，缺失时读 CLI 内置目录，不请求远程刷新。
-func codexDispatchModels(ctx context.Context) []dispatchModel {
+// codexDispatchModelsFromDisk 只读 Codex 本地 models_cache.json，不拉起 CLI。
+func codexDispatchModelsFromDisk() []dispatchModel {
 	dir := os.Getenv("CODEX_HOME")
 	if dir == "" {
 		if home, err := os.UserHomeDir(); err == nil {
 			dir = filepath.Join(home, ".codex")
 		}
 	}
-	if dir != "" {
-		if file, err := os.Open(filepath.Join(dir, "models_cache.json")); err == nil {
-			raw, readErr := io.ReadAll(io.LimitReader(file, dispatchCatalogMax+1))
-			closeErr := file.Close()
-			if readErr == nil && closeErr == nil && len(raw) <= dispatchCatalogMax {
-				if models := parseCodexDispatchModels(raw); len(models) > 0 {
-					return models
-				}
-			}
-		}
+	if dir == "" {
+		return nil
+	}
+	file, err := os.Open(filepath.Join(dir, "models_cache.json"))
+	if err != nil {
+		return nil
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(file, dispatchCatalogMax+1))
+	closeErr := file.Close()
+	if readErr != nil || closeErr != nil || len(raw) > dispatchCatalogMax {
+		return nil
+	}
+	return parseCodexDispatchModels(raw)
+}
+
+// dispatchModelsFromDisk 供调度热路径查模型档位，避免频繁拉起 CLI。
+func dispatchModelsFromDisk(host string) []dispatchModel {
+	switch host {
+	case "codex":
+		return codexDispatchModelsFromDisk()
+	default:
+		return nil
+	}
+}
+
+// codexDispatchModels 优先使用 Codex 已有的本地模型缓存，缺失时读 CLI 内置目录，不请求远程刷新。
+func codexDispatchModels(ctx context.Context) []dispatchModel {
+	if models := codexDispatchModelsFromDisk(); len(models) > 0 {
+		return models
 	}
 	return parseCodexDispatchModels(runDispatchCatalog(ctx, "codex", "debug", "models", "--bundled"))
 }

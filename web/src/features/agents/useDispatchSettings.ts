@@ -98,10 +98,18 @@ export function useDispatchModels(bridge: string, host?: DispatchHost) {
   })
 }
 
-/** 模型列表可能因自定义供应商不完整，明确填写的合规模型 ID 也可以保存。 */
-export function validDispatchProfile(profile: DispatchProfile, host?: DispatchHost) {
+/** 根据工具与目录模型条目算出 effort 下拉可选档位。 */
+export function dispatchEffortChoices(profile: DispatchProfile, host?: DispatchHost, model?: DispatchModel): string[] {
+  if (model?.id === profile.model && model.efforts?.length) return model.efforts
+  return host?.efforts ?? []
+}
+
+/** 目录里该模型有档位列表时校验所选 effort，自定义模型仍按工具档位校验。 */
+export function validDispatchProfile(profile: DispatchProfile, host?: DispatchHost, model?: DispatchModel) {
   if (!profile.host) return !profile.model && !profile.effort
+  const catalogEfforts = model?.id === profile.model && model.efforts?.length ? model.efforts : null
+  const efforts = catalogEfforts ?? host?.efforts ?? []
   return Boolean(host) &&
     (!profile.model || (profile.model.length <= DISPATCH_MODEL_MAX && /^[A-Za-z0-9][A-Za-z0-9_.:/+@-]*$/.test(profile.model))) &&
-    (!profile.effort || Boolean(host?.efforts.includes(profile.effort)))
+    (!profile.effort || efforts.includes(profile.effort))
 }

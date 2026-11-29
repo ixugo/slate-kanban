@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -34,13 +35,60 @@ func TestDispatchProfileAvailability(t *testing.T) {
 		{"omp auto", dispatchProfile{Host: "on-my-pi", Model: "provider/model", Effort: "auto"}, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.profile.valid() != tc.valid || tc.profile.available(map[string]bool{"codex": true, "pi": true, "on-my-pi": true}) != tc.ready {
+			ctx := context.Background()
+			installed := map[string]bool{"codex": true, "pi": true, "on-my-pi": true}
+			if tc.profile.valid(ctx) != tc.valid || tc.profile.available(ctx, installed) != tc.ready {
 				t.Fatalf("unexpected validity or availability for %+v", tc.profile)
 			}
 		})
 	}
 	if _, err := localDispatchHost(t.Context(), dispatchProfile{Host: "codex"}, t.TempDir(), "unused", true, dispatchSession{}); !errors.Is(err, errHostUnavailable) {
 		t.Fatalf("missing model must be rejected before starting an executable: %v", err)
+	}
+}
+
+// TestDispatchProfileModelEfforts 验证 Codex 模型目录有档位列表时，不能保存或启用宿主全局档位里但模型不支持的 effort。
+func TestDispatchProfileModelEfforts(t *testing.T) {
+	dir := t.TempDir()
+	cache := filepath.Join(dir, "models_cache.json")
+	raw := `{"models":[{"slug":"gpt-5.6-luna","visibility":"list","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"},{"effort":"max"}]}]}`
+	if err := os.WriteFile(cache, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", dir)
+	ctx := context.Background()
+	installed := map[string]bool{"codex": true}
+	luna := dispatchProfile{Host: "codex", Model: "gpt-5.6-luna", Effort: "none"}
+	if luna.valid(ctx) || luna.available(ctx, installed) {
+		t.Fatal("none 不在该模型档位内，应判定无效且不可用")
+	}
+	luna.Effort = "high"
+	if !luna.valid(ctx) || !luna.available(ctx, installed) {
+		t.Fatal("high 在模型档位内，应可用")
+	}
+	custom := dispatchProfile{Host: "codex", Model: "vendor/custom-model", Effort: "none"}
+	if !custom.valid(ctx) || !custom.available(ctx, installed) {
+		t.Fatal("目录外的自定义模型仍按工具档位校验，none 应合法")
+	}
+	installFakeClaude(t)
+	core, _, board, _ := newDispatchTestBoard(t)
+	d := newDesktopDispatch(core, t.TempDir(), nil)
+	t.Cleanup(d.close)
+	legacy := dispatchProfile{Host: "codex", Model: "gpt-5.6-luna", Effort: "none"}
+	cfg := dispatchConfig{Profiles: map[int64]dispatchProfile{board.Engineers[0].ID: legacy}}
+	if err := saveDispatchConfig(d.file, cfg); err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	d.config = cfg
+	d.mu.Unlock()
+	state := d.state(ctx)
+	if state.Status[board.Engineers[0].ID].Available {
+		t.Fatal("已保存的非法 effort 在状态里应显示不可用")
+	}
+	bad := dispatchProfile{Host: "codex", Model: "gpt-5.6-luna", Effort: "none"}
+	if err := d.setProfile(ctx, board.Engineers[0].ID, bad); dispatchSettingsCode(err) != "profile" {
+		t.Fatalf("保存非法 effort 应被拒: %v", err)
 	}
 }
 
