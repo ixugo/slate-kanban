@@ -262,7 +262,11 @@ func (a API) finishCard(ctx context.Context, actor kanban.Actor, in finishCardIn
 
 // commentCard 写一条评论，返回写下的评论。
 func (a API) commentCard(ctx context.Context, actor kanban.Actor, in commentCardIn) (any, error) {
-	return a.core.AddComment(ctx, actor, in.CardID, in.Body)
+	written, err := a.core.AddComment(ctx, actor, in.CardID, in.Body)
+	if err != nil {
+		return nil, err
+	}
+	return written.Comment, nil
 }
 
 // createCard 以 agent 的字段创建任务。

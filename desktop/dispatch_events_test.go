@@ -218,7 +218,7 @@ func TestDesktopDispatchMoveBeforeFailureCompletionRequeues(t *testing.T) {
 	core, human, board, flow := newDispatchTestBoard(t)
 	failed := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Race on failure", ColumnID: flow.dev, Priority: 2})
 	createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Lower priority", ColumnID: flow.dev, Priority: 1})
-	deliverEvents, blockRecorded := make(chan struct{}), make(chan struct{})
+	deliverEvents, blockRecorded, moved := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	observed := watchDispatchMove(core, failed.ID)
 	observed.allowRead = deliverEvents
 	recordBlock := sync.OnceFunc(func() { close(blockRecorded) })
@@ -235,6 +235,11 @@ func TestDesktopDispatchMoveBeforeFailureCompletionRequeues(t *testing.T) {
 			}
 			if status.State == "blocked" {
 				recordBlock()
+				// 等人工移列提交后再让完成通知出队，保证"移列先于完成通知"的顺序稳定。
+				select {
+				case <-moved:
+				case <-ctx.Done():
+				}
 			}
 		},
 		host: func(ctx context.Context, _, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
@@ -250,6 +255,7 @@ func TestDesktopDispatchMoveBeforeFailureCompletionRequeues(t *testing.T) {
 	if _, err := core.MoveCard(ctx, human, failed.ID, kanban.MoveCardInput{ColumnID: flow.todo}); err != nil {
 		t.Fatal(err)
 	}
+	close(moved)
 	close(deliverEvents)
 	assertNextDispatch(t, assigned, failed.ID)
 }

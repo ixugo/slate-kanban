@@ -71,14 +71,15 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		}
 		return err
 	}
-	if !job.matches(card) {
-		return nil
-	}
+	// 租约一拿到就注册释放，之后即使发现任务已被人移走而提前返回，也不会留下悬空租约。
 	defer func() {
 		release, stop := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 		defer stop()
 		releaseSnap, _ = d.core.ReleaseCard(release, job.actor(), job.id)
 	}()
+	if !job.matches(card) {
+		return nil
+	}
 	// 每次派发读取当前界面语言，让规划、正式执行和桌面端生成的留言使用同一种语言。
 	text := desktopTexts["en"]
 	if d.text != nil {

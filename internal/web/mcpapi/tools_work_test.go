@@ -504,3 +504,22 @@ func TestEngineerSlots(t *testing.T) {
 		}
 	}
 }
+
+// TestCommentCardResponseHasNoInternalFields 确认 comment_card 只返回评论本身，
+// 不暴露写评论事务内部用的事件序号，客户端看到的结构和以前一致。
+func TestCommentCardResponseHasNoInternalFields(t *testing.T) {
+	s := newStack(t)
+	b := s.seed(t, "SLATE")
+	c := s.card(t, b, b.doing, "写文档")
+	sess := s.agent(t, "claude")
+
+	got := ok(t, sess, "comment_card", map[string]any{"card_id": c.ID, "body": "一条评论"}).Data
+	if got["body"] != "一条评论" || got["card_id"] != float64(c.ID) {
+		t.Fatalf("应该返回写下的评论: %v", got)
+	}
+	for _, internal := range []string{"EventSeq", "event_seq", "Comment"} {
+		if _, exists := got[internal]; exists {
+			t.Errorf("响应不应包含内部字段 %s: %v", internal, got)
+		}
+	}
+}
