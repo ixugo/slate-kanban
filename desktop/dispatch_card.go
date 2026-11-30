@@ -53,6 +53,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		release, stop := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 		defer stop()
 		*completion = d.bindFailureBaseline(release, job, failureBaseline, releaseSnap)
+		d.scheduleHostRetry(*completion, err, job.retries)
 	}()
 	card, err := d.core.GetCardDetail(ctx, job.id)
 	if err != nil {
@@ -313,6 +314,21 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	}
 	_, err = d.core.FinishCardWithExt(ctx, job.actor(), job.id, kanban.FinishCardInput{Summary: summary, ColumnID: job.flow.review, Branch: branch, Version: &latest.Version, Top: true}, markerExt(completedDevelopment))
 	return err
+}
+
+// scheduleHostRetry 给宿主进程故障造成的屏蔽排一次自动放行。
+// 网络中断、账号或额度故障通常过几分钟就恢复，如果一直等人来改任务，所有故障的任务都会无声停住。
+// 间隔按已放行的次数从 retryDelays（默认 dispatchBackoff）里取，用完就不再排期，
+// 改回等任务有新变化，避免坏掉的宿主被无限重试。宿主跑完但内容不合格的故障不排期。
+func (d *dispatchRun) scheduleHostRetry(block *dispatchBlock, cause error, used int) {
+	delays := d.retryDelays
+	if delays == nil {
+		delays = dispatchBackoff[:]
+	}
+	if block == nil || !errors.Is(cause, errHostRunFailed) || used >= len(delays) {
+		return
+	}
+	block.retryAt, block.retries = time.Now().Add(delays[used]), used+1
 }
 
 // changedDuringRun 在正式执行出错后重读任务，判断人是否在执行期间改动了它（版本或人工评论变化，列不变）。

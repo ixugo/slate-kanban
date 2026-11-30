@@ -94,12 +94,18 @@ type dispatchJob struct {
 	profile  dispatchProfile
 	flow     dispatchFlow
 	project  string
+	// retries 是这张任务此前已经自动放行重试的次数，来自它被屏蔽时的记录。
+	retries int
 }
 
 // dispatchBlock 记录故障后的任务版本和已发生的事件，区分新变化和迟到通知。
+// retryAt 非零表示这是宿主进程故障造成的屏蔽，到点后自动放行一次；retries 是已经放行的次数。
+// 两者都为零的屏蔽只能由任务的新变化解除。
 type dispatchBlock struct {
 	version int64
 	seq     int64
+	retryAt time.Time
+	retries int
 }
 
 type dispatchCompletion struct {
@@ -179,6 +185,10 @@ type dispatchRun struct {
 	installed func() map[string]bool
 	// renewEvery 是后台检查任务归属、续租约的间隔，零值用 dispatchRenewEvery；测试里调小以免干等。
 	renewEvery time.Duration
+	// refreshEvery 是不依赖通知的定时刷新间隔，零值用 dispatchRefreshInterval；测试里调小以免干等。
+	refreshEvery time.Duration
+	// retryDelays 是宿主进程故障后依次自动放行重试的间隔，用完不再放行；零值用 dispatchBackoff。
+	retryDelays []time.Duration
 
 	devWork, reviewWork chan dispatchWorkRequest
 	completed           chan dispatchCompletion
@@ -211,9 +221,10 @@ func (d *dispatchRun) run(ctx context.Context) {
 	schedule.mu.Lock()
 	d.refresh(ctx, &schedule, &workers)
 	schedule.mu.Unlock()
-	refreshTick := time.NewTicker(dispatchRefreshInterval)
+	refreshEvery := cmp.Or(d.refreshEvery, dispatchRefreshInterval)
+	refreshTick := time.NewTicker(refreshEvery)
 	defer refreshTick.Stop()
-	eventTick := time.NewTicker(dispatchRefreshInterval)
+	eventTick := time.NewTicker(refreshEvery)
 	defer eventTick.Stop()
 	var observing sync.WaitGroup
 	observing.Go(func() { d.pollBoardEvents(ctx, changed, eventTick, &schedule, observer) })
@@ -555,7 +566,7 @@ func (d *dispatchRun) pickDispatchJob(boards []dispatchBoard, req dispatchWorkRe
 				job = dispatchJob{
 					id: card.ID, boardID: snapshot.ID, cardKey: card.Key,
 					review: req.review, engineer: *snapshot.Engineers[index], profile: req.profile,
-					flow: board.flow, project: snapshot.ProjectPath,
+					flow: board.flow, project: snapshot.ProjectPath, retries: blockRetries(blocked[card.ID]),
 				}
 			}
 		}
@@ -563,7 +574,8 @@ func (d *dispatchRun) pickDispatchJob(boards []dispatchBoard, req dispatchWorkRe
 	return job, best != nil
 }
 
-// dispatchCardAvailable 保留原来的阶段、依赖、人工专线、工程师绑定和失败版本过滤规则。
+// dispatchCardAvailable 保留原来的阶段、依赖、人工专线、工程师绑定和失败版本过滤规则；
+// 宿主进程故障造成的屏蔽到点后也放行一次。
 func dispatchCardAvailable(card *kanban.CardView, flow dispatchFlow, req dispatchWorkRequest, reserved map[int64]bool, blocked map[int64]*dispatchBlock) bool {
 	if req.review {
 		if card.ColumnID != flow.review {
@@ -574,7 +586,7 @@ func dispatchCardAvailable(card *kanban.CardView, flow dispatchFlow, req dispatc
 	}
 	block := blocked[card.ID]
 	return !card.Waiting && !card.HumanOnly && !card.ClaimActive && !reserved[card.ID] &&
-		(block == nil || (block.version != 0 && card.Version > block.version)) &&
+		(block == nil || (block.version != 0 && card.Version > block.version) || block.retryDue()) &&
 		(req.review || card.EngineerID == 0 || card.EngineerID == req.engineer.ID)
 }
 
@@ -624,7 +636,7 @@ func (d *dispatchRun) worker(ctx context.Context, workCh chan<- dispatchWorkRequ
 		result := dispatchCompletion{job: job, block: block, cancelled: ctx.Done()}
 		status := engineerStatus{State: "idle"}
 		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, errDispatchPlanSuperseded) {
-			status = engineerStatus{State: "blocked", CardID: job.id, BoardID: job.boardID, CardKey: job.cardKey}
+			status = job.blockedStatus(block)
 		}
 		d.update(job.engineer.ID, status)
 		select {
@@ -638,6 +650,15 @@ func (d *dispatchRun) worker(ctx context.Context, workCh chan<- dispatchWorkRequ
 // status 保留运行中的任务所属看板和任务编号，供全局调度页面展示。
 func (j dispatchJob) status(state string) engineerStatus {
 	return engineerStatus{State: state, CardID: j.id, BoardID: j.boardID, CardKey: j.cardKey}
+}
+
+// blockedStatus 生成故障后的工程师状态；已排自动放行的故障带上下次重试时间，页面在状态后显示它。
+func (j dispatchJob) blockedStatus(block *dispatchBlock) engineerStatus {
+	status := j.status("blocked")
+	if block != nil {
+		status.Retry = block.retryAt
+	}
+	return status
 }
 
 // actor 返回这位工程师在看板上留下记录时使用的身份，名字就是工程师名。

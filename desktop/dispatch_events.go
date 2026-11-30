@@ -143,6 +143,19 @@ func (block *dispatchBlock) supersededBy(seq int64) bool {
 	return block.seq > 0 && seq > block.seq
 }
 
+// retryDue 判断宿主进程故障造成的屏蔽是否已到自动放行的时间；没有排期的屏蔽永远不到点。
+func (block *dispatchBlock) retryDue() bool {
+	return !block.retryAt.IsZero() && !time.Now().Before(block.retryAt)
+}
+
+// blockRetries 返回屏蔽记录里已经自动放行的次数，任务没有被屏蔽时为零。
+func blockRetries(block *dispatchBlock) int {
+	if block == nil {
+		return 0
+	}
+	return block.retries
+}
+
 // apply 解除已结束任务的屏蔽，并保留活跃任务的新变化供完成通知核对。
 // 处理开销与活跃任务数及本批变化涉及的任务数成正比。
 func (changes dispatchCardChanges) apply(flow dispatchFlow, active, activeChangeSeq map[int64]int64, blocked map[int64]*dispatchBlock) {

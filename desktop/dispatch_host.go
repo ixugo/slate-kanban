@@ -114,9 +114,14 @@ type dispatchReply struct {
 type dispatchHost func(ctx context.Context, profile dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error)
 
 var (
-	errHostUnavailable     = errors.New("selected host executable is unavailable")
-	errProviderBackoff     = errors.New("provider rate limit or usage quota")
-	errUnconfirmedRun      = errors.New("host result could not be confirmed")
+	errHostUnavailable = errors.New("selected host executable is unavailable")
+	errProviderBackoff = errors.New("provider rate limit or usage quota")
+	errUnconfirmedRun  = errors.New("host result could not be confirmed")
+	// errHostRunFailed 表示宿主进程没能正常跑完（异常退出、没有回执或自报错误）。
+	// 网络中断、账号或额度故障最常见，过一阵多半会恢复，值得自动重试；
+	// 宿主跑完但内容不合格不带这个标记。它总是和 errUnconfirmedRun 一起返回。
+	errHostRunFailed       = errors.New("host process did not finish")
+	errHostCrashed         = errors.Join(errUnconfirmedRun, errHostRunFailed)
 	errHostNodeUnavailable = errors.New("host launcher could not find Node.js")
 )
 
@@ -256,7 +261,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 				if providerBackoff(envelope.Result) {
 					return dispatchReply{}, errProviderBackoff
 				}
-				return dispatchReply{}, errUnconfirmedRun
+				return dispatchReply{}, errHostCrashed
 			}
 			raw = []byte(envelope.Result)
 		}
@@ -273,12 +278,12 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			(strings.Contains(diagnostic, "env: node: No such file or directory") || strings.Contains(diagnostic, "env: ‘node’: No such file or directory")) {
 			return dispatchReply{}, errHostNodeUnavailable
 		}
-		return dispatchReply{}, errUnconfirmedRun
+		return dispatchReply{}, errHostCrashed
 	}
 	if finalFile != "" {
 		raw, err = os.ReadFile(finalFile)
 		if err != nil {
-			return dispatchReply{}, errUnconfirmedRun
+			return dispatchReply{}, errHostCrashed
 		}
 	}
 	reply, err := parseDispatchReply(raw)
