@@ -185,6 +185,8 @@ type dispatchRun struct {
 }
 
 // run 为全局名册里的每个可用工程师启动 worker，并用观察者衔接全看板事件订阅。
+// 订阅信号只能由观察者读取：信号通道容量为 1，主循环若也读，会抢走信号，
+// 观察者就要等到下一次定时轮询才发现移列。主循环只响应观察者合并后的唤醒和定时刷新。
 func (d *dispatchRun) run(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
@@ -231,7 +233,6 @@ func (d *dispatchRun) run(ctx context.Context) {
 			schedule.mu.Unlock()
 		case change := <-d.settings:
 			d.config, applied = change.config, change.applied
-		case <-changed:
 		case <-refreshTick.C:
 		case <-observer.wake:
 			schedule.mu.Lock()
