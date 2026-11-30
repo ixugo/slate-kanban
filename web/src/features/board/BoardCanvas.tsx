@@ -18,7 +18,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from '
 import { flushSync } from 'react-dom'
 import type { Card, CardView, Column } from '@/lib/api/types'
 import { buildItems, findColumnOf, moveToColumn, pickShownItems, type Items, type MovePlan, type Settling } from './dnd'
-import { boardCollision, boardKeyboardCoordinates } from './collision'
+import { boardCollision, createBoardKeyboard } from './collision'
 import { handleDragEnd } from './handleDragEnd'
 import { createDropAnimation, prefersReducedMotion } from './dropAnimation'
 import { ColumnView } from './ColumnView'
@@ -99,6 +99,11 @@ export function BoardCanvas({
   const originalRef = useRef<Items>(baseItems)
   const stopDragClickGuard = useRef<(() => void) | null>(null)
   const shownItems = pickShownItems(dragItems, settling, baseItems)
+  // 键盘左右键要按任务实时所在的列定落点，每次渲染后把最新排列登记给键盘计算器，按键时读
+  const [keyboard] = useState(createBoardKeyboard)
+  useLayoutEffect(() => {
+    keyboard.setLayout({ columnIds: columns.map((c) => c.id), items: dragItems ?? shownItems })
+  })
   const dropAnimation = useMemo(() => createDropAnimation(prefersReducedMotion()), [])
 
   useLayoutEffect(() => () => stopDragClickGuard.current?.(), [])
@@ -107,7 +112,7 @@ export function BoardCanvas({
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } }),
     useSensor(KeyboardSensor, {
-      coordinateGetter: boardKeyboardCoordinates,
+      coordinateGetter: keyboard.coordinates,
       keyboardCodes: {
         start: [KeyboardCode.Space],
         cancel: [KeyboardCode.Esc],

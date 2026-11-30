@@ -1,6 +1,6 @@
 import { closestCorners, type ClientRect, type Collision, type DroppableContainer } from '@dnd-kit/core'
 import { describe, expect, it } from 'vitest'
-import { boardCollision, unscaledCollisionRect } from './collision'
+import { boardCollision, pickHorizontalTarget, unscaledCollisionRect } from './collision'
 
 type Args = Parameters<typeof boardCollision>[0]
 
@@ -83,5 +83,38 @@ describe('键盘拖动用收回槽位大小的外框', () => {
       { id: 4, data: {}, rect: rect(30, 426, 268, 75) },
     ]
     expect(firstId(boardCollision(makeArgs(entries, overlay, null)))).toBe(99)
+  })
+})
+
+describe('键盘左右键的落点', () => {
+  // 三列：左列 1、2、3，中列 4、5，右列空；拖动的是 3
+  const layout = { columnIds: [10, 20, 30], items: { 10: [1, 2, 3], 20: [4, 5], 30: [] } }
+  const all = () => true
+
+  it('右移落在相邻列同序号的任务上，序号超出就取最后一个', () => {
+    expect(pickHorizontalTarget(layout, 3, 1, all)).toBe(5)
+    expect(pickHorizontalTarget({ ...layout, items: { 10: [1, 3], 20: [4, 5], 30: [] } }, 3, 1, all)).toBe(5)
+    expect(pickHorizontalTarget({ ...layout, items: { 10: [3, 1], 20: [4, 5], 30: [] } }, 3, 1, all)).toBe(4)
+  })
+
+  it('左移落在左边相邻列，不会回到原列', () => {
+    expect(pickHorizontalTarget({ columnIds: [10, 20], items: { 10: [1], 20: [2, 3, 4] } }, 4, -1, all)).toBe(1)
+  })
+
+  it('相邻列是空的就落在列本身上', () => {
+    expect(pickHorizontalTarget({ ...layout, items: { 10: [1], 20: [3], 30: [] } }, 3, 1, all)).toBe('column-30')
+  })
+
+  it('相邻列的任务测量不到（收起的窄边）也落在列本身上', () => {
+    expect(pickHorizontalTarget(layout, 3, 1, (id) => typeof id === 'string')).toBe('column-20')
+  })
+
+  it('左右两端没有相邻列时没有落点，任务保持原位', () => {
+    expect(pickHorizontalTarget(layout, 1, -1, all)).toBeNull()
+    expect(pickHorizontalTarget({ ...layout, items: { 10: [], 20: [], 30: [3] } }, 3, 1, all)).toBeNull()
+  })
+
+  it('任务不在任何列里时没有落点', () => {
+    expect(pickHorizontalTarget(layout, 99, 1, all)).toBeNull()
   })
 })

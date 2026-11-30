@@ -2,6 +2,7 @@
 
 import {
   closestCorners,
+  KeyboardCode,
   pointerWithin,
   type ClientRect,
   type CollisionDetection,
@@ -9,6 +10,7 @@ import {
   type KeyboardCoordinateGetter,
 } from '@dnd-kit/core'
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable'
+import { columnDropId, findColumnOf, type Items } from './dnd'
 
 /** 这个落点是不是收起成窄边的列：ColumnView 在登记落点时用 data.collapsed 标记 */
 function isRail(container: DroppableContainer): boolean {
@@ -27,12 +29,61 @@ export function unscaledCollisionRect(collisionRect: ClientRect, slot: ClientRec
   return { left, top, width: slot.width, height: slot.height, right: left + slot.width, bottom: top + slot.height }
 }
 
-/** 键盘拖动的坐标：用收回槽位大小的外框再交给 dnd-kit 的排序键盘算法。 */
-export const boardKeyboardCoordinates: KeyboardCoordinateGetter = (event, args) => {
-  const { active, collisionRect, droppableRects } = args.context
-  if (!active || !collisionRect) return sortableKeyboardCoordinates(event, args)
-  const rect = unscaledCollisionRect(collisionRect, droppableRects.get(active.id))
-  return sortableKeyboardCoordinates(event, { ...args, context: { ...args.context, collisionRect: rect } })
+/** 键盘拖动时看板当前的排列：列从左到右的 id，和每列里任务的实时顺序 */
+export interface KeyboardLayout {
+  columnIds: number[]
+  items: Items
+}
+
+/**
+ * 左右键的落点：按任务当前所在的列和相邻列来定，不看浮层的像素位置。
+ * 相邻列有可测量的任务就落在同样序号（超出就取最后一个）的任务上，否则（空列、收起的窄边）落在列本身上；
+ * 左边或右边没有列时返回 null，任务保持原位。复杂度 O(列数)。
+ */
+export function pickHorizontalTarget(
+  layout: KeyboardLayout,
+  activeId: number,
+  step: 1 | -1,
+  hasRect: (id: number | string) => boolean,
+): number | string | null {
+  const current = findColumnOf(layout.items, activeId)
+  if (current === null) return null
+  const nextColumn = layout.columnIds[layout.columnIds.indexOf(current) + step]
+  if (nextColumn === undefined) return null
+  const index = layout.items[current].indexOf(activeId)
+  const others = (layout.items[nextColumn] ?? []).filter((id) => id !== activeId && hasRect(id))
+  const target = others[Math.min(index, others.length - 1)]
+  return target ?? columnDropId(nextColumn)
+}
+
+/** 键盘拖动：setLayout 登记看板最新的排列，coordinates 交给 KeyboardSensor 当 coordinateGetter */
+export interface BoardKeyboard {
+  setLayout: (layout: KeyboardLayout) => void
+  coordinates: KeyboardCoordinateGetter
+}
+
+/**
+ * 造一个键盘拖动的坐标计算器。左右键自己定落点（见 pickHorizontalTarget），
+ * 上下键用收回槽位大小的外框再交给 dnd-kit 的排序键盘算法。排列由界面每次渲染后用 setLayout 更新，按键时读最新的。
+ */
+export function createBoardKeyboard(): BoardKeyboard {
+  let layout: KeyboardLayout = { columnIds: [], items: {} }
+  const coordinates: KeyboardCoordinateGetter = (event, args) => {
+    const { active, collisionRect, droppableRects } = args.context
+    if (!active || !collisionRect) return sortableKeyboardCoordinates(event, args)
+    const rect = unscaledCollisionRect(collisionRect, droppableRects.get(active.id))
+    const step = event.code === KeyboardCode.Right ? 1 : event.code === KeyboardCode.Left ? -1 : 0
+    if (step === 0) {
+      return sortableKeyboardCoordinates(event, { ...args, context: { ...args.context, collisionRect: rect } })
+    }
+    event.preventDefault()
+    const targetId = pickHorizontalTarget(layout, Number(active.id), step, (id) => droppableRects.has(id))
+    const target = targetId === null ? undefined : droppableRects.get(targetId)
+    if (!target) return undefined
+    // 传回的是浮层自身外框的左上角，把收回大小造成的偏移补上，收回后的外框才正好压在落点的左上角
+    return { x: target.left - (rect.left - collisionRect.left), y: target.top - (rect.top - collisionRect.top) }
+  }
+  return { setLayout: (next) => (layout = next), coordinates }
 }
 
 /**

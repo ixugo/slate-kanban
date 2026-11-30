@@ -100,6 +100,16 @@ async function pickUpProbe(page: Page, search: ReturnType<Page['getByPlaceholder
 }
 
 test.describe('搜索后用键盘拖动任务', () => {
+  // 页面打开会查一次更新，服务端会去访问 GitHub；有新版本时弹窗会遮住看板并抢走焦点，让用例随机超时。
+  // 这里固定回答"没有更新"，用例不再依赖外网和最新版本号。
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/api/v1/update', (route) =>
+      route.fulfill({
+        json: { current: '0.0.1', latest: '', notes: '', url: '', has_update: false, can_apply: false },
+      }),
+    )
+  })
+
   test('无搜索时键盘右移能跨列', async ({ page, request }) => {
     const { boardId, colA, colB } = await seedBoard(request)
     await createCard(request, boardId, colA, 'Solo')
@@ -147,5 +157,68 @@ test.describe('搜索后用键盘拖动任务', () => {
     await expect
       .poll(async () => (await snapshotCards(request, boardId)).filter((c) => c.column_id === colA).map((c) => c.title))
       .toEqual(['First', 'Second', 'Last', 'Probe'])
+  })
+
+  test('右列任务按左方向键：落到左列，不在原列里乱排序', async ({ page, request }) => {
+    const { boardId, colA, colB } = await seedBoard(request)
+    await createCard(request, boardId, colA, 'Left One')
+    for (const title of ['First', 'Second', 'Probe', 'Last']) await createCard(request, boardId, colB, title)
+    await page.goto(`/b/${boardId}`)
+    const probeId = (await cardNamed(request, boardId, 'Probe')).id
+    await page.getByRole('link', { name: /Probe/ }).focus()
+    await press(page, 'Space')
+    await press(page, 'ArrowLeft')
+    await press(page, 'Space')
+    await expect.poll(async () => (await cardNamed(request, boardId, 'Probe')).column_id).toBe(colA)
+    expect(await eventCount(request, boardId, probeId, 'card.moved')).toBe(1)
+    expect(await eventCount(request, boardId, probeId, 'card.reordered')).toBe(0)
+    const rest = (await snapshotCards(request, boardId)).filter((c) => c.column_id === colB).map((c) => c.title)
+    expect(rest).toEqual(['First', 'Second', 'Last'])
+  })
+
+  test('最左列任务按左方向键：没有相邻列，位置不变且不写事件', async ({ page, request }) => {
+    const { boardId, colA } = await seedBoard(request)
+    for (const title of ['First', 'Second', 'Probe', 'Last']) await createCard(request, boardId, colA, title)
+    await page.goto(`/b/${boardId}`)
+    const probeId = (await cardNamed(request, boardId, 'Probe')).id
+    await page.getByRole('link', { name: /Probe/ }).focus()
+    await press(page, 'Space')
+    await press(page, 'ArrowLeft')
+    await press(page, 'Space')
+    await expect(page.getByRole('link', { name: /Probe/ })).not.toHaveClass(/opacity-35/)
+    const titles = (await snapshotCards(request, boardId)).filter((c) => c.column_id === colA).map((c) => c.title)
+    expect(titles).toEqual(['First', 'Second', 'Probe', 'Last'])
+    expect(await eventCount(request, boardId, probeId, 'card.reordered')).toBe(0)
+    expect(await eventCount(request, boardId, probeId, 'card.moved')).toBe(0)
+  })
+
+  test('先右移再左移：任务回到原列，右列不留下它', async ({ page, request }) => {
+    const { boardId, colA, colB } = await seedBoard(request)
+    for (const title of ['First', 'Second', 'Probe', 'Last']) await createCard(request, boardId, colA, title)
+    for (const title of ['Right One', 'Right Two']) await createCard(request, boardId, colB, title)
+    await page.goto(`/b/${boardId}`)
+    await page.getByRole('link', { name: /Probe/ }).focus()
+    await press(page, 'Space')
+    await press(page, 'ArrowRight')
+    await press(page, 'ArrowLeft')
+    await press(page, 'Space')
+    await expect(page.getByRole('link', { name: /Probe/ })).not.toHaveClass(/opacity-35/)
+    await expect.poll(async () => (await cardNamed(request, boardId, 'Probe')).column_id).toBe(colA)
+    const cards = await snapshotCards(request, boardId)
+    expect(cards.filter((c) => c.column_id === colB).map((c) => c.title)).toEqual(['Right One', 'Right Two'])
+    expect(cards.filter((c) => c.column_id === colA).map((c) => c.title).sort()).toEqual(['First', 'Last', 'Probe', 'Second'])
+  })
+
+  test('右移进空列：任务落在右列，原列顺序不变', async ({ page, request }) => {
+    const { boardId, colA, colB } = await seedBoard(request)
+    for (const title of ['First', 'Second', 'Probe', 'Last']) await createCard(request, boardId, colA, title)
+    await page.goto(`/b/${boardId}`)
+    await page.getByRole('link', { name: /Probe/ }).focus()
+    await press(page, 'Space')
+    await press(page, 'ArrowRight')
+    await press(page, 'Space')
+    await expect.poll(async () => (await cardNamed(request, boardId, 'Probe')).column_id).toBe(colB)
+    const titles = (await snapshotCards(request, boardId)).filter((c) => c.column_id === colA).map((c) => c.title)
+    expect(titles).toEqual(['First', 'Second', 'Last'])
   })
 })
