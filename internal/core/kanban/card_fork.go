@@ -45,6 +45,7 @@ func (c Core) ForkCard(ctx context.Context, actor Actor, cardID int64) (*Card, e
 			WaitsOn:     source.WaitsOn,
 			URL:         source.URL,
 			HumanOnly:   source.HumanOnly,
+			Risk:        source.Risk,
 		})
 		return err
 	})

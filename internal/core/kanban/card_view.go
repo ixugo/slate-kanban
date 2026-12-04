@@ -15,7 +15,8 @@ type CardView struct {
 	// 要连颜色一起用请拿 TagIDs 去看板的标签库里查。
 	Tags []string `json:"tags"`
 	// Column 是任务所在列的名称。
-	Column string `json:"column"`
+	Column    string `json:"column"`
+	HumanGate bool   `json:"human_gate,omitempty"`
 	// Done 表示任务位于完成列。
 	Done bool `json:"done"`
 	// Waiting 表示任务有还没完成的依赖。
@@ -84,6 +85,7 @@ func (ix *boardIndex) view(card *Card) *CardView {
 		v.Column = card.Archive.Column
 	} else if col, ok := ix.columns[card.ColumnID]; ok {
 		v.Column = col.Name
+		v.HumanGate = col.HumanGate
 	}
 	return v
 }

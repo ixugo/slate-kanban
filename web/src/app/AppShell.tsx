@@ -1,8 +1,10 @@
-// 所有页面共用的外框：顶栏（标志、看板切换、Agents、设置）加页面内容区。
+// 所有页面共用的外框：窗口标题栏、项目导航和页面内容区。
 
-import { BotIcon, SettingsIcon } from 'lucide-react'
+import { BotIcon, ClipboardCheckIcon, FolderIcon, LayoutDashboardIcon, MessageSquareIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SettingsIcon } from 'lucide-react'
+import { lazy, Suspense, useState, type ReactElement } from 'react'
+import { ContextMenu } from 'radix-ui'
 import { useTranslation } from '@/i18n/react'
-import { Link, Outlet, useLocation, useMatch } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { useBoards } from '@/features/boards/useBoards'
 import { UpdatePrompt } from '@/features/update/UpdatePrompt'
@@ -10,27 +12,62 @@ import { agentsSearchFromBoardSlug } from '@/lib/agentsProject'
 import { parseId } from '@/lib/route'
 import { cn } from '@/lib/utils'
 import { AppSettingsButton } from './AppSettingsButton'
-import { BoardSwitcher } from './BoardSwitcher'
-import { Logo } from './Logo'
 import { startWindowDrag } from './windowDrag'
 
-/** 根据是否在接入页、当前路由与看板列表，拼出 Agent 导航链接应带的查询串。 */
-function useAgentsLinkSearch(boardId: number | null, onAgents: boolean): string {
-  const { search } = useLocation()
-  const { data: boards } = useBoards()
-  const current = boards?.find((b) => b.id === boardId)
-  if (onAgents) return search
-  return agentsSearchFromBoardSlug(current?.slug)
+const navItem = 'flex min-h-9 items-center gap-2.5 rounded-lg px-3 text-ui font-medium outline-none transition-colors hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring'
+const selected = 'bg-secondary text-foreground'
+const contextItem = 'flex cursor-default items-center gap-2 rounded-lg px-2.5 py-2 outline-none data-highlighted:bg-accent [&_svg]:size-4 [&_svg]:shrink-0'
+const CreateBoardDialog = lazy(() =>
+  import('@/features/boards/CreateBoardDialog').then((m) => ({ default: m.CreateBoardDialog })),
+)
+
+/** 项目入口和各项目行的右键菜单；项目设置始终打开被右键点击的项目。 */
+function ProjectContextMenu({ children, onCreate, boardId }: {
+  children: ReactElement
+  onCreate: () => void
+  boardId?: number
+}) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+
+  return (
+    <ContextMenu.Root modal={false}>
+      <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content
+          collisionPadding={12}
+          className="z-50 min-w-40 rounded-xl material-panel p-1 text-ui text-popover-foreground"
+        >
+          <ContextMenu.Item className={contextItem} onSelect={onCreate}>
+            <PlusIcon aria-hidden />
+            {t('boards.new')}
+          </ContextMenu.Item>
+          {boardId !== undefined && (
+            <ContextMenu.Item className={contextItem} onSelect={() => navigate(`/b/${boardId}/settings`)}>
+              <SettingsIcon aria-hidden />
+              {t('board.settings')}
+            </ContextMenu.Item>
+          )}
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
+  )
 }
 
-/** 外框组件；内容区高度撑满剩下的屏幕，看板页要靠它做横向滚动的画布 */
 export function AppShell() {
   const { t } = useTranslation()
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 640)
+  const [creating, setCreating] = useState(false)
+  const { search } = useLocation()
   const onAgents = useMatch('/agents') !== null
   const boardMatch = useMatch('/b/:boardId/*')
   const boardId = parseId(boardMatch?.params.boardId)
-  const agentsSearch = useAgentsLinkSearch(boardId, onAgents)
   const onBoardSettings = useMatch('/b/:boardId/settings') !== null
+  const { data: boards, isPending } = useBoards()
+  const current = boards?.find((board) => board.id === boardId)
+  const agentsSearch = onAgents ? search : agentsSearchFromBoardSlug(current?.slug)
+  const toggleLabel = t(sidebarOpen ? 'nav.collapseSidebar' : 'nav.expandSidebar')
+
   return (
     <div className="flex h-dvh flex-col">
       <a
@@ -40,42 +77,101 @@ export function AppShell() {
         {t('nav.skipToContent')}
       </a>
       <header
-        className="window-titlebar app-header material-bar z-30 flex h-14 shrink-0 items-center gap-1.5 px-3 shadow-[0_0.5px_0_var(--border)] sm:px-5"
+        className="window-titlebar app-header z-30 flex h-12 shrink-0 items-center gap-2 border-b bg-background px-3"
         onMouseDown={startWindowDrag}
       >
-        <Link
-          to="/"
-          className="mr-1 flex items-center gap-2.5 rounded-full py-1 pr-3 pl-1 text-body font-semibold tracking-tight transition-colors duration-200 outline-none hover:bg-secondary focus-visible:ring-[3px] focus-visible:ring-ring/40"
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={toggleLabel}
+          title={toggleLabel}
+          aria-expanded={sidebarOpen}
+          aria-controls="app-sidebar"
+          onClick={() => setSidebarOpen((open) => !open)}
         >
-          <Logo className="size-7" />
-          <span className="hidden sm:inline">{t('app.name')}</span>
-        </Link>
-        <BoardSwitcher />
-        {boardId !== null && (
-          <Button asChild variant="ghost" size="icon" className={cn('shrink-0', onBoardSettings && 'bg-secondary text-foreground')}>
-            <Link
-              to={`/b/${boardId}/settings`}
-              aria-label={t('board.settings')}
-              title={t('board.settings')}
-              aria-current={onBoardSettings ? 'page' : undefined}
-            >
-              <SettingsIcon aria-hidden />
-            </Link>
-          </Button>
-        )}
-        <div className="ml-auto flex items-center gap-0.5" onMouseDown={startWindowDrag}>
-          <Button asChild variant="ghost" className={cn(onAgents && 'bg-secondary text-foreground')}>
-            <Link to={{ pathname: '/agents', search: agentsSearch }} aria-current={onAgents ? 'page' : undefined}>
-              <BotIcon />
-              <span className="app-agents-label hidden md:inline">{t('nav.agents')}</span>
-            </Link>
-          </Button>
-          <AppSettingsButton />
-        </div>
+          {sidebarOpen ? <PanelLeftCloseIcon /> : <PanelLeftOpenIcon />}
+        </Button>
       </header>
-      <main id="main" tabIndex={-1} className="flex min-h-0 flex-1 flex-col overflow-auto outline-none">
-        <Outlet />
-      </main>
+      <div className="relative flex min-h-0 flex-1">
+        <aside
+          id="app-sidebar"
+          hidden={!sidebarOpen}
+          className={cn('absolute inset-y-0 left-0 z-20 w-56 shrink-0 flex-col border-r bg-background px-3 pt-4 pb-3 shadow-lg sm:static sm:bg-muted/35 sm:shadow-none', sidebarOpen ? 'flex' : 'hidden')}
+        >
+          <nav className="flex min-h-0 flex-1 flex-col gap-2" aria-label={t('nav.navigation')}>
+            <NavLink to={boardId ? `/chat?board=${boardId}` : '/chat'} className={({ isActive }) => cn(navItem, isActive && selected)}>
+              <MessageSquareIcon className="size-4 shrink-0" aria-hidden />
+              {t('nav.chat')}
+            </NavLink>
+            <NavLink to="/review" className={({ isActive }) => cn(navItem, isActive && selected)}>
+              <ClipboardCheckIcon className="size-4 shrink-0" aria-hidden />
+              {t('nav.review')}
+            </NavLink>
+            <ProjectContextMenu onCreate={() => setCreating(true)}>
+              <div className="flex items-center gap-1">
+                <NavLink end to="/" className={({ isActive }) => cn(navItem, 'min-w-0 flex-1', isActive && selected)}>
+                  <LayoutDashboardIcon className="size-4 shrink-0" aria-hidden />
+                  {t('nav.boards')}
+                </NavLink>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="mr-1"
+                  aria-label={t('boards.new')}
+                  title={t('boards.new')}
+                  onClick={() => setCreating(true)}
+                >
+                  <PlusIcon aria-hidden />
+                </Button>
+              </div>
+            </ProjectContextMenu>
+            <ul className="min-h-0 space-y-0.5 overflow-y-auto pl-2" aria-label={t('nav.allBoards')} aria-busy={isPending}>
+              {boards?.map((board) => (
+                <ProjectContextMenu key={board.id} boardId={board.id} onCreate={() => setCreating(true)}>
+                  <li className={cn('flex items-center rounded-lg', board.id === boardId && selected)}>
+                    <Link
+                      to={`/b/${board.id}`}
+                      aria-current={board.id === boardId && !onBoardSettings ? 'page' : undefined}
+                      title={board.name}
+                      className={cn(navItem, 'min-w-0 flex-1 font-normal', board.id === boardId ? 'font-medium' : 'text-muted-foreground')}
+                    >
+                      <FolderIcon className="size-4 shrink-0" aria-hidden />
+                      <span className="truncate">{board.name}</span>
+                    </Link>
+                    {board.id === boardId && (
+                      <Button asChild variant="ghost" size="icon-sm" className="mr-1">
+                        <Link
+                          to={`/b/${board.id}/settings`}
+                          aria-label={t('board.settings')}
+                          title={t('board.settings')}
+                          aria-current={onBoardSettings ? 'page' : undefined}
+                        >
+                          <SettingsIcon aria-hidden />
+                        </Link>
+                      </Button>
+                    )}
+                  </li>
+                </ProjectContextMenu>
+              ))}
+            </ul>
+            <NavLink to={{ pathname: '/agents', search: agentsSearch }} className={({ isActive }) => cn(navItem, isActive && selected)}>
+              <BotIcon className="size-4 shrink-0" aria-hidden />
+              {t('nav.agents')}
+            </NavLink>
+          </nav>
+          <div className="mt-3 border-t pt-3">
+            <AppSettingsButton sidebar />
+          </div>
+        </aside>
+        <main id="main" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto outline-none">
+          <Outlet key={boardId ?? 'global'} />
+        </main>
+      </div>
+      {creating && (
+        <Suspense fallback={null}>
+          <CreateBoardDialog open={creating} onOpenChange={setCreating} />
+        </Suspense>
+      )}
       <UpdatePrompt />
     </div>
   )

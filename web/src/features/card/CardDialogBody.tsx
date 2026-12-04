@@ -2,6 +2,9 @@
 // 宽屏左栏是标题、一排属性按钮（含依赖、分支、链接）、描述、时间信息，右栏是浅灰底的「评论和活动」，两栏各自滚动；
 // 窄屏单栏，DOM 顺序就是显示顺序：标题 → 属性 → 描述 → 时间信息 → 评论和活动。
 
+import { Link } from 'react-router-dom'
+import { chatSource } from '@/features/chat/chatDrafts'
+import { useDesktopChat } from '@/lib/useDesktopChat'
 import { useTranslation } from '@/i18n/react'
 import type { CardDetail, Engineer, UpdateCardInput } from '@/lib/api/types'
 import { useBoardSnapshot } from '@/features/board/useBoard'
@@ -16,6 +19,8 @@ import { ArchivedCardMeta } from './ArchivedCardMeta'
 import { CardTimeMeta } from './CardTimeMeta'
 import { DescriptionEditor } from './DescriptionEditor'
 import { CardTimeline } from './CardTimeline'
+import { CardEvidence } from './CardEvidence'
+import { TaskSessionLinks } from './TaskSessionLinks'
 
 /** 让标题输入框的高度跟着内容走，长标题换行后也能完整看到（不依赖浏览器的 field-sizing） */
 function fitTitleHeight(el: HTMLTextAreaElement | null) {
@@ -69,6 +74,8 @@ function ClaimBanner({ card, engineers, lang, onRelease, busy }: { card: CardDet
 export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSaveDependencies, onDesc, renderCardReference, patchBusy, onRelease, releaseBusy }: CardDialogBodyProps) {
   const { t } = useTranslation()
   const readOnly = Boolean(card.archived_at)
+  const source = chatSource(card.description)
+  const chatBridge = useDesktopChat()
   const version = card.version
   const engineers = useBoardSnapshot(boardId).data?.engineers ?? NO_ENGINEERS
   const patch = (p: Record<string, unknown>) => onPatch(p as UpdateCardInput)
@@ -120,6 +127,9 @@ export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSav
             <DescriptionEditor key={card.version} value={card.description} onSave={onDesc} renderCardReference={renderCardReference} busy={patchBusy} boardId={boardId} />
           )}
         </section>
+        {source && chatBridge && <Button asChild variant="outline" size="sm"><Link to={`/chat?session=${source.id}&host=${source.host}&board=${boardId}`}>{t('chat.source')}</Link></Button>}
+        <TaskSessionLinks key={card.id} card={card}/>
+        <CardEvidence key={card.id} card={card}/>
         <CardTimeMeta card={card} lang={lang} />
       </div>
       <aside className="min-w-0 border-t border-border/60 bg-secondary/50 px-5 py-5 md:w-[21rem] md:shrink-0 md:overflow-y-auto md:border-t-0 md:border-l">

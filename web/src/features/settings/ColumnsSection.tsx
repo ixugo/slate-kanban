@@ -52,6 +52,8 @@ export function ColumnsSection({ boardId, columns, cards }: Props) {
               </p>
               <div className="mt-1 flex flex-wrap gap-1">
                 {col.is_done && <Badge variant="outline">{t('board.columnDone')}</Badge>}
+                {col.workflow_stage && <Badge variant="secondary">{t(`chat.stage_${col.workflow_stage}`)}</Badge>}
+                {col.human_gate && <Badge variant="outline">{t('chat.humanGate')}</Badge>}
               </div>
             </div>
             <div className="flex shrink-0 gap-1">

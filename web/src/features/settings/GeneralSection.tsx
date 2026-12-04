@@ -24,6 +24,7 @@ interface Props {
 export function GeneralSection({ board }: Props) {
   const { t } = useTranslation()
   const { updateBoard } = useSettingsMutations(board.id)
+  const [riskPolicy,setRiskPolicy]=useState(board.review_risk??"high")
   const [name, setName] = useState(board.name)
   const [description, setDescription] = useState<LiveEditorDraft>({ value: board.description })
   const projectPath = useProjectPath(board.project_path, { required: isDesktopApp() })
@@ -37,6 +38,7 @@ export function GeneralSection({ board }: Props) {
     if (Object.keys(found).length > 0 || updateBoard.isPending || !(await projectPath.ensureValid())) return
     updateBoard.mutate({
       name: name.trim(),
+      review_risk: riskPolicy !== (board.review_risk??"high") ? riskPolicy : undefined,
       description: description.value,
       project_path: projectPath.changed ? projectPath.trimmed : undefined,
     }, {
@@ -83,6 +85,15 @@ export function GeneralSection({ board }: Props) {
           <Label>{t('settings.general.slug')}</Label>
           <p className="font-mono text-ui text-muted-foreground">{board.slug}</p>
         </div>
+        <label className="grid gap-1.5 text-ui font-medium">
+          {t('chat.reviewRiskPolicy')}
+          <select value={riskPolicy} onChange={e=>setRiskPolicy(e.target.value as typeof riskPolicy)} className="h-9 rounded-lg border bg-field px-2 font-normal">
+            <option value="high">{t('chat.highOnly')}</option>
+            <option value="medium">{t('chat.mediumAndHigh')}</option>
+            <option value="all">{t('chat.allRisks')}</option>
+          </select>
+          <span className="text-xs font-normal text-muted-foreground">{t('chat.reviewRiskHint')}</span>
+        </label>
         <Button type="submit" disabled={updateBoard.isPending || projectPath.blocked}>
           {updateBoard.isPending && <Loader2Icon className="animate-spin" />}
           {t('common.save')}

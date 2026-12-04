@@ -9,6 +9,8 @@ import { PageFallback } from './PageFallback'
 
 const BoardPage = lazy(() => import('@/features/board/BoardPage'))
 const SettingsPage = lazy(() => import('@/features/settings/SettingsPage'))
+const ReviewPage = lazy(() => import('@/features/review/ReviewPage'))
+const ChatPage = lazy(() => import('@/features/chat/ChatPage'))
 const AgentsPage = lazy(() => import('@/features/agents/AgentsPage'))
 
 /** 全部页面的路由 */
@@ -20,6 +22,8 @@ export function AppRoutes() {
           <Route index element={<BoardListPage />} />
           <Route path="b/:boardId" element={<BoardPage />} />
           <Route path="b/:boardId/settings" element={<SettingsPage />} />
+          <Route path="review" element={<ReviewPage />} />
+          <Route path="chat" element={<ChatPage />} />
           <Route path="agents" element={<AgentsPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>

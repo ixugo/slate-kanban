@@ -252,7 +252,7 @@ func checkBoardPatchAllowed(actor Actor, in UpdateBoardInput) error {
 	switch {
 	case actor.IsHuman():
 		return nil
-	case actor.IsAgent() && in.Name == nil && in.Description == nil && in.Tags == nil && in.ProjectPath != nil:
+	case actor.IsAgent() && in.Name == nil && in.Description == nil && in.Tags == nil && in.ReviewRisk == nil && in.ProjectPath != nil:
 		return nil
 	}
 	return ErrHumanOnly.WithMsg("agent 只能在项目路径为空时写入项目路径，其他修改只允许人执行")

@@ -266,14 +266,8 @@ html:lang(ja) {
   left: var(--slate-titlebar-inset);
 }
 
-/* 桌面窗口的最小宽度仍足以显示完整的导航文字。 */
-:root[data-slate-mac] .app-agents-label {
-  display: inline;
-}
-
 :root[data-slate-mac] .app-header {
   background: var(--background);
-  border: 0;
   box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;

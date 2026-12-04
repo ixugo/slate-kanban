@@ -54,7 +54,7 @@ func checkClaimable(actor Actor, card *Card, ix *boardIndex) error {
 	if err := checkCardUnarchived(card); err != nil {
 		return err
 	}
-	if card.HumanOnly {
+	if card.HumanOnly || (ix.columns[card.ColumnID] != nil && ix.columns[card.ColumnID].HumanGate) {
 		return ErrCardHumanOnly
 	}
 	if waiting := unfinishedDeps(card, ix.cards, ix.doneCols); len(waiting) > 0 {

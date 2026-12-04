@@ -38,6 +38,37 @@ type dispatchFlow struct {
 // Require the template stage names as well, so a custom board is not dispatched
 // just because it happens to contain five columns.
 func templateFlow(columns []*kanban.Column) (dispatchFlow, error) {
+	// An explicit stage mapping is opt-in and independent of translated names.
+	// The desktop runner requires the five linked core stages; additional
+	// manual stages can exist, but must not interrupt its automated chain.
+	if slices.ContainsFunc(columns, func(c *kanban.Column) bool { return c.WorkflowStage != "" }) {
+		stages := []string{"inbox", "todo", "development", "review", "done"}
+		mapped := make([]*kanban.Column, len(stages))
+		for _, col := range columns {
+			i := slices.Index(stages, col.WorkflowStage)
+			if i < 0 {
+				continue
+			}
+			if mapped[i] != nil {
+				return dispatchFlow{}, errDispatchTemplate
+			}
+			mapped[i] = col
+		}
+		for i, col := range mapped {
+			last := i == len(mapped)-1
+			if col == nil || col.IsDone != last || (!last && (mapped[i+1] == nil || col.NextColumnID != mapped[i+1].ID || col.Sort >= mapped[i+1].Sort)) {
+				return dispatchFlow{}, errDispatchTemplate
+			}
+			if !last {
+				for _, extra := range columns {
+					if extra.HumanGate && col.Sort < extra.Sort && extra.Sort < mapped[i+1].Sort {
+						return dispatchFlow{}, errDispatchTemplate
+					}
+				}
+			}
+		}
+		return dispatchFlow{mapped[0].ID, mapped[1].ID, mapped[2].ID, mapped[3].ID, mapped[4].ID}, nil
+	}
 	names := [][]string{
 		{"收件箱", "收件匣", "Inbox", "受信トレイ", "받은 편지함"},
 		{"待办", "待辦", "To do", "未着手", "할 일"},
@@ -585,7 +616,7 @@ func dispatchCardAvailable(card *kanban.CardView, flow dispatchFlow, req dispatc
 		return false
 	}
 	block := blocked[card.ID]
-	return !card.Waiting && !card.HumanOnly && !card.ClaimActive && !reserved[card.ID] &&
+	return !card.Waiting && !card.HumanOnly && !card.HumanGate && !card.ClaimActive && !reserved[card.ID] &&
 		(block == nil || (block.version != 0 && card.Version > block.version) || block.retryDue()) &&
 		(req.review || card.EngineerID == 0 || card.EngineerID == req.engineer.ID)
 }

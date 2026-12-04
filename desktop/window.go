@@ -95,7 +95,7 @@ func Run(build app.BuildInfo) (string, error) {
 		closeConfig()
 	})
 	js := s.cleanup.script(s.url) + ";\n" + language.script(s.url) + ";\n" + s.dispatch.script(s.url)
-	js += ";\n" + s.connection.script(s.url)
+	js += ";\n" + s.connection.script(s.url) + ";\n" + s.chat.script(s.url)
 	if s.menu != nil {
 		js += ";\n" + s.menu.script(s.url)
 	}

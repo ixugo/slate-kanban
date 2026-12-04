@@ -22,7 +22,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import type { Column } from '@/lib/api/types'
+import type { Column, WorkflowStage } from '@/lib/api/types'
 import { COLUMN_INSTRUCTION_MAX, COLUMN_NAME_MAX } from '@/lib/limits'
 import { useErrorToast } from '@/lib/useErrorToast'
 import { useTemplateText } from '@/lib/useTemplateText'
@@ -53,6 +53,8 @@ export function ColumnDialog({ boardId, columns, column, open, onOpenChange }: P
         }
       : emptyValues(),
   )
+  const [stage,setStage]=useState<WorkflowStage>(column?.workflow_stage??"")
+  const [humanGate, setHumanGate] = useState(column?.human_gate??false)
   const [errors, setErrors] = useState<ColumnFormErrors>({})
 
   const others = columns.filter((c) => c.id !== (column?.id ?? 0))
@@ -67,6 +69,8 @@ export function ColumnDialog({ boardId, columns, column, open, onOpenChange }: P
       name: values.name.trim(),
       instruction: values.instruction.trim(),
       is_done: values.isDone,
+      workflow_stage: stage !== (column?.workflow_stage??"") ? stage : undefined,
+      human_gate: humanGate !== (column?.human_gate??false) ? humanGate : undefined,
       next_column_id: values.nextColumnId,
     }
     if (column) {
@@ -80,7 +84,7 @@ export function ColumnDialog({ boardId, columns, column, open, onOpenChange }: P
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent key={column?.id ?? 'new'} className="sm:max-w-lg">
+      <DialogContent key={column?.id ?? 'new'} className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{column ? t('settings.columns.editTitle') : t('settings.columns.createTitle')}</DialogTitle>
         </DialogHeader>
@@ -97,6 +101,15 @@ export function ColumnDialog({ boardId, columns, column, open, onOpenChange }: P
             checked={values.isDone}
             onCheckedChange={(v) => setValues({ ...values, isDone: v })}
           />
+          <label className="grid gap-1 text-ui font-medium">{t('chat.workflowStage')}
+            <select value={stage} onChange={e=>setStage(e.target.value as WorkflowStage)} className="h-9 rounded-lg border bg-field px-2 font-normal">
+              <option value="">{t('chat.workflowDefault')}</option>
+              {(['inbox','todo','development','review','done'] as const).map(role=><option key={role} value={role} disabled={others.some(c=>c.workflow_stage===role)}>{t(`chat.stage_${role}`)}</option>)}
+            </select>
+            <span className="text-xs font-normal text-muted-foreground">{t('chat.workflowHint')}</span>
+          </label>
+          <ToggleRow id="col-human-gate" label={t('chat.humanGate')} checked={humanGate} onCheckedChange={setHumanGate} />
+          <p className="text-xs text-muted-foreground">{t('chat.humanGateHint')}</p>
           <Field label={t('settings.columns.nextColumn')} error={errors.nextColumnId}>
             <Select
               value={String(values.nextColumnId)}

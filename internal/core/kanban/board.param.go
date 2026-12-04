@@ -52,6 +52,7 @@ type CreateBoardInput struct {
 // UpdateBoardInput 是修改看板的入参。指针字段为 nil 表示不修改，只更新请求里出现的字段。
 // slug 不在其中：它已经拼进了所有任务的编号，创建后不允许修改。
 type UpdateBoardInput struct {
+	ReviewRisk  *string `json:"review_risk"`
 	Name        *string `json:"name"`
 	Description *string `json:"description"`
 	ProjectPath *string `json:"project_path"`
@@ -93,6 +94,9 @@ func (in *CreateBoardInput) normalize() error {
 
 // normalize 整理并校验修改入参，只检查出现的字段。
 func (in *UpdateBoardInput) normalize() error {
+	if in.ReviewRisk != nil && *in.ReviewRisk != "high" && *in.ReviewRisk != "medium" && *in.ReviewRisk != "all" && *in.ReviewRisk != "" {
+		return invalidf("invalid review risk policy")
+	}
 	if in.Name != nil {
 		trimmed := strings.TrimSpace(*in.Name)
 		in.Name = &trimmed
@@ -128,6 +132,10 @@ func (in *UpdateBoardInput) normalize() error {
 // 值和原来相同的字段不算变化，所以重复提交同样的修改不会产生事件。
 func (in UpdateBoardInput) apply(b *Board) []string {
 	var changed []string
+	if in.ReviewRisk != nil && *in.ReviewRisk != b.ReviewRisk {
+		b.ReviewRisk = *in.ReviewRisk
+		changed = append(changed, "review_risk")
+	}
 	if in.Name != nil && *in.Name != b.Name {
 		b.Name = *in.Name
 		changed = append(changed, "name")

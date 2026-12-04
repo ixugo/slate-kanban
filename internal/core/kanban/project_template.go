@@ -68,7 +68,7 @@ func (c Core) ExportProjectTemplateFromBoard(ctx context.Context, actor Actor, b
 			}
 		}
 		outCols[i] = ProjectTemplateColumn{
-			Name: col.Name, Instruction: col.Instruction, IsDone: col.IsDone, NextColumn: next,
+			Name: col.Name, Instruction: col.Instruction, IsDone: col.IsDone, HumanGate: col.HumanGate, WorkflowStage: col.WorkflowStage, NextColumn: next,
 		}
 	}
 	tags := make([]ProjectTemplateTag, len(detail.Tags))
@@ -205,7 +205,7 @@ func (u *unit) materializeProjectTemplate(ctx context.Context, boardID int64, bo
 	cols := make([]*Column, len(body.Columns))
 	for i, c := range body.Columns {
 		cols[i] = &Column{
-			BoardID: boardID, Name: c.Name, Instruction: c.Instruction, IsDone: c.IsDone,
+			BoardID: boardID, Name: c.Name, Instruction: c.Instruction, IsDone: c.IsDone, HumanGate: c.HumanGate, WorkflowStage: c.WorkflowStage,
 			Sort: int64(i+1) * columnSortStep, CreatedAt: now, UpdatedAt: now,
 		}
 		if err := u.column.Create(ctx, cols[i]); err != nil {

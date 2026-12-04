@@ -4,7 +4,6 @@ import { PlusIcon } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 import { useTranslation } from '@/i18n/react'
 import { Link } from 'react-router-dom'
-import { Logo } from '@/app/Logo'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { Board } from '@/lib/api/types'
@@ -41,7 +40,6 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
   const { t } = useTranslation()
   return (
     <div className="flex flex-col items-center gap-5 rounded-[1.5rem] bg-card p-12 text-center shadow-card">
-      <Logo className="size-14" />
       <div className="space-y-1.5">
         <h2 className="text-title font-semibold tracking-tight">{t('boards.empty.title')}</h2>
         <p className="max-w-md text-ui text-muted-foreground">{t('boards.empty.body')}</p>

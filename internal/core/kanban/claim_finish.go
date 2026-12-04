@@ -56,6 +56,12 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 	if err != nil {
 		return err
 	}
+	if !actor.IsHuman() && from.HumanGate {
+		return ErrCardHumanOnly
+	}
+	if err := u.checkHumanTransition(ctx, actor, card, from, to); err != nil {
+		return err
+	}
 	if in.Version != nil && card.Version != *in.Version {
 		return ErrCardVersionConflict
 	}

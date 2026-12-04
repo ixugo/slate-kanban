@@ -26,6 +26,7 @@ type service struct {
 	recentCards func(context.Context, int) ([]kanban.RecentCard, error)
 	dispatch    *desktopDispatch
 	menu        *desktopMenuBridge
+	chat        *chatBridge
 	close       func() error
 	done        <-chan struct{}
 	cleanup     worktreeCleanup
@@ -73,11 +74,15 @@ func startService(bc conf.Bootstrap, build app.BuildInfo, language *desktopLangu
 	localCleanup := newWorktreeCleanup()
 	var dispatch *desktopDispatch
 	var menu *desktopMenuBridge
+	var chat *chatBridge
 	if language != nil {
 		handler = language.wrap(origin, handler)
 		handler = wrapCleanup(origin, localCleanup.path, runWorktreeCleanup(services.Kanban), handler)
 		dispatch = newDesktopDispatch(services.Kanban, bc.Runtime.ConfigDir, language.text)
 		handler = dispatch.wrap(origin, handler)
+		chat = newChatBridge(closing, bc.Runtime.ConfigDir, services.Kanban)
+		chat.metrics = &dispatch.transcripts
+		handler = chat.wrap(origin, handler)
 		if runtime.GOOS == "darwin" {
 			menu = newDesktopMenuBridge()
 			handler = menu.wrap(closing, origin, func(ctx context.Context) error {
@@ -122,6 +127,7 @@ func startService(bc conf.Bootstrap, build app.BuildInfo, language *desktopLangu
 		recentCards: services.Kanban.RecentCards,
 		dispatch:    dispatch,
 		menu:        menu,
+		chat:        chat,
 		close:       closeService,
 		done:        done,
 		cleanup:     localCleanup,

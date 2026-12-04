@@ -139,7 +139,12 @@ func normalizeTemplateColumns(in []ProjectTemplateColumn) ([]ProjectTemplateColu
 	}
 	out := make([]ProjectTemplateColumn, 0, len(in))
 	names := make(map[string]bool, len(in))
+	stages := map[string]bool{}
 	for _, c := range in {
+		if !validWorkflowStage(c.WorkflowStage) || (c.WorkflowStage != "" && stages[c.WorkflowStage]) {
+			return nil, invalidf("invalid or duplicate workflow stage")
+		}
+		stages[c.WorkflowStage] = true
 		c.Name = strings.TrimSpace(c.Name)
 		c.Instruction = strings.TrimSpace(c.Instruction)
 		if err := checkLine("列名称", c.Name, 1, maxColumnNameLen); err != nil {

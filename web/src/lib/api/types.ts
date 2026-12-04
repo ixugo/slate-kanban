@@ -40,13 +40,17 @@ export interface Board {
   description: string
   /** 看板关联的本地项目路径，agent 建 worktree 时用 */
   project_path: string
+  review_risk?: "high" | "medium" | "all"
   created_at: string
   updated_at: string
   /** 最后活动时间：看板自身更新和任务、评论等事件里最晚的一个，项目列表用它显示“更新于” */
   last_activity_at: string
 }
 
+export type WorkflowStage = "" | "inbox" | "todo" | "development" | "review" | "done"
+
 export interface Column {
+  workflow_stage?: WorkflowStage
   id: number
   board_id: number
   name: string
@@ -54,6 +58,7 @@ export interface Column {
   instruction: string
   /** 任务进入这一列算完成 */
   is_done: boolean
+  human_gate?: boolean
   /** 完成后默认去哪一列，0 表示没有 */
   next_column_id: number
   sort: number
@@ -131,6 +136,7 @@ export interface Card {
   /** 任务上的标签主键，指向看板的标签库（含没有文字的标签） */
   tag_ids: number[]
   human_only: boolean
+  risk?: "low" | "medium" | "high"
   /** 依赖的任务主键 */
   waits_on: number[]
   due_at: string | null
@@ -164,6 +170,7 @@ export interface CardView extends Card {
   tags: string[]
   /** 所在列的名称 */
   column: string
+  human_gate?: boolean
   /** 在完成列里 */
   done: boolean
   /** 有还没完成的依赖 */
@@ -378,7 +385,7 @@ export interface ProjectTemplateSummary {
 export interface ProjectTemplateDetail extends Omit<ProjectTemplateSummary, 'builtin'> {
   tags: { text: string; color: string }[]
   engineers: { name: string; kind: EngineerKind; prompt: string; avatar?: string }[]
-  columns: { name: string; instruction: string; is_done: boolean; next_column: number }[]
+  columns: { name: string; instruction: string; is_done: boolean; human_gate?: boolean; workflow_stage?: WorkflowStage; next_column: number }[]
 }
 
 /** 修改标签库的一项：id 为空表示新增；整体替换，库里有而入参没有的算删除 */
@@ -402,6 +409,7 @@ export interface EngineerInput {
 export type UpdateEngineerInput = Partial<EngineerInput> & { shelved?: boolean }
 
 export interface UpdateBoardInput {
+  review_risk?: "high" | "medium" | "all"
   name?: string
   description?: string
   /** 空串清除工作目录，不传则不改 */
@@ -411,6 +419,8 @@ export interface UpdateBoardInput {
 }
 
 export interface CreateColumnInput {
+  workflow_stage?: WorkflowStage
+  human_gate?: boolean
   name: string
   instruction?: string
   is_done?: boolean
@@ -418,6 +428,8 @@ export interface CreateColumnInput {
 }
 
 export interface UpdateColumnInput {
+  workflow_stage?: WorkflowStage
+  human_gate?: boolean
   name?: string
   instruction?: string
   is_done?: boolean
@@ -426,6 +438,7 @@ export interface UpdateColumnInput {
 }
 
 export interface CreateCardInput {
+  risk?: "low" | "medium" | "high"
   title: string
   description?: string
   column_id?: number

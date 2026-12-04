@@ -66,6 +66,9 @@ func (u *unit) moveCard(ctx context.Context, actor Actor, card *Card, in MoveCar
 	if err != nil {
 		return err
 	}
+	if err := u.checkHumanTransition(ctx, actor, card, from, to); err != nil {
+		return err
+	}
 	others, err := u.cardsExcept(ctx, to.ID, card.ID)
 	if err != nil {
 		return err
@@ -167,4 +170,36 @@ func (u *unit) commitMove(ctx context.Context, actor Actor, card *Card, from, to
 // movedPayload 是 card.moved 事件里除了任务编号和标题以外的内容：原列和目标列的主键与名称。
 func movedPayload(from, to *Column) map[string]any {
 	return map[string]any{"from_id": from.ID, "from": from.Name, "to_id": to.ID, "to": to.Name}
+}
+
+// Explicit human gates cannot be bypassed by a forward jump or automation.
+func crossesHumanGate(cols []*Column, from, to *Column) bool {
+	if from.ID == to.ID {
+		return false
+	}
+	if from.HumanGate {
+		return true
+	}
+	for _, col := range cols {
+		if col.HumanGate && from.Sort < col.Sort && col.Sort < to.Sort {
+			return true
+		}
+	}
+	return false
+}
+func (u *unit) checkHumanTransition(ctx context.Context, actor Actor, card *Card, from, to *Column) error {
+	if actor.IsHuman() || from.ID == to.ID {
+		return nil
+	}
+	if card.Risk != "" && card.HumanOnly {
+		return ErrCardHumanOnly
+	}
+	cols, err := u.column.ListByBoard(ctx, card.BoardID)
+	if err != nil {
+		return wrapDB("读取人工审核节点", err)
+	}
+	if crossesHumanGate(cols, from, to) {
+		return ErrCardHumanOnly
+	}
+	return nil
 }

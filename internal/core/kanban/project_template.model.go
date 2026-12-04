@@ -80,10 +80,12 @@ type ProjectTemplateEngineer struct {
 
 // ProjectTemplateColumn 是模板里的一列；next_column 是列在下标上的引用，-1 表示没有下一列。
 type ProjectTemplateColumn struct {
-	Name        string `json:"name"`
-	Instruction string `json:"instruction"`
-	IsDone      bool   `json:"is_done"`
-	NextColumn  int    `json:"next_column"`
+	WorkflowStage string `json:"workflow_stage,omitempty"`
+	HumanGate     bool   `json:"human_gate,omitempty"`
+	Name          string `json:"name"`
+	Instruction   string `json:"instruction"`
+	IsDone        bool   `json:"is_done"`
+	NextColumn    int    `json:"next_column"`
 }
 
 // ProjectTemplateDetail 是导入成功或读取定义时的返回，带解析后的结构。

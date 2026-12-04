@@ -187,6 +187,9 @@ func (r *ruleRun) apply(ctx context.Context, rule *Rule, a RuleAction, depth int
 	case ActionRemoveTag:
 		return r.removeTag(ctx, a.Tag)
 	}
+	if a.Type == ActionSetHumanOnly && !a.Flag && r.card.Risk != "" && r.card.HumanOnly {
+		return false, "风险任务须由人解除审核", nil
+	}
 	changed, skip := applyFieldAction(r.card, a, r.u.now())
 	r.changed = r.changed || changed
 	return changed, skip, nil
@@ -248,6 +251,8 @@ func (r *ruleRun) move(ctx context.Context, rule *Rule, a RuleAction, depth int)
 		return false, "任务所在的列已经不存在", nil
 	case from.ID == to.ID:
 		return false, "", nil
+	case crossesHumanGate(ix.cols, from, to) || (r.card.Risk != "" && r.card.HumanOnly):
+		return false, "须经人工审核后移动", nil
 	}
 	pos, err := r.u.appendPosition(ctx, to.ID)
 	if err != nil {

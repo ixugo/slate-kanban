@@ -56,8 +56,11 @@ function CreateBoardForm({ onDone }: FormProps) {
           : { project_template_id: Number(template) }),
       },
       {
-        // 跳到新项目后本页面卸载，对话框随之消失，不需要再手动关闭
-        onSuccess: (board) => navigate(`/b/${board.id}`),
+        // 侧边栏中的对话框在路由切换时不会卸载，因此主动关闭再跳转。
+        onSuccess: (board) => {
+          onDone()
+          navigate(`/b/${board.id}`)
+        },
         onError: (error) => {
           projectPath.reportSaveError(error)
           toastError(error)

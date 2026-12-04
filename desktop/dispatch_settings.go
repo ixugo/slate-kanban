@@ -57,6 +57,7 @@ func newDesktopDispatch(core dispatchCore, dir string, text func() desktopText) 
 		hosts:  newHostTracker(filepath.Join(dir, "desktop-dispatch-hosts.json")),
 	}
 	d.hosts.sweepStale()
+	d.transcripts.initMetrics(filepath.Join(dir, "desktop-dispatch-metrics.json"))
 	cfg, err := loadDispatchConfig(d.file)
 	if err != nil {
 		d.failure = "settings"

@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -9,7 +9,10 @@ import { installFakeApi } from '@/test/fakeApi'
 import { makeBoard, makeSnapshot } from '@/test/factories'
 import { renderApp } from '@/test/renderApp'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 // 显示当前地址，用来断言跳转
 function LocationProbe() {
@@ -88,7 +91,7 @@ describe('新建项目', () => {
       ],
     })
     renderPage()
-    await userEvent.click(await screen.findByRole('button', { name: en.boards.new }))
+    await userEvent.click(await within(screen.getByRole('main')).findByRole('button', { name: en.boards.new }))
     return { api, dialog: await screen.findByRole('dialog') }
   }
 
@@ -342,7 +345,7 @@ describe('新建项目', () => {
     await userEvent.type(within(dialog).getByLabelText(en.boards.create.name), 'draft')
     await userEvent.click(within(dialog).getByRole('button', { name: en.common.cancel }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    await userEvent.click(screen.getByRole('button', { name: en.boards.new }))
+    await userEvent.click(within(screen.getByRole('main')).getByRole('button', { name: en.boards.new }))
     expect(within(await screen.findByRole('dialog')).getByLabelText(en.boards.create.name)).toHaveValue('')
   })
 })

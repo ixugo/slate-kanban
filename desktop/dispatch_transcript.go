@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -33,21 +34,24 @@ type dispatchTranscriptView struct {
 // dispatchTranscripts keeps a rolling history in the desktop process only.
 // The private desktop bridge is its sole reader.
 type dispatchTranscripts struct {
-	mu   sync.Mutex
-	next uint64
-	runs []*dispatchTranscript
+	mu          sync.Mutex
+	next        uint64
+	runs        []*dispatchTranscript
+	metricsFile string
+	metrics     []dispatchMetric
 }
 
 type dispatchTranscript struct {
-	store *dispatchTranscripts
-	key   dispatchTranscriptKey
-	run   dispatchTranscriptRun
-	buf   bytes.Buffer
+	store  *dispatchTranscripts
+	key    dispatchTranscriptKey
+	run    dispatchTranscriptRun
+	buf    bytes.Buffer
+	metric dispatchMetric
 }
 
 type dispatchTranscriptContextKey struct{}
 
-func (s *dispatchTranscripts) start(ctx context.Context, key dispatchTranscriptKey, phase, host string) (context.Context, func(error)) {
+func (s *dispatchTranscripts) start(ctx context.Context, key dispatchTranscriptKey, phase, host string, models ...string) (context.Context, func(error)) {
 	if s == nil {
 		return ctx, func(error) {}
 	}
@@ -65,8 +69,13 @@ func (s *dispatchTranscripts) start(ctx context.Context, key dispatchTranscriptK
 		s.runs = s.runs[:len(s.runs)-1]
 	}
 	s.next++
+	model := ""
+	if len(models) > 0 {
+		model = models[0]
+	}
 	entry := &dispatchTranscript{
-		store: s, key: key,
+		metric: dispatchMetric{BoardID: key.board, CardID: key.card, Phase: phase, Host: host, Model: model, StartedAt: time.Now()},
+		store:  s, key: key,
 		run: dispatchTranscriptRun{ID: s.next, Phase: phase, Host: host, State: "running"},
 	}
 	s.runs = append(s.runs, entry)
@@ -76,6 +85,9 @@ func (s *dispatchTranscripts) start(ctx context.Context, key dispatchTranscriptK
 func (e *dispatchTranscript) finish(err error) {
 	e.store.mu.Lock()
 	defer e.store.mu.Unlock()
+	if e.run.State != "running" {
+		return
+	}
 	switch {
 	case err == nil:
 		e.run.State = "finished"
@@ -84,6 +96,9 @@ func (e *dispatchTranscript) finish(err error) {
 	default:
 		e.run.State = "failed"
 	}
+	e.metric.State = e.run.State
+	e.metric.DurationMS = time.Since(e.metric.StartedAt).Milliseconds()
+	e.store.recordMetric(e.metric)
 }
 
 func (e *dispatchTranscript) Write(p []byte) (int, error) {
@@ -136,4 +151,16 @@ func mirrorDispatchOutput(ctx context.Context, writer io.Writer) io.Writer {
 		return io.MultiWriter(writer, entry)
 	}
 	return writer
+}
+
+// Store the actual structured receipt outcome, not the model's free-form text.
+func recordDispatchOutcome(ctx context.Context, outcome string) {
+	if entry, ok := ctx.Value(dispatchTranscriptContextKey{}).(*dispatchTranscript); ok {
+		entry.store.mu.Lock()
+		defer entry.store.mu.Unlock()
+		switch outcome {
+		case "ready", "reported", "passed", "approved", "failed", "waiting", "error", "blocked", "done", "rework":
+			entry.metric.Outcome = outcome
+		}
+	}
 }

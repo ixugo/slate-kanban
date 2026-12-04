@@ -26,6 +26,7 @@ const (
 // CreateCardInput 是创建任务的入参。ColumnID 为 0 表示放进看板的第一列。
 // 时间字段用 RFC3339 格式的字符串，空字符串表示没有。
 type CreateCardInput struct {
+	Risk        string `json:"risk"`
 	Title       string `json:"title"`
 	Description string `json:"description"`
 	ColumnID    int64  `json:"column_id"`
@@ -103,7 +104,7 @@ func (in CreateCardInput) asPatch(agent bool) UpdateCardInput {
 
 // planningSet 判断创建入参里有没有填规划类字段。
 func (in CreateCardInput) planningSet() bool {
-	return in.Priority != 0 || in.HumanOnly || in.EngineerID != 0 || len(in.WaitsOn) > 0 ||
+	return in.Risk != "" || in.Priority != 0 || in.HumanOnly || in.EngineerID != 0 || len(in.WaitsOn) > 0 ||
 		in.DueAt != "" || in.StartedAt != "" || in.FinishedAt != ""
 }
 

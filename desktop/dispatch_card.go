@@ -472,7 +472,7 @@ func (j dispatchJob) matches(card *kanban.CardDetail) bool {
 	if j.review {
 		eligible = card.ColumnID == j.flow.review
 	}
-	return eligible && !card.HumanOnly && !card.Waiting && !card.Done && card.ArchivedAt == nil
+	return eligible && !card.HumanOnly && !card.HumanGate && !card.Waiting && !card.Done && card.ArchivedAt == nil
 }
 
 func (d *dispatchRun) checkJob(ctx context.Context, job dispatchJob) (*kanban.CardDetail, error) {
@@ -612,8 +612,9 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			}
 			started = true
 		}
-		hostCtx, finish := d.transcripts.start(ctx, dispatchTranscriptKey{job.boardID, job.id}, phase, job.profile.Host)
+		hostCtx, finish := d.transcripts.start(ctx, dispatchTranscriptKey{job.boardID, job.id}, phase, job.profile.Host, job.profile.Model)
 		reply, err = d.host(hostCtx, job.profile, dir, prompt, readOnly, session)
+		recordDispatchOutcome(hostCtx, reply.Outcome)
 		finish(err)
 		if formal && errors.Is(err, errUnconfirmedRun) && ctx.Err() == nil && failures < dispatchUnconfirmedRetries {
 			// Agent 没给出可确认的结果算故障；先在原工作树上让它接着做，用完次数才交给调用方记录故障。

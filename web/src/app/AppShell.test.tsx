@@ -6,7 +6,7 @@ import i18n from '@/i18n'
 import { en } from '@/i18n/locales/en'
 import { ja } from '@/i18n/locales/ja'
 import { installFakeApi } from '@/test/fakeApi'
-import { makeBoard } from '@/test/factories'
+import { makeBoard, makeSnapshot } from '@/test/factories'
 import { THEME_KEY } from '@/lib/theme-context'
 import { renderApp } from '@/test/renderApp'
 import { AppRoutes } from './AppRoutes'
@@ -65,15 +65,49 @@ async function openSettings() {
 }
 
 describe('AppShell', () => {
-  it('在看板切换器旁打开当前项目的设置', async () => {
+  it('在侧边栏当前项目旁打开项目设置', async () => {
     setup('/b/2')
-    const header = within(await screen.findByRole('banner'))
-    const switcher = await header.findByRole('combobox', { name: en.nav.switchBoard })
-    const settings = header.getByRole('link', { name: en.board.settings })
-    expect(switcher.parentElement?.nextElementSibling).toBe(settings)
+    const nav = within(await screen.findByRole('navigation'))
+    const project = await nav.findByRole('link', { name: '官网' })
+    const settings = nav.getByRole('link', { name: en.board.settings })
+    expect(project.parentElement).toBe(settings.parentElement)
     await userEvent.click(settings)
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/b/2/settings'))
     expect(screen.getByRole('link', { name: en.board.settings })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('从 Agent 页面点击项目旁的加号创建项目，成功后关闭对话框并跳转', async () => {
+    const api = setup('/agents')
+    const created = makeBoard({ id: 3, name: 'New project', slug: 'NEW' })
+    api.set('POST /api/v1/boards', makeSnapshot(created))
+    const nav = within(await screen.findByRole('navigation'))
+    await userEvent.click(nav.getByRole('button', { name: en.boards.new }))
+    const dialog = await screen.findByRole('dialog', { name: en.boards.create.title })
+    await userEvent.type(within(dialog).getByLabelText(en.boards.create.name), created.name)
+    api.set('GET /api/v1/boards', [...boards, created])
+    await userEvent.click(within(dialog).getByRole('button', { name: en.boards.create.submit }))
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/b/3'))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(await nav.findByRole('link', { name: created.name })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('右键项目入口可以打开创建对话框', async () => {
+    setup('/agents')
+    const nav = within(await screen.findByRole('navigation'))
+    fireEvent.contextMenu(nav.getByRole('link', { name: en.nav.boards }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: en.boards.new }))
+    expect(await screen.findByRole('dialog', { name: en.boards.create.title })).toBeInTheDocument()
+  })
+
+  it('右键未选中的项目可新建项目或打开该项目的设置', async () => {
+    setup('/b/1')
+    const nav = within(await screen.findByRole('navigation'))
+    const project = await nav.findByRole('link', { name: '官网' })
+    fireEvent.contextMenu(project)
+    const menu = await screen.findByRole('menu')
+    expect(within(menu).getByRole('menuitem', { name: en.boards.new })).toBeInTheDocument()
+    await userEvent.click(within(menu).getByRole('menuitem', { name: en.board.settings }))
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/b/2/settings'))
   })
 
   describe('桌面窗口拖动', () => {
@@ -88,7 +122,6 @@ describe('AppShell', () => {
       vi.stubGlobal('_wails', { invoke })
       setup()
       const header = await screen.findByRole('banner')
-      const settings = within(header).getByRole('button', { name: en.nav.settings })
       const main = screen.getByRole('main')
 
       // 一次普通点击不拖动，按住并移动才将手势交给原生窗口。
@@ -108,7 +141,7 @@ describe('AppShell', () => {
       fireEvent.mouseUp(main, { button: 0 })
       expect(invoke.mock.calls).toEqual([['wails:drag']])
 
-      fireEvent.mouseDown(settings.parentElement!, { button: 0, buttons: 1 })
+      fireEvent.mouseDown(header, { button: 0, buttons: 1 })
       fireEvent.mouseMove(header, { buttons: 1 })
       fireEvent.mouseUp(header, { button: 0 })
       fireEvent.mouseDown(header, { button: 2, buttons: 2 })
@@ -120,28 +153,29 @@ describe('AppShell', () => {
       expect(invoke.mock.calls).toEqual([['wails:drag'], ['wails:drag']])
     })
 
-    it('macOS 桌面端顶栏的下拉框、链接、设置及弹窗仍能正常操作', async () => {
+    it('macOS 桌面端侧栏按钮、项目链接、设置及弹窗仍能正常操作', async () => {
       document.documentElement.setAttribute('data-slate-mac', '')
       const invoke = vi.fn()
       vi.stubGlobal('_wails', { invoke })
       const user = userEvent.setup()
       setup()
       const header = await screen.findByRole('banner')
-      const select = await within(header).findByRole('combobox', { name: en.nav.switchBoard })
+      const nav = within(await screen.findByRole('navigation'))
+      const select = within(header).getByRole('button', { name: en.nav.collapseSidebar })
       fireEvent.mouseDown(select, { button: 0, buttons: 1 })
       fireEvent.mouseMove(header, { buttons: 1 })
       fireEvent.mouseUp(header, { button: 0 })
-      await user.selectOptions(select, '1')
+      await user.click(await nav.findByRole('link', { name: 'Slate' }))
       await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/b/1'))
-      await user.click(within(header).getByRole('link', { name: en.nav.agents }))
+      await user.click(nav.getByRole('link', { name: en.nav.agents }))
       await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/agents?project=slate'))
-      await user.click(within(header).getByRole('button', { name: en.nav.settings }))
+      await user.click(screen.getByRole('button', { name: en.nav.settings }))
       const dialog = await screen.findByRole('dialog', { name: en.nav.settings })
       fireEvent.mouseDown(dialog, { button: 0, buttons: 1 })
       fireEvent.mouseMove(dialog, { buttons: 1 })
       fireEvent.mouseUp(dialog, { button: 0 })
       await user.keyboard('{Escape}')
-      await user.click(within(header).getByRole('link', { name: en.app.name }))
+      await user.click(nav.getByRole('link', { name: en.nav.boards }))
       await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/))
       expect(invoke).not.toHaveBeenCalled()
     })
@@ -210,20 +244,31 @@ describe('AppShell', () => {
     await waitFor(() => expect(document.documentElement).toHaveClass('dark'))
   })
 
-  it('看板切换：显示当前看板名，可以跳到别的看板或回到列表', async () => {
+  it('侧边栏列出多个项目，可以直接切换项目或回到列表', async () => {
     setup('/b/2')
-    const select = await screen.findByRole('combobox', { name: en.nav.switchBoard })
-    expect(select).toHaveDisplayValue('官网')
-    await userEvent.selectOptions(select, '1')
+    const nav = within(await screen.findByRole('navigation'))
+    expect(await nav.findByRole('link', { name: '官网' })).toHaveAttribute('aria-current', 'page')
+    await userEvent.click(nav.getByRole('link', { name: 'Slate' }))
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/b/1'))
-    await userEvent.selectOptions(select, en.nav.allBoards)
+    expect(nav.getByRole('link', { name: 'Slate' })).toHaveAttribute('aria-current', 'page')
+    await userEvent.click(nav.getByRole('link', { name: en.nav.boards }))
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/))
+    expect(nav.getByRole('link', { name: en.nav.boards })).toHaveAttribute('aria-current', 'page')
   })
 
-  it('不在看板页时，切换框选中「所有看板」', async () => {
+  it('标题栏只有侧栏开关，可以收起和恢复导航', async () => {
     setup('/')
-    const select = await screen.findByRole('combobox', { name: en.nav.switchBoard })
-    expect(select).toHaveDisplayValue(en.nav.allBoards)
+    const header = within(await screen.findByRole('banner'))
+    const toggle = header.getByRole('button', { name: en.nav.collapseSidebar })
+    expect(header.getAllByRole('button')).toEqual([toggle])
+    expect(header.queryByRole('link')).toBeNull()
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(document.getElementById('app-sidebar')).toHaveClass('hidden')
+    await userEvent.click(header.getByRole('button', { name: en.nav.expandSidebar }))
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(document.getElementById('app-sidebar')).not.toHaveClass('hidden')
   })
 
   it('在 agent 页面时，agent 链接标为当前页', async () => {
@@ -240,7 +285,7 @@ describe('AppShell', () => {
 
   it('在看板页时，agent 链接带上当前看板的 project 参数', async () => {
     setup('/b/1')
-    await screen.findByRole('combobox', { name: en.nav.switchBoard })
+    await within(screen.getByRole('navigation')).findByRole('link', { name: 'Slate' })
     const link = await screen.findByRole('link', { name: en.nav.agents })
     await waitFor(() => expect(link).toHaveAttribute('href', '/agents?project=slate'))
   })

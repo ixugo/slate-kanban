@@ -7,7 +7,7 @@ import { useTranslation } from '@/i18n/react'
 
 const AppSettingsDialog = lazy(() => import('./AppSettingsDialog'))
 
-export function AppSettingsButton() {
+export function AppSettingsButton({ sidebar = false }: { sidebar?: boolean }) {
   const { t } = useTranslation()
   const trigger = useRef<HTMLButtonElement>(null)
   const [tab, setTab] = useState<string | null>(null)
@@ -33,7 +33,8 @@ export function AppSettingsButton() {
         ref={trigger}
         type="button"
         variant="ghost"
-        size="icon"
+        size={sidebar ? "default" : "icon"}
+        className={sidebar ? "h-9 w-full justify-start gap-2.5 rounded-lg px-3" : undefined}
         aria-label={t('nav.settings')}
         aria-haspopup="dialog"
         aria-expanded={tab !== null}
@@ -41,6 +42,7 @@ export function AppSettingsButton() {
         onClick={() => setTab('general')}
       >
         <SettingsIcon />
+        {sidebar && <span>{t('nav.settings')}</span>}
       </Button>
       {tab !== null && (
         <Suspense fallback={null}>

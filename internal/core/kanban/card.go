@@ -52,6 +52,9 @@ func (c Core) CreateCard(ctx context.Context, actor Actor, boardID int64, in Cre
 	if err := requireWriter(actor); err != nil {
 		return nil, err
 	}
+	if in.Risk != "" && in.Risk != "low" && in.Risk != "medium" && in.Risk != "high" {
+		return nil, invalidf("invalid task risk")
+	}
 	if actor.IsAgent() && in.planningSet() {
 		return nil, ErrHumanOnly.WithMsg("agent 不能设置优先级、依赖、时间和仅限人处理这些规划类字段")
 	}
@@ -97,7 +100,15 @@ func (u *unit) buildNewCard(ctx context.Context, actor Actor, boardID int64, in 
 		return nil, "", err
 	}
 	now := u.now()
+	if in.Risk != "" {
+		board, err := u.board.GetByID(ctx, boardID)
+		if err != nil {
+			return nil, "", wrapDB("读取审核策略", err)
+		}
+		in.HumanOnly = in.HumanOnly || in.Risk == "high" || (in.Risk == "medium" && board.ReviewRisk == "medium") || board.ReviewRisk == "all"
+	}
 	card := &Card{
+		Risk:    in.Risk,
 		BoardID: boardID, ColumnID: target.ID, Version: 1,
 		CreatedBy: actor.Name, UpdatedBy: actor.Name, CreatedAt: now, UpdatedAt: now,
 	}

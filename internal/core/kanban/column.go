@@ -56,7 +56,7 @@ func (c Core) CreateColumn(ctx context.Context, actor Actor, boardID int64, in C
 		now := u.now()
 		col := &Column{
 			BoardID: boardID, Name: in.Name, Instruction: in.Instruction,
-			IsDone: in.IsDone, NextColumnID: in.NextColumnID,
+			IsDone: in.IsDone, HumanGate: in.HumanGate, WorkflowStage: in.WorkflowStage, NextColumnID: in.NextColumnID,
 			Sort: nextColumnSort(cols), CreatedAt: now, UpdatedAt: now,
 		}
 		if err := u.column.Create(ctx, col); err != nil {
@@ -76,6 +76,9 @@ func (c Core) CreateColumn(ctx context.Context, actor Actor, boardID int64, in C
 
 // checkNewColumn 检查新增列是否违反看板里的约束：列数上限、名称重复、下一列不合法。
 func checkNewColumn(cols []*Column, in CreateColumnInput) error {
+	if workflowStageTaken(cols, in.WorkflowStage, 0) {
+		return invalidf("workflow stage already assigned")
+	}
 	if len(cols) >= maxColumnsPerBoard {
 		return ErrColumnLimit
 	}
@@ -118,6 +121,17 @@ func (c Core) UpdateColumn(ctx context.Context, actor Actor, boardID, columnID i
 		if err := checkColumnPatch(cols, col, in); err != nil {
 			return err
 		}
+		if in.HumanGate != nil && *in.HumanGate && !col.HumanGate {
+			cards, err := u.card.ListByColumn(ctx, col.ID)
+			if err != nil {
+				return wrapDB("读取审核列任务", err)
+			}
+			for _, card := range cards {
+				if claimActive(card, u.now()) {
+					return ErrCardClaimed.WithMsg("启用人工审核节点前，请先释放此列的活动租约")
+				}
+			}
+		}
 		changed := in.apply(col)
 		if len(changed) == 0 {
 			return nil
@@ -139,6 +153,9 @@ func (c Core) UpdateColumn(ctx context.Context, actor Actor, boardID, columnID i
 
 // checkColumnPatch 检查修改是否违反看板里的约束：改名后不能和别的列重名，下一列必须合法。
 func checkColumnPatch(cols []*Column, col *Column, in UpdateColumnInput) error {
+	if in.WorkflowStage != nil && workflowStageTaken(cols, *in.WorkflowStage, col.ID) {
+		return invalidf("workflow stage already assigned")
+	}
 	if in.Name != nil && columnNameTaken(cols, *in.Name, col.ID) {
 		return ErrColumnNameTaken
 	}
