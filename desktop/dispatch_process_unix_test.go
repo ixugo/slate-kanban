@@ -113,17 +113,33 @@ wait
 	}
 	tracker := newHostTracker(filepath.Join(work, "hosts.json"))
 	ctx, cancel := context.WithCancel(withHostTracker(t.Context(), tracker))
+	defer cancel()
 	done := make(chan error, 1)
 	go func() {
 		_, err := localDispatchHost(ctx, testDispatchProfile("claude"), work, "prompt", true, dispatchSession{})
 		done <- err
 	}()
 	child, escaped := readPIDFile(t, filepath.Join(work, "child.pid")), readPIDFile(t, filepath.Join(work, "escaped.pid"))
-	tracker.mu.Lock()
-	tracked := len(tracker.live)
-	tracker.mu.Unlock()
-	if tracked != 1 {
-		t.Fatalf("the running host must be tracked, got %d", tracked)
+	// Child PID files can be written before the parent finishes registering
+	// the host (processStamp and the atomic persistence happen after Start).
+	// Wait for the actual registration, while still requiring it to happen
+	// and verifying complete process-tree cleanup below.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		tracker.mu.Lock()
+		tracked := len(tracker.live)
+		tracker.mu.Unlock()
+		if tracked == 1 {
+			break
+		}
+		if tracked > 1 || time.Now().After(deadline) {
+			t.Fatalf("the running host must be tracked, got %d", tracked)
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("host exited before it was tracked: %v", err)
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
 	cancel()
 	select {
