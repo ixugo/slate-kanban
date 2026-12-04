@@ -12,6 +12,7 @@ import { useDesktopChat } from '@/lib/useDesktopChat'
 import { pendingDraftCount, useDraftSets } from '@/features/chat/draftStore'
 import { chatMetrics, type DispatchMetric } from '@/features/chat/chatApi'
 import { modelStats, failureRuns } from './metrics'
+import { isDeliveryReview } from '@/features/card/deliveryModel'
 import { SkillDraftDialog } from './SkillDraftDialog'
 import type { CardView, Snapshot } from '@/lib/api/types'
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog'
@@ -73,7 +74,8 @@ export default function ReviewPage(){
       {!reviewRows.length&&!snapshots.some(s=>s.isPending)&&<p className="text-ui text-muted-foreground">{t('review.empty')}</p>}
       {reviewRows.map(({card,board})=>{
         const col=board.columns.find(c=>c.id===card.column_id)
-        const next=col?.human_gate?col.next_column_id:undefined
+        const delivery=isDeliveryReview(col,board.columns)
+        const next=col?.human_gate&&!delivery?col.next_column_id:undefined
         return <div key={card.id} className="flex flex-wrap items-center gap-3 rounded-xl border p-3 text-ui">
           <Link to={`/b/${board.id}?card=${card.id}`} className="min-w-0 flex-1 hover:underline">
             <p className="truncate font-medium">{card.title}</p><p className="text-xs text-muted-foreground">{board.name} · {card.key} · {card.column}</p>
@@ -81,6 +83,7 @@ export default function ReviewPage(){
           {card.human_only&&<Badge variant="outline">{t('chat.humanOnly')}</Badge>}
           {col?.human_gate&&<Badge variant="outline">{t('chat.humanGate')}</Badge>}
           {card.human_only&&!card.claim_active&&<Button variant="outline" size="sm" onClick={()=>setConfirm({card})}>{t('review.releaseRisk')}</Button>}
+          {delivery&&<Button asChild size="sm" variant="outline"><Link to={`/b/${board.id}?card=${card.id}`}>{t('delivery.title')}</Link></Button>}
           {next&&!card.claim_active&&<Button size="sm" disabled={card.human_only} onClick={()=>setConfirm({card,next})}>{t('review.advance')}</Button>}
           <Button asChild variant="ghost" size="icon-sm" aria-label={t('review.openCard')}><Link to={`/b/${board.id}?card=${card.id}`}><ExternalLinkIcon/></Link></Button>
         </div>

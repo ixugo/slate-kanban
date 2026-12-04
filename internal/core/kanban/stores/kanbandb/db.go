@@ -118,5 +118,8 @@ func (d DB) AutoMigrate(ok bool) DB {
 	if err := d.migrateProjectTemplates(); err != nil {
 		panic(err)
 	}
+	if err := d.renameDefaultDeliveryColumns(); err != nil {
+		panic(err)
+	}
 	return d
 }

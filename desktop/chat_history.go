@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"archive/zip"
 	"bufio"
 	"crypto/sha256"
 	"encoding/json"
@@ -19,11 +18,9 @@ import (
 // Chat history is read locally, without reading authentication files. A public
 // board never receives raw conversation history or filesystem paths.
 const (
-	chatHistoryFileLimit         = 64 << 20
-	chatExportDataLimit          = 256 << 20
-	chatExportArchiveLimit int64 = 8 << 30
-	chatHistoryFileCount         = 5000
-	chatMessageLimit             = 10000
+	chatHistoryFileLimit = 64 << 20
+	chatHistoryFileCount = 5000
+	chatMessageLimit     = 10000
 )
 
 type chatMessage struct {
@@ -43,7 +40,6 @@ type chatHistoryItem struct {
 	TaskPhase   string    `json:"task_phase,omitempty"`
 	taskProject string
 	path        string
-	member      string
 }
 
 type chatHistoryRecord struct {
@@ -56,7 +52,7 @@ type chatSourceRoot struct {
 	path string
 }
 
-func chatRoots(home, config string) []chatSourceRoot {
+func chatRoots(home, _ string) []chatSourceRoot {
 	envDir := func(env, fallback string) string {
 		if value := os.Getenv(env); value != "" && filepath.IsAbs(value) {
 			return value
@@ -70,12 +66,6 @@ func chatRoots(home, config string) []chatSourceRoot {
 		{"pi", filepath.Join(envDir("PI_CODING_AGENT_DIR", ".pi/agent"), "sessions")},
 		{"on-my-pi", filepath.Join(home, ".omp", "agent", "sessions")},
 		{"on-my-pi", filepath.Join(home, ".oh-my-pi", "agent", "sessions")},
-		// Official export files placed here by the user are picked up automatically.
-		// Never inspect login cookies, browser storage, or private network APIs.
-		{"chatgpt", filepath.Join(config, "chat-history", "chatgpt")},
-		{"chatgpt", os.Getenv("SLATE_CHATGPT_HISTORY_DIR")},
-		{"claude-web", filepath.Join(config, "chat-history", "claude-web")},
-		{"claude-web", os.Getenv("SLATE_CLAUDE_HISTORY_DIR")},
 	}
 }
 
@@ -153,6 +143,22 @@ func (c *chatHistoryRecord) finish() {
 	c.Resumable = c.NativeID != "" && (c.Host == "codex" || c.Host == "claude" || c.Host == "pi" || c.Host == "on-my-pi")
 }
 
+// Codex records AGENTS.md and runtime instructions as role=user response items;
+// these are context, not the user's request or conversation title.
+func codexContextMessage(text string) bool {
+	text = strings.TrimSpace(text)
+	first, _, _ := strings.Cut(text, "\n")
+	if strings.TrimSpace(first) == "# AGENTS.md" || strings.HasPrefix(first, "# AGENTS.md instructions for ") {
+		return true
+	}
+	for _, prefix := range []string{"<environment_context>", "<permissions instructions>", "<collaboration_mode>", "<user_instructions>", "<system-reminder>"} {
+		if strings.HasPrefix(text, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // Native formats differ. Only human/assistant text is exposed: tool output,
 // hidden reasoning and system messages are deliberately not copied.
 func parseNativeChat(path, host string, reader io.Reader, updated time.Time) (chatHistoryRecord, error) {
@@ -165,6 +171,7 @@ func readNativeChat(path, host string, reader io.Reader, updated time.Time, inde
 	leaf := ""
 	linkedMessages := 0
 	explicitTitle := ""
+	codexUserTitle := ""
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 64<<10), 4<<20)
 	for scanner.Scan() {
@@ -183,9 +190,23 @@ func readNativeChat(path, host string, reader io.Reader, updated time.Time, inde
 			if typ == "session_meta" {
 				c.NativeID = stringValue(payload, "id")
 				c.Directory = stringValue(payload, "cwd")
+				for _, key := range []string{"thread_name", "title", "name"} {
+					if title := strings.TrimSpace(stringValue(payload, key)); title != "" && !codexContextMessage(title) {
+						explicitTitle = clipChatText(title, 100)
+						break
+					}
+				}
+			}
+			if typ == "event_msg" && stringValue(payload, "type") == "user_message" && codexUserTitle == "" {
+				if msg := strings.TrimSpace(stringValue(payload, "message")); msg != "" && !codexContextMessage(msg) {
+					codexUserTitle = clipChatText(strings.Join(strings.Fields(msg), " "), 100)
+				}
 			}
 			if typ == "response_item" && stringValue(payload, "type") == "message" {
 				role, text = stringValue(payload, "role"), chatText(payload["content"])
+				if role == "user" && codexContextMessage(text) {
+					role, text = "", ""
+				}
 			}
 		case "claude":
 			entryID, parentID = stringValue(row, "uuid"), stringValue(row, "parentUuid")
@@ -220,8 +241,10 @@ func readNativeChat(path, host string, reader io.Reader, updated time.Time, inde
 				linkedMessages++
 			}
 		}
-		if indexOnly && c.NativeID != "" && c.Title != "" && len(c.Messages) > 0 {
-			break
+		if indexOnly && c.NativeID != "" && len(c.Messages) > 0 {
+			if host != "codex" && c.Title != "" || host == "codex" && (explicitTitle != "" || codexUserTitle != "" || c.Title != "" && role == "assistant") {
+				break
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -245,142 +268,35 @@ func readNativeChat(path, host string, reader io.Reader, updated time.Time, inde
 			c.add(chain[i].role, chain[i].text)
 		}
 	}
+	if host == "codex" {
+		if explicitTitle != "" {
+			c.Title = explicitTitle
+		} else if codexUserTitle != "" {
+			c.Title = codexUserTitle
+		}
+	}
 	c.finish()
 	return c, nil
 }
 
-func parseExportChats(path, host string, reader io.Reader, updated time.Time) ([]chatHistoryRecord, error) {
-	return scanExportChats(path, host, reader, updated, "", false)
-}
-
-// Decode one conversation at a time instead of materializing the entire account
-// export. Indexing retains only metadata; opening a conversation retains only
-// the requested record.
-func scanExportChats(path, host string, reader io.Reader, updated time.Time, target string, indexOnly bool) ([]chatHistoryRecord, error) {
-	decoder := json.NewDecoder(reader)
-	start, err := decoder.Token()
-	if err != nil {
-		return nil, err
-	}
-	if start != json.Delim('[') {
-		return nil, fmt.Errorf("invalid conversation export")
-	}
-	result := []chatHistoryRecord{}
-	for decoder.More() {
-		var row map[string]any
-		if err := decoder.Decode(&row); err != nil {
-			return nil, err
-		}
-		nativeID := stringValue(row, "uuid")
-		if host == "chatgpt" {
-			nativeID = stringValue(row, "id")
-			if nativeID == "" {
-				nativeID = stringValue(row, "conversation_id")
-			}
-		}
-		if nativeID == "" || (target != "" && chatID(host, path, nativeID) != target) {
-			continue
-		}
-		c := chatHistoryRecord{chatHistoryItem: chatHistoryItem{Host: host, path: path, NativeID: nativeID, Updated: updated}, Messages: []chatMessage{}}
-		if host == "chatgpt" {
-			c.Title = stringValue(row, "title")
-			if at, ok := row["update_time"].(float64); ok && at > 0 {
-				c.Updated = time.Unix(int64(at), 0)
-			}
-			mapping := mapValue(row, "mapping")
-			// Only the selected branch, not all alternative responses.
-			var chain []map[string]any
-			seen := map[string]bool{}
-			for node := stringValue(row, "current_node"); node != "" && !seen[node] && len(chain) < chatMessageLimit; {
-				seen[node] = true
-				part := mapValue(mapping, node)
-				chain = append(chain, mapValue(part, "message"))
-				node = stringValue(part, "parent")
-			}
-			for i := len(chain) - 1; i >= 0; i-- {
-				msg := chain[i]
-				c.add(stringValue(mapValue(msg, "author"), "role"), chatText(msg["content"]))
-				if indexOnly && c.Title != "" && len(c.Messages) > 0 {
-					break
-				}
-			}
-		} else {
-			c.Title = stringValue(row, "name")
-			if at, err := time.Parse(time.RFC3339, stringValue(row, "updated_at")); err == nil {
-				c.Updated = at
-			}
-			for _, raw := range listValue(row, "chat_messages") {
-				msg, _ := raw.(map[string]any)
-				text := chatText(msg["content"])
-				if text == "" {
-					text = stringValue(msg, "text")
-				}
-				c.add(stringValue(msg, "sender"), text)
-				if indexOnly && c.Title != "" && len(c.Messages) > 0 {
-					break
-				}
-			}
-		}
-		if len(c.Messages) == 0 {
-			continue
-		}
-		c.Title = clipChatText(c.Title, 100)
-		c.finish()
-		if indexOnly {
-			c.Messages = nil
-		}
-		result = append(result, c)
-		if target != "" {
-			return result, nil
-		}
-	}
-	if end, err := decoder.Token(); err != nil || end != json.Delim(']') {
-		return nil, fmt.Errorf("incomplete conversation export")
-	}
-	return result, nil
-}
-
-func isChatExportHost(host string) bool { return host == "chatgpt" || host == "claude-web" }
-func conversationJSONPath(path string) bool {
-	name := strings.ToLower(filepath.Base(path))
-	return name == "conversations.json" || ((strings.HasPrefix(name, "conversations-") || strings.HasPrefix(name, "conversations_")) && strings.HasSuffix(name, ".json"))
-}
-func chatExportPath(path string) bool {
-	return conversationJSONPath(path) || strings.EqualFold(filepath.Ext(path), ".zip")
-}
 func historyFileAllowed(path, host string, size int64) bool {
-	if isChatExportHost(host) {
-		if strings.EqualFold(filepath.Ext(path), ".zip") {
-			return size <= chatExportArchiveLimit
-		}
-		return conversationJSONPath(path) && size <= chatExportDataLimit
-	}
-	return filepath.Ext(path) == ".jsonl" && size <= chatHistoryFileLimit
+	return dispatchHostSpec(host) != nil && filepath.Ext(path) == ".jsonl" && size <= chatHistoryFileLimit
 }
 
 func readChatRecord(item chatHistoryItem) ([]chatHistoryRecord, error) {
-	return readChatFile(item.path, item.Host, item.ID, item.member, false)
-}
-func readChatFile(path, host, target, member string, indexOnly bool) ([]chatHistoryRecord, error) {
-	info, err := os.Lstat(path)
+	info, err := os.Lstat(item.path)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || !historyFileAllowed(path, host, info.Size()) {
+	if !info.Mode().IsRegular() || !historyFileAllowed(item.path, item.Host, info.Size()) {
 		return nil, fmt.Errorf("unsupported history file")
 	}
-	if isChatExportHost(host) && strings.EqualFold(filepath.Ext(path), ".zip") {
-		return readChatExportZip(path, host, info.ModTime(), target, member, indexOnly)
-	}
-	file, err := os.Open(path)
+	file, err := os.Open(item.path)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	if isChatExportHost(host) {
-		return scanExportChats(path, host, io.LimitReader(file, chatExportDataLimit), info.ModTime(), target, indexOnly)
-	}
-	c, err := parseNativeChat(path, host, io.LimitReader(file, chatHistoryFileLimit), info.ModTime())
+	c, err := parseNativeChat(item.path, item.Host, io.LimitReader(file, chatHistoryFileLimit), info.ModTime())
 	if err != nil {
 		return nil, err
 	}
@@ -404,10 +320,54 @@ type chatIndexEntry struct {
 func discoverChatHistory(roots []chatSourceRoot) []chatHistoryItem {
 	return cachedChatHistory(roots, make(map[string]chatIndexEntry))
 }
+
+// The native Codex session index keeps generated and renamed conversation
+// titles independently of rollouts. Read only this known metadata file.
+func codexSessionTitles(roots []chatSourceRoot) map[string]string {
+	titles := map[string]string{}
+	seen := map[string]bool{}
+	for _, root := range roots {
+		if root.host != "codex" || !filepath.IsAbs(root.path) {
+			continue
+		}
+		base := filepath.Base(root.path)
+		if base != "sessions" && base != "archived_sessions" {
+			continue
+		}
+		path := filepath.Join(filepath.Dir(root.path), "session_index.jsonl")
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 32<<20 {
+			continue
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			continue
+		}
+		scanner := bufio.NewScanner(io.LimitReader(file, 32<<20))
+		scanner.Buffer(make([]byte, 4096), 1<<20)
+		for scanner.Scan() {
+			var row struct {
+				ID         string `json:"id"`
+				ThreadName string `json:"thread_name"`
+			}
+			if json.Unmarshal(scanner.Bytes(), &row) == nil && row.ID != "" && strings.TrimSpace(row.ThreadName) != "" && !codexContextMessage(row.ThreadName) {
+				titles[row.ID] = clipChatText(strings.TrimSpace(row.ThreadName), 100)
+			}
+		}
+		_ = file.Close()
+	}
+	return titles
+}
+
 func cachedChatHistory(roots []chatSourceRoot, cache map[string]chatIndexEntry) []chatHistoryItem {
 	var files []chatFile
+	titles := codexSessionTitles(roots)
 	for _, root := range roots {
-		if !filepath.IsAbs(root.path) {
+		if dispatchHostSpec(root.host) == nil || !filepath.IsAbs(root.path) {
 			continue
 		}
 		_ = filepath.WalkDir(root.path, func(path string, d fs.DirEntry, err error) error {
@@ -423,7 +383,7 @@ func cachedChatHistory(roots []chatSourceRoot, cache map[string]chatIndexEntry) 
 			if !d.Type().IsRegular() {
 				return nil
 			}
-			if (isChatExportHost(root.host) && !chatExportPath(path)) || (!isChatExportHost(root.host) && filepath.Ext(path) != ".jsonl") {
+			if filepath.Ext(path) != ".jsonl" {
 				return nil
 			}
 			info, err := d.Info()
@@ -456,6 +416,9 @@ func cachedChatHistory(roots []chatSourceRoot, cache map[string]chatIndexEntry) 
 			cache[key] = entry
 		}
 		for _, item := range entry.items {
+			if item.Host == "codex" && titles[item.NativeID] != "" {
+				item.Title = titles[item.NativeID]
+			}
 			if index, ok := seen[item.ID]; !ok {
 				seen[item.ID] = len(items)
 				items = append(items, item)
@@ -540,9 +503,6 @@ func markTaskChats(items []chatHistoryItem, refs map[string]taskChatRef) {
 }
 
 func readChatIndexFile(f chatFile) ([]chatHistoryRecord, error) {
-	if f.host == "chatgpt" || f.host == "claude-web" {
-		return readChatFile(f.path, f.host, "", "", true)
-	}
 	info, err := os.Lstat(f.path)
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("unsupported history file")
@@ -560,42 +520,4 @@ func readChatIndexFile(f chatFile) ([]chatHistoryRecord, error) {
 		return nil, nil
 	}
 	return []chatHistoryRecord{record}, nil
-}
-
-// Read only the conversation JSON members of an official export. No extraction
-// occurs and no other account files (including credentials) are opened.
-func readChatExportZip(path, host string, updated time.Time, target, member string, indexOnly bool) ([]chatHistoryRecord, error) {
-	archive, err := zip.OpenReader(path)
-	if err != nil {
-		return nil, err
-	}
-	defer archive.Close()
-	result := []chatHistoryRecord{}
-	var total uint64
-	for _, entry := range archive.File {
-		if !conversationJSONPath(entry.Name) || !entry.FileInfo().Mode().IsRegular() || (member != "" && entry.Name != member) {
-			continue
-		}
-		if entry.UncompressedSize64 > chatExportDataLimit || total > chatExportDataLimit-entry.UncompressedSize64 {
-			return nil, fmt.Errorf("history export exceeds local size limit")
-		}
-		total += entry.UncompressedSize64
-		reader, err := entry.Open()
-		if err != nil {
-			return nil, err
-		}
-		records, err := scanExportChats(path, host, io.LimitReader(reader, chatExportDataLimit), updated, target, indexOnly)
-		_ = reader.Close()
-		if err != nil {
-			return nil, err
-		}
-		for i := range records {
-			records[i].member = entry.Name
-		}
-		result = append(result, records...)
-		if target != "" && len(records) > 0 {
-			break
-		}
-	}
-	return result, nil
 }

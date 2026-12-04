@@ -14,6 +14,7 @@ func (a API) claimRoutes(r gin.IRouter) {
 	r.POST("/cards/:card_id/claim", route(a.claimCard))
 	r.POST("/cards/:card_id/release", route(a.releaseCard))
 	r.POST("/cards/:card_id/finish", route(a.finishCard))
+	r.POST("/cards/:card_id/delivery-review", route(a.reviewDelivery))
 }
 
 // claimCardInput 是领取任务的请求，请求体可以省略，省略时用默认租约时长。
@@ -63,4 +64,13 @@ func (a API) releaseCard(ctx context.Context, actor kanban.Actor, in *cardPath) 
 // finishCard 完成交接：写总结、记录分支和链接、移到下一列并清除领取。
 func (a API) finishCard(ctx context.Context, actor kanban.Actor, in *finishCardInput) (*kanban.CardDetail, error) {
 	return a.core.FinishCard(ctx, actor, in.CardID, in.FinishCardInput)
+}
+
+type deliveryReviewInput struct {
+	cardPath
+	kanban.DeliveryReviewInput
+}
+
+func (a API) reviewDelivery(ctx context.Context, actor kanban.Actor, in *deliveryReviewInput) (*kanban.CardDetail, error) {
+	return a.core.ReviewDelivery(ctx, actor, in.CardID, in.DeliveryReviewInput)
 }

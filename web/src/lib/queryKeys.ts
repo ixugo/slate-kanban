@@ -21,6 +21,8 @@ export const queryKeys = {
   version: ['version'] as const,
   /** 检查更新的结果 */
   update: ['update'] as const,
+  /** 当前页面已展示的版本（避免手动检查与自动提醒重复弹窗） */
+  updatePresented: ['update-presented'] as const,
   /** 接入说明 */
   connect: ['connect'] as const,
   /** 全部工程师 */

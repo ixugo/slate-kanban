@@ -20,18 +20,17 @@ import (
 )
 
 type chatBridge struct {
-	metrics       *dispatchTranscripts
-	core          dispatchCore
-	path          string
-	config        string
-	roots         []chatSourceRoot
-	exportSources chatExportSources
-	ctx           context.Context
-	mu            sync.Mutex
-	items         []chatHistoryItem
-	indexed       time.Time
-	indexCache    map[string]chatIndexEntry
-	running       bool
+	metrics    *dispatchTranscripts
+	core       dispatchCore
+	path       string
+	config     string
+	roots      []chatSourceRoot
+	ctx        context.Context
+	mu         sync.Mutex
+	items      []chatHistoryItem
+	indexed    time.Time
+	indexCache map[string]chatIndexEntry
+	running    bool
 }
 
 func newChatBridge(ctx context.Context, config string, core dispatchCore) *chatBridge {
@@ -40,10 +39,8 @@ func newChatBridge(ctx context.Context, config string, core dispatchCore) *chatB
 	for _, host := range []string{"pi", "on-my-pi"} {
 		roots = append(roots, chatSourceRoot{host, filepath.Join(config, "chat-sessions", host)})
 	}
-	for _, host := range []string{"chatgpt", "claude-web"} {
-		_ = os.MkdirAll(filepath.Join(config, "chat-history", host), 0o700)
-	}
-	return &chatBridge{core: core, path: "/.slate-desktop/" + rand.Text() + "/chat", config: config, ctx: ctx, roots: roots, exportSources: loadChatExportSources(config)}
+
+	return &chatBridge{core: core, path: "/.slate-desktop/" + rand.Text() + "/chat", config: config, ctx: ctx, roots: roots}
 }
 
 func (b *chatBridge) script(origin string) string {
@@ -62,7 +59,7 @@ func (b *chatBridge) history(refresh bool) []chatHistoryItem {
 		if b.indexCache == nil {
 			b.indexCache = make(map[string]chatIndexEntry)
 		}
-		b.items = cachedChatHistory(append(append(slices.Clone(b.roots), b.exportSources.roots()...), taskRoots...), b.indexCache)
+		b.items = cachedChatHistory(append(slices.Clone(b.roots), taskRoots...), b.indexCache)
 		markTaskChats(b.items, refs)
 		b.indexed = time.Now()
 	}
@@ -82,7 +79,6 @@ func chatHostList() []availableHost {
 		_, err := lookupDesktopHost(h.id)
 		hosts = append(hosts, availableHost{ID: h.id, Name: h.name, Available: err == nil, Efforts: h.efforts})
 	}
-	hosts = append(hosts, availableHost{ID: "chatgpt", Name: "ChatGPT"}, availableHost{ID: "claude-web", Name: "Claude (web)"})
 	return hosts
 }
 func chatPageOffset(r *http.Request) int {
@@ -320,8 +316,6 @@ func (b *chatBridge) wrap(origin string, next http.Handler) http.Handler {
 				writeDispatchJSON(w, b.metrics.metricsSnapshot())
 			case "hosts":
 				writeDispatchJSON(w, chatHostList())
-			case "sources":
-				writeDispatchJSON(w, b.sourceSettings())
 			case "models":
 				if dispatchHostSpec(q.Get("host")) == nil {
 					http.Error(w, "Unknown tool", 400)
@@ -390,19 +384,8 @@ func (b *chatBridge) wrap(origin string, next http.Handler) http.Handler {
 				http.NotFound(w, r)
 			}
 		case http.MethodPost:
-			if q.Get("action") == "sources" {
-				var sources chatExportSources
-				dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
-				dec.DisallowUnknownFields()
-				if dec.Decode(&sources) != nil {
-					http.Error(w, "Invalid history source settings", 400)
-					return
-				}
-				if err := b.saveExportSources(sources); err != nil {
-					http.Error(w, err.Error(), 400)
-					return
-				}
-				writeDispatchJSON(w, b.sourceSettings())
+			if q.Get("action") != "" {
+				http.NotFound(w, r)
 				return
 			}
 			var input chatTurn

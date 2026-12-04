@@ -1,0 +1,111 @@
+package kanban
+
+import (
+	"context"
+	"strings"
+)
+
+// DeliveryReviewInput is a human decision against the version actually reviewed.
+// It never claims a merge took place or changes the original acceptance criteria.
+type DeliveryReviewInput struct {
+	Decision string `json:"decision"`
+	Reason   string `json:"reason"`
+	Version  *int64 `json:"version"`
+}
+
+func deliveryReviewColumn(col *Column, cols []*Column) bool {
+	if col == nil || col.IsDone {
+		return false
+	}
+	next := columnByID(cols, col.NextColumnID)
+	if next == nil || !next.IsDone {
+		return false
+	}
+	switch strings.ToLower(col.Name) {
+	case "审查", "審查", "review", "レビュー", "검토":
+		return true
+	}
+	return col.WorkflowStage == "review" || col.HumanGate
+}
+
+// ReviewDelivery atomically records a human decision and the resulting transition.
+// A dedicated unmerged Slate worktree stays in review so the existing integration
+// checks cannot be bypassed by approving the delivery in the UI.
+func (c Core) ReviewDelivery(ctx context.Context, actor Actor, cardID int64, in DeliveryReviewInput) (*CardDetail, error) {
+	if err := requireHuman(actor); err != nil {
+		return nil, err
+	}
+	if in.Version == nil || (in.Decision != "approve" && in.Decision != "return") {
+		return nil, ErrInvalidInput
+	}
+	reason := strings.TrimSpace(in.Reason)
+	if in.Decision == "return" && reason == "" {
+		return nil, invalidf("退回需要填写原因")
+	}
+	if err := checkText("审核说明", reason, 0, maxCommentLen-150); err != nil {
+		return nil, err
+	}
+	bid, err := c.boardOfCard(ctx, cardID)
+	if err != nil {
+		return nil, err
+	}
+	err = c.run(ctx, bid, func(u *unit) error {
+		card, err := u.loadCard(ctx, bid, cardID)
+		if err != nil {
+			return err
+		}
+		if err = checkCardUnarchived(card); err != nil {
+			return err
+		}
+		if card.Version != *in.Version {
+			return ErrCardVersionConflict
+		}
+		if claimActive(card, u.now()) {
+			return ErrCardClaimed
+		}
+		cols, err := u.column.ListByBoard(ctx, bid)
+		if err != nil {
+			return err
+		}
+		from := columnByID(cols, card.ColumnID)
+		if !deliveryReviewColumn(from, cols) {
+			return invalidf("仅能审核处于交付审查节点的任务")
+		}
+		target := from.NextColumnID
+		marker := "approved"
+		summary := "交付审核：通过"
+		if in.Decision == "return" {
+			marker, summary = "returned", "交付审核：退回返工"
+			target = 0
+			// Explicit development stage wins; otherwise use the linked preceding column.
+			for _, col := range cols {
+				if !col.IsDone && col.ID != from.ID && col.NextColumnID == from.ID && !col.HumanGate && col.WorkflowStage == "development" {
+					target = col.ID
+					break
+				}
+			}
+			if target == 0 {
+				for _, col := range cols {
+					if !col.IsDone && !col.HumanGate && col.ID != from.ID && col.NextColumnID == from.ID && col.Sort < from.Sort {
+						target = col.ID
+					}
+				}
+			}
+			if target == 0 {
+				return invalidf("未配置交付审查前的返工列")
+			}
+		} else if strings.HasPrefix(card.Branch, "slate/"+strings.ToLower(card.Key)+"-") {
+			marker, summary = "approved_pending_merge", "交付审核：通过，等待专属分支合并（尚未交付）"
+			target = from.ID
+		}
+		if reason != "" {
+			summary += "\n\n" + reason
+		}
+		summary += "\n\n<!-- slate-delivery-review:" + marker + " -->"
+		return u.finishCard(ctx, actor, card, summary, "", FinishCardInput{Summary: summary, ColumnID: target, Version: in.Version})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return c.GetCardDetail(ctx, cardID)
+}

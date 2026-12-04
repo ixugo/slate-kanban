@@ -135,7 +135,7 @@ var templateTexts = map[string]localeTexts{
 				Instruction: "这一列是审查区：只有这一列的任务才可以派发审查子 agent 处理，审查只验收，不修改代码。任务在这一列就直接在这里领取并审查，不要先移到「进行中」：只有研发任务才在「进行中」处理，审查不通过需要返工时才放回去。领取任务后读完描述、评论、研发的交接总结和分支，把任务原文按你的理解写成审查要求，派子 agent 逐条对照验收、跑测试，必要时实际运行。子 agent 先只读拟定审查方案并回传给你，你用 comment_card 代发到任务下，评论成功后才通知它开始验收。用 comment_card 发布结论和证据：页面验收附实际截图，功能验收逐项勾选并写明依据（- [x] 通过，- [ ] 未通过或未验证）。缺少必要证据时写清原因，暂不判通过。通过：在任务下留言写出审查结论。适用本机专属 Slate 分支时，由调度 agent 按 Slate 技能第八节合并，记录提交后移到完成列并清理；其他任务直接移到完成列。不通过：在任务下留言写清楚哪里不对、怎么改，再把任务放回 agent 领取任务的那一列（通常是「进行中」），由研发返工。",
 			},
 			textDone: {
-				Name:        "完成",
+				Name:        "交付",
 				Instruction: "这一列是已经完成的任务：agent 一律不要操作，包括领取、移出、修改任务和留言，也不要派发子 agent。只有审查通过时，审查才能把任务移进来；其他情况要移动或修改，都由人来做。",
 			},
 		},
@@ -160,7 +160,7 @@ var templateTexts = map[string]localeTexts{
 				Instruction: "這一列是審查區：只有這一列的任務才可以派發審查子 agent 處理，審查只驗收，不修改程式碼。領取任務後讀完描述、留言、研發的交接總結與分支，把任務原文依你的理解寫成審查要求，派子 agent 逐條對照驗收、跑測試，必要時實際執行。子 agent 先以唯讀方式擬定審查方案並回傳給你，由你用 comment_card 代為留言，留言成功後才通知它開始驗收。用 comment_card 發布結論與證據：頁面驗收附上實際畫面截圖，功能驗收逐項勾選並寫明依據（- [x] 通過，- [ ] 未通過或未驗證）。缺少必要證據時寫明原因，暫不判通過。通過：在任務下留言寫出審查結論。使用本機專屬 Slate 分支時，由調度 agent 按 Slate 技能第八節合併，記錄提交後移到完成列並清理；其他任務直接移到完成列。不通過：在任務下留言寫清楚哪裡不對、怎麼改，再把任務放回 agent 領取任務的那一列（通常是「進行中」），由研發返工。",
 			},
 			textDone: {
-				Name:        "完成",
+				Name:        "交付",
 				Instruction: "這一列是已經完成的任務：agent 一律不要操作，包括領取、移出、修改任務與留言，也不要派發子 agent。只有審查通過時，審查才能把任務移進來；其他情況要移動或修改，都由人來做。",
 			},
 		},
@@ -185,7 +185,7 @@ var templateTexts = map[string]localeTexts{
 				Instruction: "This is the review column: only tasks here may be handed to review sub-agents, and review only checks the work and never edits code. After claiming a task, read its description, comments, the developer's hand-over summary and the branch, write review requirements from the original task as you understand it, and have a sub-agent verify each point, run the tests and run the code when needed. The sub-agent first inspects the task without editing and sends you a review plan. Post it to the task with comment_card and tell the sub-agent to start review only after the comment is saved. Use comment_card to publish the conclusion and evidence: attach screenshots of the actual pages reviewed. For functional review, record evidence and mark each checklist item (- [x] passed, - [ ] failed or unverified). If required evidence is missing, explain why and withhold a pass. Pass: leave the review conclusion in a comment. For a dedicated local Slate branch, the dispatcher follows section eight of the Slate skill to integrate, record the commits, move to Done and clean up. Other reviewed tasks go directly to Done. Fail: leave a comment saying what is wrong and how to fix it, then put the task back in the column where agents pick up work (usually “In progress”) for rework.",
 			},
 			textDone: {
-				Name:        "Done",
+				Name:        "Delivered",
 				Instruction: "This column holds finished tasks. Agents must not touch it: do not claim, move out, edit or comment on tasks here, and do not dispatch sub-agents. Only review may move a task in, and only when the review passes; any other move or edit is done by a person.",
 			},
 		},
@@ -210,7 +210,7 @@ var templateTexts = map[string]localeTexts{
 				Instruction: "この列はレビュー用です。サブエージェントにレビューを任せられるのは、この列のタスクだけで、レビューは検収のみでコードは変更しません。タスクを担当したら、説明、コメント、開発側の引き継ぎ要約、ブランチを読み、タスクの原文を自分の理解でレビュー要件にまとめ、サブエージェントに 1 項目ずつ検収させ、テストを実行し、必要なら実際に動かさせます。サブエージェントは最初に読み取りだけを行い、レビュー計画をあなたに返します。あなたが comment_card でタスクに計画を投稿し、保存されたことを確認してから検収を始めさせます。comment_card で結論と証拠を投稿します。画面の検収では実際の画面のスクリーンショットを添付し、機能の検収では各項目に根拠と結果（- [x] 合格、- [ ] 不合格または未確認）を記録します。必要な証拠がない場合は理由を記載し、合格判定を保留します。合格：レビュー結果をタスクにコメントします。ローカルの専用 Slate ブランチがある場合は、Slate スキルの第8節に従って取り込み、結果を記録して完了列に移し、作業領域を片付けます。それ以外は完了列へ移します。不合格：どこが違うか、どう直すかをコメントしてから、エージェントが作業を担当する列（通常は「進行中」）へタスクを戻し、開発側にやり直させます。",
 			},
 			textDone: {
-				Name:        "完了",
+				Name:        "納品",
 				Instruction: "この列は完了したタスクです。エージェントは一切操作しないでください。この列のタスクの担当、移動、編集、コメントも、サブエージェントの割り当ても禁止です。タスクを移せるのは、レビューが合格したときのレビューだけで、それ以外の移動や編集は人が行います。",
 			},
 		},

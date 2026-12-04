@@ -90,7 +90,7 @@ func TestScheduleFiresOnceIntoHumanReview(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(runs) >= 2 {
+		if len(runs) >= 2 && runs[0].Status == "triggered" && runs[1].Status == "triggered" {
 			if len(runs) != 2 {
 				t.Fatalf("unexpected duplicate runs: %+v", runs)
 			}

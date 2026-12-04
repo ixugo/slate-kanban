@@ -53,6 +53,6 @@ export function draftDescription(draft: TaskDraft, source: {id:string;host:strin
   return draft.description.replace(/^Slate (?:chat|risk):.*$/gm, "").trim().slice(0,Math.max(0,CARD_DESC_MAX - meta.length - checks.length)) + checks + meta
 }
 export function chatSource(description: string) {
-  const match = description.match(/^Slate chat: (codex|claude|pi|on-my-pi|chatgpt|claude-web)\/([a-f0-9]{32})$/m)
+  const match = description.match(/^Slate chat: (codex|claude|pi|on-my-pi)\/([a-f0-9]{32})$/m)
   return match ? {host:match[1],id:match[2]} : null
 }

@@ -16,6 +16,7 @@ type scheduleEnabledInput struct {
 }
 
 func (a API) scheduleRoutes(r gin.IRouter) {
+	a.scheduleV2Routes(r)
 	r.GET("/schedules", route(func(ctx context.Context, _ kanban.Actor, _ *struct{}) ([]kanban.ScheduledTask, error) {
 		return a.core.ListSchedules(ctx)
 	}))

@@ -17,7 +17,6 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import type { Board } from '@/lib/api/types'
-import { toast } from '@/lib/toast'
 import { useErrorToast } from '@/lib/useErrorToast'
 import { useSettingsMutations } from './useSettingsMutations'
 
@@ -42,13 +41,12 @@ export function DeleteBoardDialog({ board, open, onOpenChange }: Props) {
 
   const canConfirm = confirmName.trim() === board.name.trim()
 
-  /** 提交表单（点按钮或在输入框里回车）：名称对上了才发删除请求，成功后提示并回到项目列表 */
+  /** 提交表单（点按钮或在输入框里回车）：名称对上了才发删除请求，成功后直接回到项目列表 */
   const onDelete = (e: FormEvent) => {
     e.preventDefault()
     if (!canConfirm || deleteBoard.isPending) return
     deleteBoard.mutate(undefined, {
       onSuccess: () => {
-        toast.success(t('settings.general.deletedToast'))
         navigate('/')
       },
       onError: toastError,

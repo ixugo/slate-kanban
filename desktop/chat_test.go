@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"archive/zip"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -38,14 +37,6 @@ func TestNativeChatHistoryParsing(t *testing.T) {
 				t.Fatal("ID should survive archival")
 			}
 		})
-	}
-}
-
-func TestExportChatSelectedBranch(t *testing.T) {
-	data := `[{"id":"web-id","title":"Web history","current_node":"a","mapping":{"u":{"parent":null,"message":{"author":{"role":"user"},"content":{"parts":["hello"]}}},"a":{"parent":"u","message":{"author":{"role":"assistant"},"content":{"parts":["world"]}}},"b":{"parent":"u","message":{"author":{"role":"assistant"},"content":{"parts":["wrong branch"]}}}}}]`
-	rows, err := parseExportChats("/tmp/conversations.json", "chatgpt", strings.NewReader(data), time.Now())
-	if err != nil || len(rows) != 1 || rows[0].Resumable || len(rows[0].Messages) != 2 || rows[0].Messages[1].Text != "world" {
-		t.Fatalf("%+v %v", rows, err)
 	}
 }
 
@@ -209,29 +200,114 @@ func TestPiHistoryUsesActiveBranch(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
-func TestChatExportZipAutomaticallyIndexed(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "export.zip")
-	f, err := os.Create(path)
-	if err != nil {
+
+func TestCodexTitleSkipsInjectedContextAndUsesUserEvent(t *testing.T) {
+	const data = `{"type":"session_meta","payload":{"id":"session","cwd":"/project"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /project\nDeveloper instructions"}]}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n<cwd>/project</cwd>\n</environment_context>"}]}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Fix the history title"}]}}
+{"type":"event_msg","payload":{"type":"user_message","message":"修复 Codex 历史标题"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done"}]}}`
+	for _, indexOnly := range []bool{true, false} {
+		r, err := readNativeChat("/tmp/codex.jsonl", "codex", strings.NewReader(data), time.Now(), indexOnly)
+		if err != nil || r.Title != "修复 Codex 历史标题" || len(r.Messages) == 0 || r.Messages[0].Text != "Fix the history title" {
+			t.Fatalf("indexOnly=%v: %+v %v", indexOnly, r, err)
+		}
+	}
+	legacy := strings.ReplaceAll(data, `{"type":"event_msg","payload":{"type":"user_message","message":"修复 Codex 历史标题"}}`, "")
+	r, err := readNativeChat("/tmp/codex.jsonl", "codex", strings.NewReader(legacy), time.Now(), true)
+	if err != nil || r.Title != "Fix the history title" {
+		t.Fatalf("legacy fallback: %+v %v", r, err)
+	}
+}
+
+func TestCodexNativeSessionIndexTitleUpdatesCachedHistory(t *testing.T) {
+	home := t.TempDir()
+	active, archive := filepath.Join(home, "sessions"), filepath.Join(home, "archived_sessions")
+	for _, dir := range []string{active, archive} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw := `{"type":"session_meta","payload":{"id":"native-session","cwd":"/project"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":"# AGENTS.md\nProject rules"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":"Original prompt"}}`
+	if err := os.WriteFile(filepath.Join(archive, "rollout.jsonl"), []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
-	z := zip.NewWriter(f)
-	w, err := z.Create("conversations.json")
-	if err != nil {
+	index := filepath.Join(home, "session_index.jsonl")
+	writeIndex := func(title string) {
+		t.Helper()
+		if err := os.WriteFile(index, []byte("{\"id\":\"native-session\",\"thread_name\":\""+title+"\"}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	roots := []chatSourceRoot{{"codex", active}, {"codex", archive}}
+	cache := map[string]chatIndexEntry{}
+	for _, title := range []string{"Native generated title", "Renamed title"} {
+		writeIndex(title)
+		rows := cachedChatHistory(roots, cache)
+		if len(rows) != 1 || rows[0].Title != title || rows[0].NativeID != "native-session" || !rows[0].Resumable {
+			t.Fatalf("%+v", rows)
+		}
+	}
+	writeIndex("# AGENTS.md")
+	stale := cachedChatHistory(roots, cache)
+	if len(stale) != 1 || stale[0].Title != "Original prompt" {
+		t.Fatalf("context title should be ignored: %+v", stale)
+	}
+	if err := os.Remove(index); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = w.Write([]byte(`[{"id":"c","title":"Exported","current_node":"u","mapping":{"u":{"message":{"author":{"role":"user"},"content":{"parts":["hello"]}}}}}]`))
-	other, _ := z.Create("private.json")
-	_, _ = other.Write([]byte("not a conversation"))
-	if err = z.Close(); err != nil {
+	rows := cachedChatHistory(roots, cache)
+	if len(rows) != 1 || rows[0].Title != "Original prompt" {
+		t.Fatalf("%+v", rows)
+	}
+}
+
+func TestChatOnlyExposesNativeHosts(t *testing.T) {
+	for _, h := range chatHostList() {
+		if h.ID == "chatgpt" || h.ID == "claude-web" {
+			t.Fatalf("removed host exposed: %+v", h)
+		}
+	}
+	for _, r := range chatRoots(t.TempDir(), t.TempDir()) {
+		if r.host == "chatgpt" || r.host == "claude-web" {
+			t.Fatalf("removed source exposed: %+v", r)
+		}
+	}
+}
+
+func TestRemovedWebChatSourcesAreNotReadOrDeleted(t *testing.T) {
+	config := t.TempDir()
+	root := filepath.Join(config, "chat-history", "chatgpt")
+	if err := os.MkdirAll(root, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err = f.Close(); err != nil {
+	export := filepath.Join(root, "conversations.json")
+	if err := os.WriteFile(export, []byte(`[{"id":"old-export","title":"Old web conversation"}]`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	index := discoverChatHistory([]chatSourceRoot{{"chatgpt", root}})
-	if len(index) != 1 || index[0].Title != "Exported" || index[0].Resumable {
-		t.Fatalf("%+v", index)
+	t.Setenv("SLATE_CHATGPT_HISTORY_DIR", root)
+	b := newChatBridge(t.Context(), config, nil)
+	// Add a stale source explicitly, as an old configuration might have done.
+	b.roots = []chatSourceRoot{{"chatgpt", root}, {"claude-web", root}}
+	if rows := b.history(true); len(rows) != 0 {
+		t.Fatalf("web export unexpectedly indexed: %+v", rows)
+	}
+	h := b.wrap("http://localhost", http.NotFoundHandler())
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		r := httptest.NewRequest(method, "http://localhost"+b.path+"?action=sources", strings.NewReader("{}"))
+		r.RemoteAddr = "127.0.0.1:9999"
+		r.Header.Set("X-Slate-Desktop", "chat")
+		r.Header.Set("Origin", "http://localhost")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 404 {
+			t.Fatalf("removed source endpoint returned %d", w.Code)
+		}
+	}
+	if _, err := os.Stat(export); err != nil {
+		t.Fatalf("existing user export should remain untouched: %v", err)
 	}
 }

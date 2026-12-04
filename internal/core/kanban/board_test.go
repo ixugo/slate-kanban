@@ -52,7 +52,7 @@ func TestCreateBoardDevTemplate(t *testing.T) {
 	if d.Slug != "MYPROJ" || d.Name != "My Project" || d.ProjectPath != "/code/app" || !d.CreatedAt.Equal(fixed) {
 		t.Fatalf("看板字段不对: %+v", d.Board)
 	}
-	want := []string{"收件箱", "待办", "进行中", "审查", "完成"}
+	want := []string{"收件箱", "待办", "进行中", "审查", "交付"}
 	if got := columnNames(d.Columns); !slices.Equal(got, want) {
 		t.Fatalf("列名应该是 %v，实际 %v", want, got)
 	}
@@ -86,7 +86,7 @@ func TestCreateBoardDevTemplate(t *testing.T) {
 func TestCreateBoardOtherTemplates(t *testing.T) {
 	core, _ := newBare(t)
 	simple := mustCreateBoard(t, core, kanban.CreateBoardInput{Name: "A1", Template: kanban.TemplateSimple, Locale: "en-US"})
-	if got, want := columnNames(simple.Columns), []string{"To do", "In progress", "Done"}; !slices.Equal(got, want) {
+	if got, want := columnNames(simple.Columns), []string{"To do", "In progress", "Delivered"}; !slices.Equal(got, want) {
 		t.Fatalf("simple 的列名应该是 %v，实际 %v", want, got)
 	}
 	if simple.Columns[1].NextColumnID != simple.Columns[2].ID {

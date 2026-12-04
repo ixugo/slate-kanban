@@ -42,10 +42,3 @@ export interface DispatchMetric {
 export const chatTaskSessions = (bridge:string,boardId:number,cardId:number,signal?:AbortSignal) =>
   request<ChatHistoryItem[]>(bridge,{action:'task_sessions',board_id:String(boardId),card_id:String(cardId)},signal)
 export const chatMetrics = (bridge:string,signal?:AbortSignal) => request<DispatchMetric[]>(bridge,{action:'metrics'},signal)
-
-export interface ChatExportSources { chatgpt: string; claude_web: string }
-export interface ChatSourceSettings { selected: ChatExportSources; automatic: Record<'chatgpt'|'claude-web', string[]> }
-export const chatSourceSettings = (bridge: string, signal?: AbortSignal) =>
-  request<ChatSourceSettings>(bridge, { action: 'sources' }, signal)
-export const saveChatSources = (bridge: string, sources: ChatExportSources) =>
-  request<ChatSourceSettings>(bridge, { action: 'sources' }, undefined, sources)

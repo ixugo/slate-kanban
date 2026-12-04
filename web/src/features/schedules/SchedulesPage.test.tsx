@@ -45,3 +45,31 @@ describe('scheduled-task controls', () => {
     api.expectNoUnmatched()
   })
 })
+
+it('shows the business result and original failed attempt, and permits reviewing a candidate without exposing an edit form', async () => {
+  const task = { id: 4, name: 'Report', title: 'Report', description: '', expression: '0 9 * * *', timezone: 'UTC', board_id: 1, enabled: true, next_run: '2099-01-01T09:00:00Z', last_error: '', updated_by: 'codex', mode: 'script', recipe_id: 2 }
+  const run = { id: 7, schedule_id: 4, schedule_name: 'Report', board_id: 1, ran_at: '2026-12-01T09:00:00Z', card_id: 0, repair_card_id: 9, status: 'repaired', success: true, repaired: true, execution_state: 'completed', validation_state: 'passed', delivery_state: 'stored', report: 'Verified report', attempt_count: 2, recipe_id: 2, error: '' }
+  const recipe = { id: 2, name: 'Fixed script', board_id: 1, kind: 'script', script_path: 'report.py', project_path: '/project', script_digest: 'abc', script: 'print("reviewed script")', contract: { true_field: 'ready' }, allow_repair: true, timeout_seconds: 30, max_attempts: 1, repair_run_id: 7, created_by: 'codex', approved_at: '2026-12-01T09:01:00Z', test_passed: true }
+  const api = installFakeApi({
+    'GET /api/v1/boards': [],
+    'GET /api/v1/schedules': [task],
+    'GET /api/v1/schedule-runs': [run],
+    'GET /api/v1/schedule-recipes': [recipe],
+    'GET /api/v1/schedule-recipes/2': recipe,
+    'GET /api/v1/schedule-runs/7': { ...run, attempts: [
+      { id: 1, number: 1, recipe_id: 1, status: 'failed', success: false, error: 'Boolean check: ready', started_at: run.ran_at },
+      { id: 2, number: 2, recipe_id: 2, status: 'success', success: true, report: 'Verified report', evidence: ['ready = true'], started_at: run.ran_at },
+    ] },
+  })
+  renderApp(<SchedulesPage />, { route: '/schedules?run=7' })
+  const dialog = await screen.findByRole('dialog')
+  expect(await within(dialog).findByText('Boolean check: ready')).toBeInTheDocument()
+  expect(within(dialog).getByText('ready = true')).toBeInTheDocument()
+  expect(within(dialog).getByRole('link', { name: 'Repair card #9' })).toHaveAttribute('href', '/b/1?card=9')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Execution definition #2' }))
+  const candidate = await screen.findByRole('dialog', { name: 'Fixed script · #2' })
+  expect(within(candidate).getByText('ready = true')).toBeInTheDocument()
+  expect(within(candidate).getByText('print("reviewed script")')).toBeInTheDocument()
+  expect(within(candidate).getByRole('button', { name: en.schedules.applyRepair })).toBeEnabled()
+  api.expectNoUnmatched()
+})

@@ -1,0 +1,78 @@
+import { useState } from 'react'
+import { useMutation,useQueryClient } from '@tanstack/react-query'
+import { CheckCircle2Icon, ClipboardCheckIcon, FileCheckIcon, ImageIcon, TriangleAlertIcon, CornerUpLeftIcon } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Textarea } from '@/components/ui/textarea'
+import { Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle,DialogFooter } from '@/components/ui/dialog'
+import { useTranslation } from '@/i18n/react'
+import { Markdown,type CardReferenceRenderer } from '@/lib/markdown'
+import { request } from '@/lib/api/client'
+import { queryKeys } from '@/lib/queryKeys'
+import { useErrorToast } from '@/lib/useErrorToast'
+import type { CardDetail, Column, BoardEvent } from '@/lib/api/types'
+import { compactDeliveryText,deliverySummary,isDeliveryReview,latestDeliveryDecision,type DeliveryField } from './deliveryModel'
+
+const icons={result:CheckCircle2Icon,evidence:FileCheckIcon,risks:TriangleAlertIcon,preview:ImageIcon}
+export function CardDelivery({card,columns,events,renderCardReference,onRaw}:{card:CardDetail;columns:readonly Column[];events:readonly BoardEvent[];renderCardReference:CardReferenceRenderer;onRaw?:(id:number)=>void}) {
+  const {t}=useTranslation()
+  const client=useQueryClient()
+  const toastError=useErrorToast()
+  const [decision,setDecision]=useState<'approve'|'return'|null>(null)
+  const [reason,setReason]=useState('')
+  const [reviewVersion,setReviewVersion]=useState(card.version)
+  const summary=deliverySummary(card,events)
+  const col=columns.find(c=>c.id===card.column_id)
+  const review=isDeliveryReview(col,columns)&&!card.archived_at
+  const merging=card.branch.startsWith('slate/'+card.key.toLowerCase()+'-')
+  const pendingMerge=review&&latestDeliveryDecision(card.comments,events)==='approved_pending_merge'
+  const mutate=useMutation({
+    mutationFn:()=>request<CardDetail>('/cards/'+card.id+'/delivery-review',{method:'POST',body:{decision,reason,version:reviewVersion}}),
+    onSuccess:async updated=>{
+      client.setQueryData(queryKeys.card(card.id),updated)
+      setDecision(null)
+      await Promise.all([client.invalidateQueries({queryKey:queryKeys.board(card.board_id)}),client.invalidateQueries({queryKey:queryKeys.card(card.id)})])
+    },
+    onError:toastError,
+  })
+  function open(value:'approve'|'return'){setReviewVersion(card.version);setReason('');setDecision(value)}
+  return <section className="space-y-3 rounded-2xl border bg-card p-4" aria-label={t('delivery.title')}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="flex items-center gap-2 text-body font-semibold"><ClipboardCheckIcon className="size-5"/>{t('delivery.title')}</h3>
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant={card.done?'default':'outline'}>{t(card.done?'delivery.delivered':pendingMerge?'delivery.pendingMerge':'delivery.awaiting')}</Badge>
+        {review&&<>
+          <Button size="sm" variant="outline" disabled={card.claim_active} onClick={()=>open('return')}><CornerUpLeftIcon/>{t('delivery.return')}</Button>
+          <Button size="sm" disabled={card.claim_active||pendingMerge} onClick={()=>open('approve')}><CheckCircle2Icon/>{t('delivery.approve')}</Button>
+        </>}
+      </div>
+    </div>
+    {review&&<p className="text-xs text-muted-foreground">{t(card.claim_active?'delivery.claimed':merging?'delivery.mergeHint':'delivery.reviewHint')}</p>}
+    <div className="space-y-1 border-b pb-3">
+      <h4 className="text-xs font-semibold text-muted-foreground">{t('delivery.goal')}</h4>
+      <Markdown source={compactDeliveryText(card.description||card.title,1000)} renderCardReference={renderCardReference}/>
+    </div>
+    <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
+      {(['result','evidence','risks','preview'] as DeliveryField[]).map(field=>{
+        const value=summary[field],Icon=icons[field]
+        return <div key={field} className="min-w-0 space-y-2 rounded-xl border bg-muted/20 p-3 [&_img]:max-h-36 [&_img]:object-contain">
+          <h4 className="flex items-center gap-1.5 text-ui font-semibold"><Icon className="size-4 text-muted-foreground"/>{t(`delivery.${field}`)}</h4>
+          {value?<><Markdown source={compactDeliveryText(value.text,field==='preview'?2200:900)}/>
+            {onRaw?<button type="button" className="text-xs text-muted-foreground hover:text-foreground hover:underline" onClick={()=>onRaw(value.comment.id)}>{t('delivery.reportedBy',{author:value.comment.author,id:value.comment.id})}</button>:
+            <p className="text-xs text-muted-foreground">{t('delivery.reportedBy',{author:value.comment.author,id:value.comment.id})}</p>}</>
+            :field==='result'&&summary.legacy?<><p className="text-xs text-muted-foreground">{t('delivery.legacy')}</p><Markdown source={compactDeliveryText(summary.legacy.body,400)} /></>:
+            <p className="text-ui text-muted-foreground">{t('delivery.missing')}</p>}
+          {field==='preview'&&card.url&&/^https?:\/\//i.test(card.url)&&<a className="block break-all text-xs text-primary underline" href={card.url} target="_blank" rel="noreferrer">{t('delivery.openPreview')}</a>}
+        </div>
+      })}
+    </div>
+    <p className="text-xs text-muted-foreground">{t('delivery.reportedHint')}</p>
+    {decision&&<Dialog open onOpenChange={v=>{if(!v&&!mutate.isPending)setDecision(null)}}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader><DialogTitle>{t(decision==='approve'?'delivery.approve':'delivery.return')}</DialogTitle><DialogDescription>{t(decision==='approve'?(merging?'delivery.mergeHint':'delivery.reviewHint'):'delivery.returnHint')}</DialogDescription></DialogHeader>
+        <Textarea aria-label={t('delivery.reason')} placeholder={t('delivery.reason')} value={reason} onChange={e=>setReason(e.target.value)} maxLength={1000}/>
+        <DialogFooter><Button variant="outline" onClick={()=>setDecision(null)} disabled={mutate.isPending}>{t('common.cancel')}</Button><Button disabled={mutate.isPending||(decision==='return'&&!reason.trim())} onClick={()=>mutate.mutate()}>{t(decision==='approve'?'delivery.approve':'delivery.return')}</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>}
+  </section>
+}

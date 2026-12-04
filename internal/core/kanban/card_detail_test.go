@@ -43,7 +43,7 @@ func TestGetCardDetail(t *testing.T) {
 		t.Fatalf("任务与列的信息不对: %+v 指令=%q", d.CardView, d.ColumnInstruction)
 	}
 	if len(d.Dependencies) != 2 ||
-		d.Dependencies[0].Key != "TST-1" || !d.Dependencies[0].Done || d.Dependencies[0].Column != "完成" ||
+		d.Dependencies[0].Key != "TST-1" || !d.Dependencies[0].Done || d.Dependencies[0].Column != "交付" ||
 		d.Dependencies[1].Key != "TST-2" || d.Dependencies[1].Done || d.Dependencies[1].Column != "待办" {
 		t.Fatalf("依赖不对: %+v", d.Dependencies)
 	}

@@ -1,4 +1,4 @@
-import { act, screen } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { en } from '@/i18n/locales/en'
@@ -130,7 +130,7 @@ describe('AppSettingsDialog', () => {
     expect(screen.getByRole('button', { name: en.update.check })).toHaveFocus()
   })
 
-  it('能区分已是最新版本与暂时获取不到版本', async () => {
+  it('没有更新时不显示提示，获取失败仍提示', async () => {
     const api = installFakeApi({
       'GET /api/v1/version': { version: 'v0.1.0' },
       'GET /api/v1/update': { current: 'v0.1.0', latest: 'v0.1.0', has_update: false, check_state: 'ok' },
@@ -139,7 +139,8 @@ describe('AppSettingsDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: en.nav.settings }))
     await userEvent.click(await screen.findByRole('tab', { name: en.nav.about }))
     await userEvent.click(screen.getByRole('button', { name: en.update.check }))
-    expect(await screen.findByText(en.update.current)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: en.update.check })).toBeEnabled())
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
     api.set('GET /api/v1/update', { current: 'v0.1.0', latest: '', has_update: false, check_state: 'unreachable' })
     await userEvent.click(screen.getByRole('button', { name: en.update.check }))
     expect(await screen.findByText(en.update.checkUnavailable)).toBeInTheDocument()

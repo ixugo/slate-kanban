@@ -105,7 +105,7 @@ func TestFinishCardTargetColumn(t *testing.T) {
 		t.Fatalf("默认的下一列是领活列也应该允许: %+v %v", d, err)
 	}
 	id = claim("显式去完成列")
-	if d, err := e.core.FinishCard(ctx, testAgent, id, in(e.col(colDone))); err != nil || d.Column != "完成" || !d.Done {
+	if d, err := e.core.FinishCard(ctx, testAgent, id, in(e.col(colDone))); err != nil || d.Column != "交付" || !d.Done {
 		t.Fatalf("显式指定非领活列应该成功: %+v %v", d, err)
 	}
 	id = claim("显式去领活列")
@@ -128,7 +128,7 @@ func TestFinishCardWithoutNextColumn(t *testing.T) {
 	c := e.card(t, colDone, "已经在完成列")
 
 	_, err := e.core.FinishCard(ctx, testActor, c.ID, kanban.FinishCardInput{Summary: "收尾"})
-	if !errors.Is(err, kanban.ErrInvalidInput) || !strings.Contains(err.Error(), "完成") || !strings.Contains(err.Error(), "column_id") {
+	if !errors.Is(err, kanban.ErrInvalidInput) || !strings.Contains(err.Error(), "交付") || !strings.Contains(err.Error(), "column_id") {
 		t.Fatalf("应该提示没有下一列并说明怎么办，实际 %v", err)
 	}
 	if list, _ := e.db.Comment().ListByCard(ctx, c.ID); len(list) != 0 {

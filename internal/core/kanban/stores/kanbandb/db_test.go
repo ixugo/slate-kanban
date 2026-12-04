@@ -79,3 +79,33 @@ func TestAutoMigrateWebhookModesPreservesOldEmptyFilters(t *testing.T) {
 		}
 	})
 }
+
+func TestDefaultDeliveryColumnMigrationPreservesIdentity(t *testing.T) {
+	kanbantest.ForEachRawBackend(t, func(t *testing.T, raw *gorm.DB) {
+		store := kanbandb.NewDB(raw).AutoMigrate(true)
+		rows := []kanban.Column{
+			{BoardID: 10, Name: "完成", IsDone: true, Sort: 1, Instruction: "keep instruction", WorkflowStage: "done"},
+			{BoardID: 10, Name: "Custom archive", IsDone: true, Sort: 2},
+			{BoardID: 11, Name: "Done", IsDone: true, Sort: 1},
+			{BoardID: 11, Name: "Delivered", IsDone: false, Sort: 2},
+			{BoardID: 12, Name: "完成", IsDone: false, Sort: 1},
+		}
+		for i := range rows {
+			if err := raw.Create(&rows[i]).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 2 {
+			store.AutoMigrate(true)
+		}
+		for i, want := range []string{"交付", "Custom archive", "Done", "Delivered", "完成"} {
+			var got kanban.Column
+			if err := raw.First(&got, rows[i].ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if got.Name != want || got.ID != rows[i].ID || got.IsDone != rows[i].IsDone || got.Instruction != rows[i].Instruction || got.WorkflowStage != rows[i].WorkflowStage {
+				t.Fatalf("migration changed identity or custom names: %+v", got)
+			}
+		}
+	})
+}

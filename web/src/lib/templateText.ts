@@ -38,10 +38,10 @@ const COLUMN_NAMES: Record<ColumnKind, Record<Lang, string>> = {
     ja: 'レビュー',
   },
   done: {
-    'zh-CN': '完成',
-    'zh-TW': '完成',
-    en: 'Done',
-    ja: '完了',
+    'zh-CN': '交付',
+    'zh-TW': '交付',
+    en: 'Delivered',
+    ja: '納品',
   },
 }
 
@@ -77,6 +77,7 @@ function reverse<K extends string>(table: Record<K, Record<Lang, string>>): Map<
 }
 
 const NAME_KIND = reverse(COLUMN_NAMES)
+for (const legacy of ['完成', 'Done', '完了']) NAME_KIND.set(legacy, 'done')
 const RULE_KIND = reverse(RULE_NAMES)
 
 /** 列名：是起步文案就换成 lang 的说法，否则原样返回 */

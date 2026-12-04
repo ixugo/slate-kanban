@@ -28,6 +28,7 @@ interface CardTimelineProps {
   engineers: readonly Engineer[]
   renderCardReference: CardReferenceRenderer
   readOnly?: boolean
+  focusComment?: number
 }
 
 const ACTOR_ICONS: Record<ActorKind, typeof UserIcon> = { human: UserIcon, agent: BotIcon, system: ZapIcon }
@@ -79,7 +80,7 @@ function EventLine({ event, engineers, renderCardReference }: { event: BoardEven
 }
 
 /** 评论和活动 */
-export function CardTimeline({ cardId, boardId, comments, engineers, renderCardReference, readOnly }: CardTimelineProps) {
+export function CardTimeline({ cardId, boardId, comments, engineers, renderCardReference, readOnly, focusComment }: CardTimelineProps) {
   const { t } = useTranslation()
   const { lang } = useLanguage()
   const [body, setBody] = useState<LiveEditorDraft>({ value: '' })
@@ -88,6 +89,10 @@ export function CardTimeline({ cardId, boardId, comments, engineers, renderCardR
   const toastError = useErrorToast()
   const activity = useCardActivity(boardId, cardId, showDetails)
   const items = useMemo(() => buildTimeline(comments ?? [], activity.data?.events ?? [], showDetails), [comments, activity.data, showDetails])
+
+  useEffect(() => {
+    if (focusComment) document.getElementById(`card-comment-${cardId}-${focusComment}`)?.scrollIntoView?.({block:'center'})
+  }, [cardId,focusComment,comments])
 
   const send = useMutation({
     mutationFn: (value: string) => addComment(cardId, value.trim().slice(0, COMMENT_MAX)),
@@ -142,7 +147,7 @@ export function CardTimeline({ cardId, boardId, comments, engineers, renderCardR
           item.kind === 'event' ? (
             <EventLine key={`e${item.id}`} event={item.event} engineers={engineers} renderCardReference={renderCardReference} />
           ) : (
-            <li key={`c${item.id}`} className="rounded-2xl bg-secondary/60 p-3.5">
+            <li id={`card-comment-${cardId}-${item.id}`} key={`c${item.id}`} className={`rounded-2xl bg-secondary/60 p-3.5 ${focusComment===item.id?'ring-2 ring-primary/60':''}`}>
               <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <span className="font-medium text-foreground">
                   {item.comment.author_kind === 'agent' ? agentDisplayName(item.comment.author, engineers) : kindLabel(item.comment.author_kind)}

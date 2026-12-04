@@ -11,7 +11,6 @@ import { parseTaskDrafts, draftDescription, chatSource } from './chatDrafts'
 const source = {id:'a'.repeat(32),native_id:'native',host:'codex',title:'Discuss navigation',directory:'/project',updated:'2026-12-03T00:00:00Z',resumable:true}
 const pi = { ...source, id:'b'.repeat(32),host:'pi',title:'Pi history' }
 const webSource={...source,id:'c'.repeat(32),host:'chatgpt',title:'Imported ChatGPT conversation',resumable:false}
-const sourceSettings={selected:{chatgpt:'',claude_web:''},automatic:{chatgpt:['/config/chat-history/chatgpt'],'claude-web':['/config/chat-history/claude-web']}}
 const hosts=[{id:'codex',name:'Codex',available:true,efforts:['low','high']},{id:'pi',name:'Pi',available:true,efforts:['high']},{id:'chatgpt',name:'ChatGPT',available:false,efforts:[]}]
 afterEach(()=>vi.unstubAllGlobals())
 
@@ -26,12 +25,11 @@ function setup(route='/chat?board=1') {
       const action=call.query.get('action')
       if(action==='hosts')return {body:hosts}
       if(action==='models')return {body:[{id:'model-test',efforts:['high']}]}
-      if(action==='sources')return {body:sourceSettings}
-      if(action==='history')return {body:{items:call.query.get('host')==='pi'?[pi]:call.query.get('host')==='chatgpt'?[webSource]:[source],more:false}}
+      if(action==='history')return {body:{items:call.query.get('host')==='pi'?[pi]:[source,webSource],more:false}}
       if(action==='messages')return {body:{item:call.query.get('id')===pi.id?pi:source,messages:[{role:'user',text:'Improve navigation'},{role:'assistant',text:'Use a sidebar.'}],more:false}}
       return {status:404}
     },
-    'POST /chat-bridge':(call:FakeCall)=>call.query.get('action')==='sources'?{body:{...sourceSettings,selected:call.body}}:{body:{id:source.id,native_id:'native',reply:'[{"title":"Build navigation","description":"Add sidebar","acceptance":["Tests pass"],"risk":"high"}]'}},
+    'POST /chat-bridge':{id:source.id,native_id:'native',reply:'[{"title":"Build navigation","description":"Add sidebar","acceptance":["Tests pass"],"risk":"high"}]'},
     'POST /api/v1/boards/1/cards':response,
   })
   renderApp(<ChatPage/>,{route})
@@ -57,17 +55,13 @@ describe('Chat workspace',()=>{
     })
   })
 
-  it('saves authorized local history sources and automatically loads the selected provider',async()=>{
-    const api=setup()
+  it('only shows native tools and native history; old web providers are excluded',async()=>{
+    const api=setup('/chat?host=chatgpt')
     await screen.findByRole('button',{name:/Discuss navigation/})
-    await userEvent.click(screen.getByRole('button',{name:en.chat.sourceSettings}))
-    const field=await screen.findByRole('textbox',{name:'ChatGPT · '+en.chat.sourcePath})
-    await userEvent.type(field,'/exports/ChatGPT')
-    await userEvent.click(screen.getByRole('button',{name:en.common.save}))
-    await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(api.calls.find(c=>c.method==='POST'&&c.query.get('action')==='sources')?.body).toEqual({chatgpt:'/exports/ChatGPT',claude_web:''})
-    await userEvent.selectOptions(screen.getByRole('combobox',{name:en.chat.historyTool}),'chatgpt')
-    await screen.findByRole('button',{name:/Imported ChatGPT conversation/})
+    expect(screen.getByRole('combobox',{name:en.chat.historyTool})).toHaveValue('codex')
+    expect(screen.queryByRole('option',{name:'ChatGPT'})).not.toBeInTheDocument()
+    expect(screen.queryByRole('button',{name:/Imported ChatGPT conversation/})).not.toBeInTheDocument()
+    expect(api.calls.some(c=>c.query.get('action')==='sources')).toBe(false)
   })
 
   it('requires explicit approval of generated drafts before creating a risk-classified task',async()=>{

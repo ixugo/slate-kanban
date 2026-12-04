@@ -195,3 +195,13 @@ Codex 的工作视图配置用 `tool_timeout_sec = 3660`（秒）。Claude Code 
 ### 定时任务
 
 用 `list_schedules` 查看定时任务，用 `save_schedule` 创建或完整修改。仅工作 Agent 身份可以写入，管理视图中的人类身份不允许。参数：id（0 创建）、name、expression（重复计划五字段 Cron：分 时 日 月 周）或 run_at（一次性计划的 RFC3339 时间，精确到分钟，二选一）、timezone（IANA，如 Asia/Shanghai）、board_id、title、description、enabled。修改时提供完整配置；enabled=false 停用。一次性计划触发后自动停用。定时触发创建待人工审核的看板任务；服务必须运行，停机漏跑在恢复后仅执行一次。用户在左侧「定时任务」查看计划及执行结果，也可暂停、恢复和删除计划；计划内容仍由 AI 创建和修改。
+
+### 定时任务 V2
+- 先用 `propose_schedule_recipe` 提议执行定义；用 `list_schedule_recipes` 查看项目配置和审核状态。
+- `save_schedule` 的 mode 为 card（兼容旧版，仅产出待审核卡）、script、function 或 agent。后三种关联 recipe_id。未审核时先停用计划，用户审核后启用。script 仅接受项目内经审核的固定脚本版本；脚本必须输出 JSON 对象，包含严格布尔 success、report 字符串、data 对象。业务成功还需通过独立合同。函数 json_file / https_json 直接读取约定信息源；无模型调用。agent 生成任务卡，完成后仍由已批准函数验收。
+- 失败时根据恢复策略创建关联修复卡；领取卡后用 `get_schedule_run` 读取原运行的脱敏证据。提交候选执行定义需传 repair_run_id，验收合同与执行范围必须保持原样；用户审核并独立测试通过后才可使用候选补完原运行；只有补完实际通过同一合同才晋升为以后运行的有效版本，失败保留旧版本并暂停。
+- 不能通过改写成功标准、直接写业务状态或扩大权限使检查通过。停止、未知结果、权限不足、超过恢复预算时如实报告。实际外部交付须用户授权；默认报告保存在 Slate。
+
+## 交付卡片与回放
+
+研发交接、审查评论以实际业务结果为准。交付总结建议分四段，每段前单独一行使用固定标识：`<!-- slate-delivery:result -->`（实际结果）、`<!-- slate-delivery:evidence -->`（真实测试和验收证据）、`<!-- slate-delivery:risks -->`（剩余风险/未验证项）、`<!-- slate-delivery:preview -->`（实际截图附件或预览链接）。未提供证据须如实写明，不伪造通过。关键进展评论保留分析、实施、测试、修复和交接结果；不重复长工具日志。人工交付审核的通过或退回记录在原卡片中。已通过审核但尚未合并的专属 Slate 分支必须保留在审查列，沿用已有的安全合并流程后才能进入交付列。

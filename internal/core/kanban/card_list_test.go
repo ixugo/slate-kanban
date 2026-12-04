@@ -59,7 +59,7 @@ func TestListCards(t *testing.T) {
 	if v := byTitle["B"]; v.Column != "进行中" || !v.ClaimActive || v.ClaimedBy != "claude" {
 		t.Errorf("B 应该被 claude 领取: %+v", v)
 	}
-	if v := byTitle["C"]; !v.Done || v.Column != "完成" {
+	if v := byTitle["C"]; !v.Done || v.Column != "交付" {
 		t.Errorf("C 应该在完成列: %+v", v)
 	}
 

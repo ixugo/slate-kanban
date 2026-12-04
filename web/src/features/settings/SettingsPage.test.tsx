@@ -212,6 +212,7 @@ describe('SettingsPage', () => {
     await userEvent.click(del)
     await waitFor(() => expect(api.count('DELETE /api/v1/boards/:id')).toBe(1))
     expect(await screen.findByTestId('home')).toBeInTheDocument()
+    expect(screen.queryByText('Project deleted')).not.toBeInTheDocument()
   })
 
   it('在输入框里回车：名称不对不删、对了才删；取消后重新打开输入框是空的', async () => {

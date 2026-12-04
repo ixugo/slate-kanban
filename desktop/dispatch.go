@@ -74,7 +74,7 @@ func templateFlow(columns []*kanban.Column) (dispatchFlow, error) {
 		{"待办", "待辦", "To do", "未着手", "할 일"},
 		{"进行中", "進行中", "In progress", "진행 중"},
 		{"审查", "審查", "Review", "レビュー", "검토"},
-		{"完成", "Done", "完了", "완료"},
+		{"完成", "交付", "Done", "Delivered", "完了", "納品", "완료", "납품"},
 	}
 	if len(columns) != len(names) {
 		return dispatchFlow{}, errDispatchTemplate

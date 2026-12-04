@@ -1,4 +1,4 @@
-import { ArrowUpIcon, MessageSquarePlusIcon, RefreshCwIcon, SearchIcon, SquareIcon, ListChecksIcon, Settings2Icon } from 'lucide-react'
+import { ArrowUpIcon, MessageSquarePlusIcon, RefreshCwIcon, SearchIcon, SquareIcon, ListChecksIcon } from 'lucide-react'
 import { useDeferredValue, useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
@@ -17,8 +17,8 @@ import { chatHistory, chatHosts, chatMessages, chatModels, chatTurn, type ChatHi
 import { draftDescription, newDraft, parseTaskDrafts, proposalTitles, taskProposalPrompt, type TaskDraft } from './chatDrafts'
 import { moveDraftSet, saveDraftSet, useDraftSets } from './draftStore'
 import { TaskDraftPanel } from './TaskDraftPanel'
-import { ChatSourcesDialog } from './ChatSourcesDialog'
 
+const nativeHosts = new Set(['codex', 'claude', 'pi', 'on-my-pi'])
 const field = 'h-8 min-w-0 rounded-lg border bg-field px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 export default function ChatPage() {
@@ -35,10 +35,10 @@ function ChatWorkspace({bridge}:{bridge:string}) {
   const client=useQueryClient()
   const [params,setParams]=useSearchParams()
   const sessionId=params.get('session')??''
-  const initialHost=params.get('host')||'codex'
+  const requestedHost=params.get('host')
+  const initialHost=requestedHost && nativeHosts.has(requestedHost) ? requestedHost : 'codex'
   const [hostFilter,setHostFilter]=useState(initialHost)
   const [search,setSearch]=useState('')
-  const [showSources,setShowSources]=useState(false)
   const [projectHistory,setProjectHistory]=useState(false)
   const deferredSearch=useDeferredValue(search)
   const [profile,setProfile]=useState<DispatchProfile>({host:'codex',model:'',effort:''})
@@ -73,7 +73,8 @@ function ChatWorkspace({bridge}:{bridge:string}) {
   const columns=snapshot?.columns??[]
   const columnId=columns.some(c=>c.id===targetColumn)?targetColumn:columns[0]?.id??0
   const hosts=useQuery({queryKey:['chat-hosts',bridge],queryFn:({signal})=>chatHosts(bridge,signal),refetchInterval:30000})
-  const tool=hosts.data?.find(h=>h.id===profile.host)
+  const nativeTools=hosts.data?.filter(h=>nativeHosts.has(h.id))
+  const tool=nativeTools?.find(h=>h.id===profile.host)
   const models=useQuery({queryKey:['chat-models',bridge,profile.host],queryFn:({signal})=>chatModels(bridge,profile.host,signal),enabled:!!tool?.available})
   const model=models.data?.find(m=>m.id===profile.model)
   const efforts=model?.efforts??tool?.efforts??[]
@@ -88,7 +89,7 @@ function ChatWorkspace({bridge}:{bridge:string}) {
   })
   const item=messages.data?.pages[0]?.item
   const prior=messages.data?.pages.slice().reverse().flatMap(p=>p.messages)??[]
-  const entries=history.data?.pages.flatMap(p=>p.items)??[]
+  const entries=history.data?.pages.flatMap(p=>p.items).filter(row=>nativeHosts.has(row.host))??[]
   const resume=item?.resumable && item.host===profile.host && !transfer
   const canSend=!!tool?.available && !busy && (!sessionId||resume||transfer)
 
@@ -172,7 +173,7 @@ function ChatWorkspace({bridge}:{bridge:string}) {
       <div className="flex gap-1">
         <select className={cn(field,'flex-1')} aria-label={t('chat.historyTool')} value={hostFilter} onChange={e=>setHostFilter(e.target.value)}>
           <option value="">{t('chat.allTools')}</option>
-          {hosts.data?.map(h=><option key={h.id} value={h.id}>{h.name}</option>)}
+          {nativeTools?.map(h=><option key={h.id} value={h.id}>{h.name}</option>)}
         </select>
         <Button variant="ghost" size="icon-sm" aria-label={t('common.reload')} onClick={()=>void chatHistory(bridge,hostFilter,deferredSearch,0,undefined,projectHistory?board?.project_path:'',true).then(()=>history.refetch()).catch(()=>setProblem(t('chat.failed')))}><RefreshCwIcon/></Button>
       </div>
@@ -189,9 +190,7 @@ function ChatWorkspace({bridge}:{bridge:string}) {
         {!history.isPending&&!entries.length&&<p className="p-3 text-xs text-muted-foreground">{t('chat.noHistory')}</p>}
         {history.hasNextPage&&<Button variant="ghost" className="w-full" onClick={()=>void history.fetchNextPage()} disabled={history.isFetchingNextPage}>{t('chat.more')}</Button>}
       </div>
-      <Button variant="ghost" size="sm" className="justify-start text-xs" disabled={busy} onClick={()=>setShowSources(true)}><Settings2Icon/>{t('chat.sourceSettings')}</Button>
       <p className="text-xs text-muted-foreground">{t('chat.localPrivacy')}</p>
-      {(hostFilter==='chatgpt'||hostFilter==='claude-web')&&<p className="text-xs text-muted-foreground">{t('chat.exportHint')}</p>}
     </aside>
     <div className="flex min-w-0 flex-1 flex-col">
       <header className="flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3">
@@ -220,7 +219,7 @@ function ChatWorkspace({bridge}:{bridge:string}) {
           <Textarea className="min-h-24 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0" placeholder={t('chat.prompt')} aria-label={t('chat.prompt')} value={prompt} disabled={busy} onChange={e=>setPrompt(e.target.value)}/>
           <div className="flex flex-wrap items-center gap-2">
             <select className={field} aria-label={t('chat.tool')} value={profile.host} disabled={busy} onChange={e=>setProfile({host:e.target.value,model:'',effort:''})}>
-              {hosts.data?.filter(h=>h.id!=='chatgpt'&&h.id!=='claude-web').map(h=><option key={h.id} value={h.id}>{h.name}{!h.available?' · '+t('chat.unavailable'):''}</option>)}</select>
+              {nativeTools?.map(h=><option key={h.id} value={h.id}>{h.name}{!h.available?' · '+t('chat.unavailable'):''}</option>)}</select>
             <input className={cn(field,'w-36')} aria-label={t('chat.model')} placeholder={t('chat.modelDefault')} list="chat-models" value={profile.model} disabled={busy} onChange={e=>setProfile(p=>({...p,model:e.target.value,effort:''}))}/>
             <datalist id="chat-models">{models.data?.map(m=><option key={m.id} value={m.id}/>)}</datalist>
             <select className={field} aria-label={t('chat.effort')} value={profile.effort} disabled={busy} onChange={e=>setProfile(p=>({...p,effort:e.target.value}))}>
@@ -235,12 +234,6 @@ function ChatWorkspace({bridge}:{bridge:string}) {
         <p className="text-center text-xs text-muted-foreground">{t('chat.nativeHint')}</p>
       </div>
     </div>
-    {showSources&&<ChatSourcesDialog bridge={bridge} onClose={()=>setShowSources(false)} onSaved={()=>{
-      if(item?.host==='chatgpt'||item?.host==='claude-web') reset()
-      void client.invalidateQueries({queryKey:['chat-sources',bridge]})
-      void client.invalidateQueries({queryKey:['chat-history',bridge]})
-      void client.invalidateQueries({queryKey:['chat-messages',bridge]})
-    }}/>}
     {showDrafts&&<TaskDraftPanel boards={boards} columns={columns} boardId={boardId} columnId={columnId} setBoard={id=>{setBoardId(id);setTargetColumn(0)}} setColumn={setTargetColumn}
       drafts={drafts} update={(id,p)=>setDrafts(old=>old.map(d=>d.id===id?{...d,...p}:d))} add={()=>setDrafts(old=>[...old,newDraft()])} remove={id=>setDrafts(old=>old.filter(d=>d.id!==id))}
       approve={()=>void approve()} busy={creating||busy} onClose={()=>setShowDrafts(false)}/>}

@@ -227,12 +227,12 @@ describe('BoardPage', () => {
     renderBoard()
     await screen.findByText('Alpha')
     const expandDone = screen.getByRole('button', {
-      name: en.board.expandColumn.replace('{{name}}', 'Done').replace('{{count}}', '0'),
+      name: en.board.expandColumn.replace('{{name}}', 'Delivered').replace('{{count}}', '0'),
     })
     expect(expandDone).toHaveAttribute('aria-expanded', 'false')
     await user.click(expandDone)
-    expect(screen.getByRole('heading', { name: 'Done' })).toBeInTheDocument()
-    expect(screen.getByLabelText(en.board.collapseColumn.replace('{{name}}', 'Done'))).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Delivered' })).toBeInTheDocument()
+    expect(screen.getByLabelText(en.board.collapseColumn.replace('{{name}}', 'Delivered'))).toBeInTheDocument()
   })
 
   it('收起按钮可再次收起列', async () => {
@@ -241,11 +241,11 @@ describe('BoardPage', () => {
     const user = userEvent.setup()
     renderBoard()
     await screen.findByText('Alpha')
-    const collapse = screen.getByLabelText(en.board.collapseColumn.replace('{{name}}', 'Done'))
+    const collapse = screen.getByLabelText(en.board.collapseColumn.replace('{{name}}', 'Delivered'))
     await user.click(collapse)
     expect(
       screen.getByRole('button', {
-        name: en.board.expandColumn.replace('{{name}}', 'Done').replace('{{count}}', '0'),
+        name: en.board.expandColumn.replace('{{name}}', 'Delivered').replace('{{count}}', '0'),
       }),
     ).toBeInTheDocument()
   })
@@ -269,10 +269,10 @@ describe('BoardPage', () => {
     renderBoard()
     await screen.findByText('Alpha')
     const expandDone = screen.getByRole('button', {
-      name: en.board.expandColumn.replace('{{name}}', 'Done').replace('{{count}}', '0'),
+      name: en.board.expandColumn.replace('{{name}}', 'Delivered').replace('{{count}}', '0'),
     })
     expandDone.focus()
     await user.keyboard('{Enter}')
-    expect(screen.getByRole('heading', { name: 'Done' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Delivered' })).toBeInTheDocument()
   })
 })
