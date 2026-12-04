@@ -26,8 +26,8 @@ describe('UpdatePrompt', () => {
   it('有新版本时弹窗显示版本号和更新说明', async () => {
     installFakeApi({ 'GET /api/v1/update': info })
     renderApp(<UpdatePrompt />)
-    expect(await screen.findByText(en.update.title)).toBeInTheDocument()
-    expect(screen.getByText('Current v1.0.0, latest v1.1.0')).toBeInTheDocument()
+    expect(await screen.findByText(en.update.title.replace("{{version}}", "v1.1.0"))).toBeInTheDocument()
+    expect(screen.getByText('Current v1.0.0')).toBeInTheDocument()
     expect(screen.getByText('修复了若干问题')).toBeInTheDocument()
   })
 
@@ -35,27 +35,27 @@ describe('UpdatePrompt', () => {
     const api = installFakeApi({ 'GET /api/v1/update': { ...info, has_update: false } })
     const { unmount } = renderApp(<UpdatePrompt />)
     await waitFor(() => expect(api.count('GET /api/v1/update')).toBe(1))
-    expect(screen.queryByText(en.update.title)).not.toBeInTheDocument()
+    expect(screen.queryByText(en.update.title.replace("{{version}}", "v1.1.0"))).not.toBeInTheDocument()
     unmount()
 
     const failing = installFakeApi({ 'GET /api/v1/update': () => ({ status: 500, body: { reason: 'ErrServer' } }) })
     const second = renderApp(<UpdatePrompt />)
     await waitFor(() => expect(failing.count('GET /api/v1/update')).toBe(1))
-    expect(screen.queryByText(en.update.title)).not.toBeInTheDocument()
+    expect(screen.queryByText(en.update.title.replace("{{version}}", "v1.1.0"))).not.toBeInTheDocument()
     second.unmount()
 
     localStorage.setItem(IGNORED_KEY, 'v1.1.0')
     const ignored = installFakeApi({ 'GET /api/v1/update': info })
     renderApp(<UpdatePrompt />)
     await waitFor(() => expect(ignored.count('GET /api/v1/update')).toBe(1))
-    expect(screen.queryByText(en.update.title)).not.toBeInTheDocument()
+    expect(screen.queryByText(en.update.title.replace("{{version}}", "v1.1.0"))).not.toBeInTheDocument()
   })
 
   it('忽略的是更旧的版本时，更新的版本仍然弹窗', async () => {
     localStorage.setItem(IGNORED_KEY, 'v1.0.5')
     installFakeApi({ 'GET /api/v1/update': info })
     renderApp(<UpdatePrompt />)
-    expect(await screen.findByText(en.update.title)).toBeInTheDocument()
+    expect(await screen.findByText(en.update.title.replace("{{version}}", "v1.1.0"))).toBeInTheDocument()
   })
 
   it('点「此版本忽略」记下版本号并关闭弹窗', async () => {
@@ -63,7 +63,7 @@ describe('UpdatePrompt', () => {
     renderApp(<UpdatePrompt />)
     await userEvent.click(await screen.findByRole('button', { name: en.update.ignore }))
     expect(localStorage.getItem(IGNORED_KEY)).toBe('v1.1.0')
-    expect(screen.queryByText(en.update.title)).not.toBeInTheDocument()
+    expect(screen.queryByText(en.update.title.replace("{{version}}", "v1.1.0"))).not.toBeInTheDocument()
   })
 
   it('点「立即更新」调用服务端并提示重启', async () => {

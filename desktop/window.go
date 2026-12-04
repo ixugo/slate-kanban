@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"time"
@@ -71,8 +70,12 @@ func Run(build app.BuildInfo) (string, error) {
 	}
 
 	if runtime.GOOS == "darwin" {
-		cfg.Runtime.OpenUpdateInstaller = func(ctx context.Context, path string) error {
-			return exec.CommandContext(ctx, "/usr/bin/open", path).Run()
+		cfg.Runtime.InstallDesktopUpdate = func(ctx context.Context, path string) error {
+			if err := prepareMacUpdate(ctx, path); err != nil {
+				return err
+			}
+			time.AfterFunc(time.Second, native.Quit)
+			return nil
 		}
 	}
 	restart := make(chan string, 1)

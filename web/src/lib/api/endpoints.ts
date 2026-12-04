@@ -216,8 +216,8 @@ export function getConnectGuide(signal?: Signal): Promise<ConnectGuide> {
 }
 
 /** 检查有没有新版本（服务端去问 GitHub，查询失败时按没有更新返回） */
-export function getUpdateInfo(signal?: Signal): Promise<UpdateInfo> {
-  return request<UpdateInfo>('/update', { signal })
+export function getUpdateInfo(signal?: Signal, force = false): Promise<UpdateInfo> {
+  return request<UpdateInfo>('/update', { signal, query: force ? { force: true } : undefined })
 }
 
 /** 立即更新：服务端下载、校验并替换本地程序，返回新版本号 */

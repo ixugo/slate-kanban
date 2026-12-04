@@ -191,3 +191,7 @@ Codex 的工作视图配置用 `tool_timeout_sec = 3660`（秒）。Claude Code 
 4. 读回已完成并带有同一合并提交列表的任务，刷新临时 JSON 后以同组参数运行脚本的 `cleanup`（替换 `apply --base ... --reviewed-head ...`）。脚本验证主分支仍包含合并结果、任务工作树归属与分支 HEAD 未变，保持专属工作树对分支的检出占用直到删除该引用，再移除工作树。启动时可用 `python slate-integrate.py --project "<主工作区>" pending` 找回本仓库未清理的审批。仅在核对当前看板上的同一任务、审批和合并结果后继续，其他项目的记录跳过。清理会保留含未提交内容的工作树，包括 Git 忽略的本地文件。专属工作树已经缺失或分支被检出到其他工作树时，保留分支并报告。调度 agent 可让本任务执行者清理自己生成的临时产物，其余情况保留现场并在结果中说明。
 
    任务工作树的索引含 `assume-unchanged` 或 `skip-worktree` 时，清理会保留工作树、分支和索引。稀疏检出也可能设置 `skip-worktree`。由人检查这些文件及稀疏检出设置，再决定如何清理。
+
+### 定时任务
+
+用 `list_schedules` 查看定时任务，用 `save_schedule` 创建或完整修改。仅工作 Agent 身份可以写入，管理视图中的人类身份不允许。参数：id（0 创建）、name、expression（重复计划五字段 Cron：分 时 日 月 周）或 run_at（一次性计划的 RFC3339 时间，精确到分钟，二选一）、timezone（IANA，如 Asia/Shanghai）、board_id、title、description、enabled。修改时提供完整配置；enabled=false 停用。一次性计划触发后自动停用。定时触发创建待人工审核的看板任务；服务必须运行，停机漏跑在恢复后仅执行一次。用户在左侧「定时任务」查看计划及执行结果，也可暂停、恢复和删除计划；计划内容仍由 AI 创建和修改。

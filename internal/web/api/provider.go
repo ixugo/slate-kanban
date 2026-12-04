@@ -90,12 +90,17 @@ func NewKanbanCore(db *gorm.DB, bc *conf.Bootstrap) (kanban.Core, error) {
 	}
 	uploads := blobfs.New(filepath.Join(os.TempDir(), uploadDirName))
 	store := kanbandb.NewDB(db).AutoMigrate(orm.GetEnabledAutoMigrate())
-	return kanban.NewCore(store, kanban.WithResources(blobfs.New(dir), uploads)), nil
+	return kanban.NewCore(store, kanban.WithResources(blobfs.New(dir), uploads), kanban.WithSchedules(db)), nil
 }
 
 // NewMCP 创建 MCP 适配器，与看板 Core 共用事件通知。
 func NewMCP(bc *conf.Bootstrap, core kanban.Core) (mcpapi.API, func()) {
-	return mcpapi.New(core, bc.Runtime.BuildVersion)
+	api, closeMCP := mcpapi.New(core, bc.Runtime.BuildVersion)
+	stop, err := core.StartSchedules()
+	if err != nil {
+		panic(err)
+	}
+	return api, func() { stop(); closeMCP() }
 }
 
 // ProvideUpdateAPI 按当前版本生成自动更新接口，供 Wire 装配。
@@ -103,6 +108,7 @@ func ProvideUpdateAPI(bc *conf.Bootstrap) updateapi.API {
 	return updateapi.New(updateapi.Options{
 		Current: bc.Runtime.BuildVersion, Restart: bc.Runtime.RequestRestart,
 		Desktop: bc.Runtime.Desktop, DesktopUpdateDir: filepath.Join(bc.Runtime.ConfigDir, "updates"),
-		OpenInstaller: bc.Runtime.OpenUpdateInstaller,
+		OpenInstaller:    bc.Runtime.OpenUpdateInstaller,
+		InstallDiskImage: bc.Runtime.InstallDesktopUpdate,
 	})
 }

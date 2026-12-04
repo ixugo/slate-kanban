@@ -25,6 +25,9 @@ var (
 	// ErrBoardSlugTaken 看板标识已经被别的看板使用。
 	ErrBoardSlugTaken = reason.NewError("ErrBoardSlugTaken", "看板标识已被使用").WithHTTPStatus(409)
 
+	ErrScheduleNotFound = reason.NewError("ErrScheduleNotFound", "定时任务不存在").WithHTTPStatus(404)
+	ErrScheduleExpired  = reason.NewError("ErrScheduleExpired", "一次性任务已触发或过期，请让 AI 重新安排时间").WithHTTPStatus(409)
+
 	// ErrSkillNotFound Skill 不存在。
 	ErrSkillNotFound = reason.NewError("ErrSkillNotFound", "Skill 不存在").WithHTTPStatus(404)
 

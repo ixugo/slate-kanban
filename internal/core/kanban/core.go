@@ -31,6 +31,7 @@ type Storer interface {
 // Core 是看板领域的业务入口，是个很小的值类型，可以直接按值传递。
 // 人和 agent 共用它的全部方法，区别只在调用时传入的 Actor。
 type Core struct {
+	scheduler  *scheduler
 	store      Storer
 	now        func() time.Time
 	hub        *Hub           // 按指针共享，Core 被复制后仍然是同一个唤醒器

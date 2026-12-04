@@ -5,26 +5,29 @@ import { useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useState } from 'react'
 import { getUpdateInfo } from '@/lib/api/endpoints'
 import { queryKeys } from '@/lib/queryKeys'
+import { useDesktopChat } from '@/lib/useDesktopChat'
 import { isNewer, readIgnored } from './version'
 
 const UpdateDialog = lazy(() => import('./UpdateDialog'))
 
 /** 更新提示：挂在外框里，每次打开网页只查一次（服务端还会缓存 GitHub 的结果） */
 export function UpdatePrompt() {
-  const [closed, setClosed] = useState(false)
+  const desktop = useDesktopChat()
+  const [closedVersion, setClosedVersion] = useState('')
   const { data } = useQuery({
     queryKey: queryKeys.update,
     queryFn: ({ signal }) => getUpdateInfo(signal),
     staleTime: Infinity,
     retry: false,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: !!desktop,
+    refetchInterval: desktop ? 60 * 60 * 1000 : false,
   })
-  if (closed || !data?.has_update) return null
+  if (!data?.has_update || closedVersion === data.latest) return null
   const ignored = readIgnored()
   if (ignored !== '' && !isNewer(data.latest, ignored)) return null
   return (
     <Suspense fallback={null}>
-      <UpdateDialog info={data} onClose={() => setClosed(true)} />
+      <UpdateDialog info={data} onClose={() => setClosedVersion(data.latest)} />
     </Suspense>
   )
 }

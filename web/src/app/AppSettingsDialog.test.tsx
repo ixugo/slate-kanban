@@ -122,7 +122,7 @@ describe('AppSettingsDialog', () => {
     await userEvent.click(await screen.findByRole('tab', { name: en.nav.about }))
     expect(api.count('GET /api/v1/update')).toBe(0)
     await userEvent.click(screen.getByRole('button', { name: en.update.check }))
-    expect(await screen.findByRole('dialog', { name: en.update.title })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: en.update.title.replace("{{version}}", "v0.1.1") })).toBeInTheDocument()
     expect(screen.getByText('A manual check result')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: en.update.now })).toBeEnabled()
     await userEvent.keyboard('{Escape}')

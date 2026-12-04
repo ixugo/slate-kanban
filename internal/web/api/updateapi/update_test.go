@@ -488,3 +488,41 @@ func TestDesktopMacOpensOnlyVerifiedDiskImage(t *testing.T) {
 		})
 	}
 }
+
+func TestDesktopMacAutomaticInstallVerifiedImage(t *testing.T) {
+	for _, mismatch := range []bool{false, true} {
+		t.Run(fmt.Sprint(mismatch), func(t *testing.T) {
+			g := newFakeGitHub(t, "v1.2.0", "darwin", "SERVER")
+			const archive = "slate_desktop_v1.2.0_darwin_amd64.dmg"
+			const prefix = "/dl/v1.2.0/"
+			image := []byte("verified application image")
+			g.files[prefix+archive] = image
+			sum := sha256.Sum256(image)
+			if mismatch {
+				sum = sha256.Sum256([]byte("invalid"))
+			}
+			g.files[prefix+"desktop-checksums.txt"] = []byte(fmt.Sprintf("%x  %s\n", sum, archive))
+			installed := false
+			a, _ := newAPI(t, g, "v1.1.0", func(opt *Options) {
+				opt.Desktop = true
+				opt.DesktopUpdateDir = t.TempDir()
+				opt.InstallDiskImage = func(_ context.Context, path string) error {
+					raw, err := os.ReadFile(path)
+					if err != nil || !bytes.Equal(raw, image) {
+						t.Fatalf("wrong image: %v", err)
+					}
+					installed = true
+					return nil
+				}
+			})
+			code, body := do(a, http.MethodPost)
+			if mismatch {
+				if code == http.StatusOK || installed {
+					t.Fatalf("unverified image installed: %d %s", code, body)
+				}
+			} else if code != http.StatusOK || !installed || !strings.Contains(string(body), `"restarting":true`) {
+				t.Fatalf("automatic install not scheduled: %d %s", code, body)
+			}
+		})
+	}
+}

@@ -1,6 +1,6 @@
 // 所有页面共用的外框：窗口标题栏、项目导航和页面内容区。
 
-import { BotIcon, ClipboardCheckIcon, FolderIcon, LayoutDashboardIcon, MessageSquareIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SettingsIcon } from 'lucide-react'
+import { BotIcon, CalendarClockIcon, ClipboardCheckIcon, FolderIcon, LayoutDashboardIcon, MessageSquareIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SettingsIcon } from 'lucide-react'
 import { lazy, Suspense, useState, type ReactElement } from 'react'
 import { ContextMenu } from 'radix-ui'
 import { useTranslation } from '@/i18n/react'
@@ -11,6 +11,7 @@ import { UpdatePrompt } from '@/features/update/UpdatePrompt'
 import { agentsSearchFromBoardSlug } from '@/lib/agentsProject'
 import { parseId } from '@/lib/route'
 import { cn } from '@/lib/utils'
+import { CheckUpdatesButton } from '@/features/update/CheckUpdatesButton'
 import { AppSettingsButton } from './AppSettingsButton'
 import { startWindowDrag } from './windowDrag'
 
@@ -158,8 +159,13 @@ export function AppShell() {
               <BotIcon className="size-4 shrink-0" aria-hidden />
               {t('nav.agents')}
             </NavLink>
+            <NavLink to="/schedules" className={({ isActive }) => cn(navItem, isActive && selected)}>
+              <CalendarClockIcon className="size-4 shrink-0" aria-hidden />
+              {t("nav.schedules")}
+            </NavLink>
           </nav>
           <div className="mt-3 border-t pt-3">
+            <CheckUpdatesButton />
             <AppSettingsButton sidebar />
           </div>
         </aside>

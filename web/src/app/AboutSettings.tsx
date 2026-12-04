@@ -48,7 +48,7 @@ export function AboutSettings() {
   const checkButton = useRef<HTMLButtonElement>(null)
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
   const check = useMutation({
-    mutationFn: () => getUpdateInfo(),
+    mutationFn: () => getUpdateInfo(undefined, true),
     onSuccess: (info) => {
       if (info.has_update) setUpdateInfo(info)
     },

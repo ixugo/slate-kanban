@@ -106,6 +106,7 @@ func (a API) newServer(v view) *mcp.Server {
 	})
 	a.registerResources(s)
 	a.registerSkills(s, v)
+	a.registerScheduleTools(s)
 	a.registerReadTools(s, v)
 	a.registerWorkTools(s, v)
 	a.registerCreateBoard(s)

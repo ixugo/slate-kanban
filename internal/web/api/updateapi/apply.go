@@ -73,7 +73,7 @@ func (u *updater) assetURL(rel *release, name string) string {
 
 // canApply 判断能不能自动更新：不在容器里，并且 release 里有当前平台的包和校验文件。
 func (u *updater) canApply(rel *release) bool {
-	if u.opt.Desktop && u.opt.GOOS == "darwin" && u.opt.OpenInstaller == nil {
+	if u.opt.Desktop && u.opt.GOOS == "darwin" && u.opt.OpenInstaller == nil && u.opt.InstallDiskImage == nil {
 		return false
 	}
 	return !u.opt.Container && u.packagesReady(rel)
@@ -101,6 +101,9 @@ func (u *updater) apply(ctx context.Context) (*Applied, error) {
 	if u.opt.Desktop && u.opt.GOOS == "darwin" {
 		if err := u.openDiskImage(ctx, rel); err != nil {
 			return nil, reason.ErrServer.WithMsg("打开安装包失败：" + err.Error())
+		}
+		if u.opt.InstallDiskImage != nil {
+			return &Applied{Version: rel.Tag, Restarting: true}, nil
 		}
 		return &Applied{Version: rel.Tag, InstallerOpened: true}, nil
 	}
@@ -155,6 +158,9 @@ func (u *updater) openDiskImage(ctx context.Context, rel *release) error {
 	image := filepath.Join(dir, "Slate-Update.dmg")
 	if err := os.Rename(archive, image); err != nil {
 		return err
+	}
+	if u.opt.InstallDiskImage != nil {
+		return u.opt.InstallDiskImage(ctx, image)
 	}
 	return u.opt.OpenInstaller(ctx, image)
 }

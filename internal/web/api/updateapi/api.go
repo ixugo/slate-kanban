@@ -38,6 +38,7 @@ type Options struct {
 	// DesktopUpdateDir 与 OpenInstaller 用于 macOS 已校验的磁盘映像。
 	DesktopUpdateDir string
 	OpenInstaller    func(context.Context, string) error
+	InstallDiskImage func(context.Context, string) error
 	// Container 表示程序跑在容器里；容器里替换文件重启就丢，所以只提示不更新。
 	Container bool
 	// WebBase 是 GitHub 网站地址，空则用默认。
@@ -105,7 +106,7 @@ func Register(r gin.IRouter, a API) {
 
 // check 返回当前版本、最新版本和能不能立即更新。查询失败只记日志、按「没有更新」返回，网页不用报错。
 func (a API) check(c *gin.Context, _ *struct{}) (*Info, error) {
-	return a.u.info(c.Request.Context()), nil
+	return a.u.infoWithForce(c.Request.Context(), c.Query("force") == "true"), nil
 }
 
 // apply 下载并替换程序，成功后返回新版本号；能自动重启时服务端会在响应发出后用新程序重启，否则需要用户手动重启。
@@ -139,8 +140,12 @@ const (
 
 // info 汇总网页需要的信息；所有构建都会去查最新版本，当前平台的包上传完才算有更新。
 func (u *updater) info(ctx context.Context) *Info {
+	return u.infoWithForce(ctx, false)
+}
+
+func (u *updater) infoWithForce(ctx context.Context, force bool) *Info {
 	out := &Info{Current: u.opt.Current}
-	rel, err := u.latest(ctx, false)
+	rel, err := u.latest(ctx, force)
 	if err != nil {
 		slog.Warn("查询最新版本失败", "err", err)
 		out.CheckState = CheckStateUnreachable
