@@ -108,6 +108,10 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		return err
 	}
 	if retrievalErr != nil {
+		// A broken host connection cannot be repaired by starting another planning session.
+		if errors.Is(retrievalErr, errHostRunFailed) {
+			return d.recordDispatchPreparationFailure(ctx, job, retrievalErr, text.dispatchConnection, &failureBaseline)
+		}
 		message := text.dispatchContext
 		if errors.Is(retrievalErr, errHostNodeUnavailable) {
 			message = text.dispatchNode
@@ -170,6 +174,9 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	}
 	if planErr != nil {
 		message := text.dispatchPlan
+		if errors.Is(planErr, errHostConnectivity) {
+			message = text.dispatchConnection
+		}
 		if errors.Is(planErr, errHostNodeUnavailable) {
 			message = text.dispatchNode
 		}
@@ -616,7 +623,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		reply, err = d.host(hostCtx, job.profile, dir, prompt, readOnly, session)
 		recordDispatchOutcome(hostCtx, reply.Outcome)
 		finish(err)
-		if formal && errors.Is(err, errUnconfirmedRun) && ctx.Err() == nil && failures < dispatchUnconfirmedRetries {
+		if formal && errors.Is(err, errUnconfirmedRun) && !errors.Is(err, errHostConnectivity) && !errors.Is(err, errHostNoSession) && ctx.Err() == nil && failures < dispatchUnconfirmedRetries {
 			// Agent 没给出可确认的结果算故障；先在原工作树上让它接着做，用完次数才交给调用方记录故障。
 			failures++
 			attempt--

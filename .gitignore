@@ -69,3 +69,7 @@ internal/conf/test.toml
 
 # 前端构建产物：由 make build 生成，用 -tags embed_web 嵌入程序，不提交
 /internal/web/spa/dist/
+
+# Playwright reports/traces are CI artifacts, not source.
+web/test-results/
+web/playwright-report/

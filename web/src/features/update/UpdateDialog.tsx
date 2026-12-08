@@ -37,7 +37,7 @@ export default function UpdateDialog({ info, onClose, onCloseAutoFocus }: Props)
     saveIgnored(info.latest)
     onClose()
   }
-  const busy = update.isPending || restarting
+  const busy = update.isPending || (restarting && !restartTimedOut)
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="sm:max-w-lg" showCloseButton={!busy} onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={event => { if (busy) event.preventDefault() }} onInteractOutside={event => { if (busy) event.preventDefault() }}>

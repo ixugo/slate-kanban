@@ -6,7 +6,6 @@ import { renderApp } from '@/test/renderApp'
 import { installFakeApi } from '@/test/fakeApi'
 import { en } from '@/i18n/locales/en'
 import { CardDelivery } from './CardDelivery'
-import { CardReplay } from './CardReplay'
 import type { CardDetail,Comment } from '@/lib/api/types'
 const c:Comment={id:1,board_id:1,card_id:1,author:'Atlas',author_kind:'agent',body:'## Actual result\nReport ready\n## Test evidence\n3 checks passed\n## Remaining risks\nWindows untested\n## Screenshots or preview\n[Actual preview](https://example.com/demo)',created_at:'2026-12-04T12:00:00Z',updated_at:'2026-12-04T12:00:00Z'}
 const card:CardDetail={...makeCard({id:1,version:9,column_id:2,column:'Review',description:'Daily report goal'}),comments:[c],dependencies:[],column_instruction:''}
@@ -24,13 +23,11 @@ it('shows reported sections and requires a reason for rework with the reviewed v
  await waitFor(()=>expect(api.count('POST /api/v1/cards/1/delivery-review')).toBe(1))
  expect(api.calls[0].body).toEqual({decision:'return',reason:'Add Windows tests',version:9})
 })
-it('can step through chronological replay without calling any model',async()=>{
+
+it('does not offer automatic branch approval for a human-only card',()=>{
  installFakeApi({})
- renderApp(<CardReplay card={card} events={[]} engineers={[]} renderCardReference={(_,s)=>s} onRaw={()=>{}}/>)
- expect(screen.getByRole('slider',{name:en.delivery.progress})).toHaveValue('0')
- await userEvent.click(screen.getByRole('button',{name:en.delivery.next}))
- expect(screen.getByRole('slider',{name:en.delivery.progress})).toHaveValue('1')
- expect(screen.getAllByText('Report ready').length).toBeGreaterThan(0)
- await userEvent.click(screen.getByRole('button',{name:en.delivery.restart}))
- expect(screen.getByRole('slider',{name:en.delivery.progress})).toHaveValue('0')
+ renderApp(<CardDelivery card={{...card,human_only:true,branch:'slate/'+card.key.toLowerCase()+'-desktop'}} columns={columns} events={[]} renderCardReference={(_,s)=>s}/>)
+ expect(screen.getByRole('button',{name:en.delivery.approve})).toBeDisabled()
+ expect(screen.getByText(en.delivery.manualMergeHint)).toBeVisible()
+ expect(screen.getByRole('button',{name:en.delivery.return})).toBeEnabled()
 })

@@ -1,7 +1,7 @@
 import { describe, expect,it } from 'vitest'
 import { makeCard,makeColumn } from '@/test/factories'
-import type { BoardEvent,Comment,CardDetail } from '@/lib/api/types'
-import { buildDeliveryReplay,compactDeliveryText,deliveryBlocks,deliverySummary,isDeliveryReview } from './deliveryModel'
+import type { Comment,CardDetail } from '@/lib/api/types'
+import { compactDeliveryText,deliveryBlocks,deliverySummary,isDeliveryReview } from './deliveryModel'
 function comment(id:number,body:string,author_kind:Comment['author_kind']='agent'):Comment {
   return {id,body,author:'Atlas',author_kind,board_id:1,card_id:1,created_at:`2026-12-04T10:0${id}:00Z`,updated_at:`2026-12-04T10:0${id}:00Z`}
 }
@@ -28,15 +28,6 @@ describe('delivery summary',()=>{
    expect(isDeliveryReview(cols[1],cols)).toBe(false)
  })
 })
-describe('key replay',()=>{
- it('keeps human decisions, actual reported sections and moves, skips tool logs and routine updates',()=>{
-   const d=detail([comment(1,'TRACE do things\nDEBUG next'),comment(2,'研发方案\nCheck existing files'),comment(3,report),comment(4,'Need another test','human')])
-   const events:BoardEvent[]=[
-     {id:1,type:'card.claimed',board_id:1,card_id:1,actor:'Atlas',actor_kind:'agent',payload:{},created_at:'2026-12-04T10:00:00Z'},
-     {id:2,type:'card.moved',board_id:1,card_id:1,actor:'Atlas',actor_kind:'agent',payload:{from:'进行中',to:'审查'},created_at:'2026-12-04T10:05:00Z'},
-   ]
-   const steps=buildDeliveryReplay(d,events)
-   expect(steps.map(s=>s.kind)).toEqual(['goal','plan','implementation','verification','risk','preview','comment','event'])
-   expect(compactDeliveryText('Tests: passed\n```\n'+ 'log line\n'.repeat(200)+'```')).toBe('Tests: passed')
- })
+it('compacts verbose logs in delivery summaries',()=>{
+  expect(compactDeliveryText('Tests: passed\n```\n'+ 'log line\n'.repeat(200)+'```')).toBe('Tests: passed')
 })

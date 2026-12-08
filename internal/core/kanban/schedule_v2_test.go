@@ -2,11 +2,13 @@ package kanban_test
 
 import (
 	"fmt"
+	"gorm.io/gorm"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -479,5 +481,93 @@ func TestScheduleV2AgentCardDoneIsNotBusinessSuccess(t *testing.T) {
 	failed := waitScheduleRun(t, core, run.ID, "failed")
 	if failed.Success == nil || *failed.Success || failed.ValidationState != "failed" || len(failed.Attempts) != 2 {
 		t.Fatalf("card completion incorrectly verified: %+v", failed)
+	}
+}
+
+// Pause a recurring agent run after it has been claimed but before its card
+// has been created. The old implementation only cancelled queued/linked runs
+// and would create an automatically dispatchable card after the pause.
+func TestSchedulePauseDuringAgentPreparationDoesNotCreateCard(t *testing.T) {
+	raw := kanbantest.NewRawDB(t)
+	store := kanbandb.NewDB(raw).AutoMigrate(true)
+	core := kanban.NewCore(store, kanban.WithSchedules(raw))
+	stop, err := core.StartSchedules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := t.TempDir()
+	if err = os.WriteFile(filepath.Join(project, "report.json"), []byte(`{"ready":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	board := mustCreateBoard(t, core, kanban.CreateBoardInput{Name: "Pause fixture", Template: "dev", ProjectPath: project})
+	recipe, err := core.ProposeScheduleRecipe(t.Context(), testAgent, kanban.ScheduleRecipeInput{BoardID: board.ID, Name: "Agent report", Kind: "agent", Function: "json_file", Source: "report.json", Contract: kanban.ScheduleContract{TrueField: "ready"}})
+	if err != nil {
+		stop()
+		t.Fatal(err)
+	}
+	if _, err = core.ApproveScheduleRecipe(t.Context(), testActor, recipe.ID); err != nil {
+		stop()
+		t.Fatal(err)
+	}
+	plan, err := core.SaveSchedule(t.Context(), testAgent, 0, kanban.ScheduleInput{BoardID: board.ID, Name: "Pause run", Title: "Agent report", Mode: "agent", RecipeID: recipe.ID, Expression: "0 9 * * *", Timezone: "UTC", Enabled: true})
+	stop()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = raw.Model(&kanban.ScheduledTask{}).Where("id = ?", plan.ID).Update("next_run", time.Now().Add(-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	var armed atomic.Bool
+	armed.Store(true)
+	if err = raw.Callback().Query().Before("gorm:query").Register("fixture_pause_agent_recipe", func(tx *gorm.DB) {
+		if tx.Statement.Table == "schedule_recipes" && armed.CompareAndSwap(true, false) {
+			close(entered)
+			<-release
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Callback().Query().Remove("fixture_pause_agent_recipe")
+	core = kanban.NewCore(store, kanban.WithSchedules(raw))
+	stop, err = core.StartSchedules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { unblock(); stop() }()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("run did not reach preparation")
+	}
+	paused := make(chan error, 1)
+	go func() { _, e := core.SetScheduleEnabled(t.Context(), testActor, plan.ID, false); paused <- e }()
+	select {
+	case err = <-paused:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("pause blocked before card creation")
+	}
+	// Even if the user immediately resumes, this earlier run must stay invalid.
+	if _, err = core.SetScheduleEnabled(t.Context(), testActor, plan.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	unblock()
+	runs, err := core.ScheduleRuns(t.Context())
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("runs=%+v err=%v", runs, err)
+	}
+	run := waitScheduleRun(t, core, runs[0].ID, "cancelled")
+	if run.CardID != 0 || run.Success != nil {
+		t.Fatalf("paused run linked a card: %+v", run)
+	}
+	snap, err := core.BoardSnapshot(t.Context(), board.ID)
+	if err != nil || len(snap.Cards) != 0 {
+		t.Fatalf("paused run created a task: %+v err=%v", snap, err)
 	}
 }

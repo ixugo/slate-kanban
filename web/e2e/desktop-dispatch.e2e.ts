@@ -1,0 +1,213 @@
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { en } from '../src/i18n/locales/en'
+
+const root = process.env.SLATE_DESKTOP_E2E_ROOT!
+type Call = { stage: string; id: string; ephemeral: boolean }
+function calls(): Call[] {
+  try { return readFileSync(join(root,'calls.jsonl'),'utf8').trim().split('\n').filter(Boolean).map(line=>JSON.parse(line)) }
+  catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []; throw err }
+}
+async function json<T>(response: Awaited<ReturnType<APIRequestContext['get']>>): Promise<T> {
+  expect(response.ok(), await response.text()).toBeTruthy()
+  return response.json()
+}
+
+test.beforeEach(async ({page})=>{
+  await page.route('**/api/v1/update',route=>route.fulfill({json:{current:'0.0.1',latest:'',notes:'',url:'',has_update:false,can_apply:false}}))
+  await page.addInitScript({content:readFileSync(join(root,'bridge.js'),'utf8')})
+})
+
+async function saveDescription(page:Page, text:string, cardId:number) {
+  const card = page.getByRole('dialog').first()
+  await card.getByRole('button',{name:en.card.descEdit,exact:true}).click()
+  const editor=card.getByRole('textbox',{name:en.card.field.description,exact:true})
+  await editor.click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.insertText(text)
+  const saved=page.waitForResponse(r=>r.request().method()==='PATCH'&&r.url().endsWith('/api/v1/cards/'+cardId))
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect.poll(async()=> (await saved).status()).toBe(200)
+}
+
+test('actual desktop bridge: one description save, bounded outage, readable terminal, recovery and review',async({page,request})=>{
+  const board=await json<{id:number; columns:{id:number;name:string}[]; engineers:{id:number;kind:string}[]}>(await request.post('/api/v1/boards',{data:{name:'Desktop browser E2E',slug:'E2EDESK',template:'dev',locale:'en',project_path:join(root,'project')}}))
+  const dev=board.columns[2]!,review=board.columns[3]!
+  const engineer=board.engineers.find(e=>e.kind==='dev')!
+  expect(engineer).toBeTruthy()
+  const card=await json<{id:number}>(await request.post('/api/v1/boards/'+board.id+'/cards',{data:{title:'Browser dispatch test',description:'Fixture network outage first attempt',column_id:dev.id}}))
+  const detail=()=>request.get('/api/v1/cards/'+card.id).then(r=>json<{description:string;column_id:number;claim_active:boolean;comments:{body:string}[]}>(r))
+  await page.goto('/b/'+board.id+'?card='+card.id)
+  await expect(page.getByRole('textbox',{name:en.card.field.title})).toHaveValue('Browser dispatch test')
+  // Real bridge setup follows the same-origin private API; the browser never
+  // intercepts dispatch/board traffic. Only the unrelated release check is stubbed.
+  const bridge=await page.evaluate(()=>window.slateDesktopDispatch!)
+  expect(bridge).toBeTruthy()
+  const mutate=async(method:string, suffix:string,body:object)=>page.evaluate(async({bridge,method,suffix,body})=>{
+    const res=await fetch(bridge+suffix,{method,headers:{'Content-Type':'application/json','X-Slate-Desktop':'dispatch'},body:JSON.stringify(body)})
+    return {status:res.status,body:await res.text()}
+  },{bridge,method,suffix,body})
+  expect((await mutate('PATCH','?engineer_id='+engineer.id,{host:'codex',model:'fixture-model',effort:''})).status).toBe(200)
+  expect((await mutate('PUT','',{enabled:true})).status).toBe(200)
+  try {
+    await expect.poll(async()=> (await detail()).comments.some(c=>c.body.includes('Dispatch has stopped')),{timeout:20000}).toBe(true)
+    expect(calls()).toHaveLength(1)
+    await page.getByRole('button',{name:en.card.terminal.title}).click()
+    const terminal=page.getByRole('dialog',{name:/Terminal/})
+    await expect(terminal.getByText(/workspace routing discovery timed out/)).toBeVisible()
+    await expect(terminal.getByRole('status')).toContainText(en.card.terminal.failed)
+    await terminal.getByText(en.card.terminal.diagnostics).click()
+    await expect(terminal.getByText(/failed to refresh available models/)).toBeVisible()
+    await expect(terminal).not.toContainText('thread.started')
+    await page.keyboard.press('Escape')
+    await expect(terminal).toHaveCount(0)
+    let patches=0
+    const countPatch=(req:import('@playwright/test').Request)=>{if(req.method()==='PATCH'&&req.url().endsWith('/api/v1/cards/'+card.id))patches++}
+    page.on('request',countPatch)
+    await saveDescription(page,'Fixture network outage edited',card.id)
+    await expect.poll(()=>calls().length,{timeout:20000}).toBe(2)
+    await expect.poll(async()=>!(await detail()).claim_active).toBe(true)
+    // More than one scheduler refresh, not merely an immediate state check.
+    await page.waitForTimeout(11000)
+    expect(calls()).toHaveLength(2)
+    expect(patches).toBe(1)
+    expect((await detail()).description).toBe('Fixture network outage edited')
+    const events=await json<{events:{type:string;card_id:number;payload:{description_change_id?:number}}[]}>(await request.get('/api/v1/boards/'+board.id+'/events?after=0&limit=200'))
+    expect(events.events.filter(e=>e.card_id===card.id&&e.type==='card.updated'&&e.payload.description_change_id)).toHaveLength(1)
+    // Fail after a formal thread was started: no immediate retry may create
+    // another thread. A later human edit should resume that same native ID.
+    await saveDescription(page,'Fixture formal outage',card.id)
+    await expect.poll(()=>calls().length,{timeout:20000}).toBe(4)
+    await expect.poll(async()=>!(await detail()).claim_active).toBe(true)
+    await page.getByRole('button',{name:en.card.terminal.title}).click()
+    await expect(terminal.getByRole('status')).toContainText(en.card.terminal.failed)
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(1000)
+    expect(calls()).toHaveLength(4)
+    await saveDescription(page,'Fixture recovery report',card.id)
+    await expect.poll(async()=> (await detail()).column_id,{timeout:25000}).toBe(review.id)
+    expect(calls().map(c=>c.stage)).toEqual(['plan','plan','plan','execution','plan','execution'])
+    const persistent=calls().filter(c=>!c.ephemeral)
+    expect(persistent).toHaveLength(2)
+    expect(persistent[0]!.id).toBe(persistent[1]!.id)
+    await expect(page.getByText('Fixture verified report').first()).toBeVisible()
+    await expect(page.getByText(en.card.timeline.title)).toBeVisible()
+    await page.getByRole('button',{name:en.card.terminal.title}).click()
+    await expect(terminal.getByText(/Fixture AI progress/)).toBeVisible()
+    await expect(terminal.getByText(/Fixture verified report/)).toBeVisible()
+    await expect(terminal).not.toContainText('thread.started')
+    await expect(terminal).not.toContainText('"outcome"')
+    await expect(terminal).not.toContainText('fixture hidden output')
+    await expect(terminal.getByRole('status')).toContainText(en.card.terminal.finished)
+    page.off('request',countPatch)
+  } finally {
+    expect((await mutate('PUT','',{enabled:false})).status).toBe(200)
+  }
+})
+
+test('human delivery review: returns with reason, then approves verified report',async({page,request})=>{
+  const board=await json<{id:number;columns:{id:number}[]}>(await request.post('/api/v1/boards',{data:{name:'Delivery browser E2E',slug:'E2EDELIV',template:'dev',locale:'en'}}))
+  const card=await json<{id:number}>(await request.post('/api/v1/boards/'+board.id+'/cards',{data:{title:'Review actual report',description:'Verify the report',column_id:board.columns[3]!.id}}))
+  await json(await request.post('/api/v1/cards/'+card.id+'/comments',{data:{body:'## Actual result\nVerified report body\n## Test evidence\nThree checks passed'}}))
+  await page.goto('/b/'+board.id+'?card='+card.id)
+  await expect(page.getByText('Verified report body').first()).toBeVisible()
+  await page.getByRole('button',{name:en.delivery.return,exact:true}).click()
+  const returnDialog=page.getByRole('dialog',{name:en.delivery.return,exact:true})
+  await expect(returnDialog.getByRole('button',{name:en.delivery.return,exact:true})).toBeDisabled()
+  await returnDialog.getByRole('textbox',{name:en.delivery.reason}).fill('Missing a final check')
+  await returnDialog.getByRole('button',{name:en.delivery.return,exact:true}).click()
+  const detail=()=>request.get('/api/v1/cards/'+card.id).then(r=>json<{column_id:number;version:number;done:boolean}>(r))
+  await expect.poll(async()=> (await detail()).column_id).toBe(board.columns[2]!.id)
+  await expect(page.getByText('Missing a final check').first()).toBeVisible()
+  // A new result has been reviewed; move back via the real REST endpoint.
+  const move=await request.post('/api/v1/cards/'+card.id+'/move',{data:{column_id:board.columns[3]!.id}})
+  expect(move.ok(),await move.text()).toBeTruthy()
+  await json(await request.post('/api/v1/cards/'+card.id+'/comments',{data:{body:'## Actual result\nFinal report\n## Test evidence\nAll checks passed'}}))
+  await expect(page.getByText('Final report').first()).toBeVisible()
+  await page.getByRole('button',{name:en.delivery.approve,exact:true}).click()
+  const approveDialog=page.getByRole('dialog',{name:en.delivery.approve,exact:true})
+  await approveDialog.getByRole('button',{name:en.delivery.approve,exact:true}).click()
+  await expect.poll(async()=> (await detail()).done).toBe(true)
+  await page.reload()
+  await expect(page.getByText(en.delivery.delivered,{exact:true}).first()).toBeVisible()
+
+  const manual=await json<{id:number;key:string;version:number}>(await request.post('/api/v1/boards/'+board.id+'/cards',{data:{title:'Manual-only dedicated branch',human_only:true,column_id:board.columns[3]!.id}}))
+  const linked=await json<{version:number}>(await request.patch('/api/v1/cards/'+manual.id,{data:{branch:'slate/'+manual.key.toLowerCase()+'-desktop',version:manual.version}}))
+  await page.goto('/b/'+board.id+'?card='+manual.id)
+  await expect(page.getByText(en.delivery.manualMergeHint)).toBeVisible()
+  await expect(page.getByRole('button',{name:en.delivery.approve,exact:true})).toBeDisabled()
+  const rejected=await request.post('/api/v1/cards/'+manual.id+'/delivery-review',{data:{decision:'approve',version:linked.version}})
+  expect(rejected.ok()).toBe(false)
+  expect((await json<{column_id:number;done:boolean}>(await request.get('/api/v1/cards/'+manual.id))).done).toBe(false)
+})
+
+test('schedule manual run verifies success and failure independently without changing next occurrence',async({page,request})=>{
+  type Schedule={id:number;name:string;next_run:string;enabled:boolean}
+  const plans=await json<Schedule[]>(await request.get('/api/v1/schedules'))
+  const plan=plans.find(p=>p.name==='Fixture scheduled report')!
+  expect(plan).toBeTruthy()
+  const actual=()=>request.get('/api/v1/schedules').then(r=>json<Schedule[]>(r)).then(rows=>rows.find(p=>p.id===plan.id))
+  await page.goto('/schedules')
+  const run=page.getByRole('button',{name:en.schedules.manual+' '+plan.name})
+  await run.click()
+  const modal=page.getByRole('dialog')
+  await expect(modal.getByText(en.schedules.state_success,{exact:true}).first()).toBeVisible()
+  await expect(modal.getByText('Fixture daily report',{exact:true}).first()).toBeVisible()
+  expect((await actual())?.next_run).toBe(plan.next_run)
+  await page.keyboard.press('Escape')
+  await expect(modal).toHaveCount(0)
+  const {writeFileSync}=await import('node:fs')
+  writeFileSync(join(root,'schedule-project','report.json'),JSON.stringify({ready:false,report:'Failed fixture report'}))
+  await expect(run).toBeEnabled()
+  await run.click()
+  await expect(modal.getByText(en.schedules.state_failed,{exact:true}).first()).toBeVisible()
+  expect((await actual())?.next_run).toBe(plan.next_run)
+  expect((await actual())?.enabled).toBe(true)
+})
+
+test('native chat persists a conversation and resumes the same thread after reload',async({page})=>{
+  await page.goto('/chat')
+  const prompt=page.getByRole('textbox',{name:en.chat.prompt})
+  await prompt.fill('Fixture native conversation')
+  await page.getByRole('button',{name:en.chat.send}).click()
+  await expect(page.getByText('Fixture native chat answer',{exact:true}).first()).toBeVisible()
+  await expect(page).toHaveURL(/session=[0-9a-f]{32}/)
+  const session=new URL(page.url()).searchParams.get('session')
+  await page.reload()
+  await expect(page.getByText('Fixture native chat answer',{exact:true}).first()).toBeVisible()
+  await prompt.fill('Fixture continue conversation')
+  await page.getByRole('button',{name:en.chat.send}).click()
+  await expect(page.getByText('Fixture continue conversation',{exact:true})).toBeVisible()
+  await expect(page.getByText('Fixture native chat answer',{exact:true})).toHaveCount(2)
+  expect(new URL(page.url()).searchParams.get('session')).toBe(session)
+})
+
+test('update timeout unblocks the real dialog and stops further restart probes',async({page})=>{
+  // Do not install a real release on a test runner. This isolates the external
+  // release/update endpoint while exercising the production browser state machine.
+  let checks=0
+  let applied=false
+  await page.route('**/api/v1/update',route=>{
+    if(route.request().method()==='POST') {
+      applied=true
+      return route.fulfill({json:{version:'v9.0.0',restarting:true}})
+    }
+    if(applied)checks++
+    return route.fulfill({json:{current:'v0.0.1',latest:'v9.0.0',notes:'Fixture release',url:'https://example.invalid/release',has_update:true,can_apply:true,check_state:'ok'}})
+  })
+  await page.clock.install()
+  await page.goto('/')
+  const update=page.getByRole('dialog',{name:en.update.title.replace('{{version}}','v9.0.0')})
+  await update.getByRole('button',{name:en.update.now}).click()
+  await expect(update.getByText(/Restarting Slate/)).toBeVisible()
+  await page.clock.runFor(1100)
+  await expect.poll(()=>checks).toBeGreaterThan(0)
+  await page.clock.fastForward(60_000)
+  await expect(update.getByText('Updated to v9.0.0. Restart Slate, then refresh the page.')).toBeVisible()
+  const previous=checks
+  await page.clock.fastForward(65_000)
+  expect(checks).toBe(previous)
+  await page.keyboard.press('Escape')
+  await expect(update).toHaveCount(0)
+})

@@ -122,6 +122,8 @@ var (
 	// 宿主跑完但内容不合格不带这个标记。它总是和 errUnconfirmedRun 一起返回。
 	errHostRunFailed       = errors.New("host process did not finish")
 	errHostCrashed         = errors.Join(errUnconfirmedRun, errHostRunFailed)
+	errHostNoSession       = errors.New("host did not establish a resumable session")
+	errHostConnectivity    = errors.Join(errHostCrashed, errors.New("host connectivity failure"))
 	errHostNodeUnavailable = errors.New("host launcher could not find Node.js")
 )
 
@@ -130,11 +132,18 @@ var (
 // 为假时可在 dir 里写文件、构建和跑测试（研发和审查）：Codex 与 Claude 在真机上直接跑，不启用沙箱或逐项审批。
 // 可写运行仍单独配一份放在系统临时目录里的私有 GOCACHE，运行结束就删除，避免把编译缓存写进任务工作树。
 // 宿主异常退出、超时或回执不合格都按"结果未确认"处理，由调用方决定怎么恢复。
-func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error) {
+func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (reply dispatchReply, resultErr error) {
 	if !profile.valid(ctx) || profile.Model == "" {
 		return dispatchReply{}, errHostUnavailable
 	}
 	host := profile.Host
+	// Never immediately retry a persistent task by opening a new conversation
+	// when the previous CLI failed before establishing a resumable one.
+	defer func() {
+		if session.dir != "" && errors.Is(resultErr, errUnconfirmedRun) && !session.hasConversation(host) {
+			resultErr = errors.Join(resultErr, errHostNoSession)
+		}
+	}()
 	executable, err := lookupDesktopHost(host)
 	if err != nil {
 		return dispatchReply{}, err
@@ -233,14 +242,17 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		cmd.Stdin = strings.NewReader(prompt)
 	}
 	stdout, stderr := newDispatchOutput(), newDispatchOutput()
-	cmd.Stdout = mirrorDispatchOutput(ctx, stdout)
-	cmd.Stderr = mirrorDispatchOutput(ctx, stderr)
+	outWriter, flushOut := terminalDispatchOutput(ctx, stdout, false)
+	errWriter, flushErr := terminalDispatchOutput(ctx, stderr, true)
+	cmd.Stdout, cmd.Stderr = outWriter, errWriter
 	runErr := cmd.Start()
 	if runErr == nil {
 		untrack := hostTrackerFrom(ctx).add(cmd.Process.Pid)
 		runErr = cmd.Wait()
 		untrack()
 	}
+	flushOut()
+	flushErr()
 	if host == "codex" {
 		if err := session.rememberThread(codexThreadID(stdout.first.String())); err != nil {
 			return dispatchReply{}, err
@@ -278,15 +290,21 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			(strings.Contains(diagnostic, "env: node: No such file or directory") || strings.Contains(diagnostic, "env: ‘node’: No such file or directory")) {
 			return dispatchReply{}, errHostNodeUnavailable
 		}
+		if hostConnectivityFailure(diagnostic + "\n" + stdout.String()) {
+			return dispatchReply{}, errHostConnectivity
+		}
 		return dispatchReply{}, errHostCrashed
 	}
 	if finalFile != "" {
 		raw, err = os.ReadFile(finalFile)
 		if err != nil {
+			if hostConnectivityFailure(stderr.String() + "\n" + stdout.String()) {
+				return dispatchReply{}, errHostConnectivity
+			}
 			return dispatchReply{}, errHostCrashed
 		}
 	}
-	reply, err := parseDispatchReply(raw)
+	reply, err = parseDispatchReply(raw)
 	if err != nil || session.dir == "" {
 		return reply, err
 	}
@@ -388,4 +406,11 @@ func (o *dispatchOutput) Write(p []byte) (int, error) {
 	}
 	_, _ = o.buf.Write(p)
 	return n, nil
+}
+
+func hostConnectivityFailure(message string) bool {
+	message = strings.ToLower(message)
+	return strings.Contains(message, "workspace routing discovery timed out") ||
+		strings.Contains(message, "transport channel closed") ||
+		strings.Contains(message, "failed to refresh available models: request timed out")
 }

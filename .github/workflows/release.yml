@@ -22,7 +22,15 @@ env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ github.event.release.tag_name || inputs.tag }}
+
   assets:
+    needs: verify
     runs-on: ubuntu-latest
     # 整个任务最多 10 分钟，超时 GitHub 会自动取消，避免卡死后一直占用 runner
     timeout-minutes: 10

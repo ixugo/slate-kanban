@@ -163,13 +163,18 @@ func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, ap
 	if err := json.Unmarshal(output, &receipt); err != nil || len(receipt.MergedCommits) == 0 {
 		return d.recordMergeFailure(ctx, job, errors.New("integration returned no merged commits"), text)
 	}
-	merged, err := d.core.FinishCardWithExt(ctx, job.actor(), job.id, kanban.FinishCardInput{
+	// Once Git integration succeeds, finish recording its receipt even if the
+	// dispatcher was stopped. Cancellation after the transaction must not prevent
+	// the detail read or cleanup of the already merged worktree.
+	finalize, stopFinalize := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer stopFinalize()
+	merged, err := d.core.FinishCardWithExt(finalize, job.actor(), job.id, kanban.FinishCardInput{
 		Summary: text.dispatchMerged, MergedCommits: receipt.MergedCommits, Version: &card.Version,
 	}, markerExt(completedReview))
 	if err != nil {
 		return err
 	}
-	d.cleanupMerged(ctx, job, merged)
+	d.cleanupMerged(finalize, job, merged)
 	return nil
 }
 

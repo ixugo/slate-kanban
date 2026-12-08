@@ -17,7 +17,15 @@ env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ github.event.release.tag_name || inputs.tag }}
+
   packages:
+    needs: verify
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     strategy:

@@ -1,0 +1,52 @@
+#!/usr/bin/env node
+import fs from 'node:fs'
+import path from 'node:path'
+import { randomUUID } from 'node:crypto'
+
+const args = process.argv.slice(2)
+if (args[0] === 'debug') {
+  console.log(JSON.stringify({models:[{slug:'fixture-model',visibility:'list'}]}))
+  process.exit(0)
+}
+const prompt = fs.readFileSync(0,'utf8')
+const root = process.env.SLATE_DESKTOP_E2E_ROOT
+// The native chat CLI omits the dispatch receipt flag.
+if (!args.includes('--output-last-message')) {
+  const id=args.includes('resume') ? args.at(-2) : randomUUID()
+  const dir=path.join(process.env.CODEX_HOME,'sessions')
+  fs.mkdirSync(dir,{recursive:true})
+  const history=path.join(dir,'rollout-'+id+'.jsonl')
+  const reply=prompt.includes('Based on our discussion, propose practical Slate task drafts')
+    ? JSON.stringify([{title:'Fixture reviewed draft',description:'From local chat',acceptance:['Check result'],risk:'medium'}])
+    : 'Fixture native chat answer'
+  const rows=[]
+  if(!fs.existsSync(history)) rows.push({type:'session_meta',payload:{id,cwd:process.cwd()}})
+  rows.push({type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text:prompt}]}})
+  rows.push({type:'response_item',payload:{type:'message',role:'assistant',content:[{type:'output_text',text:reply}]}})
+  fs.appendFileSync(history,rows.map(r=>JSON.stringify(r)).join('\n')+'\n')
+  console.log(JSON.stringify({type:'thread.started',thread_id:id}))
+  console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:reply}}))
+  process.exit(0)
+}
+const stage = prompt.includes('Outcome must be plan or clarify') ? 'plan' : prompt.includes('Outcome must be keywords.') ? 'keywords' : prompt.includes('Outcome must be related.') ? 'related' : 'execution'
+const id = args.includes('resume') ? args.at(-2) : randomUUID()
+fs.appendFileSync(path.join(root,'calls.jsonl'),JSON.stringify({stage,id,ephemeral:args.includes('--ephemeral')})+'\n')
+const event = value => console.log(JSON.stringify(value))
+event({type:'thread.started',thread_id:id})
+event({type:'turn.started'})
+if (prompt.includes('Fixture network outage') || (stage === 'execution' && prompt.includes('Fixture formal outage'))) {
+  console.error('2026-12-08T03:04:19Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out')
+  console.error('2026-12-08T03:04:20Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out')
+  event({type:'error',message:'Reconnecting... (workspace routing discovery timed out)'})
+  process.exit(1)
+}
+event({type:'item.completed',item:{id:'progress',type:'agent_message',text:'Fixture AI progress'}})
+event({type:'item.completed',item:{id:'tool',type:'command_execution',command:'fixture internal command',aggregated_output:'fixture hidden output'}})
+const receipt = stage === 'plan' ? {outcome:'plan',summary:'Fixture implementation plan',items:''}
+  : stage === 'keywords' ? {outcome:'keywords',summary:'[]',items:''}
+  : stage === 'related' ? {outcome:'related',summary:'[]',items:''}
+  : {outcome:'reported',summary:'<!-- slate-delivery:result -->\nFixture verified report\n<!-- slate-delivery:evidence -->\nFixture check passed',items:'- [x] Report'}
+event({type:'item.completed',item:{id:'receipt',type:'agent_message',text:JSON.stringify(receipt)}})
+const target = args[args.indexOf('--output-last-message')+1]
+fs.writeFileSync(target,JSON.stringify(receipt))
+event({type:'turn.completed'})

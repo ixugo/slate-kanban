@@ -225,6 +225,9 @@ func TestDesktopDispatchClaudeCrashResumesFromLeftoverWork(t *testing.T) {
 		t.Fatalf("the crashed host's changes must stay in the worktree, status %q", status)
 	}
 
+	if calls := readClaudeCalls(t, log); len(calls) != 2 || calls[0].stage != "plan" || calls[1].stage != "develop" {
+		t.Fatalf("a crash before a resumable session exists must not open extra conversations: %+v", calls)
+	}
 	t.Setenv("FAKE_CLAUDE_FAIL", "")
 	t.Setenv("FAKE_CLAUDE_CONTENT", "fixed by claude")
 	if err := run.handle(ctx, job, nil); err != nil {
@@ -240,8 +243,8 @@ func TestDesktopDispatchClaudeCrashResumesFromLeftoverWork(t *testing.T) {
 	if content := mergeTestGit(t, board.ProjectPath, "show", got.Branch+":feature.txt"); content != "fixed by claude" {
 		t.Fatalf("the resumed run must build on the leftover work, got %q", content)
 	}
-	if calls := readClaudeCalls(t, log); len(calls) != 5 {
-		t.Errorf("want one plan on resume plus the first dispatch plan and four development runs (the first dispatch retried twice), got %+v", calls)
+	if calls := readClaudeCalls(t, log); len(calls) != 3 || calls[2].stage != "develop" {
+		t.Errorf("want one reusable plan and two development runs (one per dispatch), got %+v", calls)
 	}
 }
 

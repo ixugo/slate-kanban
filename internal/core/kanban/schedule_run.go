@@ -222,12 +222,7 @@ func (s *scheduler) processNext() bool {
 func (s *scheduler) executeRun(ctx context.Context, r ScheduleRun, a ScheduleAttempt) {
 	// New plans and repair candidates always reference a human-approved immutable recipe.
 	if normalizedMode(r.Mode) == ScheduleModeCard {
-		card, err := s.createRunCard(ctx, r, false, false)
-		if err != nil {
-			s.finishAttempt(r, a, failOutcome("failed", "无法创建看板任务", false), ScheduleRecipe{})
-			return
-		}
-		s.finishCardAttempt(r, a, card.ID, "triggered")
+		s.executeScheduledCard(ctx, r, a, false, ScheduleRecipe{})
 		return
 	}
 	var recipe ScheduleRecipe
@@ -241,12 +236,7 @@ func (s *scheduler) executeRun(ctx context.Context, r ScheduleRun, a ScheduleAtt
 		return
 	}
 	if r.Mode == ScheduleModeAgent && r.CardID == 0 {
-		card, err := s.createRunCard(ctx, r, false, true)
-		if err != nil {
-			s.finishAttempt(r, a, failOutcome("failed", "无法创建 Agent 任务", false), recipe)
-			return
-		}
-		s.finishCardAttempt(r, a, card.ID, "awaiting_agent")
+		s.executeScheduledCard(ctx, r, a, true, recipe)
 		return
 	}
 	out := executeRecipe(ctx, recipe, s.httpClient)
@@ -255,6 +245,57 @@ func (s *scheduler) executeRun(ctx context.Context, r ScheduleRun, a ScheduleAtt
 	}
 	s.finishAttempt(r, a, out, recipe)
 }
+
+// Serialize creation and linkage with pause, delete and cancel. A run can
+// have been claimed before any card exists; recheck the durable state under
+// the same lock used by those operations before creating an eligible card.
+func (s *scheduler) executeScheduledCard(ctx context.Context, r ScheduleRun, a ScheduleAttempt, agent bool, recipe ScheduleRecipe) {
+	s.mu.Lock()
+	var current ScheduleRun
+	var plan ScheduledTask
+	err := s.db.WithContext(ctx).First(&current, r.ID).Error
+	if err == nil {
+		err = s.db.WithContext(ctx).First(&plan, r.ScheduleID).Error
+	}
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		s.mu.Unlock()
+		if ctx.Err() != nil {
+			s.finishAttempt(r, a, failOutcome("interrupted", "运行已取消或服务退出，结果未确认", false), recipe)
+		} else {
+			s.finishAttempt(r, a, failOutcome("failed", "无法读取定时运行状态", false), recipe)
+		}
+		return
+	}
+	eligible := err == nil && current.Status == "running" && plan.Revision == r.PlanRevision &&
+		(plan.Enabled || (plan.RunAt != "" && plan.FiredAt != nil))
+	if !eligible {
+		now := time.Now()
+		err := s.db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Model(&ScheduleRun{}).Where("id = ? AND status = ?", r.ID, "running").Updates(map[string]any{"status": "cancelled", "success": nil, "error": "计划已暂停、删除或变更", "finished_at": now}).Error; err != nil {
+				return err
+			}
+			return tx.Model(&ScheduleAttempt{}).Where("id = ?", a.ID).Updates(map[string]any{"status": "interrupted", "finished_at": now, "error": "运行已取消"}).Error
+		})
+		s.mu.Unlock()
+		if err != nil {
+			slog.Error("保存定时运行取消状态失败", "error", err)
+		}
+		return
+	}
+	card, err := s.createRunCard(ctx, r, false, agent)
+	if err == nil {
+		state := "triggered"
+		if agent {
+			state = "awaiting_agent"
+		}
+		s.finishCardAttempt(r, a, card.ID, state)
+	}
+	s.mu.Unlock()
+	if err != nil {
+		s.finishAttempt(r, a, failOutcome("failed", "无法创建看板任务", false), recipe)
+	}
+}
+
 func (s *scheduler) createRunCard(ctx context.Context, r ScheduleRun, repair, agent bool) (*Card, error) {
 	// Keep untrusted outputs out of the agent instructions. The failure reason
 	// and evidence are independently persisted; the user can inspect the run.

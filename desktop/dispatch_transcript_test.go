@@ -74,7 +74,7 @@ exit 1
 	const key = "board_id=12&card_id=34"
 	for {
 		live := view(key)
-		if strings.Contains(live.Text, "live stdout") && strings.Contains(live.Text, "live stderr") {
+		if strings.Contains(live.Text, "live stdout") && strings.Contains(live.Diagnostics, "live stderr") {
 			if len(live.Runs) != 1 || live.Runs[0].State != "running" || live.Runs[0].Phase != "plan" || live.RunID == 0 {
 				t.Fatalf("invalid live transcript: %+v", live)
 			}
@@ -89,7 +89,7 @@ exit 1
 		}
 	}
 	for _, query := range []string{"board_id=13&card_id=34", "board_id=12&card_id=35"} {
-		if other := view(query); len(other.Runs) != 0 || other.Text != "" {
+		if other := view(query); len(other.Runs) != 0 || other.Text != "" || other.Diagnostics != "" {
 			t.Fatalf("transcript leaked across cards: %+v", other)
 		}
 	}
@@ -127,5 +127,37 @@ func TestDispatchTranscriptBoundsAndKeepsConcurrentRun(t *testing.T) {
 	stop(context.Canceled)
 	if got := store.view(key, first.RunID); got.Runs[len(got.Runs)-1].State != "canceled" || got.Runs[0].State != "failed" {
 		t.Fatal("transcript did not record failed and canceled runs")
+	}
+}
+
+func TestTerminalDisplaysAgentMessagesNotProtocol(t *testing.T) {
+	var store dispatchTranscripts
+	key := dispatchTranscriptKey{1, 2}
+	ctx, done := store.start(t.Context(), key, "development", "codex")
+	var raw strings.Builder
+	out, flush := terminalDispatchOutput(ctx, &raw, false)
+	for _, part := range []string{
+		"{\"type\":\"thread.started\",\"thread_id\":\"abc\"}\n{\"type\":\"item.completed\",",
+		"\"item\":{\"type\":\"agent_message\",\"text\":\"Working on tests\"}}\n",
+		"{\"type\":\"item.completed\",\"item\":{\"type\":\"reasoning\",\"text\":\"private\"}}\n",
+		"{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"{\\\"outcome\\\":\\\"ready\\\",\\\"summary\\\":\\\"Tests passed\\\",\\\"items\\\":\\\"- [x] Done\\\"}\"}}\n",
+		"{\"type\":\"error\",\"message\":\"Reconnecting...\"}",
+	} {
+		_, _ = io.WriteString(out, part)
+	}
+	flush()
+	stderr, flushErr := terminalDispatchOutput(ctx, io.Discard, true)
+	_, _ = io.WriteString(stderr, "2026-12-08T03:04:19Z ERROR network: request timed out\n2026-12-08T03:04:20Z ERROR network: request timed out\n")
+	flushErr()
+	done(nil)
+	view := store.view(key, 0)
+	got := view.Text
+	for _, want := range []string{"Working on tests", "Tests passed", "- [x] Done", "Reconnecting..."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q from %q", want, got)
+		}
+	}
+	if strings.Contains(got, "thread.started") || strings.Contains(got, "private") || strings.Contains(got, "\"outcome\"") || strings.Count(view.Diagnostics, "Error: network: request timed out") != 1 || !strings.Contains(raw.String(), "thread.started") {
+		t.Fatalf("unexpected display or lost raw protocol: %q, raw=%q", got, raw.String())
 	}
 }

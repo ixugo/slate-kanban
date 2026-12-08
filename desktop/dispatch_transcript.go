@@ -26,9 +26,10 @@ type dispatchTranscriptRun struct {
 }
 
 type dispatchTranscriptView struct {
-	Runs  []dispatchTranscriptRun `json:"runs"`
-	RunID uint64                  `json:"run_id"`
-	Text  string                  `json:"text"`
+	Runs        []dispatchTranscriptRun `json:"runs"`
+	RunID       uint64                  `json:"run_id"`
+	Text        string                  `json:"text"`
+	Diagnostics string                  `json:"diagnostics,omitempty"`
 }
 
 // dispatchTranscripts keeps a rolling history in the desktop process only.
@@ -42,11 +43,12 @@ type dispatchTranscripts struct {
 }
 
 type dispatchTranscript struct {
-	store  *dispatchTranscripts
-	key    dispatchTranscriptKey
-	run    dispatchTranscriptRun
-	buf    bytes.Buffer
-	metric dispatchMetric
+	store       *dispatchTranscripts
+	key         dispatchTranscriptKey
+	run         dispatchTranscriptRun
+	buf         bytes.Buffer
+	diagnostics bytes.Buffer
+	metric      dispatchMetric
 }
 
 type dispatchTranscriptContextKey struct{}
@@ -102,19 +104,23 @@ func (e *dispatchTranscript) finish(err error) {
 }
 
 func (e *dispatchTranscript) Write(p []byte) (int, error) {
+	return e.writeBounded(&e.buf, p)
+}
+
+func (e *dispatchTranscript) writeBounded(buf *bytes.Buffer, p []byte) (int, error) {
 	e.store.mu.Lock()
 	defer e.store.mu.Unlock()
 	n := len(p)
-	if excess := e.buf.Len() + n - dispatchTranscriptBytes; excess > 0 {
+	if excess := buf.Len() + n - dispatchTranscriptBytes; excess > 0 {
 		e.run.Truncated = true
 		if n >= dispatchTranscriptBytes {
-			e.buf.Reset()
+			buf.Reset()
 			p = p[n-dispatchTranscriptBytes:]
 		} else {
-			e.buf.Next(excess)
+			buf.Next(excess)
 		}
 	}
-	_, _ = e.buf.Write(p)
+	_, _ = buf.Write(p)
 	return n, nil
 }
 
@@ -142,6 +148,7 @@ func (s *dispatchTranscripts) view(key dispatchTranscriptKey, runID uint64) disp
 	if selected != nil {
 		view.RunID = selected.run.ID
 		view.Text = strings.ToValidUTF8(selected.buf.String(), "�")
+		view.Diagnostics = strings.ToValidUTF8(selected.diagnostics.String(), "�")
 	}
 	return view
 }
