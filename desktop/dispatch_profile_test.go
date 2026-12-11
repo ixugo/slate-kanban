@@ -49,6 +49,11 @@ func TestDispatchProfileAvailability(t *testing.T) {
 
 // TestDispatchProfileModelEfforts 验证 Codex 模型目录有档位列表时，不能保存或启用宿主全局档位里但模型不支持的 effort。
 func TestDispatchProfileModelEfforts(t *testing.T) {
+	// Model discovery requires an installed host even when its catalog is on
+	// disk. Supply a deterministic fake instead of relying on the runner.
+	resetDispatchCatalogCache()
+	t.Cleanup(resetDispatchCatalogCache)
+	installFakeCodexCatalog(t, bundledLunaNoNone)
 	dir := t.TempDir()
 	cache := filepath.Join(dir, "models_cache.json")
 	raw := `{"models":[{"slug":"gpt-5.6-luna","visibility":"list","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"},{"effort":"max"}]}]}`

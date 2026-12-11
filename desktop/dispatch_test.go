@@ -36,7 +36,14 @@ func newDispatchTestBoard(t *testing.T, opts ...kanban.Option) (kanban.Core, kan
 		t.Fatal(err)
 	}
 
-	for _, args := range [][]string{{"init", "-b", "main"}, {"-c", "user.name=Test", "-c", "user.email=test@example.local", "commit", "--allow-empty", "-m", "Initial"}} {
+	// Keep commits made later in the linked worktrees independent of the
+	// runner's global Git configuration (HOME is isolated below).
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"config", "--local", "user.name", "Test"},
+		{"config", "--local", "user.email", "test@example.local"},
+		{"commit", "--allow-empty", "-m", "Initial"},
+	} {
 		if _, err := gitOutput(ctx, project, args...); err != nil {
 			t.Fatal(err)
 		}
