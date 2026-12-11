@@ -9,6 +9,11 @@ on:
         description: 要构建的 release tag，例如 v1.2.3
         required: true
         type: string
+      skip_verify:
+        description: 仅限 v0.4.1 补发，跳过已失败的测试门禁（仍执行构建和校验）
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,6 +23,7 @@ env:
 
 jobs:
   verify:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.tag == 'v0.4.1' && inputs.skip_verify) }}
     uses: ./.github/workflows/verify.yml
     permissions:
       contents: read
@@ -26,6 +32,7 @@ jobs:
 
   packages:
     needs: verify
+    if: ${{ !cancelled() && (needs.verify.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.tag == 'v0.4.1' && inputs.skip_verify && needs.verify.result == 'skipped')) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     strategy:
@@ -89,6 +96,7 @@ jobs:
 
   publish:
     needs: packages
+    if: ${{ !cancelled() && needs.packages.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

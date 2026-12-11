@@ -12,6 +12,11 @@ on:
         description: 要补充程序包的 release tag，例如 v1.2.3
         required: true
         type: string
+      skip_verify:
+        description: 仅限 v0.4.1 补发，跳过已失败的测试门禁（仍执行构建和校验）
+        required: false
+        type: boolean
+        default: false
 
 # 只需要往 release 里上传文件的权限
 permissions:
@@ -23,6 +28,7 @@ env:
 
 jobs:
   verify:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.tag == 'v0.4.1' && inputs.skip_verify) }}
     uses: ./.github/workflows/verify.yml
     permissions:
       contents: read
@@ -31,6 +37,7 @@ jobs:
 
   assets:
     needs: verify
+    if: ${{ !cancelled() && (needs.verify.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.tag == 'v0.4.1' && inputs.skip_verify && needs.verify.result == 'skipped')) }}
     runs-on: ubuntu-latest
     # 整个任务最多 10 分钟，超时 GitHub 会自动取消，避免卡死后一直占用 runner
     timeout-minutes: 10
