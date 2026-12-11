@@ -34,7 +34,7 @@ def git(*args):
     return subprocess.check_output(("git", *args), cwd=ROOT, text=True).strip()
 
 
-def build(target, binary, version):
+def build(target, binary, version, host="mygo"):
     goos, arch = target.split("_")
     env = os.environ | {"GOOS": goos, "GOARCH": arch, "CGO_ENABLED": "0"}
     ldflags = (
@@ -44,8 +44,11 @@ def build(target, binary, version):
     )
     if goos == "windows":
         ldflags += " -H windowsgui"
+    tags = "slate_desktop,embed_web,nomsgpack,purego,production"
+    if host == "mygo":
+        tags += ",slate_mygo"
     run(
-        "go", "build", "-tags", "slate_desktop,embed_web,nomsgpack,purego,production",
+        "go", "build", "-tags", tags,
         "-trimpath", "-ldflags", ldflags, "-o", binary, "./cmd/desktop", env=env,
     )
 
@@ -117,6 +120,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--upx", default="upx")
     parser.add_argument("--build-only", action="store_true")
+    parser.add_argument("--host", choices=("mygo", "wails"), default=os.environ.get("SLATE_DESKTOP_HOST", "mygo"))
     args = parser.parse_args()
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:[-+.][0-9A-Za-z.-]+)?", args.version):
         parser.error("version must look like v1.2.3 or v1.2.3-rc.1")
@@ -129,7 +133,7 @@ def main():
         stage = Path(tmp)
         binary_name = "slate_desktop.exe" if extension == "zip" else "slate_desktop"
         binary = stage / binary_name
-        build(args.target, binary, args.version)
+        build(args.target, binary, args.version, args.host)
         artifact = binary
         if not args.build_only:
             artifact = stage / f"slate_desktop_{args.version}_{args.target}.{extension}"

@@ -36,7 +36,7 @@ func (c Core) ClaimCard(ctx context.Context, actor Actor, cardID int64, in Claim
 			if !claimActive(card, ix.now) || card.ClaimedBy != actor.Name || card.ClaimEngineerID != in.EngineerID {
 				return ErrNotHolder
 			}
-		} else if in.DesktopDispatch && claimActive(card, ix.now) {
+		} else if in.DesktopDispatch && (claimActive(card, ix.now) || card.AutoClaimAfter > ix.now.UnixMilli()) {
 			return ErrCardClaimed
 		}
 		engineer, err := u.chooseEngineer(ctx, actor, card, in.EngineerID)
@@ -99,7 +99,7 @@ func (u *unit) claimNext(ctx context.Context, actor Actor, boardID, columnID int
 	var pick *Card
 	var pickBy *Engineer
 	for _, card := range ix.sortCards(ix.all) {
-		if card.ColumnID != columnID || checkClaimable(actor, card, ix) != nil {
+		if card.ColumnID != columnID || card.AutoClaimAfter > ix.now.UnixMilli() || checkClaimable(actor, card, ix) != nil {
 			continue
 		}
 		by, ok := pickEngineerFor(pool, actor, card, engineerID, ix.now)
@@ -208,6 +208,7 @@ func (u *unit) grantClaim(ctx context.Context, actor Actor, card *Card, now time
 	if err := u.expireClaim(ctx, actor, card, now); err != nil {
 		return err
 	}
+	card.AutoClaimAfter = 0
 	card.ClaimedBy, card.ClaimExpiresAt, card.ClaimEngineerID = actor.Name, &expires, engineerID
 	if engineer != nil && stageOf(engineer.Kind) == EngineerDev && card.EngineerID == 0 {
 		card.EngineerID = engineerID

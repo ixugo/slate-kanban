@@ -14,6 +14,8 @@ import { cn } from '@/lib/utils'
 import { CheckUpdatesButton } from '@/features/update/CheckUpdatesButton'
 import { AppSettingsButton } from './AppSettingsButton'
 import { startWindowDrag } from './windowDrag'
+import { isNativeShell } from './nativeShell'
+const NativeShellBridge = lazy(() => import('./NativeShellBridge').then(m => ({ default: m.NativeShellBridge })))
 
 const navItem = 'flex min-h-9 items-center gap-2.5 rounded-lg px-3 text-ui font-medium outline-none transition-colors hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring'
 const selected = 'bg-secondary text-foreground'
@@ -67,6 +69,7 @@ export function AppShell() {
   const { data: boards, isPending } = useBoards()
   const current = boards?.find((board) => board.id === boardId)
   const agentsSearch = onAgents ? search : agentsSearchFromBoardSlug(current?.slug)
+  const native = isNativeShell()
   const toggleLabel = t(sidebarOpen ? 'nav.collapseSidebar' : 'nav.expandSidebar')
 
   return (
@@ -78,7 +81,7 @@ export function AppShell() {
         {t('nav.skipToContent')}
       </a>
       <header
-        className="window-titlebar app-header z-30 flex h-12 shrink-0 items-center gap-2 border-b bg-background px-3"
+        className={cn('window-titlebar app-header z-30 flex h-12 shrink-0 items-center gap-2 border-b bg-background px-3', native && 'hidden')}
         onMouseDown={startWindowDrag}
       >
         <Button
@@ -94,7 +97,7 @@ export function AppShell() {
         </Button>
       </header>
       <div className="relative flex min-h-0 flex-1">
-        <aside
+        {!native && <aside
           id="app-sidebar"
           hidden={!sidebarOpen}
           className={cn('absolute inset-y-0 left-0 z-20 w-56 shrink-0 flex-col border-r bg-background px-3 pt-4 pb-3 shadow-lg sm:static sm:bg-muted/35 sm:shadow-none', sidebarOpen ? 'flex' : 'hidden')}
@@ -168,7 +171,7 @@ export function AppShell() {
             <CheckUpdatesButton />
             <AppSettingsButton sidebar />
           </div>
-        </aside>
+        </aside>}
         <main id="main" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto outline-none">
           <Outlet key={boardId ?? 'global'} />
         </main>
@@ -178,6 +181,7 @@ export function AppShell() {
           <CreateBoardDialog open={creating} onOpenChange={setCreating} />
         </Suspense>
       )}
+      {native && <Suspense fallback={null}><NativeShellBridge boards={boards} boardId={boardId} agentsSearch={agentsSearch} onCreate={() => setCreating(true)} /></Suspense>}
       <UpdatePrompt />
     </div>
   )

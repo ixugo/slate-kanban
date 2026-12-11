@@ -347,3 +347,11 @@ html:lang(ja) {
     animation-iteration-count: 1 !important;
   }
 }
+
+/* MyGo recognizes this CSS property natively, unlike the Wails JS drag bridge. */
+:root[data-slate-mac][data-slate-mygo] .window-titlebar {
+  --app-region: drag;
+}
+:root[data-slate-mac][data-slate-mygo] .window-titlebar > * {
+  --app-region: no-drag;
+}

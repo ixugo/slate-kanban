@@ -20,6 +20,7 @@ import { bindWatchPrompt } from './watchPrompt'
 import { WatchSection } from './WatchSection'
 import { UninstallMcp } from './UninstallMcp'
 import { DesktopDispatch } from './DesktopDispatch'
+import { isNativeShell } from '@/app/nativeShell'
 import { CultivateSection } from './CultivateSection'
 import { useDispatchSettings } from './useDispatchSettings'
 
@@ -140,7 +141,7 @@ export default function AgentsPage() {
         </TabsContent>
         {desktopBridge && (
           <TabsContent value="desktop" forceMount hidden={activeMethod !== 'desktop'}>
-            <DesktopDispatch settings={dispatch} />
+            {!isNativeShell() && <DesktopDispatch settings={dispatch} />}
           </TabsContent>
         )}
       </Tabs>
