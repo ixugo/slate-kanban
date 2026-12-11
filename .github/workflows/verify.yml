@@ -45,6 +45,8 @@ jobs:
       - name: Browser E2E (embedded production frontend)
         working-directory: web
         run: npm run e2e:all
+      - name: Verify MyGo native shell build and snapshot order
+        run: go test -tags slate_desktop,embed_web,slate_mygo,nomsgpack,purego,production ./desktop -run '^(TestNativeShellSnapshotSequence|TestDesktopBenchmarkOptInAndLocalOrigin)$' -count=1
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

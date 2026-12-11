@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"os"
 	"path/filepath"
 	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"slate-kanban/internal/app"
 	"slate-kanban/internal/conf"
@@ -42,6 +44,12 @@ func Run(build app.BuildInfo) (string, error) {
 		return "", nil
 	}
 	var window *mygo.Window
+	var page *mygo.Page
+	var shell *nativeShell
+	if os.Getenv("SLATE_DESKTOP_WEB_ONLY") != "1" {
+		shell = newNativeShell()
+		mygo.Bind(&NativeShellBridge{shell: shell})
+	}
 	show := func() {
 		if window == nil {
 			return
@@ -108,12 +116,36 @@ func Run(build app.BuildInfo) (string, error) {
 			opts.TitleBarStyle = mygo.TitleBarHiddenInset
 			opts.Page.UserAgentSuffix = "SlateDesktop"
 		}
-		window = mygo.NewWindow(opts)
+		if shell != nil {
+			opts.Content = ui.View(shell.view)
+			window = mygo.NewWindow(opts)
+			shell.window = window
+			viewOpts := mygo.WebViewOptions{URL: s.url, Page: opts.Page}
+			viewOpts.Page.PreloadScript = fmt.Sprintf("if (location.origin === %q && window.top === window) window.slateNativeShell = true;\n", s.url) + viewOpts.Page.PreloadScript
+			view, createErr := window.NewWebView(viewOpts)
+			if createErr != nil {
+				slog.Error("MyGo embedded WebView", "err", createErr)
+				// Fail closed rather than leaving a blank native frame.
+				go mygo.App.Quit()
+				return
+			}
+			page = view.Page()
+			shell.web.Set(view)
+		} else {
+			window = mygo.NewWindow(opts)
+			page = window.Page()
+		}
 		_ = window.SetIcon(appIcon)
 		// Only Slate's own origin can remain inside the main privileged page.
-		window.Page().OnWillNavigate(func(e *mygo.NavigateEvent) {
+		if shell != nil {
+			page.OnPageTitleUpdated(func(e *mygo.TitleEvent) { window.SetTitle(e.Title) })
+		}
+		page.OnWillNavigate(func(e *mygo.NavigateEvent) {
 			u, err := url.Parse(e.URL)
 			if err == nil && u.Scheme+"://"+u.Host == s.url {
+				if shell != nil {
+					shell.reset()
+				}
 				return
 			}
 			e.PreventDefault()
@@ -133,18 +165,22 @@ func Run(build app.BuildInfo) (string, error) {
 					show()
 				}
 			})
-			tray, err = newMyGoTray(s, window, show, language)
+			tray, err = newMyGoTray(s, page, show, language)
 			if err != nil {
 				slog.Warn("创建 Slate 托盘失败", "err", err)
 			}
 		}
 		openSettings := func(tab string) {
 			show()
-			if s.menu != nil {
+			if shell != nil {
+				shell.openSettings(tab)
+			} else if s.menu != nil {
 				s.menu.open(tab)
+			} else {
+				go func() { _, _ = page.Eval(fmt.Sprintf("document.documentElement.dataset.slateSettingsTab = %q", tab)) }()
 			}
 		}
-		updateMenu := func() { mygo.App.SetMenu(mygoApplicationMenu(window, s.url, show, openSettings, language.text())) }
+		updateMenu := func() { mygo.App.SetMenu(mygoApplicationMenu(page, s.url, show, openSettings, language.text())) }
 		updateMenu()
 		go func() {
 			for {
@@ -213,7 +249,7 @@ func mygoRole(label string, role mygo.MenuRole) *mygo.MenuItem {
 }
 func mygoSeparator() *mygo.MenuItem { return &mygo.MenuItem{Type: mygo.MenuItemSeparator} }
 
-func mygoApplicationMenu(window *mygo.Window, origin string, show func(), openSettings func(string), text desktopText) *mygo.Menu {
+func mygoApplicationMenu(page *mygo.Page, origin string, show func(), openSettings func(string), text desktopText) *mygo.Menu {
 	var items []*mygo.MenuItem
 	if runtime.GOOS == "darwin" {
 		settings := mygoAction(text.settings, func() { openSettings("general") })
@@ -226,8 +262,10 @@ func mygoApplicationMenu(window *mygo.Window, origin string, show func(), openSe
 	} else {
 		items = append(items, &mygo.MenuItem{Label: text.navigate, Submenu: []*mygo.MenuItem{
 			mygoAction(text.show, show),
-			mygoAction(text.boards, func() { _ = window.Page().LoadURL(origin); show() }),
-			mygoAction(text.agents, func() { _ = window.Page().LoadURL(origin + "/agents"); show() }),
+			mygoAction(text.boards, func() { _ = page.LoadURL(origin); show() }),
+			mygoAction(text.agents, func() { _ = page.LoadURL(origin + "/agents"); show() }),
+			mygoAction(text.settings, func() { openSettings("general") }),
+			mygoAction(text.about, func() { openSettings("about") }),
 			mygoSeparator(), mygoAction(text.quit, mygo.App.Quit),
 		}})
 	}
@@ -241,7 +279,7 @@ func mygoApplicationMenu(window *mygo.Window, origin string, show func(), openSe
 	return mygo.NewMenu(items)
 }
 
-func newMyGoTray(s *service, window *mygo.Window, show func(), language *desktopLanguage) (*mygo.Tray, error) {
+func newMyGoTray(s *service, page *mygo.Page, show func(), language *desktopLanguage) (*mygo.Tray, error) {
 	tray, err := mygo.NewTray(mygo.TrayOptions{ID: "slate-recent", Icon: trayIcon, IconIsTemplate: true, ToolTip: displayName})
 	if err != nil {
 		return nil, err
@@ -260,7 +298,7 @@ func newMyGoTray(s *service, window *mygo.Window, show func(), language *desktop
 		default:
 			for _, card := range cards {
 				items = append(items, mygoAction(card.Key+"  "+card.Title, func() {
-					_ = window.Page().LoadURL(fmt.Sprintf("%s/b/%d?card=%d", s.url, card.BoardID, card.ID))
+					_ = page.LoadURL(fmt.Sprintf("%s/b/%d?card=%d", s.url, card.BoardID, card.ID))
 					show()
 				}))
 			}

@@ -9,7 +9,9 @@
 - Linux 安装包：`UPX_BIN= make desktop/asset/linux_amd64 TAG=v0.4.1`；Wails 增加 `SLATE_DESKTOP_HOST=wails`。无 UPX 时可使用相同的无压缩二进制及 tar.gz 算法比较。
 - 原生窗口、菜单、语言、macOS 托盘、单实例、外链、服务退出和原更新协议都保留；MyGo 特有逻辑集中在 `desktop/window_mygo.go`，两宿主通过 build tag 选择。macOS/Windows 实机行为仍需验收。
 
-## Linux amd64 实测
+## Linux amd64 实测（原纯 WebView 宿主实验）
+
+> 此处数字来自仅替换宿主层的阶段，不代表后续混合原生 UI 的性能。
 
 相同版本、React 生产构建、Go 模块及优化参数（`-trimpath -ldflags "-s -w -X main.buildVersion=v0.4.1"`，仅 MyGo 额外增加 `slate_mygo`）。禁用 UPX。两者实测均加载 GTK4 和 WebKitGTK 6.0（libgtk-4.so.1.1800.6、libwebkitgtk-6.0.so.4.19.6）。原生图形桌面，不使用 Chromium 或无界面替代；临时用户态运行库只读挂载，不改动系统安装。相同独立演示数据库及每次新 WebView 用户目录，交替启动 5 次/宿主。文件系统缓存为热缓存，并非系统冷启动。
 
@@ -47,3 +49,11 @@
 ## 建议
 
 Linux 本次结果显示启动、空闲内存有明显优势；安装包几乎持平。保留实验分支和 Wails 对照构建，完成 macOS/Windows 实机验收（窗口、菜单/托盘、输入法、升级签名与替换、WebView profile、休眠恢复）及长时间运行测试后，再决定是否把 MyGo 设为主线默认。MyGo 仍为 beta；不能把本次 Linux 指标外推到其他平台。
+
+## 混合原生界面（后续阶段）
+
+主线桌面构建默认采用 MyGo。用 MyGo 的 `ui.View` 与 `ui.WebView` 在同一个窗口混合渲染：原生侧栏（项目列表、快速新建、右键项目设置、折叠）、原生 Agent 状态监控（定时状态更新、启停、当前任务/重试时间）、系统菜单/托盘、原生设置弹窗（常规、语言、主题、连接、关于及更新入口）。模板与 Skill 管理从原生设置弹窗打开既有 React 编辑器；看板、交付、聊天、定时任务与其他业务 UI 仍是原 React 页面。
+
+仅在 MyGo 受信任内嵌页面启用 `slateNativeShell`。页面将最小的界面快照（路由、项目名、语言和主题、状态）通过同源 MyGo IPC 推送给 Go；所有原生交互通过类型化事件调用现有 React 路由、查询缓存或 API，不另设业务/认证接口。界面快照在主线程批处理且拒绝乱序更新，页面退出登录后清除快照。浏览器和 Wails 界面不变。MyGo 可用 `SLATE_DESKTOP_WEB_ONLY=1` 诊断兼容问题，恢复原 React 整体外框。
+
+原生 UI 增加 MyGo 原生绘制/排版依赖；新版本的跨平台实际性能需重新测量，不沿用上文的数字。Windows/macOS 仍需实机输入法、托盘及更新替换验收。
