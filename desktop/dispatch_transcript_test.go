@@ -21,7 +21,17 @@ func TestDesktopDispatchTranscriptStreamsThroughPrivateBridge(t *testing.T) {
 	}
 	dir := t.TempDir()
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
+	// The formal CLI fixture must also answer model discovery when the shared
+	// snapshot has expired; otherwise the catalog probe waits for "finish"
+	// before the transcript has even started.
+	resetDispatchCatalogCache()
+	t.Cleanup(resetDispatchCatalogCache)
+	t.Setenv("CODEX_HOME", filepath.Join(dir, "codex-home"))
 	const host = `#!/bin/sh
+if [ "$*" = "debug models --bundled" ]; then
+  printf '{"models":[]}\n'
+  exit 0
+fi
 printf 'live stdout\n'
 printf 'live stderr\n' >&2
 while [ ! -f finish ]; do sleep 0.01; done
