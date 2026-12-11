@@ -30,6 +30,7 @@ type service struct {
 	close       func() error
 	done        <-chan struct{}
 	cleanup     worktreeCleanup
+	benchmark   desktopBenchmark
 }
 
 func loadConfig(version string) (conf.Bootstrap, func(), error) {
@@ -90,6 +91,7 @@ func startService(bc conf.Bootstrap, build app.BuildInfo, language *desktopLangu
 			}, handler)
 		}
 	}
+	benchmark, handler := newDesktopBenchmark(origin, handler)
 	httpServer := &http.Server{
 		Handler:           handler,
 		ReadTimeout:       bc.Server.HTTP.Timeout.Duration(),
@@ -131,5 +133,6 @@ func startService(bc conf.Bootstrap, build app.BuildInfo, language *desktopLangu
 		close:       closeService,
 		done:        done,
 		cleanup:     localCleanup,
+		benchmark:   benchmark,
 	}, nil
 }

@@ -1,4 +1,4 @@
-//go:build slate_desktop && embed_web && (darwin || linux || windows)
+//go:build slate_desktop && embed_web && (darwin || linux || windows) && !slate_mygo
 
 package desktop
 
@@ -102,6 +102,7 @@ func Run(build app.BuildInfo) (string, error) {
 	if s.menu != nil {
 		js += ";\n" + s.menu.script(s.url)
 	}
+	js += s.benchmarkScript()
 	window = native.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:               "main",
 		Title:              displayName,
