@@ -143,6 +143,7 @@ describe('CardDialog', () => {
         ],
         run_id: previous ? 70 : 71,
         text: previous ? 'previous plan' : state === 'running' ? '<b>first card output</b>' : 'first card finished',
+        diagnostics: previous ? undefined : 'Network diagnostic',
       } }
     })
     await within(await screen.findByRole('dialog')).findByText('First card')
@@ -156,6 +157,11 @@ describe('CardDialog', () => {
     const terminal = () => within(screen.getByRole('dialog', { name: /Terminal/ }))
     const raw = await terminal().findByText('<b>first card output</b>')
     expect(raw.querySelector('b')).toBeNull()
+    const diagnostics = terminal().getByText(en.card.terminal.diagnostics)
+    expect(diagnostics.closest('details')).not.toHaveAttribute('open')
+    await user.click(diagnostics)
+    expect(diagnostics.closest('details')).toHaveAttribute('open')
+    expect(terminal().getByText('Network diagnostic')).toBeVisible()
     state = 'finished'
     await terminal().findByText('first card finished', {}, { timeout: 4000 })
     expect(terminal().getByRole('status')).toHaveTextContent(en.card.terminal.finished)

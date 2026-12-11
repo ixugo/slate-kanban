@@ -293,6 +293,13 @@ func startTestProcess(t *testing.T, dataDir string) (serviceReady, func() error)
 		if err := json.Unmarshal([]byte(value), &ready); err != nil {
 			t.Fatal(err)
 		}
+		// Continue draining the subprocess output. Otherwise a failure after
+		// readiness is hidden (and a verbose child can block on a full pipe).
+		go func() {
+			for scanner.Scan() {
+				fmt.Fprintln(os.Stderr, scanner.Text())
+			}
+		}()
 		return ready, stop
 	}
 	t.Fatalf("桌面进程未就绪: %v", scanner.Err())

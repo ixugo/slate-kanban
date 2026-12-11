@@ -3,45 +3,49 @@
 import { useEffect, useState } from 'react'
 import { getUpdateInfo } from '@/lib/api/endpoints'
 
-/** 两次探测之间的间隔（毫秒）：重启通常一两秒就好 */
 const POLL_INTERVAL_MS = 1000
-/** 最多探测的次数：超过这么久还没起来，就让用户手动处理 */
-const MAX_POLLS = 60
+/** 不论 HTTP 请求是否完成，最多等一分钟。 */
+const RESTART_TIMEOUT_MS = 60_000
 
-/** 去掉版本号开头的 v，v1.2.3 和 1.2.3 视为同一个版本 */
 function bare(version: string): string {
   return version.replace(/^v/, '')
 }
 
-/**
- * 服务端要重启时（enabled 为真），每秒问一次当前运行的版本；
- * 等它变成刚更新到的版本，就刷新页面。重启期间连不上是正常的，下一轮再试。
- * 返回值为真表示等了太久还没起来，调用方应提示用户手动重启。
- */
+/** 一次只发一个检查请求，成功、超时或卸载后彻底停止探测。 */
 export function useReloadAfterRestart(enabled: boolean, version: string): boolean {
-  const [timedOut, setTimedOut] = useState(false)
+  const [timedOutVersion, setTimedOutVersion] = useState<string | null>(null)
   useEffect(() => {
     if (!enabled) return
-    let polls = 0
+    const controller = new AbortController()
     let stopped = false
-    const timer = setInterval(() => {
-      polls += 1
-      getUpdateInfo()
-        .then((info) => {
-          if (stopped || bare(info.current) !== bare(version)) return
-          stopped = true
-          window.location.reload()
-        })
-        .catch(() => undefined)
-      if (polls >= MAX_POLLS && !stopped) {
-        stopped = true
-        setTimedOut(true)
-      }
-    }, POLL_INTERVAL_MS)
-    return () => {
+    let next: ReturnType<typeof setTimeout>
+    const deadline = setTimeout(() => {
+      stop()
+      setTimedOutVersion(version)
+    }, RESTART_TIMEOUT_MS)
+    function stop() {
       stopped = true
-      clearInterval(timer)
+      clearTimeout(next)
+      clearTimeout(deadline)
+      controller.abort()
     }
+    async function poll() {
+      if (stopped) return
+      try {
+        const info = await getUpdateInfo(controller.signal)
+        if (stopped) return
+        if (bare(info.current) === bare(version)) {
+          stop()
+          window.location.reload()
+          return
+        }
+      } catch {
+        // Restarting the service normally interrupts in-flight requests.
+      }
+      if (!stopped) next = setTimeout(poll, POLL_INTERVAL_MS)
+    }
+    next = setTimeout(poll, POLL_INTERVAL_MS)
+    return stop
   }, [enabled, version])
-  return timedOut
+  return enabled && timedOutVersion === version
 }

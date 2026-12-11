@@ -63,6 +63,19 @@ describe('DescriptionEditor', () => {
     expect(onSave).toHaveBeenCalledWith('ab')
   })
 
+  it('快捷键保存和随后的失焦只提交一次描述', async () => {
+    const onSave = vi.fn()
+    render(<DescriptionEditor boardId={1} value="a" onSave={onSave} />)
+    await userEvent.click(screen.getByRole('button', { name: en.card.descEdit }))
+    const editor = await screen.findByRole('textbox', { name: en.card.field.description })
+    await act(async () => {
+      editor.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'b', cancelable: true, bubbles: true }))
+      fireEvent.keyDown(editor, { code: 'Enter', key: 'Enter', ctrlKey: true })
+      fireEvent.focusOut(editor)
+    })
+    expect(onSave).toHaveBeenCalledExactlyOnceWith('ab')
+  })
+
   it('输入法确认候选后立即失焦，保存包含候选字的描述', async () => {
     const onSave = vi.fn()
     render(<DescriptionEditor boardId={1} value={'甲\n乙'} onSave={onSave} />)

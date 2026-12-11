@@ -57,3 +57,22 @@ func TestDeliveryReviewDoesNotBypassMergeOrActiveClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestHumanOnlyDeliveryRejectsImpossiblePendingMerge(t *testing.T) {
+	e := newCardEnv(t)
+	ctx := t.Context()
+	card := e.card(t, colReview, "Manual branch verification")
+	branch := "slate/" + strings.ToLower(card.Key) + "-work"
+	humanOnly := true
+	updated, err := e.core.UpdateCard(ctx, testActor, card.ID, kanban.UpdateCardInput{Branch: &branch, HumanOnly: &humanOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.core.ReviewDelivery(ctx, testActor, card.ID, kanban.DeliveryReviewInput{Decision: "approve", Version: &updated.Version}); err == nil {
+		t.Fatal("promised an automatic merge for an unclaimable card")
+	}
+	detail, err := e.core.GetCardDetail(ctx, card.ID)
+	if err != nil || detail.Done || len(detail.Comments) != 0 {
+		t.Fatalf("unexpected pending approval: %+v %v", detail, err)
+	}
+}

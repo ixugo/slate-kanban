@@ -10,7 +10,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "e2e:ime": "playwright test --config playwright.config.ts",
-    "e2e:board-keyboard": "playwright test --config playwright.board.config.ts",
+    "e2e:board-keyboard": "npm run build && playwright test --config playwright.board.config.ts",
+    "e2e:desktop": "npm run build && playwright test --config playwright.desktop.config.ts",
+    "e2e:all": "npm run build && npm run e2e:ime && playwright test --config playwright.board.config.ts && playwright test --config playwright.desktop.config.ts",
     "typecheck": "tsc -b",
     "size": "node scripts/check-size.mjs"
   },

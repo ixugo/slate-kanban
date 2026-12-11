@@ -1,0 +1,67 @@
+name: verification
+
+on:
+  push:
+  pull_request:
+  workflow_call:
+    inputs:
+      ref:
+        description: Exact revision to verify before packaging
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  browser-and-backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Frontend verification
+        working-directory: web
+        run: |
+          npm ci
+          npm run lint
+          npm test
+          npm run typecheck
+      - name: Backend verification
+        run: go test -race -count=1 ./...
+      - name: Install browser
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: Browser E2E (embedded production frontend)
+        working-directory: web
+        run: npm run e2e:all
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: browser-test-results
+          path: web/test-results
+          if-no-files-found: ignore
+
+  macos-desktop:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Desktop service, host subprocess, dispatch and shutdown tests
+        run: go test -race -count=1 ./desktop

@@ -31,6 +31,7 @@ interface Transcript {
   }[]
   run_id: number
   text: string
+  diagnostics?: string
 }
 
 export function CardTerminal({ card }: { card: CardDetail }) {
@@ -114,7 +115,7 @@ function TerminalOutput({ bridge, boardId, cardId }: { bridge: string; boardId: 
         ref={output}
         tabIndex={0}
         aria-label={t('card.terminal.description')}
-        className="min-h-0 flex-1 overflow-auto rounded-xl border bg-muted/50 p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap"
+        className="min-h-0 flex-1 overflow-auto rounded-xl border bg-muted/50 p-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap"
         onScroll={(event) => {
           const pane = event.currentTarget
           following.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24
@@ -125,6 +126,12 @@ function TerminalOutput({ bridge, boardId, cardId }: { bridge: string; boardId: 
             : selected ? t('card.terminal.noOutput') : t('card.terminal.empty')
         ))}
       </pre>
+      {current?.diagnostics && (
+        <details className="shrink-0 rounded-lg border p-2 text-xs">
+          <summary className="cursor-pointer text-muted-foreground">{t('card.terminal.diagnostics')}</summary>
+          <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono">{current.diagnostics}</pre>
+        </details>
+      )}
     </>
   )
 }

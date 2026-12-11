@@ -195,3 +195,54 @@ exit 1
 		})
 	}
 }
+
+func TestConnectivityFailureDoesNotImmediatelyOpenAnotherHost(t *testing.T) {
+	core, human, board, flow := newDispatchTestBoard(t)
+	card := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Connection unavailable", ColumnID: flow.dev})
+	var calls atomic.Int32
+	dispatched := startRetryFixture(t, core, board, card.ID, []time.Duration{time.Hour}, func(int32) (dispatchReply, error) {
+		calls.Add(1)
+		return dispatchReply{}, errHostConnectivity
+	})
+	waitDispatchCount(t, dispatched, 1)
+	waitDesktopCheck(t, func() bool {
+		detail, err := core.GetCardDetail(t.Context(), card.ID)
+		return calls.Load() > 0 && err == nil && !detail.ClaimActive
+	})
+	assertDispatchCountStays(t, dispatched, 1, 300*time.Millisecond)
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("connection failure opened %d formal runs, want 1", got)
+	}
+}
+
+func TestConnectivityFailureDuringContextStopsPlanning(t *testing.T) {
+	core, human, board, flow := newDispatchTestBoard(t)
+	createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Related", ColumnID: flow.done})
+	card := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Connection unavailable", ColumnID: flow.todo})
+	calls := 0
+	run := dispatchRun{core: core, sessions: t.TempDir(), host: func(context.Context, dispatchProfile, string, string, bool, dispatchSession) (dispatchReply, error) {
+		calls++
+		return dispatchReply{}, errHostConnectivity
+	}}
+	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
+	var block *dispatchBlock
+	err := run.handle(t.Context(), job, &block)
+	if !errors.Is(err, errHostConnectivity) || calls != 1 || block == nil || block.retryAt.IsZero() {
+		t.Fatalf("expected one host call followed by delayed retry, calls=%d err=%v block=%+v", calls, err, block)
+	}
+}
+
+func TestLocalHostConnectivityFailureBeforeSession(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
+	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte("#!/bin/sh\nprintf '%s\\n' 'workspace routing discovery timed out' >&2\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := localDispatchHost(t.Context(), testDispatchProfile("codex"), dir, "prompt", false, dispatchSession{dir: t.TempDir()})
+	if !errors.Is(err, errHostConnectivity) || !errors.Is(err, errHostNoSession) || !errors.Is(err, errHostRunFailed) {
+		t.Fatalf("expected failure without resumable session, got %v", err)
+	}
+}

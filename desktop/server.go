@@ -111,7 +111,10 @@ func startService(bc conf.Bootstrap, build app.BuildInfo, language *desktopLangu
 		if dispatch != nil {
 			dispatch.close()
 		}
-		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		// A speculative browser connection can be in StateNew until the
+		// five-second header timeout. Give graceful shutdown a margin beyond
+		// that timeout instead of intermittently treating a normal close as failure.
+		ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()
 		err := httpServer.Shutdown(ctx)
 		if err != nil {

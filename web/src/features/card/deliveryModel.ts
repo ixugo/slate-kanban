@@ -3,8 +3,6 @@ import type { BoardEvent, CardDetail, Column, Comment } from '@/lib/api/types'
 export type DeliveryField = 'result' | 'evidence' | 'risks' | 'preview'
 export type DeliverySection = { text: string; comment: Comment }
 export type DeliverySummary = Partial<Record<DeliveryField, DeliverySection>> & { legacy?: Comment }
-export type ReplayKind = 'goal' | 'plan' | 'implementation' | 'verification' | 'risk' | 'preview' | 'decision' | 'event' | 'comment'
-export type ReplayStep = { id: string; kind: ReplayKind; at: string; text: string; comment?: Comment; event?: BoardEvent }
 
 const fields: Record<string, DeliveryField> = {
   '实际结果':'result','實際結果':'result','actual result':'result','results':'result','実際の結果':'result',
@@ -12,7 +10,6 @@ const fields: Record<string, DeliveryField> = {
   '剩余风险':'risks','剩餘風險':'risks','remaining risks':'risks','残存リスク':'risks',
   '截图或预览':'preview','截圖或預覽':'preview','screenshots or preview':'preview','スクリーンショット・プレビュー':'preview',
 }
-const sectionKinds: Record<DeliveryField, ReplayKind> = {result:'implementation',evidence:'verification',risks:'risk',preview:'preview'}
 const machineSection = /^\s*<!--\s*slate-delivery:(result|evidence|risks|preview)\s*-->\s*$/i
 const decisionPattern = /<!--\s*slate-delivery-review:(approved|returned|approved_pending_merge)\s*-->/
 const imageOrLink = /!\[[^\]]*\]\([^\n]+\)|\[[^\]]+\]\(https?:\/\/[^\n]+\)/gi
@@ -83,46 +80,12 @@ export function deliverySummary(card:CardDetail, events:readonly BoardEvent[]):D
   return result
 }
 
-/** The replay intentionally retains only source excerpts, not tool calls or hidden reasoning. */
+/** The delivery summary retains only source excerpts, not tool calls or hidden reasoning. */
 export function compactDeliveryText(text:string, limit=850) {
   const clean=text.replace(/<!--[^]*?-->/g,'').replace(/(?:```|~~~)[^\n]*\n[\s\S]*?(?:```|~~~)/g, block=>block.length>420||block.split('\n').length>8?'':block)
     .split('\n').filter(line=>!/^(?:\s*(?:\[?\d{2}:\d{2}:\d{2}|DEBUG\b|TRACE\b|tool_(?:call|result)\b|function_call\b))/i.test(line)).join('\n').trim()
   const chars=Array.from(clean)
   return chars.length>limit?chars.slice(0,limit).join('').trimEnd()+'…':clean
-}
-
-export function buildDeliveryReplay(card:CardDetail, events:readonly BoardEvent[]):ReplayStep[] {
-  const steps:ReplayStep[]=[]
-  steps.push({id:'goal',kind:'goal',at:card.created_at,text:compactDeliveryText(card.description||card.title)})
-  for(const event of events) {
-    if(event.type==='card.moved'||event.type==='card.archived'||(event.type==='card.updated'&&event.payload.description_change_id)) {
-      steps.push({id:'event-'+event.id,kind:'event',text:'',at:event.created_at,event})
-    }
-  }
-  for(const comment of ordered(card.comments)) {
-    const body=comment.body.trim()
-    if(!body)continue
-    const blocks=deliveryBlocks(body)
-    const kinds=Object.keys(blocks) as DeliveryField[]
-    if(kinds.length) {
-      for(const field of kinds) steps.push({id:'comment-'+comment.id+'-'+field,kind:sectionKinds[field],text:compactDeliveryText(blocks[field]!),at:comment.created_at,comment})
-      continue
-    }
-    const text=compactDeliveryText(body)
-    if(!text)continue
-    let kind:ReplayKind='comment'
-    if(decisionPattern.test(body)&&comment.author_kind==='human')kind='decision'
-    else if(/^(?:#{1,4}\s*)?(研发方案|研發方案|审查方案|審查方案|development plan|review plan|計画)/i.test(body))kind='plan'
-    else if(/^(?:#{1,4}\s*)?(已实现|已實作|已完成|实施结果|實作結果|implemented|implementation|delivered|実装)/i.test(body))kind='implementation'
-    else if(/(?:^|\n)(?:#{1,4}\s*)?(测试|驗證|验证|审查通过|审查不通过|測試|tests?\b|verification|review (?:pass|fail)|テスト)/i.test(body))kind='verification'
-    else if(comment.author_kind!=='human') {
-      // Preserve the raw comment in the full timeline; don't promote noisy agents' logs to replay.
-      if(!/!\[|https?:\/\/|风险|風險|risk\b|blocked|失败|失敗|修复|修復|fix\b|提交|commit\b/i.test(body))continue
-    }
-    steps.push({id:'comment-'+comment.id,kind,text,at:comment.created_at,comment})
-  }
-  const goal=steps.shift()!
-  return [goal,...steps.sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)||Number(!!a.event)-Number(!!b.event))]
 }
 
 export function latestDeliveryDecision(comments:readonly Comment[],events:readonly BoardEvent[]=[]) {

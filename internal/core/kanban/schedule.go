@@ -276,6 +276,9 @@ func (c Core) SetScheduleEnabled(ctx context.Context, actor Actor, id int64, ena
 		}
 	}
 	row.Enabled = enabled
+	// Invalidate work that was claimed before a pause/resume even when the
+	// plan is enabled again before that worker reaches its next side effect.
+	row.Revision++
 	if enabled {
 		row.ConsecutiveFailures = 0
 		row.CircuitOpen = false
@@ -284,7 +287,7 @@ func (c Core) SetScheduleEnabled(ctx context.Context, actor Actor, id int64, ena
 	row.UpdatedBy = actor.Name
 	row.UpdatedAt = time.Now()
 	result := db.Model(&ScheduledTask{}).Where("id = ?", id).Updates(map[string]any{
-		"enabled": row.Enabled, "next_run": row.NextRun, "updated_by": row.UpdatedBy, "updated_at": row.UpdatedAt, "consecutive_failures": row.ConsecutiveFailures, "circuit_open": row.CircuitOpen,
+		"enabled": row.Enabled, "revision": row.Revision, "next_run": row.NextRun, "updated_by": row.UpdatedBy, "updated_at": row.UpdatedAt, "consecutive_failures": row.ConsecutiveFailures, "circuit_open": row.CircuitOpen,
 	})
 	if result.Error != nil {
 		return nil, result.Error

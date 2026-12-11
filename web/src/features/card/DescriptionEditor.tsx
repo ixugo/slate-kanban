@@ -1,7 +1,7 @@
 // 任务描述：平时是渲染好的 Markdown（单击正文进入编辑，任务框可直接勾选）；
 // 编辑时是实时渲染编辑器：没有保存按钮，焦点离开或 Ctrl/Cmd+Enter 就保存，Esc 放弃修改。
 
-import { useState, type MouseEvent } from 'react'
+import { useRef, useState, type MouseEvent } from 'react'
 import { useTranslation } from '@/i18n/react'
 import { Button } from '@/components/ui/button'
 import { LazyEditor, type LiveEditorDraft } from '@/features/editor/LazyEditor'
@@ -24,17 +24,23 @@ export function DescriptionEditor({ value, onSave, renderCardReference, busy, bo
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<LiveEditorDraft>({ value })
 
+  const settled = useRef(false)
+
   const startEdit = () => {
+    settled.current = false
     setDraft({ value })
     setEditing(true)
   }
 
   const cancel = () => {
+    settled.current = true
     setDraft({ value })
     setEditing(false)
   }
 
   const save = (next: string) => {
+    if (settled.current) return
+    settled.current = true
     if (next !== value) onSave(next)
     setEditing(false)
   }

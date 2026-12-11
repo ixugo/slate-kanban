@@ -15,12 +15,14 @@ export default defineConfig({
   use: {
     baseURL,
     headless: true,
+    launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE },
+    trace: 'retain-on-failure',
     locale: 'en-US',
   },
   webServer: {
     command: 'node scripts/e2e-board-server.mjs',
     url: `${baseURL}/health`,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
     timeout: 300_000,
   },
 })

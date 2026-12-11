@@ -25,7 +25,8 @@ export function CardDelivery({card,columns,events,renderCardReference,onRaw}:{ca
   const col=columns.find(c=>c.id===card.column_id)
   const review=isDeliveryReview(col,columns)&&!card.archived_at
   const merging=card.branch.startsWith('slate/'+card.key.toLowerCase()+'-')
-  const pendingMerge=review&&latestDeliveryDecision(card.comments,events)==='approved_pending_merge'
+  const manualMerge=merging&&(card.human_only||card.human_gate||!!col?.human_gate)
+  const pendingMerge=review&&merging&&latestDeliveryDecision(card.comments,events)==='approved_pending_merge'
   const mutate=useMutation({
     mutationFn:()=>request<CardDetail>('/cards/'+card.id+'/delivery-review',{method:'POST',body:{decision,reason,version:reviewVersion}}),
     onSuccess:async updated=>{
@@ -43,11 +44,11 @@ export function CardDelivery({card,columns,events,renderCardReference,onRaw}:{ca
         <Badge variant={card.done?'default':'outline'}>{t(card.done?'delivery.delivered':pendingMerge?'delivery.pendingMerge':'delivery.awaiting')}</Badge>
         {review&&<>
           <Button size="sm" variant="outline" disabled={card.claim_active} onClick={()=>open('return')}><CornerUpLeftIcon/>{t('delivery.return')}</Button>
-          <Button size="sm" disabled={card.claim_active||pendingMerge} onClick={()=>open('approve')}><CheckCircle2Icon/>{t('delivery.approve')}</Button>
+          <Button size="sm" disabled={card.claim_active||pendingMerge||manualMerge} onClick={()=>open('approve')}><CheckCircle2Icon/>{t('delivery.approve')}</Button>
         </>}
       </div>
     </div>
-    {review&&<p className="text-xs text-muted-foreground">{t(card.claim_active?'delivery.claimed':merging?'delivery.mergeHint':'delivery.reviewHint')}</p>}
+    {review&&<p className="text-xs text-muted-foreground">{t(card.claim_active?'delivery.claimed':manualMerge?'delivery.manualMergeHint':merging?'delivery.mergeHint':'delivery.reviewHint')}</p>}
     <div className="space-y-1 border-b pb-3">
       <h4 className="text-xs font-semibold text-muted-foreground">{t('delivery.goal')}</h4>
       <Markdown source={compactDeliveryText(card.description||card.title,1000)} renderCardReference={renderCardReference}/>

@@ -23,7 +23,6 @@ import { CardTimeline } from './CardTimeline'
 import { CardEvidence } from './CardEvidence'
 import { TaskSessionLinks } from './TaskSessionLinks'
 import { CardDelivery } from './CardDelivery'
-import { CardReplay } from './CardReplay'
 import { useCardActivity } from './useCardActivity'
 import { isDeliveryReview } from './deliveryModel'
 
@@ -87,10 +86,8 @@ export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSav
   const engineers = snapshot?.engineers ?? NO_ENGINEERS
   const columns = snapshot?.columns ?? []
   const delivery = card.done || isDeliveryReview(columns.find(c=>c.id===card.column_id),columns)
-  const [replay,setReplay]=useState<boolean|null>(null)
   const [focusComment,setFocusComment]=useState<number>()
-  const showReplay=replay??delivery
-  const activity=useCardActivity(boardId,card.id,delivery||showReplay)
+  const activity=useCardActivity(boardId,card.id,delivery)
   const events=activity.data?.events??[]
   const originalDescription = readOnly ? <><h3 className="mb-2 text-body font-semibold tracking-tight">{t('card.field.description')}</h3><Markdown source={card.description} renderCardReference={renderCardReference}/></> :
     <DescriptionEditor key={card.version} value={card.description} onSave={onDesc} renderCardReference={renderCardReference} busy={patchBusy} boardId={boardId}/>
@@ -134,7 +131,7 @@ export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSav
           ? <ArchivedCardMeta card={card} engineers={engineers} lang={lang} renderCardReference={renderCardReference} />
           : <CardMeta card={card} depOptions={depOptions} engineers={engineers} onPatch={patch} onSaveDependencies={onSaveDependencies} renderCardReference={renderCardReference} />}
         {delivery ? <>
-          <CardDelivery card={card} columns={columns} events={events} renderCardReference={renderCardReference} onRaw={id=>{setFocusComment(id);setReplay(false)}}/>
+          <CardDelivery card={card} columns={columns} events={events} renderCardReference={renderCardReference} onRaw={setFocusComment}/>
           <details className="rounded-xl border p-3"><summary className="cursor-pointer text-ui font-medium">{t('delivery.fullDescription')}</summary><div className="mt-3">{originalDescription}</div></details>
         </> : <section>{originalDescription}</section>}
         {source && chatBridge && <Button asChild variant="outline" size="sm"><Link to={`/chat?session=${source.id}&host=${source.host}&board=${boardId}`}>{t('chat.source')}</Link></Button>}
@@ -144,12 +141,7 @@ export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSav
         <CardTimeMeta card={card} lang={lang} />
       </div>
       <aside className="min-w-0 border-t border-border/60 bg-secondary/50 px-5 py-5 md:w-[21rem] lg:w-[24rem] md:shrink-0 md:overflow-y-auto md:border-t-0 md:border-l">
-        <div className="mb-4 flex gap-1 rounded-xl border bg-background p-1">
-          <Button variant={showReplay?'secondary':'ghost'} size="sm" className="flex-1" aria-pressed={showReplay} onClick={()=>setReplay(true)}>{t('delivery.replay')}</Button>
-          <Button variant={!showReplay?'secondary':'ghost'} size="sm" className="flex-1" aria-pressed={!showReplay} onClick={()=>setReplay(false)}>{t('delivery.fullComments')}</Button>
-        </div>
-        {showReplay?<CardReplay card={card} events={events} engineers={engineers} renderCardReference={renderCardReference} onRaw={id=>{setFocusComment(id);setReplay(false)}} loading={activity.isPending} truncated={activity.data?.has_more}/>:
-          <CardTimeline cardId={card.id} boardId={boardId} comments={card.comments} engineers={engineers} renderCardReference={renderCardReference} readOnly={readOnly} focusComment={focusComment}/> }
+        <CardTimeline cardId={card.id} boardId={boardId} comments={card.comments} engineers={engineers} renderCardReference={renderCardReference} readOnly={readOnly} focusComment={focusComment}/>
       </aside>
     </div>
   )

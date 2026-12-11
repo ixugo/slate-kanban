@@ -95,6 +95,11 @@ func (c Core) ReviewDelivery(ctx context.Context, actor Actor, cardID int64, in 
 				return invalidf("未配置交付审查前的返工列")
 			}
 		} else if strings.HasPrefix(card.Branch, "slate/"+strings.ToLower(card.Key)+"-") {
+			// A human-only gate cannot be claimed by the desktop reviewer.
+			// Do not promise an automatic merge that can never run.
+			if card.HumanOnly || from.HumanGate {
+				return invalidf("仅人工任务无法自动合并专属分支，请先在本地核对并合并分支，再清除任务分支关联后审核")
+			}
 			marker, summary = "approved_pending_merge", "交付审核：通过，等待专属分支合并（尚未交付）"
 			target = from.ID
 		}

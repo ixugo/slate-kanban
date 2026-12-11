@@ -284,3 +284,42 @@ func TestDesktopDispatchReviewReviewsAgainWhenBranchMovedAfterApproval(t *testin
 		t.Fatalf("a moved branch must be reviewed again, formal reviews = %d", calls.Load())
 	}
 }
+
+// Simulate stopping dispatch after Git has merged, before the database records
+// the receipt. The integration is already irreversible; canceling the worker
+// must not leave a completed Git merge without its card receipt or cleanup.
+type cancelOnMergeReceipt struct {
+	dispatchCore
+	cancel context.CancelFunc
+}
+
+func (c cancelOnMergeReceipt) FinishCardWithExt(ctx context.Context, actor kanban.Actor, id int64, in kanban.FinishCardInput, ext string) (*kanban.CardDetail, error) {
+	if len(in.MergedCommits) > 0 {
+		c.cancel()
+	}
+	return c.dispatchCore.FinishCardWithExt(ctx, actor, id, in, ext)
+}
+
+func TestDesktopDispatchMergeReceiptSurvivesStop(t *testing.T) {
+	core, human, board, flow := setupMergeTest(t)
+	card, source := newMergeTestCard(t, core, human, board, flow)
+	mergeTestCommit(t, source, "feature.txt", "approved\n")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	host, _ := newReviewHost("passed")
+	run := dispatchRun{core: cancelOnMergeReceipt{core, cancel}, host: host, sessions: t.TempDir()}
+	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
+	if err := run.handle(ctx, job, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("fixture did not stop dispatch while recording receipt")
+	}
+	got, err := core.GetCardDetail(t.Context(), card.ID)
+	if err != nil || !got.Done || len(got.MergedCommits) == 0 {
+		t.Fatalf("missing merge receipt: %+v, %v", got, err)
+	}
+	if _, err := os.Stat(source); !os.IsNotExist(err) {
+		t.Fatalf("merged worktree was not cleaned: %v", err)
+	}
+}
