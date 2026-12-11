@@ -131,3 +131,43 @@ func TestReleaseCardRejects(t *testing.T) {
 		t.Errorf("身份无效应该得到 ErrInvalidActor，实际 %v", err)
 	}
 }
+
+func TestRevokedAutomaticClaimCooldown(t *testing.T) {
+	now := time.Now()
+	e := newCardEnv(t, kanban.WithClock(func() time.Time { return now }))
+	ctx := t.Context()
+	c := e.card(t, colDoing, "cooldown")
+	revoke := func() {
+		t.Helper()
+		if _, err := e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.core.ReleaseCard(ctx, testActor, c.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	revoke()
+	now = now.Add(4*time.Minute + 59*time.Second)
+	if _, err := e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{DesktopDispatch: true}); !errors.Is(err, kanban.ErrCardClaimed) {
+		t.Fatalf("desktop claim during cooldown: %v", err)
+	}
+	if got, err := e.core.NextCard(ctx, testAgent, e.board.ID, kanban.NextCardInput{ColumnID: e.col(colDoing)}); err != nil || got != nil {
+		t.Fatalf("automatic claim during cooldown: %+v %v", got, err)
+	}
+	now = now.Add(time.Second)
+	if _, err := e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{DesktopDispatch: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.core.ReleaseCard(ctx, testActor, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.core.MoveCard(ctx, testActor, c.ID, kanban.MoveCardInput{ColumnID: e.col(colTodo)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.stored(t, c.ID); got.AutoClaimAfter != 0 {
+		t.Fatal("new column did not release cooldown")
+	}
+	if _, err := e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{DesktopDispatch: true}); err != nil {
+		t.Fatal(err)
+	}
+}

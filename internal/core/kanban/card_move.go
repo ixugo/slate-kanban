@@ -151,6 +151,9 @@ func (u *unit) reorderCard(ctx context.Context, actor Actor, card *Card, pos flo
 // 再触发离开原列和进入新列的规则，最后保存一次任务，规则对任务的改动和换列一起落库。
 // 手动移动和完成交接都走这里，换列的收尾只有这一处，所以规则对谁的操作都一样生效。
 func (u *unit) commitMove(ctx context.Context, actor Actor, card *Card, from, to *Column) error {
+	if from.ID != to.ID {
+		card.AutoClaimAfter = 0
+	}
 	err := u.emit(ctx, actor, newEvent{
 		BoardID: card.BoardID, CardID: card.ID, Type: EventCardMoved,
 		Payload: cardPayload(card, movedPayload(from, to)),

@@ -31,6 +31,7 @@ type Card struct {
 	FinishedAt      *time.Time `gorm:"column:finished_at;comment:完成时间" json:"finished_at"`
 	ArchivedAt      *time.Time `gorm:"column:archived_at;index:idx_cards_board_archive,priority:2,sort:desc;comment:归档时间" json:"archived_at"`
 	ArchivedDone    bool       `gorm:"column:archived_done;notNull;default:FALSE;comment:归档时任务是否已完成" json:"-"`
+	AutoClaimAfter  int64      `gorm:"column:auto_claim_after;notNull;default:0" json:"auto_claim_after,omitempty"` // Unix milliseconds; only automatic claims are delayed.
 	ClaimedBy       string     `gorm:"column:claimed_by;size:64;notNull;default:'';comment:当前持有这张卡的 agent 名称" json:"claimed_by"`
 	ClaimExpiresAt  *time.Time `gorm:"column:claim_expires_at;comment:领取的到期时间" json:"claim_expires_at"`
 	EngineerID      int64      `gorm:"column:engineer_id;notNull;default:0;comment:绑定或分配的研发工程师，指向 board_engineers 表，0 表示还没有" json:"engineer_id"`

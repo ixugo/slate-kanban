@@ -139,8 +139,8 @@ export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSav
         </> : <section>{originalDescription}</section>}
         {source && chatBridge && <Button asChild variant="outline" size="sm"><Link to={`/chat?session=${source.id}&host=${source.host}&board=${boardId}`}>{t('chat.source')}</Link></Button>}
         {scheduleRun && <Button asChild variant="outline" size="sm"><Link to={`/schedules?run=${scheduleRun}`}>{t('schedules.viewRun',{id:scheduleRun})}</Link></Button>}
-        <TaskSessionLinks key={card.id} card={card}/>
-        {!delivery&&<CardEvidence key={card.id} card={card}/>}
+        <TaskSessionLinks key="task-sessions" card={card}/>
+        {!delivery&&<CardEvidence key="task-evidence" card={card}/>}
         <CardTimeMeta card={card} lang={lang} />
       </div>
       <aside className="min-w-0 border-t border-border/60 bg-secondary/50 px-5 py-5 md:w-[21rem] lg:w-[24rem] md:shrink-0 md:overflow-y-auto md:border-t-0 md:border-l">

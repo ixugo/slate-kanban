@@ -616,7 +616,7 @@ func dispatchCardAvailable(card *kanban.CardView, flow dispatchFlow, req dispatc
 		return false
 	}
 	block := blocked[card.ID]
-	return !card.Waiting && !card.HumanOnly && !card.HumanGate && !card.ClaimActive && !reserved[card.ID] &&
+	return card.AutoClaimAfter <= time.Now().UnixMilli() && !card.Waiting && !card.HumanOnly && !card.HumanGate && !card.ClaimActive && !reserved[card.ID] &&
 		(block == nil || (block.version != 0 && card.Version > block.version) || block.retryDue()) &&
 		(req.review || card.EngineerID == 0 || card.EngineerID == req.engineer.ID)
 }

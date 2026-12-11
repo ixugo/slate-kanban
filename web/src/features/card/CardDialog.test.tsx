@@ -513,6 +513,21 @@ describe('CardDialog', () => {
     expect(patchBody(api.calls)).toMatchObject({ due_at: '' })
   })
 
+  it('桌面任务会话在连续保存描述后仍只有一个入口', async () => {
+    vi.stubGlobal('slateDesktopChat', '/desktop-chat')
+    const api = openBoardWithCard({ ...baseDetail, description: 'Initial description' })
+    const user = userEvent.setup()
+    const dialog = await screen.findByRole('dialog')
+    for (let i = 0; i < 3; i++) {
+      await user.click(await within(dialog).findByRole('button', { name: en.card.descEdit }))
+      const editor = await within(dialog).findByRole('textbox', { name: en.card.field.description })
+      await act(async () => { editor.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: ' update', cancelable: true, bubbles: true })) })
+      fireEvent.focusOut(editor)
+      await waitFor(() => expect(api.count('PATCH /api/v1/cards/:id')).toBe(i + 1))
+      expect(within(dialog).getAllByRole('button', { name: en.chat.taskSessions })).toHaveLength(1)
+    }
+  })
+
   it('描述编辑时按 Esc 只放弃修改，不关掉整个弹窗', async () => {
     openBoardWithCard({ ...baseDetail, description: '旧描述' })
     const user = userEvent.setup()

@@ -3,6 +3,7 @@ package kanban
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // ReleaseCardSnapshot 是释放租约事务落库后的任务版本与最大事件序号。
@@ -60,6 +61,9 @@ func (u *unit) releaseCard(ctx context.Context, actor Actor, card *Card) (Releas
 	}
 	if err := u.clearClaim(ctx, actor, card, why); err != nil {
 		return ReleaseCardSnapshot{}, err
+	}
+	if why == releaseRevoked {
+		card.AutoClaimAfter = u.now().Add(5 * time.Minute).UnixMilli()
 	}
 	if err := u.saveCard(ctx, actor, card); err != nil {
 		return ReleaseCardSnapshot{}, err

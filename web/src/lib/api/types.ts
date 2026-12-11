@@ -144,6 +144,8 @@ export interface Card {
   finished_at: string | null
   archived_at?: string | null
   /** 当前持有这张卡的 agent 名称，空串表示没有 */
+  /** 人工收回后最早允许自动领取的 Unix 毫秒时间；缺省表示无冷却。 */
+  auto_claim_after?: number
   claimed_by: string
   claim_expires_at: string | null
   /** 绑定或首次领取时分配的全栈工程师，0 表示还没有 */

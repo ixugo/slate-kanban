@@ -328,6 +328,9 @@ func (u *unit) updateCard(ctx context.Context, actor Actor, card *Card, in Updat
 	if err != nil || len(changed) == 0 {
 		return err
 	}
+	if actor.IsHuman() && (slices.Contains(changed, "human_only") || slices.Contains(changed, "engineer_id") || slices.Contains(changed, "waits_on")) {
+		card.AutoClaimAfter = 0
+	}
 	if slices.Contains(changed, "engineer_id") {
 		if err := u.checkEngineerID(ctx, card.BoardID, card.EngineerID); err != nil {
 			return err
