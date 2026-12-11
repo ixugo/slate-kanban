@@ -213,6 +213,13 @@ html:lang(ja) {
   box-shadow: var(--elev-float), inset 0 0.5px 0 var(--glass-highlight);
 }
 
+/* A hybrid MyGo child WebView may report backdrop-filter support without
+   actually compositing the blur. Keep the original React settings panel
+   legible in that host; retain its corners, elevation and highlight. */
+[data-slate-native-settings] {
+  background-color: color-mix(in oklab, var(--popover) 97%, transparent);
+}
+
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .material-bar {
     background-color: var(--background);

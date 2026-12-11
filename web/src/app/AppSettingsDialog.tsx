@@ -13,6 +13,7 @@ import { SkillsSettings } from './SkillsSettings'
 
 interface Props {
   tab: string
+  native?: boolean
   onTabChange: (tab: string) => void
   onClose: () => void
   onCloseAutoFocus: (event: Event) => void
@@ -22,7 +23,7 @@ const THEME_CHOICES = ['light', 'dark', 'system'] as const satisfies readonly Th
 
 const controlClass = 'h-9 w-full max-w-56 rounded-lg border border-input bg-field px-2.5 text-ui outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/25'
 
-export default function AppSettingsDialog({ tab, onTabChange, onClose, onCloseAutoFocus }: Props) {
+export default function AppSettingsDialog({ tab, native = false, onTabChange, onClose, onCloseAutoFocus }: Props) {
   const { t } = useTranslation()
   const { lang, setLang } = useLanguage()
   const { theme, setTheme } = useTheme()
@@ -30,6 +31,7 @@ export default function AppSettingsDialog({ tab, onTabChange, onClose, onCloseAu
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         aria-describedby={undefined}
+        data-slate-native-settings={native ? "" : undefined}
         className="flex h-[min(34rem,88dvh)] w-[min(36rem,96vw)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none"
         onCloseAutoFocus={onCloseAutoFocus}
       >

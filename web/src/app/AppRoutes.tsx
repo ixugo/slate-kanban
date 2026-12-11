@@ -12,7 +12,6 @@ const SettingsPage = lazy(() => import('@/features/settings/SettingsPage'))
 const SchedulesPage = lazy(() => import("@/features/schedules/SchedulesPage"))
 const ReviewPage = lazy(() => import('@/features/review/ReviewPage'))
 const ChatPage = lazy(() => import('@/features/chat/ChatPage'))
-const PreferencesPage = lazy(() => import('./PreferencesPage'))
 const AgentsPage = lazy(() => import('@/features/agents/AgentsPage'))
 
 /** 全部页面的路由 */
@@ -27,7 +26,6 @@ export function AppRoutes() {
           <Route path="schedules" element={<SchedulesPage />} />
           <Route path="review" element={<ReviewPage />} />
           <Route path="chat" element={<ChatPage />} />
-          <Route path="preferences/:section" element={<PreferencesPage />} />
           <Route path="agents" element={<AgentsPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>

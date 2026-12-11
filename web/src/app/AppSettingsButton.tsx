@@ -7,7 +7,11 @@ import { useTranslation } from '@/i18n/react'
 
 const AppSettingsDialog = lazy(() => import('./AppSettingsDialog'))
 
-export function AppSettingsButton({ sidebar = false }: { sidebar?: boolean }) {
+export function AppSettingsButton({ sidebar = false, native = false, onOpenChange }: {
+  sidebar?: boolean
+  native?: boolean
+  onOpenChange?: (open: boolean) => void
+}) {
   const { t } = useTranslation()
   const trigger = useRef<HTMLButtonElement>(null)
   const [tab, setTab] = useState<string | null>(null)
@@ -27,9 +31,12 @@ export function AppSettingsButton({ sidebar = false }: { sidebar?: boolean }) {
     return () => observer.disconnect()
   }, [])
 
+  const open = tab !== null
+  useEffect(() => { onOpenChange?.(open) }, [open, onOpenChange])
+
   return (
     <>
-      <Button
+      {!native && <Button
         ref={trigger}
         type="button"
         variant="ghost"
@@ -43,16 +50,18 @@ export function AppSettingsButton({ sidebar = false }: { sidebar?: boolean }) {
       >
         <SettingsIcon />
         {sidebar && <span>{t('nav.settings')}</span>}
-      </Button>
+      </Button>}
       {tab !== null && (
         <Suspense fallback={null}>
           <AppSettingsDialog
             tab={tab}
+            native={native}
             onTabChange={setTab}
             onClose={() => setTab(null)}
             onCloseAutoFocus={(event) => {
               event.preventDefault()
-              trigger.current?.focus()
+              if (native) document.getElementById('main')?.focus()
+              else trigger.current?.focus()
             }}
           />
         </Suspense>

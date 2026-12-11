@@ -37,25 +37,17 @@ type nativeDispatch struct {
 	Rows     []nativeAgent `json:"rows"`
 }
 type nativeSnapshot struct {
-	BrowserError     string            `json:"browserError"`
-	BrowserPending   bool              `json:"browserPending"`
-	Sequence         int64             `json:"sequence"`
-	Ready            bool              `json:"ready"`
-	Route            string            `json:"route"`
-	BoardID          int64             `json:"boardId"`
-	AgentsSearch     string            `json:"agentsSearch"`
-	Boards           []nativeBoard     `json:"boards"`
-	Lang             string            `json:"lang"`
-	Theme            string            `json:"theme"`
-	Port             int               `json:"port"`
-	Logout           bool              `json:"logout"`
-	Version          string            `json:"version"`
-	Update           bool              `json:"update"`
-	CheckState       string            `json:"checkState"`
-	ShowUpdateDialog bool              `json:"showUpdateDialog"`
-	Checking         bool              `json:"checking"`
-	Labels           map[string]string `json:"labels"`
-	Dispatch         nativeDispatch    `json:"dispatch"`
+	Sequence     int64             `json:"sequence"`
+	Ready        bool              `json:"ready"`
+	Route        string            `json:"route"`
+	BoardID      int64             `json:"boardId"`
+	AgentsSearch string            `json:"agentsSearch"`
+	Boards       []nativeBoard     `json:"boards"`
+	Theme        string            `json:"theme"`
+	SettingsOpen bool              `json:"settingsOpen"`
+	Update       bool              `json:"update"`
+	Labels       map[string]string `json:"labels"`
+	Dispatch     nativeDispatch    `json:"dispatch"`
 }
 
 func (data nativeSnapshot) text(key, fallback string) string {
@@ -78,17 +70,13 @@ type nativeShell struct {
 	web          *ui.Signal[*mygo.WebView]
 	state        *ui.Signal[nativeSnapshot]
 	sidebar      *ui.Signal[bool]
-	settings     *ui.Signal[bool]
-	tab          *ui.Signal[string]
 }
 
 func newNativeShell() *nativeShell {
 	return &nativeShell{
-		web:      ui.NewSignal[*mygo.WebView](nil),
-		state:    ui.NewSignalFunc(nativeSnapshot{}, func(a, b nativeSnapshot) bool { return reflect.DeepEqual(a, b) }),
-		sidebar:  ui.NewSignal(true),
-		settings: ui.NewSignal(false),
-		tab:      ui.NewSignal("general"),
+		web:     ui.NewSignal[*mygo.WebView](nil),
+		state:   ui.NewSignalFunc(nativeSnapshot{}, func(a, b nativeSnapshot) bool { return reflect.DeepEqual(a, b) }),
+		sidebar: ui.NewSignal(true),
 	}
 }
 
@@ -109,14 +97,10 @@ func (b *NativeShellBridge) Snapshot(ctx context.Context, next nativeSnapshot) {
 		}
 		next.Sequence = 0
 		if !next.Ready {
-			a.settings.Set(false)
 			a.state.Set(nativeSnapshot{})
 			return
 		}
 		a.state.Set(next)
-		if next.ShowUpdateDialog {
-			a.settings.Set(false)
-		}
 		switch next.Theme {
 		case "light", "dark", "system":
 			if mygo.Theme.Source() != mygo.ThemeSource(next.Theme) {
@@ -138,12 +122,12 @@ func (a *nativeShell) reset() {
 	a.window.Update(func() {
 		a.lastSequence = 0
 		a.state.Set(nativeSnapshot{})
-		a.settings.Set(false)
 	})
 }
 
 func (a *nativeShell) send(kind, value string) {
-	if !a.state.Peek().Ready {
+	data := a.state.Peek()
+	if !data.Ready || (data.SettingsOpen && kind != "settings") {
 		return
 	}
 	if view := a.web.Peek(); view != nil {
@@ -154,30 +138,36 @@ func (a *nativeShell) send(kind, value string) {
 }
 func (a *nativeShell) navigate(path string) { a.send("navigate", path) }
 func (a *nativeShell) openSettings(tab string) {
-	if !a.state.Peek().Ready {
+	if tab != "general" && tab != "about" {
 		return
 	}
-	a.tab.Set(tab)
-	a.settings.Set(true)
-}
-func (a *nativeShell) openExternal(url string) {
-	go func() {
-		if err := mygo.Shell.OpenExternal(url); err != nil {
-			slog.Warn("Slate open browser", "err", err)
-		}
-	}()
+	if view := a.web.Peek(); view != nil {
+		view.Focus()
+	}
+	a.send("settings", tab)
 }
 
+// Keep the native chrome in the same neutral palette as the React app.
+// The colors follow the current app theme (including manual light/dark).
 var (
-	nativeFill     = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch))
-	nativeMuted    = s.Of(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
-	nativeItem     = s.Of(s.Height(34), s.Padding(6, 9), s.Gap(9), s.Radius(7), s.Justify(s.Start), s.Align(s.Center), s.BorderWidth(0), s.Background(s.Transparent), s.Hover(s.Background(s.Palette.Border)))
-	nativeSelected = s.Of(nativeItem, s.Background(s.Palette.Border), s.FontWeight(s.Semibold))
-	nativeDivider  = s.Of(s.Height(1), s.Background(s.Palette.Border), s.NoShrink(true))
+	nativeBG         = s.LightDark(s.Oklch(.972, .002, 264), s.Oklch(.165, .004, 270))
+	nativeSidebarBG  = s.LightDark(s.Oklch(.961, .002, 264), s.Oklch(.216, .004, 270))
+	nativeText       = s.LightDark(s.Oklch(.225, .004, 270), s.Oklch(.965, .003, 90))
+	nativeSecondary  = s.LightDark(s.Oklch(.50, .006, 264), s.Oklch(.72, .01, 270))
+	nativeSelection  = s.LightDark(s.Oklch(.925, .004, 264), s.Oklch(.30, .006, 270))
+	nativeHover      = s.LightDark(s.Oklch(.94, .003, 264), s.Oklch(.265, .006, 270))
+	nativeBorder     = s.LightDark(s.RGBA(0, 0, 0, .09), s.RGBA(255, 255, 255, .10))
+	nativeFocus      = s.LightDark(s.Oklch(.574, .19, 256), s.Oklch(.7, .16, 256))
+	nativeFill       = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch))
+	nativeMuted      = s.Of(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
+	nativeItem       = s.Of(s.Height(36), s.Padding(0, 10), s.Gap(10), s.Radius(9), s.Justify(s.Start), s.Align(s.Center), s.BorderWidth(0), s.TextColor(nativeText), s.Background(s.Transparent), s.Hover(s.Background(nativeHover)), s.Pressed(s.Background(nativeSelection)), s.FocusVisible(s.BorderColor(nativeFocus), s.BorderWidth(1)))
+	nativeSelected   = s.Of(nativeItem, s.Background(nativeSelection), s.Hover(s.Background(nativeSelection)))
+	nativeDivider    = s.Of(s.Height(1), s.Background(nativeBorder), s.NoShrink(true))
+	nativeModalShade = s.Of(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.Background(s.RGBA(0, 0, 0, .30)))
 )
 
 func iconPath(path string) *ui.SVG {
-	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">` + path + `</svg>`))
+	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">` + path + `</svg>`))
 }
 
 var nativeIcons = map[string]*ui.SVG{
@@ -200,16 +190,31 @@ func nativeIcon(name string) {
 }
 func nativeNavButton(name, title string, selected bool, click func()) ui.Element {
 	style := nativeItem
+	weight := s.Medium
+	fontSize := float32(13.5)
 	if selected {
 		style = nativeSelected
 	}
-	return ui.ButtonBase().Label(title).Style(style, s.MinWidth(0), s.NoShrink(true)).OnClick(click).Children(func() {
+	if name == "folder" {
+		style = s.Of(style, s.Height(32), s.Padding(0, 4, 0, 8), s.Gap(8))
+		fontSize = 13
+		if !selected {
+			style = s.Of(style, s.TextColor(nativeSecondary))
+			weight = s.Regular
+		}
+	}
+	button := ui.ButtonBase().Label(title).Style(style, s.MinWidth(0), s.NoShrink(true)).OnClick(click)
+	if name == "folder" {
+		button.Tooltip(title)
+	}
+	return button.Children(func() {
 		nativeIcon(name)
-		ui.Text(title).Style(s.SingleLine(true), s.FontSize(13))
+		ui.Text(title).Style(s.SingleLine(true), s.FontSize(fontSize), s.FontWeight(weight))
 	})
 }
+
 func nativeSmallButton(name, title string, click func()) ui.Element {
-	return ui.ButtonBase().Label(title).Tooltip(title).Style(nativeItem, s.Width(32), s.NoShrink(true), s.Justify(s.Center), s.Padding(5)).OnClick(click).Children(func() { nativeIcon(name) })
+	return ui.ButtonBase().Label(title).Tooltip(title).Style(nativeItem, s.Width(32), s.Height(32), s.NoShrink(true), s.Justify(s.Center), s.Padding(5)).OnClick(click).Children(func() { nativeIcon(name) })
 }
 func (a *nativeShell) view() {
 	c := ui.Current()
@@ -228,7 +233,7 @@ func (a *nativeShell) view() {
 				left += b.Left
 				right += b.Right
 			}
-			return s.Of(s.Height(max(float32(42), b.Height)), s.Padding(0, right, 0, left), s.Align(s.Center), s.Gap(8), s.Background(s.Palette.Surface), s.NoShrink(true))
+			return s.Of(s.Height(max(float32(44), b.Height)), s.Padding(0, right, 0, left), s.Align(s.Center), s.Gap(8), s.Background(nativeBG), s.NoShrink(true))
 		})).Children(func() {
 			ui.Dynamic(func() {
 				data := a.state.Get()
@@ -236,20 +241,29 @@ func (a *nativeShell) view() {
 				if a.sidebar.Get() {
 					label = data.text("collapse", "Collapse sidebar")
 				}
-				nativeSmallButton("sidebar", label, func() { a.sidebar.Set(!a.sidebar.Peek()) })
+				nativeSmallButton("sidebar", label, func() {
+					if !a.state.Peek().SettingsOpen {
+						a.sidebar.Set(!a.sidebar.Peek())
+					}
+				}).Disabled(data.SettingsOpen)
 			})
+			a.modalShade()
 		})
 		ui.Box().Style(nativeDivider)
 		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
-			ui.Column().Hidden(func() bool { return !a.sidebar.Get() || !a.state.Get().Ready }).Style(s.Width(224), s.NoShrink(true), s.Background(s.Palette.Surface), s.Padding(12, 8), s.Gap(5)).Children(func() {
-				ui.Dynamic(func() { a.navigation(a.state.Get()) })
+			ui.Column().Hidden(func() bool { return !a.sidebar.Get() || !a.state.Get().Ready }).Style(s.Width(224), s.NoShrink(true), s.Background(nativeSidebarBG)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Padding(14, 10, 12, 10), s.Gap(5)).Disabled(func() bool { return a.state.Get().SettingsOpen }).Children(func() { ui.Dynamic(func() { a.navigation(a.state.Get()) }) })
+				a.modalShade()
 			})
-			ui.Box().Hidden(func() bool { return !a.sidebar.Get() || !a.state.Get().Ready }).Style(s.Width(1), s.Background(s.Palette.Border), s.NoShrink(true))
+			ui.Box().Hidden(func() bool { return !a.sidebar.Get() || !a.state.Get().Ready }).Style(s.Width(1), s.Background(nativeBorder), s.NoShrink(true))
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 				ui.Dynamic(func() {
 					data := a.state.Get()
 					if data.Ready && data.Dispatch.Visible {
-						a.agentMonitor(data)
+						ui.Column().Style(s.NoShrink(true)).Children(func() {
+							a.agentMonitor(data)
+							a.modalShade()
+						})
 					}
 				})
 				ui.Dynamic(func() {
@@ -260,9 +274,15 @@ func (a *nativeShell) view() {
 			})
 		})
 	})
-	ui.Dialog(a.settings, func(panel ui.Element) {
-		panel.Style(s.Width(528), s.MaxWidth(620), s.Padding(20), s.Gap(15))
-		ui.Dynamic(func() { a.preferences(a.state.Get()) })
+}
+
+// The React modal lives in the embedded WebView. Dim the native regions
+// alongside it and keep their controls inert without covering the WebView.
+func (a *nativeShell) modalShade() {
+	ui.Box().Hidden(func() bool { return !a.state.Get().SettingsOpen }).Style(nativeModalShade).OnClick(func() {
+		if view := a.web.Peek(); view != nil {
+			view.Focus()
+		}
 	})
 }
 
@@ -281,7 +301,11 @@ func (a *nativeShell) navigation(data nativeSnapshot) {
 	ui.ScrollView().Style(s.MaxHeight(320), s.MinHeight(0), s.Grow(0), s.Padding(0, 0, 0, 8), s.Gap(2)).Children(func() {
 		for _, board := range data.Boards {
 			path := fmt.Sprintf("/b/%d", board.ID)
-			ui.Row().Style(s.Align(s.Center), s.Gap(2)).ContextMenu(func(m *ui.Menu) {
+			rowStyle := s.Of(s.Align(s.Center), s.Gap(2), s.Radius(9))
+			if data.BoardID == board.ID {
+				rowStyle = s.Of(rowStyle, s.Background(nativeSelection))
+			}
+			ui.Row().Style(rowStyle).ContextMenu(func(m *ui.Menu) {
 				m.Item(label("newProject", "New project")).OnClick(func() { a.send("create", "") })
 				m.Item(label("projectSettings", "Project settings")).OnClick(func() { a.navigate(path + "/settings") })
 			}).Children(func() {
@@ -305,7 +329,7 @@ func (a *nativeShell) navigation(data nativeSnapshot) {
 func (a *nativeShell) agentMonitor(data nativeSnapshot) {
 	d := data.Dispatch
 	label := data.text
-	ui.Column().Style(s.NoShrink(true), s.Padding(12, 18), s.Gap(8), s.Background(s.Palette.Surface)).Children(func() {
+	ui.Column().Style(s.NoShrink(true), s.Padding(12, 18), s.Gap(8), s.Background(s.Palette.Surface)).Disabled(data.SettingsOpen).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 			color := s.Hex("#dc6268")
 			status := label("disabled", "Disabled")
@@ -349,74 +373,4 @@ func (a *nativeShell) agentMonitor(data nativeSnapshot) {
 		}
 	})
 	ui.Box().Style(nativeDivider)
-}
-
-func (a *nativeShell) preferences(data nativeSnapshot) {
-	label := data.text
-	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Text(label("settings", "Settings")).Style(s.FontWeight(s.Bold), s.FontSize(18))
-		ui.Spacer()
-		ui.Button("×").Label(label("close", "Close")).OnClick(func() { a.settings.Set(false) })
-	})
-	ui.Box().Style(nativeDivider)
-	ui.Row().Style(s.Gap(16), s.Align(s.Start)).Children(func() {
-		ui.Column().Style(s.Width(140), s.Gap(6)).Children(func() {
-			for _, tab := range []string{"general", "templates", "skills", "about"} {
-				nativeNavButton("", label(tab, tab), a.tab.Get() == tab, func() {
-					if tab == "templates" || tab == "skills" {
-						a.settings.Set(false)
-						a.navigate("/preferences/" + tab)
-						return
-					}
-					a.tab.Set(tab)
-				})
-			}
-		})
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(10)).Children(func() {
-			if a.tab.Get() == "about" {
-				ui.Text("Slate").Style(s.FontSize(23), s.FontWeight(s.Bold))
-				ui.Text(label("intro", "Slate project management")).Style(nativeMuted)
-				ui.Text(label("version", "Version") + "  " + data.Version)
-				ui.Button("GitHub").OnClick(func() { a.openExternal("https://github.com/ixugo/slate-kanban") })
-				ui.Button(label("checkUpdate", "Check for updates")).Disabled(data.Checking).OnClick(func() { a.send("checkUpdate", "") })
-				if data.CheckState != "" {
-					ui.Text(data.CheckState).Style(nativeMuted)
-				}
-				return
-			}
-			ui.Text(label("language", "Language")).Style(s.FontWeight(s.Medium))
-			ui.PopoverMenuButton(languageName(data.Lang), func(m *ui.Menu) {
-				for _, code := range []string{"zh-CN", "zh-TW", "en", "ja"} {
-					m.Item(languageName(code)).Radio(data.Lang == code).OnClick(func() { a.send("language", code) })
-				}
-			})
-			ui.Text(label("theme", "Theme")).Style(s.FontWeight(s.Medium))
-			ui.PopoverMenuButton(label(data.Theme, "System"), func(m *ui.Menu) {
-				for _, choice := range []string{"light", "dark", "system"} {
-					m.Item(label(choice, choice)).Radio(data.Theme == choice).OnClick(func() { a.send("theme", choice) })
-				}
-			})
-			ui.Text(fmt.Sprintf("%s  %d", label("port", "Listening port"), data.Port))
-			ui.Button(label("browser", "Open in browser")).Disabled(data.BrowserPending || data.Port == 0).OnClick(func() { a.send("openBrowser", "") })
-			if data.BrowserError != "" {
-				ui.Text(data.BrowserError).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
-			}
-			if data.Logout {
-				ui.Button(label("logout", "Log out")).OnClick(func() { a.settings.Set(false); a.send("logout", "") })
-			}
-		})
-	})
-}
-
-func languageName(lang string) string {
-	switch lang {
-	case "zh-CN":
-		return "简体中文"
-	case "zh-TW":
-		return "繁體中文"
-	case "ja":
-		return "日本語"
-	default:
-		return "English"
-	}
 }

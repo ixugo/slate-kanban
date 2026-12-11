@@ -1,4 +1,5 @@
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useLocation } from 'react-router-dom'
 import { installFakeApi, type FakeCall } from '@/test/fakeApi'
@@ -36,20 +37,37 @@ describe('native desktop shell', () => {
       'GET /api/v1/version': { version: 'v0.4.1' },
       'GET /api/v1/auth/status': { required: false, authenticated: true },
       'GET /api/v1/templates': [],
+      'GET /api/v1/skills': [],
     })
     renderApp(<><AppRoutes /><LocationProbe /></>)
     await waitFor(() => expect(call).toHaveBeenCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({
       ready: true, route: '/', boards: [{ id: 1, name: 'Slate' }, { id: 2, name: 'Website' }],
-      version: 'v0.4.1',
+      settingsOpen: false,
     })))
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
-    act(() => listener?.({ kind: 'navigate', value: '/preferences/templates' }))
-    await waitFor(() => expect(screen.getByTestId('native-location')).toHaveTextContent('/preferences/templates'))
-    await screen.findByRole('heading', { name: en.preferences.templates })
+    act(() => listener?.({ kind: 'settings', value: 'general' }))
+    const dialog = await screen.findByRole('dialog', { name: en.nav.settings })
+    expect(within(dialog).getByRole('tab', { name: en.preferences.general, selected: true })).toBeInTheDocument()
+    await waitFor(() => expect(call).toHaveBeenCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({ settingsOpen: true })))
+    await userEvent.click(within(dialog).getByRole('tab', { name: en.preferences.templates }))
+    expect(within(dialog).getByRole('tab', { name: en.preferences.templates, selected: true })).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('tab', { name: en.preferences.skills }))
+    expect(within(dialog).getByRole('tab', { name: en.preferences.skills, selected: true })).toBeInTheDocument()
+    act(() => listener?.({ kind: 'navigate', value: '/agents' }))
+    expect(screen.getByTestId('native-location')).toHaveTextContent(/^\/$/)
+    // System menu About uses the same React modal, not a separate route.
+    act(() => listener?.({ kind: 'settings', value: 'about' }))
+    expect(await within(dialog).findByText('v0.4.1')).toBeInTheDocument()
+    expect(screen.getByTestId('native-location')).toHaveTextContent(/^\/$/)
+    await userEvent.click(within(dialog).getByRole('button', { name: en.common.close }))
+    await waitFor(() => expect(call).toHaveBeenCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({ settingsOpen: false })))
+    expect(screen.queryByRole('dialog', { name: en.nav.settings })).not.toBeInTheDocument()
+    act(() => listener?.({ kind: 'navigate', value: '/review' }))
+    await waitFor(() => expect(screen.getByTestId('native-location')).toHaveTextContent('/review'))
     act(() => listener?.({ kind: 'create' }))
     expect(await screen.findByRole('dialog', { name: en.boards.create.title })).toBeInTheDocument()
     act(() => listener?.({ kind: 'navigate', value: 'https://example.com' }))
-    expect(screen.getByTestId('native-location')).toHaveTextContent('/preferences/templates')
+    expect(screen.getByTestId('native-location')).toHaveTextContent('/review')
   })
   it('publishes native Agent monitoring and toggles dispatch through the existing endpoint', async () => {
     const call = vi.fn().mockResolvedValue(undefined)

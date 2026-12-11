@@ -1,6 +1,6 @@
 # Slate 桌面端
 
-桌面程序启动内置 Slate 服务，并在原生 WebView 窗口中打开同一套 React 网页。默认使用 MyGo 宿主：侧栏项目导航、顶部收缩按钮、Agent 状态监控、原生系统菜单与设置弹窗均由 Go 原生 UI 绘制；看板、聊天、交付、定时任务以及模板/Skill 等业务编辑器继续使用内嵌的 React WebView。可通过 `SLATE_DESKTOP_HOST=wails` 构建旧宿主用于对照，或在 MyGo 桌面端启动前设置 `SLATE_DESKTOP_WEB_ONLY=1` 临时恢复纯 WebView 界面以排查兼容问题。详见 [MyGo 宿主实验报告](../docs/desktop-mygo-experiment.md)（报告测量的是原生宿主实验阶段，不包括新原生 UI）。它和独立服务默认都读取 `~/.slate-kanban/config.toml`，共享 SQLite、附件目录和端口配置。一个配置目录同一时间由一个 Slate 进程使用。切换启动方式前，先退出正在运行的 Slate 应用或独立服务。独立服务仍可用 `-conf` 指定其他配置目录。要同时使用独立的 SQLite 数据库，在自定义配置中填写该数据库的绝对路径。
+桌面程序启动内置 Slate 服务，并在原生 WebView 窗口中打开同一套 React 网页。默认使用 MyGo 宿主：窗口、系统菜单与托盘由 MyGo 负责，侧栏项目导航、顶部收缩按钮和 Agent 状态监控由 Go 原生 UI 绘制；设置弹窗恢复原有 React 设计，与看板、聊天、交付、定时任务以及模板/Skill 等业务编辑器共用内嵌的 React WebView。可通过 `SLATE_DESKTOP_HOST=wails` 构建旧宿主用于对照，或在 MyGo 桌面端启动前设置 `SLATE_DESKTOP_WEB_ONLY=1` 临时恢复纯 WebView 界面以排查兼容问题。详见 [MyGo 宿主实验报告](../docs/desktop-mygo-experiment.md)（报告测量的是原生宿主实验阶段，不包括新原生 UI）。它和独立服务默认都读取 `~/.slate-kanban/config.toml`，共享 SQLite、附件目录和端口配置。一个配置目录同一时间由一个 Slate 进程使用。切换启动方式前，先退出正在运行的 Slate 应用或独立服务。独立服务仍可用 `-conf` 指定其他配置目录。要同时使用独立的 SQLite 数据库，在自定义配置中填写该数据库的绝对路径。
 
 macOS 关掉窗口后，Slate 仍在状态栏运行。点击状态栏的 Slate 图标可查看最近有活动的卡片，选中一张即可回到窗口并打开卡片详情。要关闭内置服务，请从菜单退出 Slate。网页和原生菜单均可使用简体中文、繁體中文、日文和英文，语言在应用的设置中修改。
 

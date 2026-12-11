@@ -61,6 +61,7 @@ export function AppShell() {
   const { t } = useTranslation()
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 640)
   const [creating, setCreating] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const { search } = useLocation()
   const onAgents = useMatch('/agents') !== null
   const boardMatch = useMatch('/b/:boardId/*')
@@ -181,7 +182,12 @@ export function AppShell() {
           <CreateBoardDialog open={creating} onOpenChange={setCreating} />
         </Suspense>
       )}
-      {native && <Suspense fallback={null}><NativeShellBridge boards={boards} boardId={boardId} agentsSearch={agentsSearch} onCreate={() => setCreating(true)} /></Suspense>}
+      {native && <>
+        <AppSettingsButton native onOpenChange={setSettingsOpen} />
+        <Suspense fallback={null}>
+          <NativeShellBridge boards={boards} boardId={boardId} agentsSearch={agentsSearch} settingsOpen={settingsOpen} onCreate={() => setCreating(true)} />
+        </Suspense>
+      </>}
       <UpdatePrompt />
     </div>
   )
