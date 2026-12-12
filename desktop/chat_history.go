@@ -45,6 +45,7 @@ type chatHistoryItem struct {
 type chatHistoryRecord struct {
 	chatHistoryItem
 	Messages []chatMessage `json:"messages"`
+	Usage    *chatUsage    `json:"usage,omitempty"`
 }
 
 type chatSourceRoot struct {
@@ -125,6 +126,19 @@ func (c *chatHistoryRecord) add(role, text string) {
 	if role != "user" && role != "assistant" || strings.TrimSpace(text) == "" {
 		return
 	}
+	if role == "user" {
+		text, _, _ = strings.Cut(text, chatContextMarker)
+	}
+	if role == "assistant" {
+		prose, payload := splitChatTaskReply(text)
+		var request chatTaskRequest
+		if json.Unmarshal([]byte(payload), &request) == nil && request.Turn != "" {
+			text = prose
+		}
+	}
+	if strings.TrimSpace(text) == "" {
+		return
+	}
 	if c.Title == "" && role == "user" {
 		c.Title = clipChatText(strings.Join(strings.Fields(text), " "), 100)
 	}
@@ -182,6 +196,11 @@ func readNativeChat(path, host string, reader io.Reader, updated time.Time, inde
 		if row["isSidechain"] == true {
 			continue
 		}
+		if !indexOnly {
+			if usage := chatHistoryUsage(host, row); usage != nil {
+				c.Usage = usage
+			}
+		}
 		typ := stringValue(row, "type")
 		payload := mapValue(row, "payload")
 		var role, text, entryID, parentID string
@@ -199,6 +218,7 @@ func readNativeChat(path, host string, reader io.Reader, updated time.Time, inde
 			}
 			if typ == "event_msg" && stringValue(payload, "type") == "user_message" && codexUserTitle == "" {
 				if msg := strings.TrimSpace(stringValue(payload, "message")); msg != "" && !codexContextMessage(msg) {
+					msg, _, _ = strings.Cut(msg, chatContextMarker)
 					codexUserTitle = clipChatText(strings.Join(strings.Fields(msg), " "), 100)
 				}
 			}

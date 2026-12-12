@@ -164,7 +164,12 @@ printf '%s\n' '{"type":"thread.started","thread_id":"` + id + `"}' '{"type":"ite
 	}
 	t.Setenv("PATH", bin)
 	b := &chatBridge{config: root, roots: []chatSourceRoot{{"codex", root}}, ctx: t.Context()}
-	res, err := b.run(t.Context(), chatTurn{Profile: dispatchProfile{Host: "codex"}, SourceID: chatID("codex", history, id), Prompt: "Continue planning"})
+	turn := chatTurn{Profile: dispatchProfile{Host: "codex"}, SourceID: chatID("codex", history, id), Prompt: "Continue planning"}
+	if _, err := b.run(t.Context(), turn); err == nil || err.Error() != "choose a chat tool and model" {
+		t.Fatalf("missing model must be rejected: %v", err)
+	}
+	turn.Profile.Model = "test-model"
+	res, err := b.run(t.Context(), turn)
 	if err != nil || res.NativeID != id || res.Reply != "Plan continued" {
 		t.Fatalf("%+v %v", res, err)
 	}

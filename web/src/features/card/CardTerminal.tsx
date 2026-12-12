@@ -89,7 +89,7 @@ function TerminalOutput({ bridge, boardId, cardId }: { bridge: string; boardId: 
       {!!data?.runs.length && (
         <div className="flex flex-wrap items-center gap-2">
           <select
-            className="h-8 min-w-0 max-w-full rounded-md border bg-background px-2"
+            className="native-select h-8 min-w-0 max-w-full border bg-background ps-2"
             aria-label={t('card.terminal.run')}
             value={data.runs.some((run) => run.id === runId) ? runId : 0}
             onChange={(event) => {

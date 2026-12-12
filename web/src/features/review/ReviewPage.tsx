@@ -55,7 +55,7 @@ export default function ReviewPage(){
   return <div className="mx-auto w-full max-w-5xl space-y-6 p-5 sm:p-8">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-display font-semibold">{t('review.title')}</h1><p className="text-ui text-muted-foreground">{t('review.subtitle')}</p></div>
-      <select className="h-9 rounded-lg border bg-field px-3" aria-label={t('nav.boards')} value={boardFilter} onChange={e=>setBoardFilter(Number(e.target.value))}>
+      <select className="native-select h-9 border bg-field ps-3" aria-label={t('nav.boards')} value={boardFilter} onChange={e=>setBoardFilter(Number(e.target.value))}>
         <option value={0}>{t('nav.allBoards')}</option>{boards.data?.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}
       </select>
     </header>

@@ -87,7 +87,7 @@ export function GeneralSection({ board }: Props) {
         </div>
         <label className="grid gap-1.5 text-ui font-medium">
           {t('chat.reviewRiskPolicy')}
-          <select value={riskPolicy} onChange={e=>setRiskPolicy(e.target.value as typeof riskPolicy)} className="h-9 rounded-lg border bg-field px-2 font-normal">
+          <select value={riskPolicy} onChange={e=>setRiskPolicy(e.target.value as typeof riskPolicy)} className="native-select h-9 border bg-field ps-2 font-normal">
             <option value="high">{t('chat.highOnly')}</option>
             <option value="medium">{t('chat.mediumAndHigh')}</option>
             <option value="all">{t('chat.allRisks')}</option>

@@ -21,7 +21,7 @@ interface Props {
 
 const THEME_CHOICES = ['light', 'dark', 'system'] as const satisfies readonly ThemeChoice[]
 
-const controlClass = 'h-9 w-full max-w-56 rounded-lg border border-input bg-field px-2.5 text-ui outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/25'
+const controlClass = 'native-select h-9 w-full max-w-56 border border-input bg-field ps-2.5 text-ui outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/25'
 
 export default function AppSettingsDialog({ tab, native = false, onTabChange, onClose, onCloseAutoFocus }: Props) {
   const { t } = useTranslation()

@@ -24,13 +24,13 @@ export function TaskDraftPanel({boards,columns,boardId,columnId,setBoard,setColu
     </div>
     <p className="text-xs text-muted-foreground">{t('chat.draftHint')}</p>
     <label className="grid gap-1 text-xs">{t('nav.boards')}
-      <select className="h-8 rounded-lg border bg-field px-2 text-ui" value={boardId} onChange={e=>setBoard(Number(e.target.value))} disabled={busy}>
+      <select className="native-select h-8 border bg-field ps-2 text-ui" value={boardId} onChange={e=>setBoard(Number(e.target.value))} disabled={busy}>
         <option value={0}>{t('chat.selectProject')}</option>
         {boards.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}
       </select>
     </label>
     <label className="grid gap-1 text-xs">{t('chat.targetColumn')}
-      <select className="h-8 rounded-lg border bg-field px-2 text-ui" value={columnId} onChange={e=>setColumn(Number(e.target.value))} disabled={busy}>
+      <select className="native-select h-8 border bg-field ps-2 text-ui" value={columnId} onChange={e=>setColumn(Number(e.target.value))} disabled={busy}>
         <option value={0}>{t('chat.selectColumn')}</option>{columns.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
       </select>
     </label>
@@ -47,7 +47,7 @@ export function TaskDraftPanel({boards,columns,boardId,columnId,setBoard,setColu
         <Textarea aria-label={t('chat.taskDescription')} placeholder={t('chat.taskDescription')} rows={3} value={d.description} disabled={busy||!!d.createdId} onChange={e=>update(d.id,{description:e.target.value})}/>
         <Textarea aria-label={t('chat.acceptance')} placeholder={t('chat.acceptance')} rows={3} value={d.acceptance} disabled={busy||!!d.createdId} onChange={e=>update(d.id,{acceptance:e.target.value})}/>
         <label className="grid gap-1 text-xs">{t('chat.risk')}
-          <select className="h-8 rounded-lg border bg-field px-2 text-ui" value={d.risk} disabled={busy||!!d.createdId} onChange={e=>update(d.id,{risk:e.target.value as Risk})}>
+          <select className="native-select h-8 border bg-field ps-2 text-ui" value={d.risk} disabled={busy||!!d.createdId} onChange={e=>update(d.id,{risk:e.target.value as Risk})}>
             <option value="low">{t('chat.lowRisk')}</option><option value="medium">{t('chat.mediumRisk')}</option><option value="high">{t('chat.highRisk')}</option>
           </select>
         </label>

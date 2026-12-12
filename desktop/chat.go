@@ -21,6 +21,7 @@ import (
 
 type chatBridge struct {
 	metrics    *dispatchTranscripts
+	createTask chatCardCreator
 	core       dispatchCore
 	path       string
 	config     string
@@ -87,15 +88,20 @@ func chatPageOffset(r *http.Request) int {
 }
 
 type chatTurn struct {
-	Profile   dispatchProfile `json:"profile"`
-	SourceID  string          `json:"source_id"`
-	Directory string          `json:"directory"`
-	Prompt    string          `json:"prompt"`
+	Profile     dispatchProfile `json:"profile"`
+	SourceID    string          `json:"source_id"`
+	Directory   string          `json:"directory"`
+	Prompt      string          `json:"prompt"`
+	Skills      []string        `json:"skills,omitempty"`
+	TaskBoardID int64           `json:"task_board_id,omitempty"`
 }
 type chatTurnResult struct {
-	ID       string `json:"id"`
-	NativeID string `json:"native_id"`
-	Reply    string `json:"reply"`
+	ID        string           `json:"id"`
+	NativeID  string           `json:"native_id"`
+	Reply     string           `json:"reply"`
+	Usage     *chatUsage       `json:"usage,omitempty"`
+	Task      *chatCreatedTask `json:"task,omitempty"`
+	TaskError string           `json:"task_error,omitempty"`
 }
 
 // chatCommand builds an ordinary read-only planning conversation, not a
@@ -185,6 +191,9 @@ func chatReply(host string, raw []byte) (id, reply string) {
 }
 
 func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, error) {
+	if input.Profile.Host == "" || strings.TrimSpace(input.Profile.Model) == "" {
+		return chatTurnResult{}, errors.New("choose a chat tool and model")
+	}
 	if strings.TrimSpace(input.Prompt) == "" || len(input.Prompt) > 256<<10 || !input.Profile.valid(ctx) || dispatchHostSpec(input.Profile.Host) == nil {
 		return chatTurnResult{}, errors.New("invalid chat request")
 	}
@@ -198,14 +207,42 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 	defer func() { b.mu.Lock(); b.running = false; b.indexed = time.Time{}; b.mu.Unlock() }()
 	var source *chatHistoryItem
 	dir := input.Directory
+	localContext, err := chatSkillContext(input.Skills, chatHomeDir())
+	if err != nil {
+		return chatTurnResult{}, err
+	}
+	var taskNonce string
+	if input.TaskBoardID != 0 {
+		if input.TaskBoardID < 0 || b.core == nil || b.createTask == nil {
+			return chatTurnResult{}, errors.New("invalid task project")
+		}
+		board, err := b.core.BoardSnapshot(ctx, input.TaskBoardID)
+		if err != nil {
+			return chatTurnResult{}, err
+		}
+		dir = board.ProjectPath
+		var taskContext string
+		taskContext, taskNonce = chatTaskContext(input.TaskBoardID, board.Name)
+		localContext += taskContext
+	}
+	if localContext != "" {
+		input.Prompt += chatContextMarker + "Context selected in Slate for this message:" + localContext
+		if len(input.Prompt) > 256<<10 {
+			return chatTurnResult{}, errors.New("message and selected skills exceed the chat context limit")
+		}
+	}
 	if input.SourceID != "" {
 		b.history(true) // Recheck ownership before continuing a native session.
 		item, ok := b.item(input.SourceID)
 		if !ok || !item.Resumable || item.Host != input.Profile.Host {
 			return chatTurnResult{}, errors.New("source is not resumable with the selected tool")
 		}
+		if input.TaskBoardID != 0 && item.Directory != "" && filepath.Clean(dir) != filepath.Clean(item.Directory) &&
+			!(dir == "" && filepath.Clean(item.Directory) == filepath.Join(b.config, "chat-workspace")) {
+			return chatTurnResult{}, errors.New("start a new chat to create tasks for a different project")
+		}
 		source = &item
-		if item.Directory != "" {
+		if item.Directory != "" && (input.TaskBoardID == 0 || dir == item.Directory) {
 			dir = item.Directory
 		}
 	}
@@ -286,7 +323,22 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 	if source != nil && source.NativeID != id {
 		return chatTurnResult{}, errors.New("the tool returned a different session ID")
 	}
-	return chatTurnResult{ID: chatID(input.Profile.Host, "", id), NativeID: id, Reply: reply}, nil
+	result := chatTurnResult{ID: chatID(input.Profile.Host, "", id), NativeID: id, Reply: reply, Usage: chatReplyUsage(input.Profile.Host, out.Bytes())}
+	if taskNonce != "" {
+		prose, payload := splitChatTaskReply(reply)
+		result.Reply = prose
+		if payload != "" {
+			task, err := createChatTask(ctx, b.createTask, input.TaskBoardID, input.Profile.Host+"/"+result.ID, taskNonce, payload)
+			if err != nil {
+				result.TaskError = err.Error()
+			} else {
+				result.Task = task
+			}
+		} else if prose != reply {
+			result.TaskError = "invalid task request for this turn"
+		}
+	}
+	return result, nil
 }
 
 func (b *chatBridge) wrap(origin string, next http.Handler) http.Handler {
@@ -314,6 +366,8 @@ func (b *chatBridge) wrap(origin string, next http.Handler) http.Handler {
 					return
 				}
 				writeDispatchJSON(w, b.metrics.metricsSnapshot())
+			case "skills":
+				writeDispatchJSON(w, localChatSkills(chatHomeDir()))
 			case "hosts":
 				writeDispatchJSON(w, chatHostList())
 			case "models":
@@ -376,7 +430,7 @@ func (b *chatBridge) wrap(origin string, next http.Handler) http.Handler {
 					// Newest page first; clients request earlier pages by offset.
 					end := max(0, len(record.Messages)-chatPageOffset(r))
 					start := max(0, end-50)
-					writeDispatchJSON(w, map[string]any{"item": item, "messages": record.Messages[start:end], "more": start > 0})
+					writeDispatchJSON(w, map[string]any{"item": item, "messages": record.Messages[start:end], "more": start > 0, "usage": record.Usage})
 					return
 				}
 				http.NotFound(w, r)

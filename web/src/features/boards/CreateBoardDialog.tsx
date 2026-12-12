@@ -137,7 +137,7 @@ function CreateBoardForm({ onDone }: FormProps) {
         <Label htmlFor="board-template">{t('boards.create.template')}</Label>
         <select
           id="board-template"
-          className="h-9 w-full rounded-lg border border-input bg-field px-2.5 text-ui outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/25"
+          className="native-select h-9 w-full border border-input bg-field ps-2.5 text-ui outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/25"
           value={template}
           onChange={(e) => setTemplate(e.target.value)}
         >

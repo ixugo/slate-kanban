@@ -292,7 +292,7 @@ function WebhookDialog({ boardId, columns, initial, onClose, onSaved }: DialogPr
           </Field>
           <Field label={t('settings.webhooks.type')}>
             <select
-              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+              className="native-select w-full border border-input bg-background ps-3 py-2 text-sm"
               value={values.type}
               onChange={(e) => setValues({ ...values, type: e.target.value as WebhookType })}
             >

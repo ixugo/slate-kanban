@@ -83,6 +83,7 @@ func startService(bc conf.Bootstrap, build app.BuildInfo, language *desktopLangu
 		handler = dispatch.wrap(origin, handler)
 		chat = newChatBridge(closing, bc.Runtime.ConfigDir, services.Kanban)
 		chat.metrics = &dispatch.transcripts
+		chat.createTask = services.Kanban.CreateCard
 		handler = chat.wrap(origin, handler)
 		if runtime.GOOS == "darwin" {
 			menu = newDesktopMenuBridge()

@@ -1,8 +1,10 @@
 // 看板页顶栏：名称、搜索与筛选、活动、归档、实时状态。
 
 import type { RefObject } from 'react'
-import { ActivityIcon, ArchiveIcon, EllipsisIcon, LayoutGridIcon, ListIcon } from 'lucide-react'
+import { ActivityIcon, ArchiveIcon, EllipsisIcon, LayoutGridIcon, ListIcon, MessageSquarePlusIcon } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
+import { Link } from 'react-router-dom'
+import { useDesktopChat } from '@/lib/useDesktopChat'
 import { useTranslation } from '@/i18n/react'
 import { Button } from '@/components/ui/button'
 import type { Board } from '@/lib/api/types'
@@ -55,6 +57,7 @@ export function BoardToolbar({
   onArchiveOpen,
 }: BoardToolbarProps) {
   const { t } = useTranslation()
+  const desktopChat = useDesktopChat()
   const menuItemClass = 'flex cursor-default items-center gap-2 rounded-lg px-2.5 py-2 outline-none data-highlighted:bg-accent [&_svg]:size-4 [&_svg]:shrink-0'
   return (
     <form
@@ -108,6 +111,13 @@ export function BoardToolbar({
           active={searchActive}
           actions={(
             <>
+              {desktopChat && (
+                <Button asChild variant="outline" size="icon" className="size-9 border-input bg-field">
+                  <Link to={`/chat?board=${board.id}&task=1`} aria-label={t('chat.boardShortcut')} title={t('chat.boardShortcut')}>
+                    <MessageSquarePlusIcon aria-hidden />
+                  </Link>
+                </Button>
+              )}
               <FilterPopover {...filter} />
               <DropdownMenu.Root modal={false}>
                 <DropdownMenu.Trigger asChild>

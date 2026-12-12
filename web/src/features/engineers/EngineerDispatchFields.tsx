@@ -26,7 +26,7 @@ export function EngineerDispatchFields({ bridge, hosts, profile, onChange }: Pro
     if (!profile.effort || !model?.efforts?.length || model.efforts.includes(profile.effort)) return
     onChange({ host: profile.host, model: profile.model, effort: '' })
   }, [profile.effort, profile.host, profile.model, model?.efforts, model?.id, onChange])
-  const selectClass = 'h-9 w-full rounded-lg border bg-field px-2 text-ui'
+  const selectClass = 'native-select h-9 w-full border bg-field ps-2 text-ui'
   const effortClass = effortInvalid ? `${selectClass} border-destructive` : `${selectClass} border-input`
   return (
     <div className="space-y-3">

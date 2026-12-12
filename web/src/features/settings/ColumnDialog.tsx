@@ -102,7 +102,7 @@ export function ColumnDialog({ boardId, columns, column, open, onOpenChange }: P
             onCheckedChange={(v) => setValues({ ...values, isDone: v })}
           />
           <label className="grid gap-1 text-ui font-medium">{t('chat.workflowStage')}
-            <select value={stage} onChange={e=>setStage(e.target.value as WorkflowStage)} className="h-9 rounded-lg border bg-field px-2 font-normal">
+            <select value={stage} onChange={e=>setStage(e.target.value as WorkflowStage)} className="native-select h-9 border bg-field ps-2 font-normal">
               <option value="">{t('chat.workflowDefault')}</option>
               {(['inbox','todo','development','review','done'] as const).map(role=><option key={role} value={role} disabled={others.some(c=>c.workflow_stage===role)}>{t(`chat.stage_${role}`)}</option>)}
             </select>

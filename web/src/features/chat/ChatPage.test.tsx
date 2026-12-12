@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { en } from '@/i18n/locales/en'
 import { renderApp } from '@/test/renderApp'
 import { installFakeApi, type FakeCall } from '@/test/fakeApi'
-import { makeBoard, makeCard, makeSnapshot } from '@/test/factories'
+import { makeBoard, makeSnapshot } from '@/test/factories'
 import ChatPage from './ChatPage'
 import { parseTaskDrafts, draftDescription, chatSource } from './chatDrafts'
 
@@ -17,37 +17,54 @@ afterEach(()=>vi.unstubAllGlobals())
 function setup(route='/chat?board=1') {
   vi.stubGlobal('slateDesktopChat','/chat-bridge')
   const board=makeBoard({id:1,name:'Slate',project_path:'/project'})
-  const response=makeCard({id:4,title:'Build navigation'})
   const api=installFakeApi({
     'GET /api/v1/boards':[board],
     'GET /api/v1/boards/1/snapshot':makeSnapshot(board),
     'GET /chat-bridge':(call:FakeCall)=>{
       const action=call.query.get('action')
       if(action==='hosts')return {body:hosts}
+      if(action==='skills')return {body:[{name:'design-review',description:'Review design',source:'agents'}]}
       if(action==='models')return {body:[{id:'model-test',efforts:['high']}]}
       if(action==='history')return {body:{items:call.query.get('host')==='pi'?[pi]:[source,webSource],more:false}}
       if(action==='messages')return {body:{item:call.query.get('id')===pi.id?pi:source,messages:[{role:'user',text:'Improve navigation'},{role:'assistant',text:'Use a sidebar.'}],more:false}}
       return {status:404}
     },
-    'POST /chat-bridge':{id:source.id,native_id:'native',reply:'[{"title":"Build navigation","description":"Add sidebar","acceptance":["Tests pass"],"risk":"high"}]'},
-    'POST /api/v1/boards/1/cards':response,
+    'POST /chat-bridge': (call:FakeCall)=>({body:{
+      id:source.id,native_id:'native',reply:'The navigation plan is ready.',usage:{used:4200,limit:16000},
+      ...((call.body as {task_board_id?:number}).task_board_id ? {task:{id:4,key:'SLATE-4',board_id:1,title:'Build navigation'}} : {}),
+    }}),
   })
   renderApp(<ChatPage/>,{route})
   return api
+}
+
+async function selectOption(label: string, option: string) {
+  await userEvent.click(screen.getByRole('combobox', { name: label }))
+  await userEvent.click(await screen.findByRole('option', { name: option }))
+}
+
+async function setChatModel() {
+  await userEvent.click(screen.getByRole('button',{name:en.chat.model}))
+  await selectOption(en.chat.tool, 'Codex')
+  await userEvent.click(await screen.findByRole('button',{name:'model-test'}))
+  await userEvent.keyboard('{Escape}')
 }
 
 describe('Chat workspace',()=>{
   it('automatically loads and filters history by native host, then restores the selected session',async()=>{
     const api=setup()
     await screen.findByRole('button',{name:/Discuss navigation/})
-    await userEvent.selectOptions(screen.getByRole('combobox',{name:en.chat.historyTool}),'pi')
+    await selectOption(en.chat.historyTool, 'Pi')
     await userEvent.click(await screen.findByRole('button',{name:/Pi history/}))
     await screen.findByText('Use a sidebar.')
-    expect(screen.getByRole('combobox',{name:en.chat.tool})).toHaveValue('pi')
-    await userEvent.selectOptions(screen.getByRole('combobox',{name:en.chat.historyTool}),'codex')
+    await userEvent.click(screen.getByRole('button',{name:en.chat.model}))
+    expect(screen.getByRole('combobox',{name:en.chat.tool})).toHaveTextContent(en.chat.chooseTool)
+    await userEvent.keyboard('{Escape}')
+    await selectOption(en.chat.historyTool, 'Codex')
     await userEvent.click(await screen.findByRole('button',{name:/Discuss navigation/}))
     await userEvent.type(screen.getByRole('textbox',{name:en.chat.prompt}),'Continue planning')
-    await userEvent.type(screen.getByRole('combobox',{name:en.chat.model}),'model-test')
+    await setChatModel()
+    expect(screen.getByRole('button',{name:en.chat.model})).toHaveTextContent('model-test')
     await userEvent.click(screen.getByRole('button',{name:en.chat.send}))
     await waitFor(()=>expect(api.count('POST /chat-bridge')).toBe(1))
     expect(api.calls.find(c=>c.method==='POST'&&c.path==='/chat-bridge')?.body).toMatchObject({
@@ -58,28 +75,33 @@ describe('Chat workspace',()=>{
   it('only shows native tools and native history; old web providers are excluded',async()=>{
     const api=setup('/chat?host=chatgpt')
     await screen.findByRole('button',{name:/Discuss navigation/})
-    expect(screen.getByRole('combobox',{name:en.chat.historyTool})).toHaveValue('codex')
+    expect(screen.getByRole('combobox',{name:en.chat.historyTool})).toHaveTextContent('Codex')
     expect(screen.queryByRole('option',{name:'ChatGPT'})).not.toBeInTheDocument()
     expect(screen.queryByRole('button',{name:/Imported ChatGPT conversation/})).not.toBeInTheDocument()
     expect(api.calls.some(c=>c.query.get('action')==='sources')).toBe(false)
   })
 
-  it('requires explicit approval of generated drafts before creating a risk-classified task',async()=>{
-    const api=setup('/chat?board=1&session='+source.id+'&host=codex')
-    await screen.findByText('Use a sidebar.')
-    const generate=await screen.findByRole('button',{name:en.chat.generate})
-    await waitFor(()=>expect(generate).toBeEnabled())
-    await userEvent.click(generate)
-    const title=await screen.findByRole('textbox',{name:en.chat.taskTitle})
-    expect(title).toHaveValue('Build navigation')
-    expect(api.count('POST /api/v1/boards/1/cards')).toBe(0)
-    await userEvent.click(screen.getByRole('button',{name:'Review and create 1 tasks'}))
-    await waitFor(()=>expect(api.count('POST /api/v1/boards/1/cards')).toBe(1))
-    expect(api.calls.find(c=>c.path==='/api/v1/boards/1/cards')?.body).toMatchObject({
-      title:'Build navigation',risk:'high',human_only:true,column_id:1,
-      description: expect.stringContaining('Slate chat: codex/'+source.id),
+  it('activates task mode from a board link and sends the selected local skill',async()=>{
+    const api=setup('/chat?board=1&task=1')
+    await screen.findByRole('button',{name:/Discuss navigation/})
+    await waitFor(() => expect(screen.getByRole('combobox',{name:en.chat.selectProject})).toHaveTextContent('Slate'))
+    expect(screen.getByRole('button',{name:en.chat.taskMode})).toHaveAttribute('aria-pressed','true')
+    expect(screen.queryByRole('button',{name:en.chat.generate})).not.toBeInTheDocument()
+    const input=screen.getByRole('textbox',{name:en.chat.prompt})
+    await userEvent.type(input,'/des')
+    expect(await screen.findByRole('option',{name:/design-review/})).toBeInTheDocument()
+    await userEvent.keyboard('{Enter}')
+    await screen.findByRole('button',{name:'Remove design-review'})
+    await userEvent.type(input,'Create a card for navigation')
+    expect(screen.getByRole('button',{name:en.chat.send})).toBeDisabled()
+    await setChatModel()
+    await userEvent.click(screen.getByRole('button',{name:en.chat.send}))
+    await waitFor(()=>expect(api.count('POST /chat-bridge')).toBe(1))
+    expect(api.calls.find(c=>c.method==='POST'&&c.path==='/chat-bridge')?.body).toMatchObject({
+      task_board_id:1,skills:['design-review'],prompt:'Create a card for navigation',
     })
-    await screen.findByText(en.chat.created)
+    expect(await screen.findByRole('link',{name:/SLATE-4.*Build navigation/})).toHaveAttribute('href','/b/1?card=4')
+    expect(screen.getByRole('img',{name:'4,200 / 16,000 context tokens'})).toBeInTheDocument()
   })
 
   it('does not expose the native chat interface in a regular browser',()=>{

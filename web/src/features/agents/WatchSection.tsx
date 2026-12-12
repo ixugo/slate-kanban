@@ -47,7 +47,7 @@ export function WatchSection({ guide, board, boards, error, isPending, locked, i
             value={board?.id ?? ''}
             disabled={locked || boards.length === 0}
             onChange={(e) => onSelect(e.target.value)}
-            className="h-9 min-w-0 rounded-xl border border-input bg-background px-3 text-ui"
+            className="native-select h-9 min-w-0 border border-input bg-background ps-3 text-ui"
           >
             <option value="" disabled>
               {boards.length > 0 ? t('agents.watch.selectBoard') : t('boards.empty.title')}

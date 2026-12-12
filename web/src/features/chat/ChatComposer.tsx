@@ -1,0 +1,210 @@
+import { useId, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Popover } from 'radix-ui'
+import { ArrowUpIcon, ChevronDownIcon, FolderIcon, ListChecksIcon, SquareIcon, XIcon } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
+import { useTranslation } from '@/i18n/react'
+import type { Board } from '@/lib/api/types'
+import { cn } from '@/lib/utils'
+import { chatSkills, type ChatHost, type ChatSkill, type ChatUsage, type DispatchModel, type DispatchProfile } from './chatApi'
+
+const field = 'h-9 w-full min-w-0 rounded-lg border bg-field px-2 text-ui outline-none focus-visible:ring-2 focus-visible:ring-ring'
+
+interface Props {
+  bridge: string
+  prompt: string
+  setPrompt: (prompt: string) => void
+  tools: ChatHost[]
+  models: DispatchModel[]
+  profile: DispatchProfile
+  setProfile: (profile: DispatchProfile) => void
+  efforts: string[]
+  skills: ChatSkill[]
+  setSkills: (skills: ChatSkill[]) => void
+  boards: Board[]
+  boardId: number
+  setBoardId: (id: number) => void
+  taskMode: boolean
+  setTaskMode: (enabled: boolean) => void
+  busy: boolean
+  canSend: boolean
+  send: () => void
+  stop: () => void
+  usage?: ChatUsage
+}
+
+export function ChatComposer(p: Props) {
+  const { t } = useTranslation()
+  const listId = useId()
+  const input = useRef<HTMLTextAreaElement>(null)
+  const [caret, setCaret] = useState(0)
+  const [suppressed, setSuppressed] = useState(false)
+  const [active, setActive] = useState(0)
+  const [modelOpen, setModelOpen] = useState(false)
+  const slash = /(?:^|\s)\/([\p{L}\p{N}_.-]*)$/u.exec(p.prompt.slice(0, caret))
+  const showSkills = Boolean(slash && !suppressed && !p.busy)
+  const catalog = useQuery({
+    queryKey: ['chat-skills', p.bridge],
+    queryFn: ({ signal }) => chatSkills(p.bridge, signal),
+    enabled: showSkills,
+    staleTime: 15000,
+  })
+  const matches = (catalog.data ?? []).filter(skill =>
+    !p.skills.some(selected => selected.name === skill.name) &&
+    (skill.name + ' ' + (skill.description ?? '')).toLowerCase().includes(slash?.[1]?.toLowerCase() ?? ''),
+  ).slice(0, 8)
+  const activeIndex = Math.min(active, Math.max(0, matches.length - 1))
+  function chooseSkill(skill: ChatSkill) {
+    if (!slash || p.skills.length >= 4) return
+    const start = caret - slash[1].length - 1
+    p.setPrompt(p.prompt.slice(0, start) + p.prompt.slice(caret))
+    p.setSkills([...p.skills, skill])
+    setCaret(start)
+    setSuppressed(true)
+    requestAnimationFrame(() => {
+      input.current?.focus()
+      input.current?.setSelectionRange(start, start)
+    })
+  }
+
+  const progress = p.usage?.limit ? Math.min(100, p.usage.used / p.usage.limit * 100) : undefined
+  const projectName = p.boards.find(board => board.id === p.boardId)?.name ?? t('chat.general')
+  const toolAvailable = p.tools.some(tool => tool.id === p.profile.host && tool.available)
+  const usageLabel = p.usage
+    ? (p.usage.limit ? t('chat.tokenBudget', { used: p.usage.used.toLocaleString(), limit: p.usage.limit.toLocaleString() }) : t('chat.tokensUsed', { used: p.usage.used.toLocaleString() }))
+    : t('chat.tokensUnknown')
+
+  return <form className="relative rounded-[26px] border border-input bg-card px-3 py-2.5 shadow-card"
+    onSubmit={event => { event.preventDefault(); p.send() }}>
+    {showSkills && <div className="absolute inset-x-0 bottom-[calc(100%+8px)] z-20 overflow-hidden rounded-2xl border bg-popover p-1.5 shadow-float">
+      <div className="px-2.5 py-1.5 text-xs font-medium text-muted-foreground">{t('chat.localSkills')}</div>
+      {catalog.isPending && <p className="px-2.5 py-2 text-xs text-muted-foreground">{t('common.loading')}</p>}
+      {catalog.isError && <p className="px-2.5 py-2 text-xs text-destructive">{t('chat.failed')}</p>}
+      {catalog.isSuccess && !matches.length && <p className="px-2.5 py-2 text-xs text-muted-foreground">{t('chat.noSkills')}</p>}
+      {p.skills.length >= 4 && <p className="px-2.5 py-2 text-xs text-muted-foreground">{t('chat.skillLimit')}</p>}
+      <div id={listId} role="listbox" aria-label={t('chat.localSkills')} className="max-h-56 overflow-auto">
+        {p.skills.length < 4 && matches.map((skill, index) => <button key={skill.name} id={listId+'-'+index}
+          type="button" role="option" aria-selected={index === activeIndex} onMouseDown={event => event.preventDefault()}
+          onMouseEnter={() => setActive(index)} onClick={() => chooseSkill(skill)}
+          className={cn('flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left', index === activeIndex && 'bg-secondary')}>
+          <span className="min-w-0"><span className="block truncate text-ui font-medium">{skill.name}</span>
+            {skill.description && <span className="block truncate text-xs text-muted-foreground">{skill.description}</span>}</span>
+          <span className="shrink-0 text-xs text-muted-foreground">~/.{skill.source}</span>
+        </button>)}
+      </div>
+    </div>}
+    {p.skills.length > 0 && <div className="flex flex-wrap gap-1 px-1 py-1">
+      {p.skills.map(skill => <button type="button" key={skill.name} disabled={p.busy}
+        onClick={() => p.setSkills(p.skills.filter(selected => selected.name !== skill.name))}
+        aria-label={t('chat.removeSkill', { name: skill.name })}
+        className="flex items-center gap-1.5 rounded-full bg-secondary px-2.5 py-1 text-xs">
+        /{skill.name}<XIcon className="size-3" aria-hidden />
+      </button>)}
+    </div>}
+    <Textarea ref={input} rows={2} className="max-h-48 min-h-14 resize-none border-0 bg-transparent px-2 pt-1.5 shadow-none focus-visible:ring-0"
+      placeholder={t('chat.prompt')} aria-label={t('chat.prompt')} value={p.prompt} disabled={p.busy}
+      aria-controls={showSkills ? listId : undefined} aria-activedescendant={showSkills && matches.length && p.skills.length < 4 ? listId+'-'+activeIndex : undefined}
+      onSelect={event => setCaret(event.currentTarget.selectionStart)}
+      onChange={event => { p.setPrompt(event.target.value); setCaret(event.target.selectionStart); setActive(0); setSuppressed(false) }}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return
+        if (showSkills && event.key === 'Escape') {
+          event.preventDefault(); setSuppressed(true); return
+        }
+        if (showSkills && matches.length && p.skills.length < 4) {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault()
+            setActive((activeIndex + (event.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
+            return
+          }
+          if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault(); chooseSkill(matches[activeIndex]); return
+          }
+        }
+        if (event.key === 'Enter' && !event.shiftKey) {
+          event.preventDefault()
+          if (!showSkills) p.send()
+        }
+      }} />
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Button type="button" size="sm" variant={p.taskMode ? 'secondary' : 'ghost'} aria-pressed={p.taskMode}
+        className={cn('rounded-full', p.taskMode && 'bg-blue-500/12 text-blue-700 hover:bg-blue-500/20 dark:text-blue-300')}
+        disabled={p.busy} onClick={() => p.setTaskMode(!p.taskMode)}>
+        <ListChecksIcon aria-hidden />{t('chat.taskMode')}
+      </Button>
+      <Select value={String(p.boardId)} disabled={p.busy} onValueChange={value => p.setBoardId(Number(value))}>
+        <SelectTrigger size="sm" aria-label={t('chat.selectProject')} title={projectName}
+          className="max-w-48 min-w-0 justify-start gap-1.5 rounded-full border-transparent bg-transparent px-2.5 py-0 font-medium hover:bg-secondary data-[state=open]:bg-secondary [&>svg:last-child]:size-3">
+          <FolderIcon className="size-3.5 text-muted-foreground" aria-hidden />
+          <SelectValue><span className="truncate">{projectName}</span></SelectValue>
+        </SelectTrigger>
+        <SelectContent position="popper" side="top" align="start" sideOffset={8} className="w-60 max-w-[calc(100vw-24px)] border bg-popover">
+          <SelectItem value="0">{t('chat.general')}</SelectItem>
+          {p.boards.map(board => <SelectItem key={board.id} value={String(board.id)}>
+            <span className="min-w-0 break-words">{board.name}</span>
+          </SelectItem>)}
+        </SelectContent>
+      </Select>
+      <div className="ml-auto flex items-center gap-1.5">
+        <Popover.Root open={modelOpen} onOpenChange={setModelOpen}>
+          <Popover.Trigger asChild>
+            <Button type="button" size="sm" variant="ghost" className="max-w-44 rounded-full" disabled={p.busy} aria-label={t('chat.model')}>
+              <span className="truncate">{p.profile.model || t('chat.chooseModel')}</span><ChevronDownIcon className="size-3.5 opacity-70" aria-hidden />
+            </Button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content side="top" align="end" sideOffset={10} collisionPadding={12}
+              className="z-50 w-64 space-y-2.5 rounded-2xl border bg-popover p-3 shadow-float">
+              <div className="grid gap-1 text-xs font-medium">{t('chat.tool')}
+                <Select value={p.profile.host} onValueChange={host => p.setProfile({ host, model: '', effort: '' })}>
+                  <SelectTrigger aria-label={t('chat.tool')} className="w-full rounded-xl">
+                    <SelectValue placeholder={t('chat.chooseTool')} />
+                  </SelectTrigger>
+                  <SelectContent position="popper" className="border bg-popover">
+                    {p.tools.map(tool => <SelectItem key={tool.id} value={tool.id} disabled={!tool.available}>
+                      {tool.name}{!tool.available ? ' · ' + t('chat.unavailable') : ''}
+                    </SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <label className="grid gap-1 text-xs font-medium">{t('chat.model')}
+                <input className={cn(field, 'disabled:opacity-50')} value={p.profile.model} placeholder={t('chat.chooseModel')} disabled={!toolAvailable}
+                  onChange={event => p.setProfile({ ...p.profile, model: event.target.value, effort: '' })} />
+              </label>
+              {p.models.length > 0 && <div className="max-h-36 overflow-y-auto rounded-lg border p-1">
+                {p.models.map(model => <button key={model.id} type="button" title={model.id}
+                  aria-pressed={p.profile.model===model.id} className={cn('block w-full truncate rounded-md px-2 py-1.5 text-left text-ui hover:bg-secondary', p.profile.model===model.id && 'bg-secondary')}
+                  onClick={()=>p.setProfile({...p.profile,model:model.id,effort:''})}>{model.id}</button>)}
+              </div>}
+              {p.efforts.length > 0 && <div className="grid gap-1 text-xs font-medium">{t('chat.effort')}
+                <Select value={p.profile.effort || 'default'} disabled={!p.profile.model.trim()}
+                  onValueChange={effort => p.setProfile({ ...p.profile, effort: effort === 'default' ? '' : effort })}>
+                  <SelectTrigger aria-label={t('chat.effort')} className="w-full rounded-xl"><SelectValue /></SelectTrigger>
+                  <SelectContent position="popper" className="border bg-popover">
+                    <SelectItem value="default">{t('chat.effortDefault')}</SelectItem>
+                    {p.efforts.map(effort => <SelectItem key={effort} value={effort}>{effort}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>}
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
+        <span className="grid size-8 place-items-center text-muted-foreground" title={usageLabel}
+          role="img" aria-label={usageLabel}>
+          <svg viewBox="0 0 24 24" className="size-5" aria-hidden>
+            <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="2.4" opacity=".24" />
+            {p.usage && progress !== 0 && <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="2.4" pathLength="100"
+              strokeDasharray={progress === undefined ? '3 5' : `${progress} 100`} strokeLinecap="round"
+              transform="rotate(-90 12 12)" className="text-blue-600 dark:text-blue-400" />}
+          </svg>
+        </span>
+        {p.busy
+          ? <Button size="icon" variant="secondary" type="button" className="size-9 rounded-full" aria-label={t('chat.stop')} onClick={p.stop}><SquareIcon /></Button>
+          : <Button size="icon" type="submit" className="size-9 rounded-full bg-blue-600 text-white hover:bg-blue-700 disabled:bg-blue-600/40 disabled:opacity-100"
+            aria-label={t('chat.send')} disabled={!p.canSend || !p.prompt.trim()}><ArrowUpIcon /></Button>}
+      </div>
+    </div>
+  </form>
+}
