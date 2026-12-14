@@ -267,7 +267,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 			return err
 		}
 		if final.Outcome == "passed" {
-			return d.completeReviewPassed(ctx, job, latest, final.Summary, before, text, &failureBaseline)
+			return d.completeReviewPassed(ctx, job, latest, final.Summary, before, text, &failureBaseline, stopRenew)
 		}
 		if _, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, final.Summary, markerExt(completedReview)); err != nil {
 			return err

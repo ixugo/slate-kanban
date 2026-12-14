@@ -127,7 +127,7 @@ func rebaseTarget(card *kanban.CardDetail) string {
 
 // completeReviewPassed 处理审查通过的结论：需要合并的分支先留下带审批行的评论再合并，
 // 无代码任务保留技术结论并进入待用户验收。
-func (d *dispatchRun) completeReviewPassed(ctx context.Context, job dispatchJob, card *kanban.CardDetail, summary, head string, text desktopText, baseline **dispatchBlock) error {
+func (d *dispatchRun) completeReviewPassed(ctx context.Context, job dispatchJob, card *kanban.CardDetail, summary, head string, text desktopText, baseline **dispatchBlock, stopRenew func()) error {
 	if strings.HasPrefix(card.Branch, "slate/"+strings.ToLower(card.Key)+"-") {
 		if err := checkIntegrationTarget(ctx, job.project, card); err != nil {
 			return d.recordMergeFailure(ctx, job, err, text)
@@ -138,6 +138,9 @@ func (d *dispatchRun) completeReviewPassed(ctx context.Context, job dispatchJob,
 		return d.recordDispatchFailure(ctx, job, err, text, baseline)
 	}
 	if !merge {
+		// Finish clears our lease before reading the result. A heartbeat in
+		// that gap would cancel the read after a successful handoff.
+		stopRenew()
 		_, err := d.core.FinishCardWithExt(ctx, job.actor(), job.id, kanban.FinishCardInput{NoCode: true, Summary: summary, Version: &card.Version, HumanDigest: kanban.HumanDigest(card.Comments)}, markerExt(completedReview))
 		// A report-only iteration has no Git receipt. Release its dedicated
 		// clean checkout without force, preserving the branch and local files.

@@ -1771,6 +1771,21 @@ func (c *renewCountingCore) ClaimCard(ctx context.Context, actor kanban.Actor, i
 	return c.dispatchCore.ClaimCard(ctx, actor, id, in)
 }
 
+// Keep the response open for several heartbeat periods after the lease is
+// cleared, as happens with a slow post-transaction detail read.
+func (c *renewCountingCore) FinishCardWithExt(ctx context.Context, actor kanban.Actor, id int64, in kanban.FinishCardInput, ext string) (*kanban.CardDetail, error) {
+	card, err := c.dispatchCore.FinishCardWithExt(ctx, actor, id, in, ext)
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(80 * time.Millisecond):
+		return card, nil
+	}
+}
+
 // stallGitCommonDir 在 PATH 最前面放一个 git 包装脚本：查 git 公共目录时先睡 delay 秒再交给真 git，
 // 模拟「访问项目目录被系统授权弹窗卡住」。
 func stallGitCommonDir(t *testing.T, delay string) {
