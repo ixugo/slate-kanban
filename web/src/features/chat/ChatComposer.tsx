@@ -4,6 +4,7 @@ import { Popover } from 'radix-ui'
 import { ArrowUpIcon, ChevronDownIcon, FolderIcon, ListChecksIcon, SquareIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { Textarea } from '@/components/ui/textarea'
 import { useTranslation } from '@/i18n/react'
 import type { Board } from '@/lib/api/types'
@@ -70,6 +71,12 @@ export function ChatComposer(p: Props) {
   }
 
   const progress = p.usage?.limit ? Math.min(100, p.usage.used / p.usage.limit * 100) : undefined
+  const remaining = p.usage?.limit && progress !== undefined
+    ? t('chat.contextRemaining', {
+        percent: 100 - Math.round(progress),
+        count: Math.max(0, p.usage.limit - p.usage.used).toLocaleString(),
+      })
+    : undefined
   const projectName = p.boards.find(board => board.id === p.boardId)?.name ?? t('chat.general')
   const toolAvailable = p.tools.some(tool => tool.id === p.profile.host && tool.available)
   const usageLabel = p.usage
@@ -148,6 +155,26 @@ export function ChatComposer(p: Props) {
         </SelectContent>
       </Select>
       <div className="ml-auto flex items-center gap-1.5">
+        <TooltipProvider delayDuration={150}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="grid size-8 cursor-help place-items-center rounded-full text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                tabIndex={0} role="img" aria-label={usageLabel}>
+                <svg viewBox="0 0 24 24" className="size-5" aria-hidden>
+                  <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="2.4" opacity=".24" />
+                  {p.usage && progress !== 0 && <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="2.4" pathLength="100"
+                    strokeDasharray={progress === undefined ? '3 5' : `${progress} 100`} strokeLinecap="round"
+                    transform="rotate(-90 12 12)" className="text-blue-600 dark:text-blue-400" />}
+                </svg>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="top" sideOffset={8} className="flex-col gap-1 rounded-xl px-3 py-2 text-center shadow-float">
+              <span className="opacity-75">{t('chat.contextWindow')}</span>
+              {remaining && <strong className="font-medium tabular-nums">{remaining}</strong>}
+              <span className="tabular-nums">{usageLabel}</span>
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
         <Popover.Root open={modelOpen} onOpenChange={setModelOpen}>
           <Popover.Trigger asChild>
             <Button type="button" size="sm" variant="ghost" className="max-w-44 rounded-full" disabled={p.busy} aria-label={t('chat.model')}>
@@ -191,18 +218,9 @@ export function ChatComposer(p: Props) {
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
-        <span className="grid size-8 place-items-center text-muted-foreground" title={usageLabel}
-          role="img" aria-label={usageLabel}>
-          <svg viewBox="0 0 24 24" className="size-5" aria-hidden>
-            <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="2.4" opacity=".24" />
-            {p.usage && progress !== 0 && <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="2.4" pathLength="100"
-              strokeDasharray={progress === undefined ? '3 5' : `${progress} 100`} strokeLinecap="round"
-              transform="rotate(-90 12 12)" className="text-blue-600 dark:text-blue-400" />}
-          </svg>
-        </span>
         {p.busy
           ? <Button size="icon" variant="secondary" type="button" className="size-9 rounded-full" aria-label={t('chat.stop')} onClick={p.stop}><SquareIcon /></Button>
-          : <Button size="icon" type="submit" className="size-9 rounded-full bg-blue-600 text-white hover:bg-blue-700 disabled:bg-blue-600/40 disabled:opacity-100"
+          : <Button size="icon" type="submit" className="size-9 rounded-full bg-[#1677ff] text-white hover:bg-[#0067f5] disabled:bg-[#549bff] disabled:opacity-100"
             aria-label={t('chat.send')} disabled={!p.canSend || !p.prompt.trim()}><ArrowUpIcon /></Button>}
       </div>
     </div>

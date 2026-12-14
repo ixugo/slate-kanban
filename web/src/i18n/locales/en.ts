@@ -181,6 +181,8 @@ export const en = {
     removeSkill: "Remove {{name}}",
     tokensUsed: "{{used}} tokens used",
     tokenBudget: "{{used}} / {{limit}} context tokens",
+    contextWindow: 'Context window',
+    contextRemaining: '{{percent}}% remaining · {{count}} tokens',
     tokensUnknown: "Token usage unavailable",
     taskCreated: "Task created",
     taskFailed: "Could not create task: {{error}}",

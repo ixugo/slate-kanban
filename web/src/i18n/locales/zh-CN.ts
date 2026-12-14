@@ -178,6 +178,8 @@ export const zhCN: Messages = {
     removeSkill: "移除 {{name}}",
     tokensUsed: "已使用 {{used}} token",
     tokenBudget: "上下文 {{used}} / {{limit}} token",
+    contextWindow: '上下文窗口',
+    contextRemaining: '剩余 {{percent}}% · {{count}} Token',
     tokensUnknown: "暂未获取 token 用量",
     taskCreated: "已创建任务卡",
     taskFailed: "任务卡创建失败：{{error}}",

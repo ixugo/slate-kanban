@@ -178,6 +178,8 @@ export const ja: Messages = {
     removeSkill: "{{name}} を削除",
     tokensUsed: "使用済み {{used}} トークン",
     tokenBudget: "コンテキスト {{used}} / {{limit}} トークン",
+    contextWindow: 'コンテキストウィンドウ',
+    contextRemaining: '残り {{percent}}% · {{count}} トークン',
     tokensUnknown: "トークン使用量は未取得です",
     taskCreated: "タスクカードを作成しました",
     taskFailed: "タスクの作成に失敗しました：{{error}}",

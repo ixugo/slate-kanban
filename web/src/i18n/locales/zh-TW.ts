@@ -178,6 +178,8 @@ export const zhTW: Messages = {
     removeSkill: "移除 {{name}}",
     tokensUsed: "已使用 {{used}} token",
     tokenBudget: "上下文 {{used}} / {{limit}} token",
+    contextWindow: '上下文視窗',
+    contextRemaining: '剩餘 {{percent}}% · {{count}} Token',
     tokensUnknown: "暫未取得 token 用量",
     taskCreated: "已建立任務卡",
     taskFailed: "任務卡建立失敗：{{error}}",

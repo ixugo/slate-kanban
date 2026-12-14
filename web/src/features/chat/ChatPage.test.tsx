@@ -101,7 +101,9 @@ describe('Chat workspace',()=>{
       task_board_id:1,skills:['design-review'],prompt:'Create a card for navigation',
     })
     expect(await screen.findByRole('link',{name:/SLATE-4.*Build navigation/})).toHaveAttribute('href','/b/1?card=4')
-    expect(screen.getByRole('img',{name:'4,200 / 16,000 context tokens'})).toBeInTheDocument()
+    const ring = screen.getByRole('img',{name:'4,200 / 16,000 context tokens'})
+    await userEvent.hover(ring)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('74% remaining · 11,800 tokens')
   })
 
   it('does not expose the native chat interface in a regular browser',()=>{
