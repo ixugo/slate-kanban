@@ -49,6 +49,18 @@ func startService(bc conf.Bootstrap, build app.BuildInfo, language *desktopLangu
 	// Keep the private WebView origin stable regardless of network sharing.
 	bc.Server.HTTP.Host = "127.0.0.1"
 	host, port := "0.0.0.0", bc.Server.HTTP.Port
+	// On macOS a wildcard socket can coexist with an existing listener
+	// on 127.0.0.1. The WebView would then connect to the other process.
+	if runtime.GOOS == "darwin" && port > 0 {
+		probe, err := net.Listen("tcp4", net.JoinHostPort(bc.Server.HTTP.Host, strconv.Itoa(port)))
+		if errors.Is(err, errAddressInUse) {
+			port = 0
+		} else if err != nil {
+			return nil, fmt.Errorf("Slate 无法检查本机端口: %w", err)
+		} else if err := probe.Close(); err != nil {
+			return nil, err
+		}
+	}
 	listener, err := net.Listen("tcp4", net.JoinHostPort(host, strconv.Itoa(port)))
 	if port != 0 && errors.Is(err, errAddressInUse) {
 		listener, err = net.Listen("tcp4", net.JoinHostPort(host, "0"))
