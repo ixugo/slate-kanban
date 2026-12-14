@@ -4,6 +4,7 @@ package desktop
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -34,5 +35,52 @@ func TestNativeShellSidebarButtonCenter(t *testing.T) {
 		}
 		shell.sidebar.Set(false)
 		view.Frame()
+	}
+}
+
+func TestNativeSidebarSlides(t *testing.T) {
+	shell := newNativeShell()
+	shell.state.Set(nativeSnapshot{Ready: true})
+	view := ui.NewTester(shell.view, 1280, 820)
+	start, ok := view.Find("Chat")
+	if !ok {
+		t.Fatal("missing chat menu")
+	}
+	shell.sidebar.Set(false)
+	view.Frame()
+	view.Advance(95 * time.Millisecond)
+	middle, ok := view.Find("Chat")
+	if !ok || middle.X >= start.X || middle.X <= start.X-nativeSidebarWidth || middle.W != start.W {
+		t.Fatalf("menu must slide without squeezing: start=%+v mid=%+v found=%v", start, middle, ok)
+	}
+	view.Advance(250 * time.Millisecond)
+	if _, ok := view.Find("Chat"); ok {
+		t.Fatal("hidden sidebar still reachable")
+	}
+	shell.sidebar.Set(true)
+	view.Frame()
+	view.Advance(250 * time.Millisecond)
+	if end, ok := view.Find("Chat"); !ok || end != start {
+		t.Fatalf("sidebar did not return: %+v -> %+v", start, end)
+	}
+}
+
+func TestNativeTitleBarFollowsCardOverlay(t *testing.T) {
+	shell := newNativeShell()
+	state := nativeSnapshot{Ready: true}
+	shell.state.Set(state)
+	view := ui.NewTester(shell.view, 960, 700)
+	view.SetDark(true)
+	view.Frame()
+	for _, depth := range []int{0, 1, 2, 1, 0} {
+		state.ModalDepth = depth
+		shell.state.Set(state)
+		view.Frame()
+		view.Advance(350 * time.Millisecond)
+		frame := view.Image()
+		want := []uint8{24, 17, 12}[depth]
+		if got := frame.RGBAAt(600, 20).R; got != want {
+			t.Errorf("depth %d titlebar got %d want %d", depth, got, want)
+		}
 	}
 }

@@ -66,6 +66,7 @@ describe('native desktop shell', () => {
     await waitFor(() => expect(screen.getByTestId('native-location')).toHaveTextContent('/review'))
     act(() => listener?.({ kind: 'create' }))
     expect(await screen.findByRole('dialog', { name: en.boards.create.title })).toBeInTheDocument()
+    await waitFor(() => expect(call).toHaveBeenLastCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({ settingsOpen: false, modalDepth: 1 })))
     act(() => listener?.({ kind: 'navigate', value: 'https://example.com' }))
     expect(screen.getByTestId('native-location')).toHaveTextContent('/review')
   })

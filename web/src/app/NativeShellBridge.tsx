@@ -1,6 +1,6 @@
 // The native shell is a presentation layer. It consumes the same React query
 // cache and sends typed user intents back through the existing router/actions.
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from '@/i18n/react'
@@ -15,6 +15,26 @@ import { type NativeShellAction } from './nativeShell'
 
 let sequence = 0
 const UpdateDialog = lazy(() => import('@/features/update/UpdateDialog'))
+
+// Radix mounts modal overlays in portals under body. Watch the overlays
+// themselves for exit animations without observing editor or terminal updates.
+const overlays = '[data-slot="dialog-overlay"],[data-slot="alert-dialog-overlay"]'
+function watchOverlays(notify: () => void) {
+  const states = new MutationObserver(notify)
+  const scan = () => {
+    states.disconnect()
+    document.querySelectorAll(overlays).forEach(node => states.observe(node, { attributeFilter: ['data-state'] }))
+    notify()
+  }
+  const portals = new MutationObserver(scan)
+  portals.observe(document.body, { childList: true })
+  scan()
+  return () => { portals.disconnect(); states.disconnect() }
+}
+
+function overlayDepth() {
+  return document.querySelectorAll(`:is(${overlays})[data-state="open"]`).length
+}
 
 export function NativeShellBridge({ boards, boardId, agentsSearch, settingsOpen = false, onCreate }: {
   boards?: Board[]; boardId?: number | null; agentsSearch: string; settingsOpen?: boolean; onCreate: () => void
@@ -33,11 +53,12 @@ export function NativeShellBridge({ boards, boardId, agentsSearch, settingsOpen 
   const [problem, setProblem] = useState('')
   const [toggling, setToggling] = useState(false)
   const state = dispatch.state
+  const modalDepth = useSyncExternalStore(watchOverlays, overlayDepth)
 
   const snapshot = JSON.stringify({
     ready: true, route: location.pathname, boardId: boardId ?? 0, agentsSearch,
     boards: (boards ?? []).map(({ id, name }) => ({ id, name })),
-    theme, settingsOpen, update: Boolean(update.data?.has_update), labels: {
+    theme, settingsOpen, modalDepth, update: Boolean(update.data?.has_update), labels: {
       chat: t('nav.chat'), review: t('nav.review'), projects: t('nav.boards'), newProject: t('boards.new'),
       projectSettings: t('board.settings'), agents: t('nav.agents'), schedules: t('nav.schedules'),
       settings: t('nav.settings'), collapse: t('nav.collapseSidebar'), expand: t('nav.expandSidebar'),
@@ -59,7 +80,7 @@ export function NativeShellBridge({ boards, boardId, agentsSearch, settingsOpen 
   useEffect(() => {
     const handle = async (action: NativeShellAction) => {
       // A native sidebar click must not navigate away from a modal editor.
-      if (settingsOpen && action.kind !== 'settings') return
+      if ((settingsOpen || modalDepth > 0) && action.kind !== 'settings') return
       switch (action.kind) {
         case 'navigate': {
           const value = action.value ?? ''
@@ -87,7 +108,7 @@ export function NativeShellBridge({ boards, boardId, agentsSearch, settingsOpen 
       }
     }
     return window.mygo?.on('slate:native-action', action => void handle(action))
-  }, [navigate, onCreate, settingsOpen, onAgents, toggling, dispatch, label, update.data, client])
+  }, [navigate, onCreate, settingsOpen, modalDepth, onAgents, toggling, dispatch, label, update.data, client])
 
   return updateInfo && <Suspense fallback={null}><UpdateDialog info={updateInfo} onClose={() => setUpdateInfo(null)} /></Suspense>
 }

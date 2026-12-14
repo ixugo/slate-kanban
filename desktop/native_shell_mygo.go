@@ -6,9 +6,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"reflect"
 	"runtime"
 	"strconv"
+	"time"
+
+	"slate-kanban/web/icons"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -35,10 +39,15 @@ type nativeSnapshot struct {
 	AgentsSearch string            `json:"agentsSearch"`
 	Boards       []nativeBoard     `json:"boards"`
 	Theme        string            `json:"theme"`
+	ModalDepth   int               `json:"modalDepth"`
 	SettingsOpen bool              `json:"settingsOpen"`
 	Update       bool              `json:"update"`
 	Labels       map[string]string `json:"labels"`
 	Dispatch     nativeDispatch    `json:"dispatch"`
+}
+
+func (data nativeSnapshot) modalOpen() bool {
+	return data.SettingsOpen || data.ModalDepth > 0
 }
 
 func (data nativeSnapshot) text(key, fallback string) string {
@@ -118,7 +127,7 @@ func (a *nativeShell) reset() {
 
 func (a *nativeShell) send(kind, value string) {
 	data := a.state.Peek()
-	if !data.Ready || (data.SettingsOpen && kind != "settings") {
+	if !data.Ready || (data.modalOpen() && kind != "settings") {
 		return
 	}
 	if view := a.web.Peek(); view != nil {
@@ -154,31 +163,29 @@ var (
 	nativeItem       = s.Of(s.Height(36), s.Padding(0, 10), s.Gap(10), s.Radius(9), s.Justify(s.Start), s.Align(s.Center), s.BorderWidth(0), s.TextColor(nativeText), s.Background(s.Transparent), s.Hover(s.Background(nativeHover)), s.Pressed(s.Background(nativeSelection)), s.FocusVisible(s.BorderColor(nativeFocus), s.BorderWidth(1)))
 	nativeSelected   = s.Of(nativeItem, s.Background(nativeSelection), s.Hover(s.Background(nativeSelection)))
 	nativeDivider    = s.Of(s.Height(1), s.Background(nativeBorder), s.NoShrink(true))
-	nativeModalShade = s.Of(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.Background(s.RGBA(0, 0, 0, .30)))
+	nativeModalShade = s.Of(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0))
 )
 
-func iconPath(path string) *ui.SVG {
-	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">` + path + `</svg>`))
-}
-
-var nativeIcons = map[string]*ui.SVG{
-	"chat":      iconPath(`<path d="M21 15a3 3 0 0 1-3 3H8l-5 3V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3z"/>`),
-	"review":    iconPath(`<rect x="5" y="5" width="14" height="16" rx="2"/><rect x="9" y="2" width="6" height="5" rx="1"/><path d="m9 14 2 2 4-4"/>`),
-	"projects":  iconPath(`<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>`),
-	"folder":    iconPath(`<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>`),
-	"agents":    iconPath(`<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 7V3m-2 0h4M8 13h.1m7.9 0h.1M1 13v3m22-3v3"/>`),
-	"schedules": iconPath(`<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 11h18m-9 2v3l2 2"/>`),
-	"settings":  iconPath(`<circle cx="12" cy="12" r="3"/><path d="m10 2 4 0 1 3 3 1 3 2-1 3v2l1 3-3 2-3 1-1 3h-4l-1-3-3-1-3-2 1-3v-2L3 8l3-2 3-1z"/>`),
-	"plus":      iconPath(`<path d="M12 5v14M5 12h14"/>`),
-	"sidebar":   iconPath(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>`),
-	"update":    iconPath(`<path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/>`),
-}
+var nativeIcons = func() map[string]*ui.SVG {
+	result := make(map[string]*ui.SVG)
+	for _, name := range []string{"chat", "review", "projects", "folder", "agents", "schedules", "settings", "sidebar", "plus", "update"} {
+		raw, err := icons.Files.ReadFile(name + ".svg")
+		if err != nil {
+			panic(err)
+		}
+		result[name] = ui.MustParseSVG(raw)
+	}
+	return result
+}()
 
 func nativeIcon(name string) {
-	if icon := nativeIcons[name]; icon != nil {
-		ui.Icon(icon).Style(s.Width(16), s.Height(16), s.NoShrink(true))
+	size := float32(20)
+	if name == "folder" || name == "plus" {
+		size = 18
 	}
+	ui.Icon(nativeIcons[name]).Style(s.Width(size), s.Height(size), s.NoShrink(true))
 }
+
 func nativeNavButton(name, title string, selected bool, click func()) ui.Element {
 	style := nativeItem
 	weight := s.Medium
@@ -218,7 +225,15 @@ func (a *nativeShell) view() {
 		c.SetMenuPresentation(ui.PopoverMenus)
 	}
 	bar := c.TitleBar()
-	sidebarHidden := func() bool { return !a.sidebar.Get() || !a.state.Get().Ready }
+	// One frame clock drives both the title bar seam and WebView position.
+	width := ui.AnimateTo(func() float32 {
+		if a.sidebar.Get() {
+			return nativeSidebarWidth + 1
+		}
+		return 0
+	}, ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseInOut})
+	sidebarHidden := func() bool { return width.Get() <= 0 || !a.state.Get().Ready }
+	sidebarSize := s.Dynamic(func() s.Attr { return s.Width(width.Get()) })
 	ui.Column().Style(nativeFill).Children(func() {
 		ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
 			b := bar.Get()
@@ -228,8 +243,7 @@ func (a *nativeShell) view() {
 			}
 			return s.Of(s.Height(height), s.Padding(0, b.Right+8, 0, b.Left+8), s.Align(s.Center), s.Gap(8), s.Background(nativeBG), s.NoShrink(true))
 		})).Children(func() {
-			ui.Box().Hidden(sidebarHidden).Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(nativeSidebarWidth), s.Background(nativeSidebarBG))
-			ui.Box().Hidden(sidebarHidden).Style(s.Position(s.Absolute), s.Left(nativeSidebarWidth), s.Top(0), s.Bottom(0), s.Width(1), s.Background(nativeBorder))
+			ui.Box().Hidden(sidebarHidden).Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), sidebarSize, s.Background(nativeSidebarBG), s.BorderWidth(0, 1, 0, 0), s.BorderColor(nativeBorder))
 			ui.Dynamic(func() {
 				data := a.state.Get()
 				label := data.text("expand", "Expand sidebar")
@@ -237,19 +251,21 @@ func (a *nativeShell) view() {
 					label = data.text("collapse", "Collapse sidebar")
 				}
 				nativeSmallButton("sidebar", label, func() {
-					if !a.state.Peek().SettingsOpen {
+					if !a.state.Peek().modalOpen() {
 						a.sidebar.Set(!a.sidebar.Peek())
 					}
-				}).Disabled(data.SettingsOpen)
+				}).Disabled(data.modalOpen())
 			})
 			a.modalShade()
 		})
 		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
-			ui.Column().Hidden(sidebarHidden).Style(s.Width(nativeSidebarWidth), s.NoShrink(true), s.Background(nativeSidebarBG)).Children(func() {
-				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Padding(14, 10, 12, 10), s.Gap(5)).Disabled(func() bool { return a.state.Get().SettingsOpen }).Children(func() { ui.Dynamic(func() { a.navigation(a.state.Get()) }) })
-				a.modalShade()
+			ui.Column().Hidden(sidebarHidden).Style(sidebarSize, s.NoShrink(true), s.Overflow(s.Clip)).Children(func() {
+				ui.Column().Style(s.Position(s.Absolute), s.Right(1), s.Top(0), s.Bottom(0), s.Width(nativeSidebarWidth), s.Background(nativeSidebarBG)).Children(func() {
+					ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Padding(14, 10, 12, 10), s.Gap(5)).Disabled(func() bool { return a.state.Get().modalOpen() }).Children(func() { ui.Dynamic(func() { a.navigation(a.state.Get()) }) })
+					a.modalShade()
+				})
+				ui.Box().Style(s.Position(s.Absolute), s.Right(0), s.Top(0), s.Bottom(0), s.Width(1), s.Background(nativeBorder))
 			})
-			ui.Box().Hidden(sidebarHidden).Style(s.Width(1), s.Background(nativeBorder), s.NoShrink(true))
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 				ui.Dynamic(func() {
 					data := a.state.Get()
@@ -273,7 +289,18 @@ func (a *nativeShell) view() {
 // The React modal lives in the embedded WebView. Dim the native regions
 // alongside it and keep their controls inert without covering the WebView.
 func (a *nativeShell) modalShade() {
-	ui.Box().Hidden(func() bool { return !a.state.Get().SettingsOpen }).Style(nativeModalShade).OnClick(func() {
+	// Match the WebView's black/30 overlay, including nested dialogs and the
+	// 300ms sheet transition. The title bar and sidebar are outside the DOM.
+	shade := ui.AnimateTo(func() float32 {
+		data := a.state.Get()
+		if !data.modalOpen() {
+			return 0
+		}
+		return float32(1 - math.Pow(.7, float64(max(1, data.ModalDepth))))
+	}, ui.Animation{Duration: 300 * time.Millisecond, Ease: ui.CubicBezier(.32, .72, 0, 1), NonMotion: true})
+	ui.Box().Hidden(func() bool { return shade.Get() == 0 && !a.state.Get().modalOpen() }).Style(nativeModalShade, s.Dynamic(func() s.Attr {
+		return s.Background(s.RGBA(0, 0, 0, shade.Get()))
+	})).OnClick(func() {
 		if view := a.web.Peek(); view != nil {
 			view.Focus()
 		}
@@ -323,7 +350,7 @@ func (a *nativeShell) navigation(data nativeSnapshot) {
 func (a *nativeShell) agentMonitor(data nativeSnapshot) {
 	d := data.Dispatch
 	label := data.text
-	ui.Column().Style(s.NoShrink(true), s.Padding(12, 18), s.Gap(8), s.Background(nativeBG)).Disabled(data.SettingsOpen).Children(func() {
+	ui.Column().Style(s.NoShrink(true), s.Padding(12, 18), s.Gap(8), s.Background(nativeBG)).Disabled(data.modalOpen()).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 			color := s.Hex("#dc6268")
 			status := label("disabled", "Disabled")

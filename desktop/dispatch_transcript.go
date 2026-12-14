@@ -20,6 +20,11 @@ const (
 
 type dispatchTranscriptKey struct{ board, card int64 }
 
+type transcriptSubscription struct {
+	key        dispatchTranscriptKey
+	statusOnly bool
+}
+
 type dispatchTranscriptRun struct {
 	ID        uint64    `json:"id"`
 	Phase     string    `json:"phase"`
@@ -41,7 +46,7 @@ type dispatchTranscriptView struct {
 // The private desktop bridge is its sole reader.
 type dispatchTranscripts struct {
 	mu          sync.Mutex
-	listeners   map[chan struct{}]dispatchTranscriptKey
+	listeners   map[chan struct{}]transcriptSubscription
 	closed      bool
 	next        uint64
 	runs        []*dispatchTranscript
@@ -74,7 +79,7 @@ func (s *dispatchTranscripts) start(ctx context.Context, key dispatchTranscriptK
 		if index == len(s.runs) {
 			return ctx, func(error) {}
 		}
-		s.notify(s.runs[index].key)
+		s.notify(s.runs[index].key, true)
 		copy(s.runs[index:], s.runs[index+1:])
 		s.runs = s.runs[:len(s.runs)-1]
 	}
@@ -86,7 +91,7 @@ func (s *dispatchTranscripts) start(ctx context.Context, key dispatchTranscriptK
 		run: dispatchTranscriptRun{ID: s.next, Phase: phase, Host: profile.Host, Effort: profile.Effort, StartedAt: now, State: "running"},
 	}
 	s.runs = append(s.runs, entry)
-	s.notify(key)
+	s.notify(key, true)
 	return context.WithValue(ctx, dispatchTranscriptContextKey{}, entry), entry.finish
 }
 
@@ -107,7 +112,7 @@ func (e *dispatchTranscript) finish(err error) {
 	e.metric.State = e.run.State
 	e.metric.DurationMS = time.Since(e.metric.StartedAt).Milliseconds()
 	e.store.recordMetric(e.metric)
-	e.store.notify(e.key)
+	e.store.notify(e.key, true)
 }
 
 func (e *dispatchTranscript) Write(p []byte) (int, error) {
@@ -128,11 +133,15 @@ func (e *dispatchTranscript) writeBounded(buf *bytes.Buffer, p []byte) (int, err
 		}
 	}
 	_, _ = buf.Write(p)
-	e.store.notify(e.key)
+	e.store.notify(e.key, false)
 	return n, nil
 }
 
 func (s *dispatchTranscripts) view(key dispatchTranscriptKey, runID uint64) dispatchTranscriptView {
+	return s.snapshot(key, runID, false)
+}
+
+func (s *dispatchTranscripts) snapshot(key dispatchTranscriptKey, runID uint64, statusOnly bool) dispatchTranscriptView {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	view := dispatchTranscriptView{Runs: []dispatchTranscriptRun{}}
@@ -153,7 +162,7 @@ func (s *dispatchTranscripts) view(key dispatchTranscriptKey, runID uint64) disp
 	if selected == nil {
 		selected = newest
 	}
-	if selected != nil {
+	if selected != nil && !statusOnly {
 		view.RunID = selected.run.ID
 		view.Text = strings.ToValidUTF8(selected.buf.String(), "�")
 		view.Diagnostics = strings.ToValidUTF8(selected.diagnostics.String(), "�")
@@ -181,9 +190,9 @@ func recordDispatchOutcome(ctx context.Context, outcome string) {
 }
 
 // Called under mu. A slow reader needs only the latest bounded view.
-func (s *dispatchTranscripts) notify(key dispatchTranscriptKey) {
+func (s *dispatchTranscripts) notify(key dispatchTranscriptKey, stateChanged bool) {
 	for ch, watched := range s.listeners {
-		if watched == key {
+		if watched.key == key && (stateChanged || !watched.statusOnly) {
 			select {
 			case ch <- struct{}{}:
 			default:
@@ -210,9 +219,10 @@ func (s *dispatchTranscripts) stream(w http.ResponseWriter, r *http.Request, key
 		return
 	}
 	if s.listeners == nil {
-		s.listeners = make(map[chan struct{}]dispatchTranscriptKey)
+		s.listeners = make(map[chan struct{}]transcriptSubscription)
 	}
-	s.listeners[changed] = key
+	statusOnly := r.URL.Query().Get("status_only") == "1"
+	s.listeners[changed] = transcriptSubscription{key, statusOnly}
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.listeners, changed); s.mu.Unlock() }()
 
@@ -221,7 +231,7 @@ func (s *dispatchTranscripts) stream(w http.ResponseWriter, r *http.Request, key
 	ctl := http.NewResponseController(w)
 	var previous dispatchTranscriptView
 	for {
-		current := s.view(key, runID)
+		current := s.snapshot(key, runID, statusOnly)
 		// Send a full snapshot on reconnect, phase change or buffer rollover.
 		var frame any = current
 		if previous.Runs != nil && previous.RunID == current.RunID && slices.Equal(previous.Runs, current.Runs) &&

@@ -1,4 +1,4 @@
-import { TerminalIcon } from 'lucide-react'
+import './terminalGlyph.css'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
@@ -41,35 +41,45 @@ export function CardTerminal({ card }: { card: CardDetail }) {
   const bridge = useDesktopDispatch()
   const [open, setOpen] = useState(false)
 
+  const [runId, setRunId] = useState(0)
+  const { data, current, isError } = useTranscript(bridge, card.board_id, card.id, open ? runId : null)
+  const running = !isError && data?.runs.some((run) => run.state === 'running')
+
   if (!bridge) return null
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(next) => { setOpen(next); if (!next) setRunId(0) }}>
       <DialogTrigger asChild>
-        <Button type="button" variant="secondary" size="icon-sm" aria-label={t('card.terminal.title')} title={t('card.terminal.title')}>
-          <TerminalIcon className="size-3.5" aria-hidden />
+        <Button type="button" variant="secondary" size="icon-sm" aria-label={t('card.terminal.title')} data-running={!!running} title={running ? t('card.terminal.running') : t('card.terminal.title')}>
+          <svg className="terminal-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <g>
+              <path d="M3 5.5 8 10l-5 4.5" />
+              <path className="terminal-caret" d="M10 14.5h6" />
+              <path d="M3 26h4m4 0h6M6 30h8M6 34h3m4 0h3" />
+              <path d="M3 45.5 8 50l-5 4.5" />
+              <path className="terminal-caret" d="M10 54.5h6" />
+            </g>
+          </svg>
         </Button>
       </DialogTrigger>
       <DialogContent className="flex h-[70dvh] flex-col gap-3 p-4 sm:max-w-3xl">
         <DialogTitle className="pr-10">{t('card.terminal.title')} · {displayKey(card.key)}</DialogTitle>
         <DialogDescription className="sr-only">{t('card.terminal.description')}</DialogDescription>
-        {open && <TerminalOutput key={card.id} bridge={bridge} boardId={card.board_id} cardId={card.id} />}
+        {open && <TerminalOutput data={data} current={current} isError={isError} runId={runId} setRunId={setRunId} />}
       </DialogContent>
     </Dialog>
   )
 }
 
-function TerminalOutput({ bridge, boardId, cardId }: { bridge: string; boardId: number; cardId: number }) {
-  const { t } = useTranslation()
-  const [runId, setRunId] = useState(0)
-  const output = useRef<HTMLPreElement>(null)
-  const following = useRef(true)
-  const [snapshot, setSnapshot] = useState<{ requested: number; data: Transcript }>()
+// A closed terminal watches only state changes. Never stream command output into a hidden panel.
+function useTranscript(bridge: string | undefined, boardId: number, cardId: number, runId: number | null) {
+  const [snapshot, setSnapshot] = useState<{ requested: number | null; data: Transcript }>()
   const [isError, setError] = useState(false)
   const data = snapshot?.data
   const current = snapshot?.requested === runId ? data : undefined
 
   useEffect(() => {
+    if (!bridge) return
     const controller = new AbortController()
     const { signal } = controller
     let timer: ReturnType<typeof setTimeout>
@@ -84,7 +94,7 @@ function TerminalOutput({ bridge, boardId, cardId }: { bridge: string; boardId: 
     }
     async function connect() {
       try {
-        const response = await fetch(`${bridge}?board_id=${boardId}&card_id=${cardId}&run_id=${runId}`, {
+        const response = await fetch(`${bridge}?board_id=${boardId}&card_id=${cardId}&${runId === null ? 'status_only=1' : `run_id=${runId}`}`, {
           headers: { 'X-Slate-Desktop': 'dispatch', Accept: 'application/x-ndjson' }, signal,
         })
         if (!response.ok) throw new Error('Could not read the desktop transcript')
@@ -113,6 +123,16 @@ function TerminalOutput({ bridge, boardId, cardId }: { bridge: string; boardId: 
       clearTimeout(timer)
     }
   }, [bridge, boardId, cardId, runId])
+  return { data, current, isError }
+}
+
+function TerminalOutput({ data, current, isError, runId, setRunId }: ReturnType<typeof useTranscript> & {
+  runId: number
+  setRunId: (id: number) => void
+}) {
+  const { t } = useTranslation()
+  const output = useRef<HTMLPreElement>(null)
+  const following = useRef(true)
   const selected = current?.runs.find((run) => run.id === current.run_id)
 
   useEffect(() => {

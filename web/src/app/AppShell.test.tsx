@@ -265,10 +265,10 @@ describe('AppShell', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     await userEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(document.getElementById('app-sidebar')).toHaveClass('hidden')
+    expect(document.getElementById('app-sidebar')).toHaveAttribute('inert')
     await userEvent.click(header.getByRole('button', { name: en.nav.expandSidebar }))
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    expect(document.getElementById('app-sidebar')).not.toHaveClass('hidden')
+    expect(document.getElementById('app-sidebar')).not.toHaveAttribute('inert')
   })
 
   it('在 agent 页面时，agent 链接标为当前页', async () => {

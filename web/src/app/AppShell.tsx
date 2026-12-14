@@ -1,6 +1,6 @@
 // 所有页面共用的外框：窗口标题栏、项目导航和页面内容区。
 
-import { BotIcon, CalendarClockIcon, ClipboardCheckIcon, FolderIcon, LayoutDashboardIcon, MessageSquareIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SettingsIcon } from 'lucide-react'
+import { MenuIcon } from '@/app/MenuIcon'
 import { lazy, Suspense, useState, type ReactElement } from 'react'
 import { ContextMenu } from 'radix-ui'
 import { useTranslation } from '@/i18n/react'
@@ -42,12 +42,12 @@ function ProjectContextMenu({ children, onCreate, boardId }: {
           className="z-50 min-w-40 rounded-xl material-panel p-1 text-ui text-popover-foreground"
         >
           <ContextMenu.Item className={contextItem} onSelect={onCreate}>
-            <PlusIcon aria-hidden />
+            <MenuIcon name="plus" small />
             {t('boards.new')}
           </ContextMenu.Item>
           {boardId !== undefined && (
             <ContextMenu.Item className={contextItem} onSelect={() => navigate(`/b/${boardId}/settings`)}>
-              <SettingsIcon aria-hidden />
+              <MenuIcon name="settings" />
               {t('board.settings')}
             </ContextMenu.Item>
           )}
@@ -95,28 +95,29 @@ export function AppShell() {
           aria-controls="app-sidebar"
           onClick={() => setSidebarOpen((open) => !open)}
         >
-          {sidebarOpen ? <PanelLeftCloseIcon /> : <PanelLeftOpenIcon />}
+          <MenuIcon name="sidebar" />
         </Button>
       </header>
       <div className="relative flex min-h-0 flex-1">
         {!native && <aside
           id="app-sidebar"
-          hidden={!sidebarOpen}
-          className={cn('absolute inset-y-0 left-0 z-20 w-56 shrink-0 flex-col border-r bg-background px-3 pt-4 pb-3 shadow-lg sm:static sm:bg-muted/35 dark:bg-sidebar dark:sm:bg-sidebar sm:shadow-none', sidebarOpen ? 'flex' : 'hidden')}
+          inert={!sidebarOpen}
+          aria-hidden={!sidebarOpen}
+          className="absolute inset-y-0 left-0 z-20 flex w-56 shrink-0 flex-col border-r bg-background px-3 pt-4 pb-3 shadow-lg sm:static sm:bg-muted/35 dark:bg-sidebar dark:sm:bg-sidebar sm:shadow-none"
         >
           <nav className="flex min-h-0 flex-1 flex-col gap-2" aria-label={t('nav.navigation')}>
             <NavLink to={boardId ? `/chat?board=${boardId}` : '/chat'} className={({ isActive }) => cn(navItem, isActive && selected)}>
-              <MessageSquareIcon className="size-4 shrink-0" aria-hidden />
+              <MenuIcon name="chat" />
               {t('nav.chat')}
             </NavLink>
             <NavLink to="/review" className={({ isActive }) => cn(navItem, isActive && selected)}>
-              <ClipboardCheckIcon className="size-4 shrink-0" aria-hidden />
+              <MenuIcon name="review" />
               {t('nav.review')}
             </NavLink>
             <ProjectContextMenu onCreate={() => setCreating(true)}>
               <div className="flex items-center gap-1">
                 <NavLink end to="/" className={({ isActive }) => cn(navItem, 'min-w-0 flex-1', isActive && selected)}>
-                  <LayoutDashboardIcon className="size-4 shrink-0" aria-hidden />
+                  <MenuIcon name="projects" />
                   {t('nav.boards')}
                 </NavLink>
                 <Button
@@ -127,7 +128,7 @@ export function AppShell() {
                   title={t('boards.new')}
                   onClick={() => setCreating(true)}
                 >
-                  <PlusIcon aria-hidden />
+                  <MenuIcon name="plus" small />
                 </Button>
               </div>
             </ProjectContextMenu>
@@ -141,7 +142,7 @@ export function AppShell() {
                       title={board.name}
                       className={cn(navItem, 'min-w-0 flex-1 font-normal', board.id === boardId ? 'font-medium' : 'text-muted-foreground')}
                     >
-                      <FolderIcon className="size-4 shrink-0" aria-hidden />
+                      <MenuIcon name="folder" small />
                       <span className="truncate">{board.name}</span>
                     </Link>
                     {board.id === boardId && (
@@ -152,7 +153,7 @@ export function AppShell() {
                           title={t('board.settings')}
                           aria-current={onBoardSettings ? 'page' : undefined}
                         >
-                          <SettingsIcon aria-hidden />
+                          <MenuIcon name="settings" />
                         </Link>
                       </Button>
                     )}
@@ -161,11 +162,11 @@ export function AppShell() {
               ))}
             </ul>
             <NavLink to={{ pathname: '/agents', search: agentsSearch }} className={({ isActive }) => cn(navItem, isActive && selected)}>
-              <BotIcon className="size-4 shrink-0" aria-hidden />
+              <MenuIcon name="agents" />
               {t('nav.agents')}
             </NavLink>
             <NavLink to="/schedules" className={({ isActive }) => cn(navItem, isActive && selected)}>
-              <CalendarClockIcon className="size-4 shrink-0" aria-hidden />
+              <MenuIcon name="schedules" />
               {t("nav.schedules")}
             </NavLink>
           </nav>

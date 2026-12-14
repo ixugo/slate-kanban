@@ -1,0 +1,25 @@
+.terminal-glyph {
+  width: 18px;
+  height: 18px;
+  overflow: hidden;
+}
+[data-running="true"] .terminal-glyph {
+  color: var(--primary);
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-running="true"] .terminal-glyph g {
+    animation: terminal-scroll 3.2s ease-in-out infinite;
+  }
+  [data-running="true"] .terminal-caret {
+    animation: terminal-blink 800ms steps(1) infinite;
+  }
+}
+@keyframes terminal-scroll {
+  0%, 43% { transform: translateY(0); }
+  56%, 73% { transform: translateY(-20px); }
+  87%, 100% { transform: translateY(-40px); }
+}
+@keyframes terminal-blink {
+  0%, 100% { opacity: 1; }
+  55% { opacity: 0; }
+}

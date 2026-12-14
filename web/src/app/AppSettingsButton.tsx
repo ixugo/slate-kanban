@@ -1,6 +1,6 @@
 // 设置只在打开后加载，保持看板首屏轻量。
 
-import { SettingsIcon } from 'lucide-react'
+import { MenuIcon } from '@/app/MenuIcon'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useTranslation } from '@/i18n/react'
@@ -48,7 +48,7 @@ export function AppSettingsButton({ sidebar = false, native = false, onOpenChang
         title={t('nav.settings')}
         onClick={() => setTab('general')}
       >
-        <SettingsIcon />
+        <MenuIcon name="settings" />
         {sidebar && <span>{t('nav.settings')}</span>}
       </Button>}
       {tab !== null && (
