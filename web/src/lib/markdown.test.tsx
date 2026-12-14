@@ -27,14 +27,23 @@ describe('Markdown', () => {
     expect(good).toHaveAttribute('rel', 'noopener noreferrer')
   })
 
-  it('外部图片不加载，本服务的图片附件显示成可点开的图片', () => {
+  it('外部图片不加载，本服务的图片附件使用弹窗预览', async () => {
     render(<Markdown source={'![x](https://evil.com/x.png)'} />)
     expect(screen.queryByRole('img')).toBeNull()
     cleanup()
     render(<Markdown source={'![截图](/api/v1/attachments/0123456789abcdef0123456789abcdef)'} />)
     const img = screen.getByRole('img', { name: '截图' })
     expect(img).toHaveAttribute('src', '/api/v1/attachments/0123456789abcdef0123456789abcdef')
-    expect(img.closest('a')).toHaveAttribute('target', '_blank')
+    expect(img.closest('a')).toBeNull()
+    const user = userEvent.setup()
+    await user.click(img)
+    const preview = await screen.findByRole('dialog', {name:'截图'})
+    expect(within(preview).getByRole('img')).toHaveAttribute('src',img.getAttribute('src'))
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await user.click(img)
+    await user.click(within(screen.getByRole('dialog')).getByRole('button'))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })
 

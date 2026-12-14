@@ -18,7 +18,7 @@ const UpdateDialog = lazy(() => import('@/features/update/UpdateDialog'))
 
 // Radix mounts modal overlays in portals under body. Watch the overlays
 // themselves for exit animations without observing editor or terminal updates.
-const overlays = '[data-slot="dialog-overlay"],[data-slot="alert-dialog-overlay"]'
+const overlays = '[data-slot="image-overlay"],[data-slot="dialog-overlay"],[data-slot="alert-dialog-overlay"]'
 function watchOverlays(notify: () => void) {
   const states = new MutationObserver(notify)
   const scan = () => {

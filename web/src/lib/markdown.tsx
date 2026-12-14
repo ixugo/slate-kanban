@@ -6,6 +6,7 @@ import { Fragment, useId, type ReactNode } from 'react'
 import { parseBlocks, type Block, type ListItem } from '@/lib/md/blocks'
 import { parseInline, type Inline } from '@/lib/md/inline'
 import { cn } from '@/lib/utils'
+import { MarkdownImage } from './MarkdownImage'
 import { parseId } from '@/lib/route'
 
 /** 各级标题的字号字重（下标就是级别，0 不用） */
@@ -70,11 +71,7 @@ function renderInline(nodes: readonly Inline[], key: string, renderCardReference
           </code>
         )
       case 'image':
-        return (
-          <a key={k} href={node.src} target="_blank" rel="noopener noreferrer" className="inline-block max-w-full align-bottom">
-            <img src={node.src} alt={node.alt} loading="lazy" className="max-h-96 max-w-full rounded-lg object-contain" />
-          </a>
-        )
+        return <MarkdownImage key={k} src={node.src} alt={node.alt} />
       case 'link':
         return (
           <a key={k} href={node.href} rel="noopener noreferrer" target="_blank" className="text-primary underline underline-offset-2">

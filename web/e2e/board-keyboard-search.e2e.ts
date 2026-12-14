@@ -246,3 +246,32 @@ test('短标题保持一行，长标题在看板、详情和调整宽度后完�
     return Math.round((el.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom))/parseFloat(style.lineHeight))
   })).toBe(1)
 })
+
+test('Markdown 图片在任务内预览，关闭预览保留原任务', async ({page,request}) => {
+  await page.route('**/api/v1/update', route => route.fulfill({json:{has_update:false}}))
+  const src='/api/v1/attachments/0123456789abcdef0123456789abcdef'
+  await page.route('**'+src, route => route.fulfill({
+    contentType:'image/svg+xml',
+    body:'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="blue"/></svg>',
+  }))
+  const {boardId,colA}=await seedBoard(request)
+  const res=await request.post(`/api/v1/boards/${boardId}/cards`,{data:{
+    column_id:colA,title:'Preview test',description:`![Example](${src})`,
+  }})
+  expect(res.ok()).toBeTruthy()
+  const {id}=await res.json()
+  await page.goto(`/b/${boardId}?card=${id}`)
+  const thumb=page.getByRole('button',{name:'Example'})
+  const modal=page.getByRole('dialog',{name:'Example'})
+  for (const method of ['escape','backdrop','close']) {
+    await thumb.click()
+    await expect(modal.getByRole('img')).toBeVisible()
+    expect(page.context().pages()).toHaveLength(1)
+    if(method==='escape') await page.keyboard.press('Escape')
+    else if(method==='backdrop') await page.mouse.click(10,10)
+    else await modal.getByRole('button',{name:en.common.close}).click()
+    await expect(modal).toHaveCount(0)
+    await expect(thumb).toBeVisible()
+    await expect(page.locator('#card-title')).toHaveValue('Preview test')
+  }
+})
