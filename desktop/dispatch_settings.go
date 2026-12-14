@@ -263,6 +263,7 @@ func (d *desktopDispatch) close() {
 	d.control.Lock()
 	defer d.control.Unlock()
 	d.closed = true
+	d.transcripts.closeStreams()
 	d.stop()
 	d.hosts.killAll()
 }
@@ -347,7 +348,12 @@ func (d *desktopDispatch) wrap(origin string, next http.Handler) http.Handler {
 					return
 				}
 				runID, _ := strconv.ParseUint(query.Get("run_id"), 10, 64)
-				writeDispatchJSON(w, d.transcripts.view(dispatchTranscriptKey{boardID, cardID}, runID))
+				key := dispatchTranscriptKey{boardID, cardID}
+				if req.Header.Get("Accept") == "application/x-ndjson" {
+					d.transcripts.stream(w, req, key, runID)
+					return
+				}
+				writeDispatchJSON(w, d.transcripts.view(key, runID))
 				return
 			}
 			if query.Has("host") {

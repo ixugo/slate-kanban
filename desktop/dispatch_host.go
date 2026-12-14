@@ -189,7 +189,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		}
 		args = append(args, "-")
 	case "claude":
-		args = []string{"--print", "--output-format", "json"}
+		args = []string{"--print", "--output-format", "stream-json", "--verbose", "--include-partial-messages"}
 		args = append(args, profile.modelArgs()...)
 		if session.dir == "" {
 			args = append(args, "--no-session-persistence")
@@ -213,7 +213,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		if err := os.WriteFile(promptFile, []byte(prompt), 0o600); err != nil {
 			return dispatchReply{}, err
 		}
-		args = []string{"--print", "--mode", "text"}
+		args = []string{"--print", "--mode", "json"}
 		args = append(args, profile.modelArgs()...)
 		sessionArgs, err := session.piArgs(host)
 		if err != nil {
@@ -251,7 +251,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		runErr = cmd.Wait()
 		untrack()
 	}
-	flushOut()
+	lastAssistant := flushOut()
 	flushErr()
 	if host == "codex" {
 		if err := session.rememberThread(codexThreadID(stdout.first.String())); err != nil {
@@ -265,7 +265,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			Result    string `json:"result"`
 			SessionID string `json:"session_id"`
 		}
-		if json.Unmarshal(raw, &envelope) == nil {
+		if json.Unmarshal(claudeResult(raw), &envelope) == nil {
 			if err := session.rememberThread(envelope.SessionID); err != nil {
 				return dispatchReply{}, err
 			}
@@ -302,6 +302,14 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 				return dispatchReply{}, errHostConnectivity
 			}
 			return dispatchReply{}, errHostCrashed
+		}
+	}
+	if host == "pi" || host == "on-my-pi" {
+		// A large agent_end can evict the final message_end from the raw ring.
+		if _, text := chatReply(host, raw); text != "" {
+			raw = []byte(text)
+		} else if lastAssistant != "" {
+			raw = []byte(lastAssistant)
 		}
 	}
 	reply, err = parseDispatchReply(raw)

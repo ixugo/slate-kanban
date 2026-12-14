@@ -55,9 +55,9 @@ if (!args.includes('--output-last-message')) {
   console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:reply}}))
   process.exit(0)
 }
-const stage = prompt.includes('Outcome must be plan or clarify') ? 'plan' : prompt.includes('Outcome must be keywords.') ? 'keywords' : prompt.includes('Outcome must be related.') ? 'related' : 'execution'
+const stage = prompt.includes('Outcome must be plan') ? 'plan' : prompt.includes('Outcome must be keywords.') ? 'keywords' : prompt.includes('Outcome must be related.') ? 'related' : 'execution'
 const id = args.includes('resume') ? args.at(-2) : randomUUID()
-fs.appendFileSync(path.join(root,'calls.jsonl'),JSON.stringify({stage,id,ephemeral:args.includes('--ephemeral')})+'\n')
+fs.appendFileSync(path.join(root,'calls.jsonl'),JSON.stringify({stage,id,effort:args.find(arg=>arg.startsWith('model_reasoning_effort=')),ephemeral:args.includes('--ephemeral')})+'\n')
 const event = value => console.log(JSON.stringify(value))
 event({type:'thread.started',thread_id:id})
 event({type:'turn.started'})
@@ -68,7 +68,19 @@ if (prompt.includes('Fixture network outage') || (stage === 'execution' && promp
   process.exit(1)
 }
 event({type:'item.completed',item:{id:'progress',type:'agent_message',text:'Fixture AI progress'}})
-event({type:'item.completed',item:{id:'tool',type:'command_execution',command:'fixture internal command',aggregated_output:'fixture hidden output'}})
+if (stage === 'execution' && prompt.includes('Fixture recovery report')) {
+  const waitFor = async name => {
+    for (let i=0; i<300 && !fs.existsSync(path.join(root,name)); i++) {
+      await new Promise(resolve => setTimeout(resolve,50))
+    }
+    if (!fs.existsSync(path.join(root,name))) process.exit(1)
+  }
+  event({type:'item.started',item:{id:'tool',type:'command_execution',command:'fixture running check'}})
+  await waitFor('command-read')
+  event({type:'item.updated',item:{id:'tool',type:'command_execution',aggregated_output:'检查中'}})
+  await waitFor('output-read')
+  event({type:'item.completed',item:{id:'tool',type:'command_execution',aggregated_output:'检查中…完成'}})
+}
 const receipt = stage === 'plan' ? {outcome:'plan',summary:'Fixture implementation plan',items:''}
   : stage === 'keywords' ? {outcome:'keywords',summary:'[]',items:''}
   : stage === 'related' ? {outcome:'related',summary:'[]',items:''}

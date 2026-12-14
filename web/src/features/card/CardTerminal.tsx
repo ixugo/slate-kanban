@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query'
 import { TerminalIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -9,6 +8,7 @@ import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
 import type { CardDetail } from '@/lib/api/types'
 
 const phaseKeys = {
+  keywords: 'card.terminal.keywords',
   context: 'card.terminal.context',
   plan: 'card.terminal.plan',
   development: 'card.terminal.development',
@@ -26,6 +26,8 @@ interface Transcript {
     id: number
     phase: keyof typeof phaseKeys
     host: string
+    started_at?: string
+    effort?: string
     state: keyof typeof statusKeys
     truncated: boolean
   }[]
@@ -51,7 +53,7 @@ export function CardTerminal({ card }: { card: CardDetail }) {
       <DialogContent className="flex h-[70dvh] flex-col gap-3 p-4 sm:max-w-3xl">
         <DialogTitle className="pr-10">{t('card.terminal.title')} · {displayKey(card.key)}</DialogTitle>
         <DialogDescription className="sr-only">{t('card.terminal.description')}</DialogDescription>
-        {open && <TerminalOutput bridge={bridge} boardId={card.board_id} cardId={card.id} />}
+        {open && <TerminalOutput key={card.id} bridge={bridge} boardId={card.board_id} cardId={card.id} />}
       </DialogContent>
     </Dialog>
   )
@@ -62,22 +64,55 @@ function TerminalOutput({ bridge, boardId, cardId }: { bridge: string; boardId: 
   const [runId, setRunId] = useState(0)
   const output = useRef<HTMLPreElement>(null)
   const following = useRef(true)
-  const { data, isPending, isError, isPlaceholderData } = useQuery({
-    queryKey: ['desktop-transcript', bridge, boardId, cardId, runId],
-    queryFn: async ({ signal }): Promise<Transcript> => {
-      const response = await fetch(`${bridge}?board_id=${boardId}&card_id=${cardId}&run_id=${runId}`, {
-        headers: { 'X-Slate-Desktop': 'dispatch' },
-        signal,
+  const [snapshot, setSnapshot] = useState<{ requested: number; data: Transcript }>()
+  const [isError, setError] = useState(false)
+  const data = snapshot?.data
+  const current = snapshot?.requested === runId ? data : undefined
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    let timer: ReturnType<typeof setTimeout>
+    const receive = (frame: Transcript | string) => {
+      if (signal.aborted) return
+      setError(false)
+      setSnapshot((prev) => {
+        if (typeof frame !== 'string') return { requested: runId, data: frame }
+        if (!frame || prev?.requested !== runId) return prev
+        return { requested: runId, data: { ...prev.data, text: prev.data.text + frame } }
       })
-      if (!response.ok) throw new Error('Could not read the desktop transcript')
-      return response.json()
-    },
-    refetchInterval: 1000,
-    gcTime: 0,
-    retry: false,
-    placeholderData: (previous) => previous,
-  })
-  const current = isPlaceholderData ? undefined : data
+    }
+    async function connect() {
+      try {
+        const response = await fetch(`${bridge}?board_id=${boardId}&card_id=${cardId}&run_id=${runId}`, {
+          headers: { 'X-Slate-Desktop': 'dispatch', Accept: 'application/x-ndjson' }, signal,
+        })
+        if (!response.ok) throw new Error('Could not read the desktop transcript')
+        if (response.body && response.headers.get('Content-Type')?.includes('application/x-ndjson')) {
+          const reader = response.body.getReader()
+          const decoder = new TextDecoder()
+          let pending = ''
+          while (!signal.aborted) {
+            const { done, value } = await reader.read()
+            if (done) break
+            const lines = (pending + decoder.decode(value, { stream: true })).split('\n')
+            pending = lines.pop()!
+            for (const line of lines) if (line) receive(JSON.parse(line))
+          }
+        } else {
+          receive(await response.json())
+        }
+      } catch {
+        if (!signal.aborted) setError(true)
+      }
+      if (!signal.aborted) timer = setTimeout(connect, 1000)
+    }
+    void connect()
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
+  }, [bridge, boardId, cardId, runId])
   const selected = current?.runs.find((run) => run.id === current.run_id)
 
   useEffect(() => {
@@ -99,12 +134,12 @@ function TerminalOutput({ bridge, boardId, cardId }: { bridge: string; boardId: 
           >
             <option value={0}>{t('card.terminal.latest')}</option>
             {data.runs.map((run) => (
-              <option key={run.id} value={run.id}>#{run.id} · {t(phaseKeys[run.phase])} · {run.host}</option>
+              <option key={run.id} value={run.id}>{t(phaseKeys[run.phase])} · {run.host}{run.started_at && ` · ${new Date(run.started_at).toLocaleTimeString()}`}</option>
             ))}
           </select>
           {selected && (
             <span className="text-muted-foreground" role="status">
-              {t(phaseKeys[selected.phase])} · {selected.host} · {t(statusKeys[selected.state])}
+              {t(phaseKeys[selected.phase])} · {selected.host}{selected.effort && ` · ${selected.effort}`} · {t(statusKeys[selected.state])}
             </span>
           )}
         </div>
@@ -122,12 +157,12 @@ function TerminalOutput({ bridge, boardId, cardId }: { bridge: string; boardId: 
         }}
       >
         {current?.text || (!isError && (
-          isPending || isPlaceholderData ? t('card.terminal.loading')
+          !current ? t('card.terminal.loading')
             : selected ? t('card.terminal.noOutput') : t('card.terminal.empty')
         ))}
       </pre>
       {current?.diagnostics && (
-        <details className="shrink-0 rounded-lg border p-2 text-xs">
+        <details open={!current.text || undefined} className="shrink-0 rounded-lg border p-2 text-xs">
           <summary className="cursor-pointer text-muted-foreground">{t('card.terminal.diagnostics')}</summary>
           <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono">{current.diagnostics}</pre>
         </details>

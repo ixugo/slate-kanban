@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { en } from '../src/i18n/locales/en'
 
 const root = process.env.SLATE_DESKTOP_E2E_ROOT!
-type Call = { stage: string; id: string; ephemeral: boolean }
+type Call = { effort: string; stage: string; id: string; ephemeral: boolean }
 function calls(): Call[] {
   try { return readFileSync(join(root,'calls.jsonl'),'utf8').trim().split('\n').filter(Boolean).map(line=>JSON.parse(line)) }
   catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []; throw err }
@@ -86,6 +86,16 @@ test('actual desktop bridge: one description save, bounded outage, readable term
     await page.waitForTimeout(1000)
     expect(calls()).toHaveLength(4)
     await saveDescription(page,'Fixture recovery report',card.id)
+    await page.getByRole('button',{name:en.card.terminal.title}).click()
+    await expect(terminal.getByText(/fixture running check/)).toBeVisible({timeout:20000})
+    await expect(terminal.getByRole('status')).toContainText(en.card.terminal.running)
+    writeFileSync(join(root,'command-read'),'')
+    await expect(terminal.getByText(/检查中/)).toBeVisible()
+    await expect(terminal.getByRole('status')).toContainText(en.card.terminal.running)
+    writeFileSync(join(root,'output-read'),'')
+    await expect(terminal.getByText(/检查中…完成/)).toBeVisible()
+    await expect(terminal.getByRole('combobox')).not.toContainText(/#\d+/)
+    await page.keyboard.press('Escape')
     await expect.poll(async()=> (await detail()).column_id,{timeout:25000}).toBe(review.id)
     expect(calls().map(c=>c.stage)).toEqual(['plan','plan','plan','execution','plan','execution'])
     const persistent=calls().filter(c=>!c.ephemeral)
@@ -98,7 +108,10 @@ test('actual desktop bridge: one description save, bounded outage, readable term
     await expect(terminal.getByText(/Fixture verified report/)).toBeVisible()
     await expect(terminal).not.toContainText('thread.started')
     await expect(terminal).not.toContainText('"outcome"')
-    await expect(terminal).not.toContainText('fixture hidden output')
+    await expect(terminal).toContainText('检查中…完成')
+    for (const call of calls()) {
+      expect(call.effort).toBe(call.stage === 'plan' ? 'model_reasoning_effort="high"' : 'model_reasoning_effort="medium"')
+    }
     await expect(terminal.getByRole('status')).toContainText(en.card.terminal.finished)
     page.off('request',countPatch)
   } finally {

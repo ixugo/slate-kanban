@@ -637,6 +637,7 @@ export const ja: Messages = {
       diagnostics: '診断ログとエラー',
       run: '実行履歴',
       latest: '最新の実行',
+      keywords: 'キーワード抽出',
       context: '関連タスクの検索',
       plan: '計画',
       development: '開発',

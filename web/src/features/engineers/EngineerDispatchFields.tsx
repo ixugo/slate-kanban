@@ -59,7 +59,7 @@ export function EngineerDispatchFields({ bridge, hosts, profile, onChange }: Pro
       <div className="space-y-1.5">
         <Label htmlFor="eng-effort">{label.effort}</Label>
         <select id="eng-effort" className={effortClass} disabled={!host || !profile.model} value={profile.effort} onChange={(event) => onChange({ ...profile, effort: event.target.value })}>
-          <option value="">{label.defaultEffort}</option>
+          <option value="">{label.defaultEffort} · {label.effortHint}</option>
           {choices.map((value) => <option key={value} value={value}>{value}</option>)}
         </select>
       </div>

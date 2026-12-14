@@ -180,7 +180,7 @@ func TestDesktopDispatchRetrievesRelatedContextBeforeMoving(t *testing.T) {
 					t.Errorf("unselected card %s leaked into final context: %s", excluded, related)
 				}
 			}
-			if strings.Contains(prompt, "Outcome must be plan or clarify.") {
+			if strings.Contains(prompt, "Outcome must be plan.") {
 				stages = append(stages, "plan")
 				relatedAtPlanning = related
 				return dispatchReply{Outcome: "plan", Summary: "Plan with historical context"}, nil
@@ -505,7 +505,10 @@ func TestDesktopDispatchRenewsLeaseThroughoutHistoryRetrieval(t *testing.T) {
 			}
 			return historyTitleReply(previous, "History"), nil
 		}
-		return dispatchReply{Outcome: "clarify", Summary: "Need clarification"}, nil
+		if strings.Contains(prompt, "Outcome must be plan.") {
+			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
+		}
+		return dispatchReply{Outcome: "reported", Summary: "Report", Items: "- [x] Report"}, nil
 	}
 	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(ctx, job, nil); err != nil {

@@ -128,7 +128,7 @@ func TestDesktopDispatchRunsDevelopmentThenReview(t *testing.T) {
 		if !strings.Contains(prompt, `"title":"Implement"`) {
 			t.Error("unexpected card dispatched")
 		}
-		if strings.Contains(prompt, "Outcome must be plan or clarify.") {
+		if strings.Contains(prompt, "Outcome must be plan.") {
 			if !readOnly {
 				t.Error("planning host was given write capability")
 			}
@@ -1094,14 +1094,16 @@ func TestDesktopDispatchRechecksHumanCommentAfterPlanning(t *testing.T) {
 	var count atomic.Int32
 	host := func(ctx context.Context, _ dispatchProfile, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		if !readOnly {
-			t.Error("a stale plan reached execution")
-			return dispatchReply{}, errUnconfirmedRun
+			if !strings.Contains(prompt, "Updated plan") {
+				t.Error("a stale plan reached execution")
+			}
+			return dispatchReply{Outcome: "reported", Summary: "Report", Items: "- [x] Report"}, nil
 		}
 		if count.Add(1) > 1 {
 			if !strings.Contains(prompt, latestComment) {
 				t.Error("replanning omitted the new human comment")
 			}
-			return dispatchReply{Outcome: "clarify", Summary: "Updated clarification"}, nil
+			return dispatchReply{Outcome: "plan", Summary: "Updated plan"}, nil
 		}
 		if _, err := core.AddComment(ctx, human, card.ID, latestComment); err != nil {
 			return dispatchReply{}, err
@@ -1116,7 +1118,7 @@ func TestDesktopDispatchRechecksHumanCommentAfterPlanning(t *testing.T) {
 	startDispatchFixture(t, watched, board, host)
 	waitDesktopCheck(t, func() bool {
 		current, err := core.GetCardDetail(ctx, card.ID)
-		return err == nil && current.ColumnID == flow.inbox && !current.ClaimActive
+		return err == nil && current.ColumnID == flow.review && !current.ClaimActive
 	})
 	current, err := core.GetCardDetail(ctx, card.ID)
 	if err != nil {
@@ -1646,7 +1648,7 @@ func TestDesktopDispatchReviewOutcomeMovesCard(t *testing.T) {
 			formal := false
 			run := dispatchRun{core: core, sessions: t.TempDir()}
 			run.host = func(ctx context.Context, id dispatchProfile, dir, prompt string, readOnly bool, s dispatchSession) (dispatchReply, error) {
-				if !strings.Contains(prompt, "Outcome must be plan or clarify.") {
+				if !strings.Contains(prompt, "Outcome must be plan.") {
 					formal = true
 					if readOnly {
 						t.Error("review host cannot build or test in its disposable checkout")
@@ -1673,7 +1675,7 @@ func TestDesktopDispatchReviewOutcomeMovesCard(t *testing.T) {
 func newReviewHost(outcomes ...string) (dispatchHost, *atomic.Int32) {
 	var formal atomic.Int32
 	host := func(_ context.Context, _ dispatchProfile, _, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
-		if strings.Contains(prompt, "Outcome must be plan or clarify.") {
+		if strings.Contains(prompt, "Outcome must be plan.") {
 			return dispatchReply{Outcome: "plan", Summary: "Review plan"}, nil
 		}
 		n := int(formal.Add(1))
@@ -1805,7 +1807,7 @@ func TestDesktopDispatchRenewsLeaseWhileProjectAccessIsBlocked(t *testing.T) {
 	counting := &renewCountingCore{dispatchCore: core}
 	run := dispatchRun{core: counting, sessions: t.TempDir(), renewEvery: 20 * time.Millisecond}
 	run.host = func(_ context.Context, _ dispatchProfile, _, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
-		if strings.Contains(prompt, "Outcome must be plan or clarify.") {
+		if strings.Contains(prompt, "Outcome must be plan.") {
 			if counting.renewals.Load() == 0 {
 				t.Error("lease was not renewed while the first project access was blocked")
 			}
@@ -1871,7 +1873,7 @@ func TestDesktopDispatchReviewRejectsChangedCheckout(t *testing.T) {
 			}
 			run := dispatchRun{core: core, sessions: t.TempDir()}
 			run.host = func(_ context.Context, _ dispatchProfile, dir, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
-				if strings.Contains(prompt, "Outcome must be plan or clarify.") {
+				if strings.Contains(prompt, "Outcome must be plan.") {
 					return dispatchReply{Outcome: "plan", Summary: "Review plan"}, nil
 				}
 				change(t, dir)
@@ -1990,7 +1992,7 @@ func TestDesktopDispatchReportedOutcomeRejectsChangedWorktree(t *testing.T) {
 }
 
 // 提示词要把结果怎么回到看板讲清楚：摘要会被桌面端发成评论、不改仓库的任务回 reported、
-// 实时信息自己用命令取、评审遇到无改动交接时去卡片上核对；规划阶段的结论仍只能是 plan 或 clarify。
+// 实时信息自己用命令取、评审遇到无改动交接时去卡片上核对；规划阶段的结论仍只能是 plan。
 func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 	engineer := kanban.Engineer{Name: "Atlas", Prompt: "Be careful."}
 	card := &kanban.CardDetail{CardView: &kanban.CardView{Card: &kanban.Card{Key: "DISP-1", Title: "Report time"}}}
@@ -2007,11 +2009,11 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 				"a shell command like date", "Return " + outcomeReported, "ready or reported result, items has one Markdown checkbox",
 				"only after a new commit", "Do not return " + outcomeReady, "proposal without implementation",
 			},
-			missing: []string{"Outcome must be plan or clarify."},
+			missing: []string{"Outcome must be plan."},
 		},
 		"planning": {
 			job: dispatchJob{engineer: engineer}, planning: true,
-			want:    []string{"Outcome must be plan or clarify.", "posts your summary on the card as a comment"},
+			want:    []string{"Outcome must be plan.", "posts your summary on the card as a comment"},
 			missing: []string{"return reported"},
 		},
 		"review": {
@@ -2020,7 +2022,7 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 				"Outcome must be passed, failed or waiting.", "no repository change", "posts your summary on the card as a comment",
 				"disposable checkout", "build and run tests", "rejects the review",
 			},
-			missing: []string{"Outcome must be plan or clarify.", "return reported", "read-only"},
+			missing: []string{"Outcome must be plan.", "return reported", "read-only"},
 		},
 	} {
 		prompt := dispatchPrompt(tt.job, card, "[]", "", tt.planning, desktopTexts["en"].dispatchOutputLanguage)

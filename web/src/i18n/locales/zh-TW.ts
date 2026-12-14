@@ -637,6 +637,7 @@ export const zhTW: Messages = {
       diagnostics: '診斷日誌與錯誤',
       run: '執行批次',
       latest: '最新執行',
+      keywords: '提取關鍵字',
       context: '關聯任務搜尋',
       plan: '規劃',
       development: '研發',

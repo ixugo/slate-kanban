@@ -13,7 +13,7 @@ import (
 
 // isPlanningPrompt 判断宿主提示词是不是只读规划阶段。
 func isPlanningPrompt(prompt string) bool {
-	return strings.Contains(prompt, "Outcome must be plan or clarify.")
+	return strings.Contains(prompt, "Outcome must be plan.")
 }
 
 func TestFindReusableDevelopmentPlan(t *testing.T) {
@@ -311,4 +311,42 @@ func mustCard(t *testing.T, core kanban.Core, id int64) *kanban.CardDetail {
 		t.Fatal(err)
 	}
 	return card
+}
+
+func TestDesktopDispatchReplansLegacyClarification(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := newDispatchTestBoard(t)
+	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Write report", ColumnID: flow.dev})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plans atomic.Int32
+	host := func(_ context.Context, _ dispatchProfile, _, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
+		if isPlanningPrompt(prompt) {
+			if !strings.Contains(prompt, "Do not ask questions") {
+				t.Error("missing autonomous plan instruction")
+			}
+			if plans.Add(1) == 1 {
+				return dispatchReply{Outcome: "clarify", Summary: "Please decide?"}, nil
+			}
+			return dispatchReply{Outcome: "plan", Summary: "Use the existing format"}, nil
+		}
+		if !strings.Contains(prompt, "Use the existing format") {
+			t.Error("missing corrected plan")
+		}
+		return dispatchReply{Outcome: outcomeReported, Summary: "Report", Items: "- [x] Report"}, nil
+	}
+	startDispatchFixture(t, core, board, host)
+	waitDesktopCheck(t, func() bool {
+		got, err := core.GetCardDetail(ctx, card.ID)
+		return err == nil && got.ColumnID == flow.review && !got.ClaimActive
+	})
+	for _, c := range mustCard(t, core, card.ID).Comments {
+		if strings.Contains(c.Body, "Please decide?") {
+			t.Fatal("clarification published on card")
+		}
+	}
+	if plans.Load() != 2 {
+		t.Fatalf("expected one corrected plan, got %d calls", plans.Load())
+	}
 }

@@ -174,7 +174,7 @@ describe('CardDialog', () => {
     await openTerminal()
     await terminal().findByText('second card output')
     expect(terminal().queryByText('first card finished')).not.toBeInTheDocument()
-    expect(terminal().getByRole('combobox')).toHaveTextContent('#72')
+    expect(terminal().getByRole('combobox')).not.toHaveTextContent(/#\d+/)
   })
 
   it('依赖弹层保持打开，首个保存未返回时仍可勾选第二项', async () => {

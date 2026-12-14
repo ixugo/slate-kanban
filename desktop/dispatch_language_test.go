@@ -49,7 +49,7 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 				t.Fatal(err)
 			}
 			items := "- [x] " + tt.summary
-			outcomes := []string{"plan or clarify", "ready or reported", "plan or clarify", "passed, failed or waiting"}
+			outcomes := []string{"plan", "ready or reported", "plan", "passed, failed or waiting"}
 			calls := 0
 			run.host = func(_ context.Context, _ dispatchProfile, dir, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 				// 关联检索的两次只读调用不属于规划、研发、审查，不计入阶段调用次数。

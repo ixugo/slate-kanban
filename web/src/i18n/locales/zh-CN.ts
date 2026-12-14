@@ -637,6 +637,7 @@ export const zhCN: Messages = {
       diagnostics: '诊断日志与错误',
       run: '运行批次',
       latest: '最新运行',
+      keywords: '提取关键词',
       context: '关联任务检索',
       plan: '规划',
       development: '研发',

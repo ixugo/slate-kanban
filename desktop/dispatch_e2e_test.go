@@ -35,7 +35,7 @@ emit() {
   printf '{"is_error":false,"session_id":"%s","result":"{\\"outcome\\":\\"%s\\",\\"summary\\":\\"%s\\",\\"items\\":\\"%s\\"}"}' "$session" "$1" "$2" "$3"
 }
 case "$prompt" in
-  *"Outcome must be plan or clarify."*) stage=plan ;;
+  *"Outcome must be plan."*) stage=plan ;;
   *"Outcome must be passed, failed or waiting."*) stage=review ;;
   *) stage=develop ;;
 esac

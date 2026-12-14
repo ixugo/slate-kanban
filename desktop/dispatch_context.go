@@ -321,7 +321,7 @@ func (d *dispatchRun) retrieveHistory(ctx context.Context, job dispatchJob, card
 	if err != nil {
 		return "", err
 	}
-	reply, _, err := d.hostWithBackoff(ctx, job, job.project, historyKeywordsPrompt(current), true, dispatchSession{}, card, "context")
+	reply, _, err := d.hostWithBackoff(ctx, job, job.project, historyKeywordsPrompt(current), true, dispatchSession{}, card, "keywords")
 	if err != nil {
 		return "", err
 	}

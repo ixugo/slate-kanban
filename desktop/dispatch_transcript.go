@@ -3,8 +3,11 @@ package desktop
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,11 +21,13 @@ const (
 type dispatchTranscriptKey struct{ board, card int64 }
 
 type dispatchTranscriptRun struct {
-	ID        uint64 `json:"id"`
-	Phase     string `json:"phase"`
-	Host      string `json:"host"`
-	State     string `json:"state"`
-	Truncated bool   `json:"truncated"`
+	ID        uint64    `json:"id"`
+	Phase     string    `json:"phase"`
+	StartedAt time.Time `json:"started_at"`
+	Effort    string    `json:"effort,omitempty"`
+	Host      string    `json:"host"`
+	State     string    `json:"state"`
+	Truncated bool      `json:"truncated"`
 }
 
 type dispatchTranscriptView struct {
@@ -36,6 +41,8 @@ type dispatchTranscriptView struct {
 // The private desktop bridge is its sole reader.
 type dispatchTranscripts struct {
 	mu          sync.Mutex
+	listeners   map[chan struct{}]dispatchTranscriptKey
+	closed      bool
 	next        uint64
 	runs        []*dispatchTranscript
 	metricsFile string
@@ -53,7 +60,7 @@ type dispatchTranscript struct {
 
 type dispatchTranscriptContextKey struct{}
 
-func (s *dispatchTranscripts) start(ctx context.Context, key dispatchTranscriptKey, phase, host string, models ...string) (context.Context, func(error)) {
+func (s *dispatchTranscripts) start(ctx context.Context, key dispatchTranscriptKey, phase string, profile dispatchProfile) (context.Context, func(error)) {
 	if s == nil {
 		return ctx, func(error) {}
 	}
@@ -67,20 +74,19 @@ func (s *dispatchTranscripts) start(ctx context.Context, key dispatchTranscriptK
 		if index == len(s.runs) {
 			return ctx, func(error) {}
 		}
+		s.notify(s.runs[index].key)
 		copy(s.runs[index:], s.runs[index+1:])
 		s.runs = s.runs[:len(s.runs)-1]
 	}
 	s.next++
-	model := ""
-	if len(models) > 0 {
-		model = models[0]
-	}
+	now := time.Now()
 	entry := &dispatchTranscript{
-		metric: dispatchMetric{BoardID: key.board, CardID: key.card, Phase: phase, Host: host, Model: model, StartedAt: time.Now()},
+		metric: dispatchMetric{BoardID: key.board, CardID: key.card, Phase: phase, Host: profile.Host, Model: profile.Model, StartedAt: now},
 		store:  s, key: key,
-		run: dispatchTranscriptRun{ID: s.next, Phase: phase, Host: host, State: "running"},
+		run: dispatchTranscriptRun{ID: s.next, Phase: phase, Host: profile.Host, Effort: profile.Effort, StartedAt: now, State: "running"},
 	}
 	s.runs = append(s.runs, entry)
+	s.notify(key)
 	return context.WithValue(ctx, dispatchTranscriptContextKey{}, entry), entry.finish
 }
 
@@ -101,6 +107,7 @@ func (e *dispatchTranscript) finish(err error) {
 	e.metric.State = e.run.State
 	e.metric.DurationMS = time.Since(e.metric.StartedAt).Milliseconds()
 	e.store.recordMetric(e.metric)
+	e.store.notify(e.key)
 }
 
 func (e *dispatchTranscript) Write(p []byte) (int, error) {
@@ -121,6 +128,7 @@ func (e *dispatchTranscript) writeBounded(buf *bytes.Buffer, p []byte) (int, err
 		}
 	}
 	_, _ = buf.Write(p)
+	e.store.notify(e.key)
 	return n, nil
 }
 
@@ -168,6 +176,69 @@ func recordDispatchOutcome(ctx context.Context, outcome string) {
 		switch outcome {
 		case "ready", "reported", "passed", "approved", "failed", "waiting", "error", "blocked", "done", "rework":
 			entry.metric.Outcome = outcome
+		}
+	}
+}
+
+// Called under mu. A slow reader needs only the latest bounded view.
+func (s *dispatchTranscripts) notify(key dispatchTranscriptKey) {
+	for ch, watched := range s.listeners {
+		if watched == key {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+func (s *dispatchTranscripts) closeStreams() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	for ch := range s.listeners {
+		close(ch)
+	}
+	s.listeners = nil
+}
+
+func (s *dispatchTranscripts) stream(w http.ResponseWriter, r *http.Request, key dispatchTranscriptKey, runID uint64) {
+	changed := make(chan struct{}, 1)
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	if s.listeners == nil {
+		s.listeners = make(map[chan struct{}]dispatchTranscriptKey)
+	}
+	s.listeners[changed] = key
+	s.mu.Unlock()
+	defer func() { s.mu.Lock(); delete(s.listeners, changed); s.mu.Unlock() }()
+
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	enc := json.NewEncoder(w)
+	ctl := http.NewResponseController(w)
+	var previous dispatchTranscriptView
+	for {
+		current := s.view(key, runID)
+		// Send a full snapshot on reconnect, phase change or buffer rollover.
+		var frame any = current
+		if previous.Runs != nil && previous.RunID == current.RunID && slices.Equal(previous.Runs, current.Runs) &&
+			previous.Diagnostics == current.Diagnostics && strings.HasPrefix(current.Text, previous.Text) {
+			frame = current.Text[len(previous.Text):]
+		}
+		if enc.Encode(frame) != nil || ctl.Flush() != nil {
+			return
+		}
+		previous = current
+		select {
+		case <-r.Context().Done():
+			return
+		case _, ok := <-changed:
+			if !ok {
+				return
+			}
 		}
 	}
 }

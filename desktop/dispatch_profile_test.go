@@ -226,3 +226,20 @@ printf 'provider model context max-out thinking images\ncompany model-a 100K 20K
 		t.Fatalf("stopping discarded engineer configuration: %+v", state.Config)
 	}
 }
+
+func TestDispatchAutomaticEffort(t *testing.T) {
+	resetDispatchCatalogCache()
+	t.Cleanup(resetDispatchCatalogCache)
+	installFakeCodexCatalog(t, bundledLunaNoNone)
+	t.Setenv("CODEX_HOME", t.TempDir())
+	auto := dispatchProfile{Host: "codex", Model: "fixture-model"}
+	for phase, want := range map[string]string{"plan": "high", "development": "medium", "review": "high", "keywords": "", "context": ""} {
+		if got := auto.forPhase(t.Context(), phase); got.Effort != want {
+			t.Errorf("%s got %q, want %q", phase, got.Effort, want)
+		}
+		fixed := testDispatchProfile("codex")
+		if fixed.forPhase(t.Context(), phase) != fixed {
+			t.Errorf("%s changed explicit effort", phase)
+		}
+	}
+}

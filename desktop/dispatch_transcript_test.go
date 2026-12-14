@@ -32,8 +32,8 @@ if [ "$*" = "debug models --bundled" ]; then
   printf '{"models":[]}\n'
   exit 0
 fi
-printf 'live stdout\n'
-printf 'live stderr\n' >&2
+printf 'live stdout'
+printf 'live stderr' >&2
 while [ ! -f finish ]; do sleep 0.01; done
 while [ "$#" -gt 1 ]; do
   if [ "$1" = "--output-last-message" ]; then
@@ -120,7 +120,7 @@ exit 1
 func TestDispatchTranscriptBoundsAndKeepsConcurrentRun(t *testing.T) {
 	var store dispatchTranscripts
 	key := dispatchTranscriptKey{1, 2}
-	active, stop := store.start(t.Context(), key, "development", "codex")
+	active, stop := store.start(t.Context(), key, "development", dispatchProfile{Host: "codex"})
 	writer := mirrorDispatchOutput(active, io.Discard)
 	_, _ = io.WriteString(writer, strings.Repeat("a", dispatchTranscriptBytes)+"tail")
 	first := store.view(key, 0)
@@ -128,7 +128,7 @@ func TestDispatchTranscriptBoundsAndKeepsConcurrentRun(t *testing.T) {
 		t.Fatal("transcript did not preserve the bounded tail")
 	}
 	for range dispatchTranscriptRuns {
-		_, finish := store.start(t.Context(), key, "review", "pi")
+		_, finish := store.start(t.Context(), key, "review", dispatchProfile{Host: "pi"})
 		finish(errUnconfirmedRun)
 	}
 	if got := store.view(key, first.RunID); got.RunID != first.RunID || got.Text != first.Text || len(got.Runs) != dispatchTranscriptRuns {
@@ -143,7 +143,7 @@ func TestDispatchTranscriptBoundsAndKeepsConcurrentRun(t *testing.T) {
 func TestTerminalDisplaysAgentMessagesNotProtocol(t *testing.T) {
 	var store dispatchTranscripts
 	key := dispatchTranscriptKey{1, 2}
-	ctx, done := store.start(t.Context(), key, "development", "codex")
+	ctx, done := store.start(t.Context(), key, "development", dispatchProfile{Host: "codex"})
 	var raw strings.Builder
 	out, flush := terminalDispatchOutput(ctx, &raw, false)
 	for _, part := range []string{
@@ -169,5 +169,53 @@ func TestTerminalDisplaysAgentMessagesNotProtocol(t *testing.T) {
 	}
 	if strings.Contains(got, "thread.started") || strings.Contains(got, "private") || strings.Contains(got, "\"outcome\"") || strings.Count(view.Diagnostics, "Error: network: request timed out") != 1 || !strings.Contains(raw.String(), "thread.started") {
 		t.Fatalf("unexpected display or lost raw protocol: %q, raw=%q", got, raw.String())
+	}
+}
+
+func TestTerminalDeltasBeforeFinalReceipt(t *testing.T) {
+	for _, host := range []string{"pi", "claude"} {
+		t.Run(host, func(t *testing.T) {
+			var store dispatchTranscripts
+			key := dispatchTranscriptKey{1, 2}
+			ctx, finish := store.start(t.Context(), key, "plan", dispatchProfile{Host: host})
+			out, flush := terminalDispatchOutput(ctx, io.Discard, false)
+			send := func(v any) {
+				b, err := json.Marshal(v)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, _ = out.Write(append(b, '\n'))
+			}
+			var receipt string
+			for _, part := range []string{`{"outcome":"plan","summary":"正在`, `检查","items":""}`} {
+				receipt += part
+				if host == "pi" {
+					send(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]string{"type": "text_delta", "delta": part}})
+				} else {
+					send(map[string]any{"type": "stream_event", "event": map[string]any{"delta": map[string]string{"type": "text_delta", "text": part}}})
+				}
+				if got := store.view(key, 0); got.Runs[0].State != "running" || !strings.HasPrefix(got.Text, "正在") {
+					t.Fatalf("missing live summary: %+v", got)
+				}
+			}
+			kind := "assistant"
+			if host == "pi" {
+				kind = "message_end"
+			}
+			send(map[string]any{"type": kind, "message": map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": receipt}}}})
+			if host == "claude" {
+				send(map[string]string{"type": "result", "result": receipt})
+			}
+			if host == "pi" {
+				send(map[string]string{"type": "agent_end", "padding": strings.Repeat("x", 1<<20)})
+			}
+			if flush() != receipt {
+				t.Fatal("lost the last complete assistant message")
+			}
+			finish(nil)
+			if got := store.view(key, 0).Text; got != "正在检查" {
+				t.Fatalf("raw or duplicated receipt: %q", got)
+			}
+		})
 	}
 }

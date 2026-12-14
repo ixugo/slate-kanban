@@ -4,7 +4,7 @@ import type { DispatchProfile, DispatchHost } from './useDispatchSettings'
 const copy = {
   'zh-CN': {
     tool: '工具', noHost: '未选择工具', notInstalled: '未检测到', model: '模型', modelHint: '选择或输入模型 ID',
-    effort: 'Effort', defaultEffort: '工具默认', available: '可用', unavailable: '不可用', noModel: '未选择模型', catalogUnavailable: '模型列表暂不可用，可直接输入模型 ID。',
+    effort: 'Effort', defaultEffort: '自动', effortHint: '规划 High · 开发 Medium · 测试 High', available: '可用', unavailable: '不可用', noModel: '未选择模型', catalogUnavailable: '模型列表暂不可用，可直接输入模型 ID。',
     start: '启用', stop: '停用', ready: '未启动', idle: '空闲', working: '执行中', unstable: '不稳定', blocked: '待核对', active: '已启用',
     error: '无法保存或读取桌面调度设置。',
     errorHost: '请先为至少一位工程师选择本机已安装的工具和模型。',
@@ -15,7 +15,7 @@ const copy = {
   },
   'zh-TW': {
     tool: '工具', noHost: '未選擇工具', notInstalled: '未偵測到', model: '模型', modelHint: '選擇或輸入模型 ID',
-    effort: 'Effort', defaultEffort: '工具預設', available: '可用', unavailable: '不可用', noModel: '未選擇模型', catalogUnavailable: '模型清單暫不可用，可以直接輸入模型 ID。',
+    effort: 'Effort', defaultEffort: '自動', effortHint: '規劃 High · 開發 Medium · 測試 High', available: '可用', unavailable: '不可用', noModel: '未選擇模型', catalogUnavailable: '模型清單暫不可用，可以直接輸入模型 ID。',
     start: '啟用', stop: '停用', ready: '未啟動', idle: '閒置', working: '執行中', unstable: '不穩定', blocked: '待確認', active: '已啟用',
     error: '無法儲存或讀取桌面調度設定。',
     errorHost: '請先為至少一位工程師選擇本機已安裝的工具和模型。',
@@ -26,7 +26,7 @@ const copy = {
   },
   ja: {
     tool: 'ツール', noHost: 'ツール未選択', notInstalled: '未検出', model: 'モデル', modelHint: 'モデル ID を選択、または入力',
-    effort: 'Effort', defaultEffort: 'ツールの既定値', available: '利用可能', unavailable: '利用不可', noModel: 'モデル未選択', catalogUnavailable: 'モデル一覧を取得できません。モデル ID を直接入力できます。',
+    effort: 'Effort', defaultEffort: '自動', effortHint: '計画 High · 開発 Medium · テスト High', available: '利用可能', unavailable: '利用不可', noModel: 'モデル未選択', catalogUnavailable: 'モデル一覧を取得できません。モデル ID を直接入力できます。',
     start: '有効化', stop: '無効化', ready: '未起動', idle: '待機中', working: '実行中', unstable: '不安定', blocked: '確認待ち', active: '有効',
     error: 'デスクトップの設定を読み込み、または保存できません。',
     errorHost: '少なくとも 1 人の担当者にインストール済みのツールとモデルを選択してください。',
@@ -37,7 +37,7 @@ const copy = {
   },
   en: {
     tool: 'Tool', noHost: 'No tool selected', notInstalled: 'Not found', model: 'Model', modelHint: 'Choose or enter a model ID',
-    effort: 'Effort', defaultEffort: 'Tool default', available: 'Available', unavailable: 'Unavailable', noModel: 'No model selected', catalogUnavailable: 'Model list unavailable. Enter a model ID directly.',
+    effort: 'Effort', defaultEffort: 'Auto', effortHint: 'Plan High · Develop Medium · Test High', available: 'Available', unavailable: 'Unavailable', noModel: 'No model selected', catalogUnavailable: 'Model list unavailable. Enter a model ID directly.',
     start: 'Enable', stop: 'Disable', ready: 'Disabled', idle: 'Idle', working: 'Working', unstable: 'Unstable', blocked: 'Needs attention', active: 'Enabled',
     error: 'Could not load or save desktop dispatch settings.',
     errorHost: 'Select an installed local tool and a model for at least one engineer first.',

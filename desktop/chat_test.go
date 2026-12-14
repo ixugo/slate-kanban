@@ -123,7 +123,7 @@ func TestDispatchMetricsPersistOnlyStructuredResults(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "metrics.json")
 	var first dispatchTranscripts
 	first.initMetrics(path)
-	ctx, finish := first.start(t.Context(), dispatchTranscriptKey{7, 8}, "development", "codex", "model-id")
+	ctx, finish := first.start(t.Context(), dispatchTranscriptKey{7, 8}, "development", dispatchProfile{Host: "codex", Model: "model-id"})
 	recordDispatchOutcome(ctx, "ready")
 	finish(nil)
 	var restored dispatchTranscripts

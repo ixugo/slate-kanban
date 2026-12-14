@@ -640,6 +640,7 @@ export const en = {
       diagnostics: 'Diagnostics and errors',
       run: 'Run',
       latest: 'Latest run',
+      keywords: 'Extract keywords',
       context: 'Context lookup',
       plan: 'Planning',
       development: 'Development',

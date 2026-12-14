@@ -106,3 +106,23 @@ func (p dispatchProfile) modelArgs() []string {
 		return args
 	}
 }
+
+// Resolve automatic effort per invocation without changing the saved engineer profile.
+func (p dispatchProfile) forPhase(ctx context.Context, phase string) dispatchProfile {
+	if p.Effort != "" {
+		return p
+	}
+	var effort string
+	switch phase {
+	case "plan", "review":
+		effort = "high"
+	case "development":
+		effort = "medium"
+	default:
+		return p
+	}
+	if slices.Contains(p.allowedEfforts(ctx), effort) {
+		p.Effort = effort
+	}
+	return p
+}
