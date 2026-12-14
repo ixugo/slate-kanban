@@ -46,10 +46,12 @@ func loadConfig(version string) (conf.Bootstrap, func(), error) {
 }
 
 func startService(bc conf.Bootstrap, build app.BuildInfo, language *desktopLanguage, openURL func(context.Context, string) error) (*service, error) {
-	host, port := bc.Server.HTTP.Host, bc.Server.HTTP.Port
-	listener, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	// Keep the private WebView origin stable regardless of network sharing.
+	bc.Server.HTTP.Host = "127.0.0.1"
+	host, port := "0.0.0.0", bc.Server.HTTP.Port
+	listener, err := net.Listen("tcp4", net.JoinHostPort(host, strconv.Itoa(port)))
 	if port != 0 && errors.Is(err, errAddressInUse) {
-		listener, err = net.Listen("tcp", net.JoinHostPort(host, "0"))
+		listener, err = net.Listen("tcp4", net.JoinHostPort(host, "0"))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("Slate 无法监听本机服务: %w", err)
@@ -67,7 +69,9 @@ func startService(bc conf.Bootstrap, build app.BuildInfo, language *desktopLangu
 	closing, cancel := context.WithCancel(context.Background())
 	origin := strings.TrimSuffix(strings.ToLower(app.DisplayURL(&bc)), ":80")
 	handler := lifecycle.Wrap(services.Handler, closing)
-	connection := desktopConnection{port: bc.Server.HTTP.Port}
+	publicHandler := handler
+	access := newNetworkAccess(bc.Runtime.ConfigDir)
+	connection := desktopConnection{port: bc.Server.HTTP.Port, accessPath: "/.slate-desktop/" + rand.Text() + "/network"}
 	if openURL != nil {
 		connection.openPath = "/.slate-desktop/" + rand.Text() + "/browser"
 		handler = connection.wrap(origin, openURL, handler)
@@ -94,7 +98,7 @@ func startService(bc conf.Bootstrap, build app.BuildInfo, language *desktopLangu
 	}
 	benchmark, handler := newDesktopBenchmark(origin, handler)
 	httpServer := &http.Server{
-		Handler:           handler,
+		Handler:           access.wrap(origin, connection.accessPath, handler, publicHandler),
 		ReadTimeout:       bc.Server.HTTP.Timeout.Duration(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}

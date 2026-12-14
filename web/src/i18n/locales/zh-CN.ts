@@ -307,6 +307,9 @@ export const zhCN: Messages = {
   preferences: {
     skills: 'Skill',
     general: '通用', templates: '模板', listeningPort: '监听端口',
+    allowNetwork: '允许局域网访问',
+    networkHint: '开启后，局域网或公网 IP 均可访问。未设置口令时，能连接此端口的人都能读写看板。MCP 仅限本机。',
+    networkError: '无法读取或保存网络访问设置。',
     openInBrowser: '在浏览器中打开', browserOpenFailed: '无法打开默认浏览器。',
     browserOpenTimedOut: '未能在规定时间内确认默认浏览器已打开。',
   },

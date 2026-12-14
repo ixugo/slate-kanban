@@ -6,6 +6,7 @@ import { useTranslation } from '@/i18n/react'
 interface DesktopServer {
   port: number
   openPath: string
+  accessPath?: string
 }
 
 declare global {
@@ -59,11 +60,60 @@ export function DesktopConnectionSettings() {
           </Button>
         )}
       </div>
+      {server.accessPath && <NetworkAccess key={server.accessPath} path={server.accessPath} />}
       {(openState === 'failed' || openState === 'timedOut') && (
         <p role="alert" className="text-destructive">
           {t(openState === 'timedOut' ? 'preferences.browserOpenTimedOut' : 'preferences.browserOpenFailed')}
         </p>
       )}
+    </div>
+  )
+}
+
+function NetworkAccess({ path }: { path: string }) {
+  const { t } = useTranslation()
+  const [enabled, setEnabled] = useState<boolean>()
+  const [pending, setPending] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch(path, { headers: { 'X-Slate-Desktop': 'network' }, signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error()
+        const value: unknown = await response.json()
+        if (typeof value !== 'boolean') throw new Error()
+        setEnabled(value)
+      })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true) })
+    return () => controller.abort()
+  }, [path])
+
+  async function save(next: boolean) {
+    setPending(true)
+    setFailed(false)
+    try {
+      const response = await fetch(path + '?enabled=' + next, {
+        method: 'POST', headers: { 'X-Slate-Desktop': 'network' },
+      })
+      if (!response.ok || await response.json() !== next) throw new Error()
+      setEnabled(next)
+    } catch {
+      setFailed(true)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <div className="space-y-1.5 pt-1">
+      <label className="flex items-center gap-2 font-medium">
+        <input type="checkbox" className="size-4 accent-blue-600" checked={enabled ?? false}
+          disabled={pending || enabled === undefined} onChange={event => void save(event.target.checked)} />
+        {t('preferences.allowNetwork')}
+      </label>
+      <p className="text-xs text-muted-foreground">{t('preferences.networkHint')}</p>
+      {failed && <p role="alert" className="text-xs text-destructive">{t('preferences.networkError')}</p>}
     </div>
   )
 }

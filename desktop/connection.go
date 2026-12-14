@@ -9,16 +9,17 @@ import (
 )
 
 type desktopConnection struct {
-	port     int
-	openPath string
+	port       int
+	openPath   string
+	accessPath string
 }
 
 func (c desktopConnection) script(origin string) string {
 	return fmt.Sprintf(`(() => {
 		if (location.origin !== %q) return;
-		window.slateDesktopServer = { port: %d, openPath: %q };
+		window.slateDesktopServer = { port: %d, openPath: %q, accessPath: %q };
 		window.dispatchEvent(new Event('slate-desktop-server'));
-	})()`, origin, c.port, c.openPath)
+	})()`, origin, c.port, c.openPath, c.accessPath)
 }
 
 func (c desktopConnection) wrap(origin string, openURL func(context.Context, string) error, next http.Handler) http.Handler {
