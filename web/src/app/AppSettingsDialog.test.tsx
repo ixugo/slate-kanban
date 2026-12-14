@@ -154,7 +154,7 @@ describe('AppSettingsDialog', () => {
     expect(screen.getByRole('button', { name: en.update.check })).toHaveFocus()
   })
 
-  it('没有更新时不显示提示，获取失败仍提示', async () => {
+  it('手动检查没有更新时弹出一次成功提示，失败时清除成功提示', async () => {
     const api = installFakeApi({
       'GET /api/v1/version': { version: 'v0.1.0' },
       'GET /api/v1/update': { current: 'v0.1.0', latest: 'v0.1.0', has_update: false, check_state: 'ok' },
@@ -164,10 +164,13 @@ describe('AppSettingsDialog', () => {
     await userEvent.click(await screen.findByRole('tab', { name: en.nav.about }))
     await userEvent.click(screen.getByRole('button', { name: en.update.check }))
     await waitFor(() => expect(screen.getByRole('button', { name: en.update.check })).toBeEnabled())
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(await screen.findByText(en.update.upToDate)).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: en.update.check }))
+    await waitFor(() => expect(screen.getAllByText(en.update.upToDate)).toHaveLength(1))
     api.set('GET /api/v1/update', { current: 'v0.1.0', latest: '', has_update: false, check_state: 'unreachable' })
     await userEvent.click(screen.getByRole('button', { name: en.update.check }))
     expect(await screen.findByText(en.update.checkUnavailable)).toBeInTheDocument()
+    expect(screen.queryByText(en.update.upToDate)).not.toBeInTheDocument()
   })
 
   it('切换通用和关于时弹窗保持固定宽高', async () => {

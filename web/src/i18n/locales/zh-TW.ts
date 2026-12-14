@@ -1014,6 +1014,7 @@ export const zhTW: Messages = {
   update: {
     check: '檢查更新',
     checking: '正在檢查…',
+    upToDate: '已是最新版本',
     checkUnavailable: '暫時無法取得最新版本。',
     title: '發現新版本 {{version}}',
     versions: '目前 {{current}}',

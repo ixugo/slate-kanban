@@ -1017,6 +1017,7 @@ export const ja: Messages = {
   update: {
     check: '更新を確認',
     checking: '確認中…',
+    upToDate: '最新バージョンです',
     checkUnavailable: '最新バージョンを確認できませんでした。',
     title: '新しいバージョン {{version}} があります',
     versions: '現在 {{current}}',

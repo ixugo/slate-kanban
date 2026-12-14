@@ -48,6 +48,7 @@ it('updates the sidebar after a manual About check without opening duplicate pro
   renderApp(<><CheckUpdatesButton/><UpdatePrompt/><AboutSettings/></>)
   await waitFor(() => expect(api.count('GET /api/v1/update')).toBe(1))
   expect(screen.getAllByRole('button',{name:en.update.check})).toHaveLength(1)
+  expect(screen.queryByText(en.update.upToDate)).not.toBeInTheDocument()
   api.set('GET /api/v1/update', next)
   await userEvent.click(screen.getByRole('button',{name:en.update.check}))
   await screen.findByRole('dialog',{name:en.update.title.replace('{{version}}','v0.4.0')})

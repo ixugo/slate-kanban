@@ -109,7 +109,7 @@ function Toaster(_props: ToasterProps = {}) {
 
   return (
     <div
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center p-4 sm:inset-x-auto sm:right-0 sm:left-auto sm:justify-end"
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-[60] flex justify-center p-4 sm:inset-x-auto sm:right-0 sm:left-auto sm:justify-end"
       aria-live="polite"
     >
       <ul className="flex w-full max-w-sm flex-col gap-2 sm:w-auto">

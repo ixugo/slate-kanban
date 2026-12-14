@@ -8,6 +8,7 @@ import { useTranslation } from '@/i18n/react'
 import { getUpdateInfo, getVersion } from '@/lib/api/endpoints'
 import type { UpdateInfo } from '@/lib/api/types'
 import { queryKeys } from '@/lib/queryKeys'
+import { toast } from '@/lib/toast'
 import { Logo } from './Logo'
 
 /** 项目的公开仓库地址 */
@@ -22,6 +23,12 @@ function GithubMark({ className }: { className?: string }) {
   )
 }
 
+const currentToast = 'update-current'
+
+function checkUnavailable(info: UpdateInfo) {
+  return !info.has_update && (info.check_state === 'unreachable' || (!info.latest && info.check_state !== 'ok'))
+}
+
 export function AboutSettings() {
   const { t } = useTranslation()
   const client = useQueryClient()
@@ -33,12 +40,15 @@ export function AboutSettings() {
   const checkButton = useRef<HTMLButtonElement>(null)
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
   const check = useMutation({
+    onMutate: () => toast.dismiss(currentToast),
     mutationFn: () => getUpdateInfo(undefined, true),
     onSuccess: (info) => {
       if (info.has_update) {
         // The manual dialog presents this version; suppress the duplicate automatic prompt.
         client.setQueryData(queryKeys.updatePresented, info.latest)
         setUpdateInfo(info)
+      } else if (!checkUnavailable(info)) {
+        toast.success(t('update.upToDate'), { id: currentToast })
       }
       client.setQueryData(queryKeys.update, info)
     },
@@ -71,8 +81,7 @@ export function AboutSettings() {
         <Button ref={checkButton} type="button" size="sm" variant="outline" onClick={() => check.mutate()} disabled={check.isPending}>
           {check.isPending ? t('update.checking') : t('update.check')}
         </Button>
-        {(check.isError || (check.isSuccess && !check.data.has_update &&
-          (check.data.check_state === 'unreachable' || (!check.data.latest && check.data.check_state !== 'ok')))) && (
+        {(check.isError || (check.isSuccess && checkUnavailable(check.data))) && (
           <p role="status" className="text-muted-foreground">{t('update.checkUnavailable')}</p>
         )}
       </div>

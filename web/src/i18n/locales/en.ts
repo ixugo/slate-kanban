@@ -1016,6 +1016,7 @@ export const en = {
   update: {
     check: 'Check for updates',
     checking: 'Checking…',
+    upToDate: 'Already up to date',
     checkUnavailable: 'Could not determine the latest version.',
     title: 'A new version is available {{version}}',
     versions: 'Current {{current}}',
