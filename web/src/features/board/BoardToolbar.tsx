@@ -66,8 +66,15 @@ export function BoardToolbar({
     >
       <div className="flex min-h-9 min-w-0 items-center gap-2.5">
         <h1 className="truncate text-title font-semibold tracking-tight">{board.name}</h1>
+        {desktopChat && (
+          <Button asChild variant="outline" size="icon" className="size-9 border-input bg-field">
+            <Link to={`/chat?board=${board.id}&task=1`} aria-label={t('chat.boardShortcut')} title={t('chat.boardShortcut')}>
+              <MessageSquarePlusIcon aria-hidden />
+            </Link>
+          </Button>
+        )}
         <div
-          className="flex shrink-0 rounded-lg border bg-muted/50 p-0.5"
+          className="flex shrink-0 rounded-full border bg-muted/50 p-0.5"
           role="group"
           aria-label={t('board.viewToggle')}
         >
@@ -76,7 +83,7 @@ export function BoardToolbar({
             aria-pressed={viewMode === 'board'}
             title={t('board.viewBoard')}
             className={cn(
-              'inline-flex size-8 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              'inline-flex size-8 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               viewMode === 'board' ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground',
             )}
             onClick={() => onViewModeChange('board')}
@@ -89,7 +96,7 @@ export function BoardToolbar({
             aria-pressed={viewMode === 'list'}
             title={t('board.viewList')}
             className={cn(
-              'inline-flex size-8 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              'inline-flex size-8 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               viewMode === 'list' ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground',
             )}
             onClick={() => onViewModeChange('list')}
@@ -111,13 +118,6 @@ export function BoardToolbar({
           active={searchActive}
           actions={(
             <>
-              {desktopChat && (
-                <Button asChild variant="outline" size="icon" className="size-9 border-input bg-field">
-                  <Link to={`/chat?board=${board.id}&task=1`} aria-label={t('chat.boardShortcut')} title={t('chat.boardShortcut')}>
-                    <MessageSquarePlusIcon aria-hidden />
-                  </Link>
-                </Button>
-              )}
               <FilterPopover {...filter} />
               <DropdownMenu.Root modal={false}>
                 <DropdownMenu.Trigger asChild>

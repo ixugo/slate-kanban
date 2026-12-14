@@ -32,6 +32,7 @@ type nativeDispatch struct {
 	Error    string `json:"error"`
 }
 type nativeSnapshot struct {
+	ReviewCount  int               `json:"reviewCount"`
 	Sequence     int64             `json:"sequence"`
 	Ready        bool              `json:"ready"`
 	Route        string            `json:"route"`
@@ -187,6 +188,9 @@ func nativeIcon(name string) {
 }
 
 func nativeNavButton(name, title string, selected bool, click func()) ui.Element {
+	return nativeNavItem(name, title, selected, click, 0)
+}
+func nativeNavItem(name, title string, selected bool, click func(), count int) ui.Element {
 	style := nativeItem
 	weight := s.Medium
 	fontSize := float32(13.5)
@@ -208,6 +212,12 @@ func nativeNavButton(name, title string, selected bool, click func()) ui.Element
 	return button.Children(func() {
 		nativeIcon(name)
 		ui.Text(title).Style(s.SingleLine(true), s.FontSize(fontSize), s.FontWeight(weight))
+		if count > 0 {
+			ui.Box().Style(s.Grow(1))
+			ui.Row().Style(s.NoShrink(true), s.MinWidth(20), s.Height(20), s.Padding(0, 6), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.Background(s.RGBA(220, 38, 38, 1))).Children(func() {
+				ui.Text(strconv.Itoa(count)).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.RGBA(255, 255, 255, 1)))
+			})
+		}
 	})
 }
 
@@ -314,8 +324,10 @@ func (a *nativeShell) navigation(data nativeSnapshot) {
 		chatPath += "?board=" + strconv.FormatInt(data.BoardID, 10)
 	}
 	nativeNavButton("chat", label("chat", "Chat"), data.Route == "/chat", func() { a.navigate(chatPath) })
-	nativeNavButton("review", label("review", "Review"), data.Route == "/review", func() { a.navigate("/review") })
-	ui.Row().Style(s.Align(s.Center), s.Gap(3)).ContextMenu(func(m *ui.Menu) { m.Item(label("newProject", "New project")).OnClick(func() { a.send("create", "") }) }).Children(func() {
+	nativeNavItem("review", label("review", "Review"), data.Route == "/review", func() { a.navigate("/review") }, data.ReviewCount)
+	ui.Row().Style(s.Align(s.Center), s.Gap(3)).ContextMenu(func(m *ui.Menu) {
+		m.Item(label("newSession", "New chat")).OnClick(func() { a.send("newSession", chatPath) })
+	}).Children(func() {
 		nativeNavButton("projects", label("projects", "Projects"), data.Route == "/", func() { a.navigate("/") }).Style(s.Grow(1), s.NoShrink(false))
 		nativeSmallButton("plus", label("newProject", "New project"), func() { a.send("create", "") })
 	})
@@ -327,7 +339,7 @@ func (a *nativeShell) navigation(data nativeSnapshot) {
 				rowStyle = s.Of(rowStyle, s.Background(nativeSelection))
 			}
 			ui.Row().Style(rowStyle).ContextMenu(func(m *ui.Menu) {
-				m.Item(label("newProject", "New project")).OnClick(func() { a.send("create", "") })
+				m.Item(label("newSession", "New chat")).OnClick(func() { a.send("newSession", fmt.Sprintf("/chat?board=%d", board.ID)) })
 				m.Item(label("projectSettings", "Project settings")).OnClick(func() { a.navigate(path + "/settings") })
 			}).Children(func() {
 				nativeNavButton("folder", board.Name, data.BoardID == board.ID, func() { a.navigate(path) }).Style(s.Grow(1), s.NoShrink(false))

@@ -100,7 +100,6 @@ function NetworkAccess({ path }: { path: string }) {
           disabled={pending || enabled === undefined} onChange={event => void save(event.target.checked)} />
         {t('preferences.allowNetwork')}
       </label>
-      <p className="text-xs text-muted-foreground">{t('preferences.networkHint')}</p>
       {failed && <p role="alert" className="text-xs text-destructive">{t('preferences.networkError')}</p>}
     </div>
   )

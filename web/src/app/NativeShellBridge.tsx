@@ -36,8 +36,8 @@ function overlayDepth() {
   return document.querySelectorAll(`:is(${overlays})[data-state="open"]`).length
 }
 
-export function NativeShellBridge({ boards, boardId, agentsSearch, settingsOpen = false, onCreate }: {
-  boards?: Board[]; boardId?: number | null; agentsSearch: string; settingsOpen?: boolean; onCreate: () => void
+export function NativeShellBridge({ reviewCount, boards, boardId, agentsSearch, settingsOpen = false, onCreate }: {
+  reviewCount: number; boards?: Board[]; boardId?: number | null; agentsSearch: string; settingsOpen?: boolean; onCreate: () => void
 }) {
   const { t } = useTranslation()
   const { theme } = useTheme()
@@ -56,10 +56,10 @@ export function NativeShellBridge({ boards, boardId, agentsSearch, settingsOpen 
   const modalDepth = useSyncExternalStore(watchOverlays, overlayDepth)
 
   const snapshot = JSON.stringify({
-    ready: true, route: location.pathname, boardId: boardId ?? 0, agentsSearch,
+    ready: true, reviewCount, route: location.pathname, boardId: boardId ?? 0, agentsSearch,
     boards: (boards ?? []).map(({ id, name }) => ({ id, name })),
     theme, settingsOpen, modalDepth, update: Boolean(update.data?.has_update), labels: {
-      chat: t('nav.chat'), review: t('nav.review'), projects: t('nav.boards'), newProject: t('boards.new'),
+      chat: t('nav.chat'), review: t('nav.review'), projects: t('nav.boards'), newProject: t('boards.new'), newSession: t('chat.new'),
       projectSettings: t('board.settings'), agents: t('nav.agents'), schedules: t('nav.schedules'),
       settings: t('nav.settings'), collapse: t('nav.collapseSidebar'), expand: t('nav.expandSidebar'),
       checkUpdate: t('update.check'), dispatch: t('agents.methods.desktop'), start: label.start, stop: label.stop,
@@ -87,6 +87,9 @@ export function NativeShellBridge({ boards, boardId, agentsSearch, settingsOpen 
           if (/^\/(?:chat(?:\?board=\d+)?|review|agents(?:\?[^#]*)?|schedules|b\/\d+(?:\/settings|\?card=\d+)?)?$/.test(value)) navigate(value)
           break
         }
+        case 'newSession':
+          if (action.value && /^\/chat(?:\?board=\d+)?$/.test(action.value)) navigate(action.value, {state:{newSession:true}})
+          break
         case 'create': onCreate(); break
         case 'settings':
           if (action.value === 'general' || action.value === 'about') {

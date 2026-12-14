@@ -26,14 +26,7 @@ import { CardDelivery } from './CardDelivery'
 import { useCardActivity } from './useCardActivity'
 import { isDeliveryReview } from './deliveryModel'
 
-/** 让标题输入框的高度跟着内容走，长标题换行后也能完整看到（不依赖浏览器的 field-sizing） */
-function fitTitleHeight(el: HTMLTextAreaElement | null) {
-  if (!el) return
-  el.style.height = 'auto'
-  // border-box 的高度要把上下边框也算进去，否则内容会多出几像素
-  const border = el.offsetHeight - el.clientHeight
-  el.style.height = `${el.scrollHeight + border}px`
-}
+import { observeTitle, fitTitleHeight } from './titleHeight'
 
 /** 快照还没读到时用的空名册，引用固定避免重复渲染 */
 const NO_ENGINEERS: Engineer[] = []
@@ -106,16 +99,16 @@ export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSav
             </Label>
             <textarea
               id="card-title"
-              ref={fitTitleHeight}
+              ref={observeTitle}
               rows={1}
               defaultValue={card.title}
               maxLength={CARD_TITLE_MAX}
-              className="-mx-2.5 block w-[calc(100%+1.25rem)] resize-none overflow-hidden rounded-xl border border-transparent bg-transparent px-2.5 py-1.5 text-[1.5rem] leading-8 font-semibold tracking-tight outline-none transition-[background-color,border-color,box-shadow] duration-200 hover:bg-secondary/60 focus-visible:border-ring focus-visible:bg-field focus-visible:ring-[3px] focus-visible:ring-ring/25"
+              className="-mx-2.5 block w-[calc(100%+1.25rem)] resize-none overflow-hidden rounded-2xl border border-transparent bg-transparent px-2.5 py-1.5 text-[1.5rem] leading-8 font-semibold tracking-tight outline-none transition-[background-color,border-color,box-shadow] duration-200 hover:bg-secondary/60 focus-visible:border-ring focus-visible:bg-field focus-visible:ring-[3px] focus-visible:ring-ring/25"
               aria-label={t('card.field.title')}
               onInput={(e) => fitTitleHeight(e.currentTarget)}
               onKeyDown={(e) => {
                 // 标题是单行文字：回车提交（失焦时保存），不插入换行
-                if (e.key === 'Enter') {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                   e.preventDefault()
                   e.currentTarget.blur()
                 }
@@ -132,7 +125,7 @@ export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSav
           : <CardMeta card={card} depOptions={depOptions} engineers={engineers} onPatch={patch} onSaveDependencies={onSaveDependencies} renderCardReference={renderCardReference} />}
         {delivery ? <>
           <CardDelivery card={card} columns={columns} events={events} renderCardReference={renderCardReference} onRaw={setFocusComment}/>
-          <details className="rounded-xl border p-3"><summary className="cursor-pointer text-ui font-medium">{t('delivery.fullDescription')}</summary><div className="mt-3">{originalDescription}</div></details>
+          <details className="rounded-2xl border p-3"><summary className="cursor-pointer text-ui font-medium">{t('delivery.fullDescription')}</summary><div className="mt-3">{originalDescription}</div></details>
         </> : <section>{originalDescription}</section>}
         {source && chatBridge && <Button asChild variant="outline" size="sm"><Link to={`/chat?session=${source.id}&host=${source.host}&board=${boardId}`}>{t('chat.source')}</Link></Button>}
         {scheduleRun && <Button asChild variant="outline" size="sm"><Link to={`/schedules?run=${scheduleRun}`}>{t('schedules.viewRun',{id:scheduleRun})}</Link></Button>}

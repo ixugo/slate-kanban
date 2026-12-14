@@ -78,7 +78,7 @@ export function DescriptionEditor({ value, onSave, renderCardReference, busy, bo
           />
         </div>
       ) : value ? (
-        <div className="-mx-2.5 cursor-text rounded-xl px-2.5 py-1.5 transition-colors hover:bg-secondary/50" onClick={onViewClick}>
+        <div className="-mx-2.5 cursor-text rounded-2xl px-2.5 py-1.5 transition-colors hover:bg-secondary/50" onClick={onViewClick}>
           <Markdown
             source={value}
             onToggleTask={busy ? undefined : (line) => onSave(toggleTaskAt(value, line))}
@@ -87,7 +87,7 @@ export function DescriptionEditor({ value, onSave, renderCardReference, busy, bo
         </div>
       ) : (
         <div
-          className="min-h-16 cursor-text rounded-xl bg-secondary/50 px-3 py-2.5 text-ui text-muted-foreground transition-colors hover:bg-secondary"
+          className="min-h-16 cursor-text rounded-2xl bg-secondary/50 px-3 py-2.5 text-ui text-muted-foreground transition-colors hover:bg-secondary"
           onClick={onViewClick}
         >
           {t('card.descPlaceholder')}

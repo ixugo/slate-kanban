@@ -31,7 +31,7 @@ describe('native desktop shell', () => {
         return () => { if (listener === callback) listener = undefined }
       },
     })
-    const boards = [makeBoard({ id: 1, name: 'Slate' }), makeBoard({ id: 2, name: 'Website' })]
+    const boards = [makeBoard({ id: 1, name: 'Slate' }), makeBoard({ id: 2, name: 'Website', review_count: 3 })]
     installFakeApi({
       'GET /api/v1/boards': boards,
       'GET /api/v1/version': { version: 'v0.4.1' },
@@ -41,7 +41,7 @@ describe('native desktop shell', () => {
     })
     renderApp(<><AppRoutes /><LocationProbe /></>)
     await waitFor(() => expect(call).toHaveBeenCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({
-      ready: true, route: '/', boards: [{ id: 1, name: 'Slate' }, { id: 2, name: 'Website' }],
+      ready: true, reviewCount: 3, route: '/', boards: [{ id: 1, name: 'Slate' }, { id: 2, name: 'Website' }],
       settingsOpen: false,
     })))
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
@@ -96,7 +96,7 @@ describe('native desktop shell', () => {
         return { body: state }
       },
     })
-    renderApp(<NativeShellBridge agentsSearch="" onCreate={() => {}} />, { route: '/agents' })
+    renderApp(<NativeShellBridge reviewCount={0} agentsSearch="" onCreate={() => {}} />, { route: '/agents' })
     await waitFor(() => expect(call).toHaveBeenCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({
       dispatch: expect.objectContaining({ visible: true, enabled: false, canStart: true }),
     })))

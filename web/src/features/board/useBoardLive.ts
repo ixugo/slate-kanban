@@ -72,11 +72,17 @@ export function useBoardLive({ boardId, onGone }: LiveOptions): LiveHandle {
     }
 
     // 合并刷新：一小段时间内的多条事件只刷新一次；看板本身变了（改名、删除）列表页也要刷新
+    let refreshReviews = false
     const refresh = (type: string) => {
+      if (type.startsWith('column.') || /^card\.(created|updated|moved|archived|restored|deleted|finished)$/.test(type)) refreshReviews = true
       if (type.startsWith('board.')) void queryClient.invalidateQueries({ queryKey: queryKeys.boards })
       if (refreshTimer) return
       refreshTimer = setTimeout(() => {
         refreshTimer = null
+        if (refreshReviews) {
+          refreshReviews = false
+          void queryClient.invalidateQueries({ queryKey: queryKeys.boards })
+        }
         flush()
       }, REFRESH_COALESCE_MS)
     }

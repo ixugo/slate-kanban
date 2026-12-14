@@ -16,12 +16,12 @@ export function TaskSessionLinks({card}:{card:CardDetail}) {
   if(!bridge)return null
   return <section className="space-y-2">
     <Button variant="outline" size="sm" onClick={()=>setOpen(v=>!v)} aria-expanded={open}><MessageSquareIcon/>{t('chat.taskSessions')}</Button>
-    {open&&<div className="space-y-2 rounded-lg border p-3">
+    {open&&<div className="space-y-2 rounded-2xl border p-3">
       <p className="text-xs text-muted-foreground">{t('chat.taskSessionsHint')}</p>
       {query.isPending&&<p>{t('common.loading')}</p>}
       {query.isError&&<p role="alert">{t('chat.failed')}</p>}
       {query.data?.length===0&&<p className="text-ui text-muted-foreground">{t('chat.noHistory')}</p>}
-      {query.data?.map(s=><Link key={s.id} to={`/chat?session=${s.id}&host=${s.host}&board=${card.board_id}`} className="block rounded-lg border px-3 py-2 text-ui hover:bg-secondary">
+      {query.data?.map(s=><Link key={s.id} to={`/chat?session=${s.id}&host=${s.host}&board=${card.board_id}`} className="block rounded-2xl border px-3 py-2 text-ui hover:bg-secondary">
         <span className="font-medium">{s.task_phase==='review'?t('card.terminal.review'):t('card.terminal.development')}</span> · {s.host}
         <p className="truncate text-xs text-muted-foreground">{s.title}</p>
       </Link>)}

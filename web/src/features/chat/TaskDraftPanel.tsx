@@ -1,7 +1,7 @@
 import { PlusIcon, CheckIcon, XIcon } from 'lucide-react'
 import { useTranslation } from '@/i18n/react'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { observeTitle, fitTitleHeight } from '@/features/card/titleHeight'
 import { Textarea } from '@/components/ui/textarea'
 import { CARD_TITLE_MAX } from '@/lib/limits'
 import type { Board, Column } from '@/lib/api/types'
@@ -43,7 +43,7 @@ export function TaskDraftPanel({boards,columns,boardId,columnId,setBoard,setColu
           </label>
           {!d.createdId && <Button variant="ghost" size="icon-xs" aria-label={t('common.delete')} onClick={()=>remove(d.id)} disabled={busy}><XIcon/></Button>}
         </div>
-        <Input aria-label={t('chat.taskTitle')} placeholder={t('chat.taskTitle')} value={d.title} maxLength={CARD_TITLE_MAX} disabled={busy||!!d.createdId} onChange={e=>update(d.id,{title:e.target.value})}/>
+        <Textarea rows={1} ref={observeTitle} onInput={e=>fitTitleHeight(e.currentTarget)} className="min-h-0 resize-none overflow-hidden rounded-2xl [field-sizing:fixed]" aria-label={t('chat.taskTitle')} placeholder={t('chat.taskTitle')} value={d.title} maxLength={CARD_TITLE_MAX} disabled={busy||!!d.createdId} onChange={e=>update(d.id,{title:e.target.value})}/>
         <Textarea aria-label={t('chat.taskDescription')} placeholder={t('chat.taskDescription')} rows={3} value={d.description} disabled={busy||!!d.createdId} onChange={e=>update(d.id,{description:e.target.value})}/>
         <Textarea aria-label={t('chat.acceptance')} placeholder={t('chat.acceptance')} rows={3} value={d.acceptance} disabled={busy||!!d.createdId} onChange={e=>update(d.id,{acceptance:e.target.value})}/>
         <label className="grid gap-1 text-xs">{t('chat.risk')}

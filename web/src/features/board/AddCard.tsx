@@ -1,6 +1,7 @@
 // 列底"添加任务"：Enter 提交、Shift+Enter 换行、Esc 取消。
 
-import { useRef, useState, type KeyboardEvent } from 'react'
+import { observeTitle, fitTitleHeight } from '@/features/card/titleHeight'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from '@/i18n/react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -19,7 +20,14 @@ interface AddCardProps {
 export function AddCard({ open, onOpen, onClose, onSubmit, busy }: AddCardProps) {
   const { t } = useTranslation()
   const [title, setTitle] = useState('')
+
   const ref = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    if (open) return observeTitle(ref.current)
+  }, [open])
+  useLayoutEffect(() => {
+    if (!title) fitTitleHeight(ref.current)
+  }, [title])
 
   const submit = () => {
     const trimmed = title.trim()
@@ -29,6 +37,7 @@ export function AddCard({ open, onOpen, onClose, onSubmit, busy }: AddCardProps)
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing) return
     if (e.key === 'Escape') {
       e.preventDefault()
       setTitle('')
@@ -52,8 +61,10 @@ export function AddCard({ open, onOpen, onClose, onSubmit, busy }: AddCardProps)
     <div className="space-y-2">
       <Textarea
         ref={ref}
+        className="min-h-0 resize-none overflow-hidden rounded-2xl [field-sizing:fixed]"
+        onInput={e => fitTitleHeight(e.currentTarget)}
         value={title}
-        rows={2}
+        rows={1}
         maxLength={CARD_TITLE_MAX}
         placeholder={t('board.addCardPlaceholder')}
         onChange={(e) => setTitle(e.target.value)}

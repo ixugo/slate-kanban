@@ -43,9 +43,9 @@ const connectStub = {
 const boards = [makeBoard({ id: 1, name: 'Slate', slug: 'SLATE' }), makeBoard({ id: 2, name: '官网', slug: 'WEB' })]
 
 // 渲染完整应用，假服务端提供看板列表；auth 是访问口令的状态，默认没有启用口令
-function setup(route = '/', auth = { required: false, authenticated: true }) {
+function setup(route = '/', auth = { required: false, authenticated: true }, projects = boards) {
   const api = installFakeApi({
-    'GET /api/v1/boards': boards,
+    'GET /api/v1/boards': projects,
     'GET /api/v1/auth/status': auth,
     'GET /api/v1/connect': connectStub,
   })
@@ -65,6 +65,19 @@ async function openSettings() {
 }
 
 describe('AppShell', () => {
+  it('待审核合计所有项目的实际数量，零项隐藏', async () => {
+    setup('/', undefined, boards.map((board,i)=>({...board,review_count:i+5})))
+    const nav = within(await screen.findByRole('navigation'))
+    expect(await nav.findByRole('link', {name: new RegExp(en.nav.review+'.*11')})).toHaveTextContent('11')
+  })
+
+  it('没有待审核时只显示菜单文字', async () => {
+    setup('/')
+    const nav = within(await screen.findByRole('navigation'))
+    await nav.findByRole('link', {name:'官网'})
+    expect(nav.getByRole('link', {name:en.nav.review})).toHaveTextContent(en.nav.review)
+  })
+
   it('在侧边栏当前项目旁打开项目设置', async () => {
     setup('/b/2')
     const nav = within(await screen.findByRole('navigation'))
@@ -91,21 +104,29 @@ describe('AppShell', () => {
     expect(await nav.findByRole('link', { name: created.name })).toHaveAttribute('aria-current', 'page')
   })
 
-  it('右键项目入口可以打开创建对话框', async () => {
+  it('右键项目入口打开新会话', async () => {
     setup('/agents')
     const nav = within(await screen.findByRole('navigation'))
     fireEvent.contextMenu(nav.getByRole('link', { name: en.nav.boards }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: en.boards.new }))
-    expect(await screen.findByRole('dialog', { name: en.boards.create.title })).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('menuitem', { name: en.chat.new }))
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/chat'))
   })
 
-  it('右键未选中的项目可新建项目或打开该项目的设置', async () => {
+  it('新会话使用右键的项目', async () => {
+    setup('/b/1')
+    const nav = within(await screen.findByRole('navigation'))
+    fireEvent.contextMenu(await nav.findByRole('link', {name:'官网'}))
+    await userEvent.click(await screen.findByRole('menuitem', {name:en.chat.new}))
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/chat?board=2'))
+  })
+
+  it('右键未选中的项目可新建会话或打开该项目的设置', async () => {
     setup('/b/1')
     const nav = within(await screen.findByRole('navigation'))
     const project = await nav.findByRole('link', { name: '官网' })
     fireEvent.contextMenu(project)
     const menu = await screen.findByRole('menu')
-    expect(within(menu).getByRole('menuitem', { name: en.boards.new })).toBeInTheDocument()
+    expect(within(menu).getByRole('menuitem', { name: en.chat.new })).toBeInTheDocument()
     await userEvent.click(within(menu).getByRole('menuitem', { name: en.board.settings }))
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/b/2/settings'))
   })

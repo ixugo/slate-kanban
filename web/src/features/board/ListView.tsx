@@ -173,7 +173,7 @@ export default function ListView({
                     <td className="min-w-[12rem] px-3 py-2.5">
                       <Link
                         to={{ search: next.toString() }}
-                        className="font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="[overflow-wrap:anywhere] font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         {highlights?.title(card.title) ?? card.title}
                       </Link>

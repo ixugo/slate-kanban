@@ -320,7 +320,6 @@ export const ja: Messages = {
     skills: 'Skill',
     general: '一般', templates: 'テンプレート', listeningPort: '待ち受けポート',
     allowNetwork: 'LAN からのアクセスを許可',
-    networkHint: '公開 IP からもアクセスできます。パスコード未設定時は、このポートに接続できる全員がボードを読み書きできます。MCP はこの端末でのみ利用できます。',
     networkError: 'ネットワーク設定の読み込みまたは保存に失敗しました。',
     openInBrowser: 'ブラウザーで開く', browserOpenFailed: '既定のブラウザーを開けませんでした。',
     browserOpenTimedOut: '既定のブラウザーが開いたか、時間内に確認できませんでした。',

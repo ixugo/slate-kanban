@@ -6,6 +6,8 @@ import { ContextMenu } from 'radix-ui'
 import { useTranslation } from '@/i18n/react'
 import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
+import { useDesktopChat } from '@/lib/useDesktopChat'
+import { pendingDraftCount, useDraftSets } from '@/features/chat/draftStore'
 import { useBoards } from '@/features/boards/useBoards'
 import { UpdatePrompt } from '@/features/update/UpdatePrompt'
 import { agentsSearchFromBoardSlug } from '@/lib/agentsProject'
@@ -25,13 +27,14 @@ const CreateBoardDialog = lazy(() =>
 )
 
 /** 项目入口和各项目行的右键菜单；项目设置始终打开被右键点击的项目。 */
-function ProjectContextMenu({ children, onCreate, boardId }: {
+function ProjectContextMenu({ children, boardId, currentId }: {
   children: ReactElement
-  onCreate: () => void
+  currentId?: number | null
   boardId?: number
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const project = boardId ?? currentId
 
   return (
     <ContextMenu.Root modal={false}>
@@ -41,9 +44,9 @@ function ProjectContextMenu({ children, onCreate, boardId }: {
           collisionPadding={12}
           className="z-50 min-w-40 rounded-xl material-panel p-1 text-ui text-popover-foreground"
         >
-          <ContextMenu.Item className={contextItem} onSelect={onCreate}>
+          <ContextMenu.Item className={contextItem} onSelect={() => navigate(project ? `/chat?board=${project}` : '/chat', {state:{newSession:true}})}>
             <MenuIcon name="plus" small />
-            {t('boards.new')}
+            {t('chat.new')}
           </ContextMenu.Item>
           {boardId !== undefined && (
             <ContextMenu.Item className={contextItem} onSelect={() => navigate(`/b/${boardId}/settings`)}>
@@ -67,7 +70,11 @@ export function AppShell() {
   const boardMatch = useMatch('/b/:boardId/*')
   const boardId = parseId(boardMatch?.params.boardId)
   const onBoardSettings = useMatch('/b/:boardId/settings') !== null
-  const { data: boards, isPending } = useBoards()
+  const { data: boards, isPending } = useBoards(15000)
+  const sets = useDraftSets()
+  const desktopChat = useDesktopChat()
+  const reviewCount = (boards ?? []).reduce((sum,b) => sum + (b.review_count ?? 0), 0)
+    + (desktopChat ? Object.values(sets).reduce((sum,set) => sum + pendingDraftCount(set), 0) : 0)
   const current = boards?.find((board) => board.id === boardId)
   const agentsSearch = onAgents ? search : agentsSearchFromBoardSlug(current?.slug)
   const native = isNativeShell()
@@ -113,8 +120,9 @@ export function AppShell() {
             <NavLink to="/review" className={({ isActive }) => cn(navItem, isActive && selected)}>
               <MenuIcon name="review" />
               {t('nav.review')}
+              {reviewCount > 0 && <span className="ms-auto min-w-5 rounded-full bg-red-600 px-1.5 text-center text-xs leading-5 font-semibold text-white tabular-nums">{reviewCount}</span>}
             </NavLink>
-            <ProjectContextMenu onCreate={() => setCreating(true)}>
+            <ProjectContextMenu currentId={boardId}>
               <div className="flex items-center gap-1">
                 <NavLink end to="/" className={({ isActive }) => cn(navItem, 'min-w-0 flex-1', isActive && selected)}>
                   <MenuIcon name="projects" />
@@ -134,7 +142,7 @@ export function AppShell() {
             </ProjectContextMenu>
             <ul className="min-h-0 space-y-0.5 overflow-y-auto pl-2" aria-label={t('nav.allBoards')} aria-busy={isPending}>
               {boards?.map((board) => (
-                <ProjectContextMenu key={board.id} boardId={board.id} onCreate={() => setCreating(true)}>
+                <ProjectContextMenu key={board.id} boardId={board.id}>
                   <li className={cn('flex items-center rounded-lg', board.id === boardId && selected)}>
                     <Link
                       to={`/b/${board.id}`}
@@ -187,7 +195,7 @@ export function AppShell() {
       {native && <>
         <AppSettingsButton native onOpenChange={setSettingsOpen} />
         <Suspense fallback={null}>
-          <NativeShellBridge boards={boards} boardId={boardId} agentsSearch={agentsSearch} settingsOpen={settingsOpen} onCreate={() => setCreating(true)} />
+          <NativeShellBridge reviewCount={reviewCount} boards={boards} boardId={boardId} agentsSearch={agentsSearch} settingsOpen={settingsOpen} onCreate={() => setCreating(true)} />
         </Suspense>
       </>}
       <UpdatePrompt />

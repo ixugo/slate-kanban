@@ -23,7 +23,7 @@ const PRIORITY_DOT = ['', 'bg-p-low', 'bg-p-mid', 'bg-p-high'] as const
 
 /** 磁贴的外观：链接版和拖拽时跟手的那一份共用；iOS 的长按链接预览会和长按拖拽冲突，所以关掉 */
 export const TILE_CLASS =
-  'group relative flex shrink-0 flex-col gap-2 overflow-hidden rounded-[0.875rem] bg-card p-3 text-left shadow-card outline-none transition-[box-shadow,opacity,translate] duration-300 ease-spring [-webkit-touch-callout:none]'
+  'group relative flex shrink-0 flex-col gap-2 overflow-hidden rounded-2xl bg-card p-3 text-left shadow-card outline-none transition-[box-shadow,opacity,translate] duration-300 ease-spring [-webkit-touch-callout:none]'
 
 interface CardTileProps {
   card: CardView
@@ -76,7 +76,7 @@ export function TileBody({ card, highlights }: { card: CardView; highlights?: Se
         </div>
         <UnreadBadge count={card.unread_count ?? 0} />
       </div>
-      <p className="line-clamp-3 text-[0.9375rem] leading-snug font-medium tracking-[-0.005em]">{highlights?.title(card.title) ?? card.title}</p>
+      <p className="[overflow-wrap:anywhere] text-[0.9375rem] leading-snug font-medium tracking-[-0.005em]">{highlights?.title(card.title) ?? card.title}</p>
       {(tagIds.length > 0 || card.due_at || card.human_only || card.waiting) && (
         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
           {tagIds.slice(0, 3).map((id) => (

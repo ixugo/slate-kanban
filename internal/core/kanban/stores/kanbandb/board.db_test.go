@@ -3,6 +3,7 @@ package kanbandb_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/ixugo/goddd/pkg/orm"
 
@@ -182,6 +183,40 @@ func TestBoardTxLockAndRollback(t *testing.T) {
 		}
 		if got.CardSeq != 0 {
 			t.Fatalf("回滚后计数应该还是 0，实际 %d", got.CardSeq)
+		}
+	})
+}
+
+func TestReviewCount(t *testing.T) {
+	kanbantest.ForEachBackend(t, func(t *testing.T, db kanbandb.DB) {
+		ctx := t.Context()
+		b := newBoard(t, db.Board(), "QA")
+		review := &kanban.Column{BoardID: b.ID, Name: "审查"}
+		done := &kanban.Column{BoardID: b.ID, Name: "交付", IsDone: true}
+		for _, col := range []*kanban.Column{review, done} {
+			if err := db.Column().Create(ctx, col); err != nil {
+				t.Fatal(err)
+			}
+		}
+		now := time.Now()
+		cards := []*kanban.Card{
+			{Key: "QA-1", ColumnID: review.ID},
+			{Key: "QA-2", ColumnID: review.ID, Branch: "slate/qa-2-desktop"},
+			{Key: "QA-3", ColumnID: review.ID, Branch: "slate/qa-3-desktop", PendingAcceptance: true},
+			{Key: "QA-4", ColumnID: review.ID, HumanOnly: true},
+			{Key: "QA-5", ColumnID: done.ID, HumanOnly: true},
+			{Key: "QA-6", ColumnID: review.ID, ArchivedAt: &now},
+		}
+		for i, c := range cards {
+			c.BoardID = b.ID
+			c.Number = int64(i + 1)
+			if err := db.Card().Create(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+		}
+		boards, err := db.Board().List(ctx)
+		if err != nil || len(boards) != 1 || boards[0].ReviewCount != 3 {
+			t.Fatalf("review count: %+v %v", boards, err)
 		}
 	})
 }

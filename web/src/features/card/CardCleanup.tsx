@@ -44,7 +44,7 @@ export function CardCleanup({ card }: { card: Pick<CardDetail, 'id' | 'done' | '
   const commits = card.merged_commits ?? []
   if ((!card.done && !card.pending_acceptance) || commits.length === 0) return null
   return (
-    <section className="grid gap-2 rounded-lg border border-border p-3 text-sm" aria-label={commits.join(', ')}>
+    <section className="grid gap-2 rounded-2xl border border-border p-3 text-sm" aria-label={commits.join(', ')}>
       <MergeCommits commits={commits} />
       {endpoint && <LocalCleanup key={card.id} endpoint={endpoint} cardID={card.id} />}
     </section>

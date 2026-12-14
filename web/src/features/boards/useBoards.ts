@@ -5,8 +5,8 @@ import { createBoard, listBoards } from '@/lib/api/endpoints'
 import { queryKeys } from '@/lib/queryKeys'
 
 /** 读取全部看板 */
-export function useBoards() {
-  return useQuery({ queryKey: queryKeys.boards, queryFn: ({ signal }) => listBoards(signal) })
+export function useBoards(refetchInterval?: number) {
+  return useQuery({ refetchInterval, queryKey: queryKeys.boards, queryFn: ({ signal }) => listBoards(signal) })
 }
 
 /** 创建看板；成功后让看板列表重新取一次，调用方在 onSuccess 里负责跳转 */

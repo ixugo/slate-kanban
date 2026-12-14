@@ -222,3 +222,27 @@ test.describe('搜索后用键盘拖动任务', () => {
     expect(titles).toEqual(['First', 'Second', 'Last'])
   })
 })
+
+test('短标题保持一行，长标题在看板、详情和调整宽度后完整展示', async ({page,request}) => {
+  await page.route('**/api/v1/update', route => route.fulfill({json:{has_update:false}}))
+  const {boardId,colA}=await seedBoard(request)
+  const title='验证长标题排版'.repeat(23)
+  await createCard(request,boardId,colA,title)
+  await page.goto(`/b/${boardId}`)
+  const tile=page.getByRole('link',{name:/验证长标题排版/})
+  const text=tile.getByText(title,{exact:true})
+  await expect(text).toBeVisible()
+  expect(await text.evaluate(el=>el.clientHeight / parseFloat(getComputedStyle(el).lineHeight))).toBeGreaterThan(3)
+  await tile.click()
+  const field=page.locator('#card-title')
+  await expect(field).toHaveValue(title)
+  for (const width of [1250,850]) {
+    await page.setViewportSize({width,height:800})
+    await expect.poll(()=>field.evaluate(el=>el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1)
+  }
+  await field.fill('短标题')
+  await expect.poll(()=>field.evaluate(el=>{
+    const style=getComputedStyle(el)
+    return Math.round((el.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom))/parseFloat(style.lineHeight))
+  })).toBe(1)
+})

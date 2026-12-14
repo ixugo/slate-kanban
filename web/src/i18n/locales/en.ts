@@ -323,7 +323,6 @@ export const en = {
     skills: 'Skills',
     general: 'General', templates: 'Templates', listeningPort: 'Listening port',
     allowNetwork: 'Allow LAN access',
-    networkHint: 'Anyone who can reach this port, including via a public IP, can access the board unless you set a passcode. MCP stays local.',
     networkError: 'Could not read or save network access settings.',
     openInBrowser: 'Open in browser', browserOpenFailed: 'Could not open the default browser.',
     browserOpenTimedOut: 'Could not confirm that the default browser opened in time.',

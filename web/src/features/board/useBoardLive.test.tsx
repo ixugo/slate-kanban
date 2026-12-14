@@ -108,10 +108,12 @@ describe('useBoardLive', () => {
     expect(invalidated(invalidate, queryKeys.boards)).toBe(true)
   })
 
-  it('任务事件不刷新看板列表', () => {
+  it('合并任务事件后刷新待审核角标', () => {
     const { invalidate } = setup(1)
     act(() => last().emit('board', { type: 'card.created' }))
     expect(invalidated(invalidate, queryKeys.boards)).toBe(false)
+    act(() => vi.advanceTimersByTime(REFRESH_COALESCE_MS))
+    expect(invalidated(invalidate, queryKeys.boards)).toBe(true)
   })
 
   it('事件数据不是合法 JSON 时照常刷新，不丢更新', () => {

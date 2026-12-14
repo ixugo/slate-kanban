@@ -19,6 +19,7 @@ type Board struct {
 	CreatedAt   time.Time   `gorm:"column:created_at;notNull;default:CURRENT_TIMESTAMP;comment:创建时间" json:"created_at"`
 	UpdatedAt   time.Time   `gorm:"column:updated_at;notNull;default:CURRENT_TIMESTAMP;comment:更新时间" json:"updated_at"`
 	// LastActivityAt 是最后活动时间：看板自身更新时间和最新事件时间里较晚的那个，不存库，列表读取时算出。
+	ReviewCount    int       `gorm:"-" json:"review_count,omitempty"`
 	LastActivityAt time.Time `gorm:"-" json:"last_activity_at"`
 }
 

@@ -48,6 +48,7 @@ export default function ReviewPage(){
     try {
       if(confirm.next) await moveCard(confirm.card.id,{column_id:confirm.next})
       else await updateCard(confirm.card.id,{human_only:false,version:confirm.card.version})
+      void client.invalidateQueries({queryKey:queryKeys.boards})
       await client.invalidateQueries({queryKey:queryKeys.board(confirm.card.board_id)})
       await client.invalidateQueries({queryKey:queryKeys.card(confirm.card.id)})
       setConfirm(null)
@@ -80,7 +81,7 @@ export default function ReviewPage(){
         const next=col?.human_gate&&!delivery?col.next_column_id:undefined
         return <div key={card.id} className="flex flex-wrap items-center gap-3 rounded-xl border p-3 text-ui">
           <Link to={`/b/${board.id}?card=${card.id}`} className="min-w-0 flex-1 hover:underline">
-            <p className="truncate font-medium">{card.title}</p><p className="text-xs text-muted-foreground">{board.name} · {card.key} · {card.column}</p>
+            <p className="[overflow-wrap:anywhere] font-medium">{card.title}</p><p className="text-xs text-muted-foreground">{board.name} · {card.key} · {card.column}</p>
           </Link>
           {card.human_only&&<Badge variant="outline">{t('chat.humanOnly')}</Badge>}
           {col?.human_gate&&<Badge variant="outline">{t('chat.humanGate')}</Badge>}

@@ -14,6 +14,7 @@ describe('AddCard', () => {
     const onSubmit = vi.fn()
     const { rerender } = render(<AddCard open onOpen={() => {}} onClose={() => {}} onSubmit={onSubmit} />)
     const box = screen.getByRole('textbox', { name: en.board.addCard })
+    expect(box).toHaveAttribute('rows', '1')
     await userEvent.type(box, '  新任务 {Enter}')
     expect(onSubmit).toHaveBeenCalledWith('新任务')
     rerender(<AddCard open busy onOpen={() => {}} onClose={() => {}} onSubmit={onSubmit} />)

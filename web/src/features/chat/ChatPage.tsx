@@ -1,7 +1,7 @@
 import { CopyIcon, MessageSquarePlusIcon, RefreshCwIcon, SearchIcon, ListChecksIcon, ArrowUpRightIcon } from 'lucide-react'
 import { useDeferredValue, useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -26,12 +26,16 @@ const emptyProfile: DispatchProfile = { host: '', model: '', effort: '' }
 const allHistoryTools = 'all'
 
 export default function ChatPage() {
+  const location=useLocation()
+  // Keep this key through subsequent URL updates, including the first streamed reply.
+  const [workspace,setWorkspace]=useState(location.key)
+  if (location.state?.newSession && workspace!==location.key) setWorkspace(location.key)
   const {t}=useTranslation()
   const bridge=useDesktopChat()
   return !bridge ? <div className="m-auto max-w-md space-y-3 p-6 text-center">
     <h1 className="text-title font-semibold">{t('chat.title')}</h1>
     <p className="text-ui text-muted-foreground">{t('chat.desktopOnly')}</p>
-  </div> : <ChatWorkspace bridge={bridge}/>
+  </div> : <ChatWorkspace key={workspace} bridge={bridge}/>
 }
 function ChatWorkspace({bridge}:{bridge:string}) {
   const {t}=useTranslation()

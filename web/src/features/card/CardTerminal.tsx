@@ -170,7 +170,7 @@ function TerminalOutput({ data, current, isError, runId, setRunId }: ReturnType<
         ref={output}
         tabIndex={0}
         aria-label={t('card.terminal.description')}
-        className="min-h-0 flex-1 overflow-auto rounded-xl border bg-muted/50 p-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap"
+        className="min-h-0 flex-1 overflow-auto rounded-2xl border bg-muted/50 p-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap"
         onScroll={(event) => {
           const pane = event.currentTarget
           following.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24
@@ -182,7 +182,7 @@ function TerminalOutput({ data, current, isError, runId, setRunId }: ReturnType<
         ))}
       </pre>
       {current?.diagnostics && (
-        <details open={!current.text || undefined} className="shrink-0 rounded-lg border p-2 text-xs">
+        <details open={!current.text || undefined} className="shrink-0 rounded-2xl border p-2 text-xs">
           <summary className="cursor-pointer text-muted-foreground">{t('card.terminal.diagnostics')}</summary>
           <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono">{current.diagnostics}</pre>
         </details>

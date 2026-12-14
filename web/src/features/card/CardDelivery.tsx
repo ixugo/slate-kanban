@@ -32,7 +32,7 @@ export function CardDelivery({card,columns,events,renderCardReference,onRaw}:{ca
     onSuccess:async updated=>{
       client.setQueryData(queryKeys.card(card.id),updated)
       setDecision(null)
-      await Promise.all([client.invalidateQueries({queryKey:queryKeys.board(card.board_id)}),client.invalidateQueries({queryKey:queryKeys.card(card.id)})])
+      await Promise.all([client.invalidateQueries({queryKey:queryKeys.boards}),client.invalidateQueries({queryKey:queryKeys.board(card.board_id)}),client.invalidateQueries({queryKey:queryKeys.card(card.id)})])
     },
     onError:toastError,
   })

@@ -320,7 +320,6 @@ export const zhTW: Messages = {
     skills: 'Skill',
     general: '一般', templates: '範本', listeningPort: '監聽連接埠',
     allowNetwork: '允許區域網路存取',
-    networkHint: '開啟後可透過區域網路或公網 IP 存取。未設定密碼時，能連線至此連接埠的人都能讀寫看板。MCP 僅限本機。',
     networkError: '無法讀取或儲存網路存取設定。',
     openInBrowser: '在瀏覽器中開啟', browserOpenFailed: '無法開啟預設瀏覽器。',
     browserOpenTimedOut: '未能在時限內確認預設瀏覽器已開啟。',

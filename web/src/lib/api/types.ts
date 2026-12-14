@@ -29,6 +29,7 @@ export interface Engineer {
 }
 
 export interface Board {
+  review_count?: number
   id: number
   name: string
   /** 标签库：新看板自带 6 个标准色标签，可以改、可以加 */

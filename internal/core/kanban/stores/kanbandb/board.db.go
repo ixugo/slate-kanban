@@ -2,6 +2,7 @@ package kanbandb
 
 import (
 	"context"
+	"strings"
 
 	"github.com/ixugo/goddd/pkg/orm"
 	"gorm.io/gorm"
@@ -69,7 +70,29 @@ func (d Board) List(ctx context.Context) ([]*kanban.Board, error) {
 	if err := d.db.WithContext(ctx).Where("is_template = ?", false).Order("id ASC").Find(&items).Error; err != nil {
 		return nil, err
 	}
+	// Only fetch candidate identities, never descriptions or comments for a badge.
+	var candidates []struct {
+		BoardID                                 int64
+		Key, Branch                             string
+		PendingAcceptance, HumanOnly, HumanGate bool
+	}
+	err := d.db.WithContext(ctx).Table("cards AS c").
+		Select("c.board_id, c.key, c.branch, c.pending_acceptance, c.human_only, col.human_gate").
+		Joins("JOIN board_columns AS col ON col.id = c.column_id").
+		Where("c.archived_at IS NULL AND NOT col.is_done").
+		Where("c.pending_acceptance OR c.human_only OR col.human_gate OR col.workflow_stage = ? OR LOWER(col.name) IN ?", "review", []string{"审查", "審查", "review", "レビュー", "검토"}).
+		Scan(&candidates).Error
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[int64]int)
+	for _, c := range candidates {
+		if c.PendingAcceptance || c.HumanOnly || c.HumanGate || !strings.HasPrefix(c.Branch, "slate/"+strings.ToLower(c.Key)+"-") {
+			counts[c.BoardID]++
+		}
+	}
 	for _, b := range items {
+		b.ReviewCount = counts[b.ID]
 		b.Normalize()
 	}
 	return items, nil
