@@ -27,6 +27,12 @@ export function CultivateSection({ dispatch }: { dispatch?: DispatchSettings }) 
   const [profileError, setProfileError] = useState('')
   const engineers = data ?? []
   const state = dispatch?.state
+  function activity(id: number) {
+    const status = state?.status[id]
+    if (!state?.config.enabled || !status?.available) return null
+    const runtime = ({ working: label.working, unstable: label.unstable, blocked: label.blocked } as Record<string, string>)[status.state] ?? label.idle
+    return <p>{[runtime, status.card_key, status.retry_at && new Date(status.retry_at).toLocaleTimeString()].filter(Boolean).join(' · ')}</p>
+  }
 
   // 工程师资料先保存到服务端，再按返回的 ID 写入本机配置；后一步失败时保留对话框与已创建 ID。
   const submit = async (d: Draft, profile?: DispatchProfile) => {
@@ -90,6 +96,7 @@ export function CultivateSection({ dispatch }: { dispatch?: DispatchSettings }) 
               engineer={e}
               details={state && (
                 <div className="space-y-1 text-xs text-muted-foreground">
+                  {activity(e.id)}
                   <DispatchAvailability available={Boolean(state.status[e.id]?.available)} />
                   <p className="wrap-anywhere">{dispatchProfileText(state.config.profiles?.[e.id], state.hosts, label)}</p>
                 </div>

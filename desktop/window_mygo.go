@@ -114,6 +114,8 @@ func Run(build app.BuildInfo) (string, error) {
 		}
 		if runtime.GOOS == "darwin" {
 			opts.TitleBarStyle = mygo.TitleBarHiddenInset
+			// MyGo reports the symmetric inset height for our centered sidebar button.
+			opts.TrafficLightPosition = &mygo.Point{X: 16, Y: 19}
 			opts.Page.UserAgentSuffix = "SlateDesktop"
 		}
 		if shell != nil {

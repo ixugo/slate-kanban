@@ -308,22 +308,38 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('button', { name: en.settings.team.recruit })).toBeInTheDocument()
   })
 
-  it('招募：只列出还不在团队里的工程师，点一位就招募', async () => {
+  it('招募：显示模型和档位，保留筛选并可连续招募', async () => {
+    vi.stubGlobal('slateDesktopDispatch', '/dispatch')
+    const all = [member(5, 'Dev A'), member(6, 'Rev B', 'review'), member(7, 'Dev C')]
+    const team = [all[0]]
     const api = installFakeApi({
-      'GET /api/v1/boards/:id/snapshot': makeSnapshot({ engineers: [member(5, 'Dev A')] }),
-      'GET /api/v1/engineers': [member(5, 'Dev A'), member(6, 'Rev B', 'review')],
-      'POST /api/v1/boards/:id/team': [],
+      'GET /dispatch': { config: { profiles: { 6: { model: 'GPT-6.2-SOL', effort: 'high', host: 'codex' } } } },
+      'GET /api/v1/boards/:id/snapshot': () => ({ body: makeSnapshot({ engineers: [...team] }) }),
+      'GET /api/v1/engineers': all,
+      'POST /api/v1/boards/:id/team': () => {
+        team.push(all[team.length])
+        return { body: [...team] }
+      },
     })
     renderSettings()
     await screen.findByRole('heading', { name: '示例看板' })
     await userEvent.click(screen.getByRole('tab', { name: en.settings.tabs.team }))
     await userEvent.click(await screen.findByRole('button', { name: en.settings.team.recruit }))
-    const dialog = await screen.findByRole('dialog')
-    expect(await within(dialog).findByText('Rev B')).toBeInTheDocument()
-    expect(within(dialog).queryByText('Dev A')).toBeNull()
-    await userEvent.click(within(dialog).getByRole('button', { name: en.settings.team.recruit }))
-    await waitFor(() => expect(api.count('POST /api/v1/boards/:id/team')).toBe(1))
-    expect(api.calls.find((c) => c.method === 'POST')?.body).toEqual({ engineer_id: 6 })
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(await dialog.findByText('GPT-6.2-SOL')).toBeVisible()
+    expect(dialog.getByText('high')).toBeVisible()
+    expect(dialog.queryByText('Dev A')).toBeNull()
+    const review = dialog.getByRole('button', { name: en.settings.engineers.kindReview })
+    await userEvent.click(review)
+    expect(dialog.queryByText('Dev C')).toBeNull()
+    await userEvent.click(dialog.getByRole('button', { name: en.settings.team.recruit }))
+    expect(await dialog.findByText(en.settings.team.noKindMatch)).toBeVisible()
+    expect(review).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(dialog.getByRole('button', { name: en.settings.engineers.kindDev }))
+    expect(dialog.getByText('Dev C')).toBeVisible()
+    await userEvent.click(dialog.getByRole('button', { name: en.settings.team.recruit }))
+    expect(await dialog.findByText(en.settings.team.recruitEmpty, { exact: false })).toBeVisible()
+    expect(api.calls.filter(c => c.method === 'POST').map(c => c.body)).toEqual([{ engineer_id: 6 }, { engineer_id: 7 }])
   })
 
   it('没有可招募的工程师时给出去培养的提示', async () => {

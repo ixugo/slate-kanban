@@ -41,6 +41,16 @@
   display: none;
 }
 
+/* 让 WebKit 在空任务行也有稳定的行内边界，组合文字只能写在记号之后。 */
+.md-task-prefix {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  vertical-align: baseline;
+  user-select: none;
+}
+
 /* 空行只留一道窄缝，段落之间不会隔得太开 */
 .md-blank {
   line-height: 0.75;

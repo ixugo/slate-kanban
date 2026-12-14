@@ -97,10 +97,9 @@ describe('native desktop shell', () => {
     })
     renderApp(<NativeShellBridge agentsSearch="" onCreate={() => {}} />, { route: '/agents' })
     await waitFor(() => expect(call).toHaveBeenCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({
-      dispatch: expect.objectContaining({ visible: true, enabled: false, canStart: true, rows: [
-        expect.objectContaining({ name: 'Atlas · Development', profile: 'Codex · test · high', available: true }),
-      ] }),
+      dispatch: expect.objectContaining({ visible: true, enabled: false, canStart: true }),
     })))
+    expect(JSON.stringify(call.mock.calls)).not.toContain('Atlas')
     act(() => listener?.({ kind: 'toggleDispatch', value: 'true' }))
     await waitFor(() => expect(call).toHaveBeenCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({
       dispatch: expect.objectContaining({ enabled: true, live: true }),

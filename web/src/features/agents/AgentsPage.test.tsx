@@ -136,7 +136,8 @@ describe('AgentsPage', () => {
     })
     expect(await screen.findByRole('tab', { name: desktopTab, selected: true })).toBeInTheDocument()
     const panel = screen.getByRole('tabpanel', { name: desktopTab })
-    expect(await within(panel).findByText('Unavailable')).toBeInTheDocument()
+    expect(await screen.findByText('Unavailable')).toBeInTheDocument()
+    expect(within(panel).queryByText('Atlas')).not.toBeInTheDocument()
     expect(within(panel).queryByRole('combobox')).not.toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: 'Enable' })).toBeDisabled()
 
@@ -150,8 +151,8 @@ describe('AgentsPage', () => {
     expect(within(dialog).queryByRole('option', { name: 'xhigh' })).not.toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: en.common.save }))
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(within(panel).getByText('Available')).toBeInTheDocument()
-    expect(within(panel).getByText('Codex · gpt-test · high')).toBeInTheDocument()
+    expect(screen.getByText('Available')).toBeInTheDocument()
+    expect(screen.getByText('Codex · gpt-test · high')).toBeInTheDocument()
     expect(api.count(`PATCH ${bridge}`)).toBe(1)
 
     await user.click(screen.getByRole('tab', { name: promptTabWithDesktop }))
@@ -172,6 +173,7 @@ describe('AgentsPage', () => {
       engineers: [atlas],
     }
     const api = installAgentsApi({
+      'GET /api/v1/engineers': [atlas],
       'GET /api/v1/connect': guide,
       'GET /api/v1/boards': boards,
       [`GET ${bridge}`]: () => ({ body: state }),
@@ -190,7 +192,8 @@ describe('AgentsPage', () => {
     expect(disable.closest('header')).toContainElement(screen.getByRole('heading', { name: en.agents.methods.desktop }))
     const dot = screen.getByRole('img', { name: 'Enabled' })
     expect(dot.querySelector('.animate-ping')).not.toBeNull()
-    expect(screen.getByText('Working · OTHER-3')).toBeInTheDocument()
+    expect(await screen.findByText('Working · OTHER-3')).toBeInTheDocument()
+    expect(within(screen.getByRole('tabpanel', { name: desktopTab })).queryByText('Working · OTHER-3')).toBeNull()
     await user.click(disable)
     expect(await screen.findByRole('button', { name: 'Enable' })).toBeEnabled()
     expect(screen.getByText('Codex · model-a · high')).toBeInTheDocument()

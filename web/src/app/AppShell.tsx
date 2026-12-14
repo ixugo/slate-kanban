@@ -82,7 +82,8 @@ export function AppShell() {
         {t('nav.skipToContent')}
       </a>
       <header
-        className={cn('window-titlebar app-header z-30 flex h-12 shrink-0 items-center gap-2 border-b bg-background px-3', native && 'hidden')}
+        className={cn('window-titlebar app-header z-30 flex h-12 shrink-0 items-center gap-2 border-b dark:border-b-0 bg-background px-3', native && 'hidden')}
+        data-sidebar-open={sidebarOpen}
         onMouseDown={startWindowDrag}
       >
         <Button
@@ -101,7 +102,7 @@ export function AppShell() {
         {!native && <aside
           id="app-sidebar"
           hidden={!sidebarOpen}
-          className={cn('absolute inset-y-0 left-0 z-20 w-56 shrink-0 flex-col border-r bg-background px-3 pt-4 pb-3 shadow-lg sm:static sm:bg-muted/35 sm:shadow-none', sidebarOpen ? 'flex' : 'hidden')}
+          className={cn('absolute inset-y-0 left-0 z-20 w-56 shrink-0 flex-col border-r bg-background px-3 pt-4 pb-3 shadow-lg sm:static sm:bg-muted/35 dark:bg-sidebar dark:sm:bg-sidebar sm:shadow-none', sidebarOpen ? 'flex' : 'hidden')}
         >
           <nav className="flex min-h-0 flex-1 flex-col gap-2" aria-label={t('nav.navigation')}>
             <NavLink to={boardId ? `/chat?board=${boardId}` : '/chat'} className={({ isActive }) => cn(navItem, isActive && selected)}>

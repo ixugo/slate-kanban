@@ -1,6 +1,6 @@
-import { MessageSquarePlusIcon, RefreshCwIcon, SearchIcon, ListChecksIcon, ArrowUpRightIcon } from 'lucide-react'
+import { CopyIcon, MessageSquarePlusIcon, RefreshCwIcon, SearchIcon, ListChecksIcon, ArrowUpRightIcon } from 'lucide-react'
 import { useDeferredValue, useEffect, useRef, useState } from 'react'
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -14,8 +14,9 @@ import { createCard, getSnapshot } from '@/lib/api/endpoints'
 import { queryKeys } from '@/lib/queryKeys'
 import { Markdown } from '@/lib/markdown'
 import { cn } from '@/lib/utils'
-import { chatHistory, chatHosts, chatMessages, chatModels, chatTurn, type ChatHistoryItem, type ChatMessage, type DispatchProfile, type ChatSkill, type ChatUsage, type ChatCreatedTask } from './chatApi'
-import { draftDescription, newDraft, proposalTitles, type TaskDraft } from './chatDrafts'
+import { copyWithToast } from '@/features/agents/copyText'
+import { ChatToolError, chatProfile, saveChatProfile, chatHistory, chatHosts, chatMessages, chatModels, chatTurn, type ChatHistoryItem, type ChatMessage, type DispatchProfile, type ChatSkill, type ChatUsage, type ChatCreatedTask } from './chatApi'
+import { draftDescription, newDraft, type TaskDraft } from './chatDrafts'
 import { saveDraftSet, useDraftSets } from './draftStore'
 import { TaskDraftPanel } from './TaskDraftPanel'
 import { ChatComposer } from './ChatComposer'
@@ -44,10 +45,31 @@ function ChatWorkspace({bridge}:{bridge:string}) {
   const [search,setSearch]=useState('')
   const [projectHistory,setProjectHistory]=useState(false)
   const deferredSearch=useDeferredValue(search)
-  const [profile,setProfile]=useState<DispatchProfile>(emptyProfile)
+  const profileKey = ['chat-profile', bridge]
+  const saved = useQuery({
+    queryKey: profileKey,
+    queryFn: ({ signal }) => chatProfile(bridge, signal),
+    staleTime: Infinity,
+  })
+  const [selection, setSelection] = useState<DispatchProfile>()
+  const preference = useMutation({
+    scope: { id: bridge + '/profile' },
+    mutationFn: (value: DispatchProfile) => saveChatProfile(bridge, value),
+    onSuccess: async value => {
+      await client.cancelQueries({ queryKey: profileKey })
+      client.setQueryData(profileKey, value)
+    },
+  })
+  const preferred = saved.data ?? emptyProfile
+  const profile = selection ?? (sessionId && requestedHost && preferred.host !== requestedHost ? emptyProfile : preferred)
+  function setProfile(next: DispatchProfile, editing = false) {
+    setSelection(next)
+    if (!editing && next.model.trim()) preference.mutate({ ...next, model: next.model.trim() })
+  }
   const [prompt,setPrompt]=useState('')
+  const [files,setFiles]=useState<File[]>([])
   const [skills,setSkills]=useState<ChatSkill[]>([])
-  const [lastTurn,setLastTurn]=useState<{ id: string; usage?: ChatUsage; task?: ChatCreatedTask }>()
+  const [lastTurn,setLastTurn]=useState<{ id: string; recoveredEffort?: string; usage?: ChatUsage; task?: ChatCreatedTask }>()
   const taskMode=params.get('task')==='1'
   const draftKey=sessionId||'new'
   const sets=useDraftSets()
@@ -73,6 +95,10 @@ function ChatWorkspace({bridge}:{bridge:string}) {
   const [busy,setBusy]=useState(false)
   const [creating,setCreating]=useState(false)
   const [problem,setProblem]=useState('')
+  const problemText = useRef<HTMLSpanElement>(null)
+  const [live, setLive] = useState('')
+  const streamedMarkdown = useDeferredValue(live)
+  const followOutput = useRef(true)
   const [optimistic,setOptimistic]=useState<ChatMessage[]>([])
   const [transfer,setTransfer]=useState(false)
   const [handoff,setHandoff]=useState('')
@@ -113,23 +139,31 @@ function ChatWorkspace({bridge}:{bridge:string}) {
   useEffect(()=>{
     if (scroll.current) scroll.current.scrollTop=scroll.current.scrollHeight
   },[sessionId,optimistic.length,newestMessageCount,currentTurn?.task?.id])
+  useEffect(() => {
+    if (streamedMarkdown && scroll.current && followOutput.current) scroll.current.scrollTop = scroll.current.scrollHeight
+  }, [streamedMarkdown])
   function choose(item:ChatHistoryItem) {
     if (busy) return
     setParams({session:item.id,host:item.host,...taskParam,...(boardId?{board:String(boardId)}:{})})
-    if(item.resumable && profile.host !== item.host) setProfile(emptyProfile)
-    setTransfer(false);setHandoff('');setOptimistic([]);setProblem('');setPrompt('');setSkills([])
+    if (item.resumable && profile.host !== item.host) setSelection(undefined)
+    setTransfer(false);setHandoff('');setLive('');setOptimistic([]);setProblem('');setPrompt('');setSkills([]);setFiles([])
   }
   function reset() {
     if(busy) return
     setParams({...taskParam,...(boardId?{board:String(boardId)}:{})})
-    setOptimistic([]);setPrompt('');setProblem('');setTransfer(false);setHandoff('');setSkills([])
-    setProfile(emptyProfile)
+    setLive('');setOptimistic([]);setPrompt('');setProblem('');setTransfer(false);setHandoff('');setSkills([]);setFiles([])
+    if (!profile.model.trim()) setSelection(undefined)
   }
 
   async function send(text:string) {
-    if(!text.trim()||!canSend||controller.current) return
+    if((!text.trim()&&!files.length)||!canSend||controller.current) return
+    const draft = text
+    if (files.length) {
+      const names = files.map(file => file.name.replace(/[\r\n]/g, ' ').slice(0, 160)).join(', ')
+      text = [text.trim() || t('chat.inspectFiles'), '📎 ' + names].join('\n')
+    }
     const ac=new AbortController();controller.current=ac
-    setBusy(true);setProblem('')
+    setBusy(true);setProblem('');setLive('');followOutput.current=true
     setOptimistic(old=>[...old,{role:'user',text}])
     setPrompt('')
     const source=resume?sessionId:''
@@ -139,9 +173,10 @@ function ChatWorkspace({bridge}:{bridge:string}) {
       const reply=await chatTurn(bridge,{...profile,model:profile.model.trim()},source,board?.project_path??'',input,ac.signal,{
         ...(skills.length ? {skills:skills.map(skill=>skill.name)} : {}),
         ...(taskMode ? {task_board_id:boardId} : {}),
-      })
-      setLastTurn({id: reply.id, usage:reply.usage, task:reply.task})
-      setSkills([])
+      },files, chunk => setLive(old => old + chunk))
+      setLive('')
+      setLastTurn({id: reply.id, recoveredEffort:reply.recovered_effort, usage:reply.usage, task:reply.task})
+      setSkills([]);setFiles([])
       if(reply.task) void client.invalidateQueries({queryKey:queryKeys.board(reply.task.board_id)})
       if(reply.task_error) setProblem(t('chat.taskFailed',{error:reply.task_error}))
       // Refresh the real host's transcript. Retain the visible response until
@@ -155,7 +190,14 @@ function ChatWorkspace({bridge}:{bridge:string}) {
         if(fresh.messages.some(m=>m.role==='assistant'&&m.text===reply.reply)||(!reply.reply&&fresh.messages.at(-1)?.text===text)) setOptimistic([])
       } catch { /* transcript may be flushed by the CLI shortly after response */ }
       setParams(nextParams);setHostFilter(profile.host);setTransfer(false);setHandoff('')
-    } catch(e) { if(!ac.signal.aborted) { setProblem(e instanceof Error?e.message:t('chat.failed'));setPrompt(text) } }
+    } catch(e) {
+      setPrompt(draft)
+      setOptimistic(old => old.slice(0,-1))
+      if (!ac.signal.aborted) {
+        const detail = e instanceof Error ? e.message.trim() : t('chat.failed')
+        setProblem(e instanceof ChatToolError ? detail + ' ' + t(`chat.hint_${e.hint}`) : detail)
+      }
+    }
     finally {setBusy(false);controller.current=null}
   }
   async function approve() {
@@ -218,14 +260,17 @@ function ChatWorkspace({bridge}:{bridge:string}) {
           <p className="truncate text-xs text-muted-foreground">{item?.directory||board?.name||t('chat.general')}</p></div>
       </header>
       <div className={cn('flex min-h-0 flex-1 flex-col',empty && 'justify-center overflow-y-auto pb-[8vh]')}>
-      <div ref={scroll} className={cn('min-h-0 px-4 sm:px-8',empty ? 'pb-5 pt-3' : 'flex-1 overflow-y-auto py-6')}>
+      <div ref={scroll} onScroll={event => {
+        const el = event.currentTarget
+        followOutput.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+      }} className={cn('min-h-0 px-4 sm:px-8',empty ? 'pb-5 pt-3' : 'flex-1 overflow-y-auto py-6')}>
         <div className="mx-auto max-w-3xl space-y-5">
           {messages.hasNextPage&&<Button variant="ghost" className="w-full" onClick={()=>void messages.fetchNextPage()}>{t('chat.earlier')}</Button>}
           {messages.isError&&sessionId&&!optimistic.length&&<p role="alert" className="text-ui text-destructive">{t('chat.sessionMissing')}</p>}
-          {displayMessages.length===0&&(!sessionId||!messages.isPending)&&<div className="space-y-2 text-center"><h2 className="text-display font-semibold tracking-tight">{t('chat.welcome')}</h2></div>}
+          {!live&&displayMessages.length===0&&(!sessionId||!messages.isPending)&&<div className="space-y-2 text-center"><h2 className="text-display font-semibold tracking-tight">{t('chat.welcome')}</h2></div>}
           {displayMessages.map((msg,i)=><article key={i} className={cn('space-y-2',msg.role==='user'&&'ml-auto max-w-[85%] rounded-2xl bg-secondary p-4')}>
             <p className="text-xs font-medium text-muted-foreground">{msg.role==='user'?t('chat.you'):(item?.host??profile.host)}</p>
-            {msg.role==='assistant'?<ChatAssistantMessage text={msg.text}/>:<p className="whitespace-pre-wrap wrap-anywhere text-ui">{msg.text.startsWith('Based on our discussion, propose practical Slate task drafts')?t('chat.drafts'):msg.text}</p>}
+            {msg.role!=='user'?<Markdown source={msg.text}/>:<p className="whitespace-pre-wrap wrap-anywhere text-ui">{msg.text}</p>}
           </article>)}
           {currentTurn?.task && <Link to={`/b/${currentTurn.task.board_id}?card=${currentTurn.task.id}`}
             className="flex items-center gap-3 rounded-2xl border bg-card p-3 text-ui hover:bg-secondary">
@@ -234,16 +279,27 @@ function ChatWorkspace({bridge}:{bridge:string}) {
               <span className="block truncate font-medium">{currentTurn.task.title}</span></span>
             <ArrowUpRightIcon className="size-4" aria-hidden />
           </Link>}
-          {busy&&<p role="status" className="text-sm text-muted-foreground">{t('chat.running')}</p>}
+          {!busy && currentTurn?.recoveredEffort && <p className="text-xs text-muted-foreground">
+            {t('chat.recoveredEffort', { effort: currentTurn.recoveredEffort })}
+          </p>}
+          {live && <Markdown source={streamedMarkdown} className="wrap-anywhere"/>}
         </div>
       </div>
       <div className="mx-auto w-full max-w-3xl shrink-0 space-y-2 px-4 pb-4">
-        {problem&&<p role="alert" className="text-xs text-destructive">{problem}</p>}
+        {(preference.isError || (saved.isError && !preference.isSuccess)) &&
+          <p role="alert" className="text-xs text-destructive">{t('chat.profileError')}</p>}
+        {problem && <div role="alert" className="flex w-fit max-w-full items-start gap-1 text-xs text-destructive">
+          <span ref={problemText} className="min-w-0 select-text self-center wrap-anywhere">{problem}</span>
+          <Button type="button" size="icon-sm" variant="ghost" aria-label={t('common.copy')}
+            className="shrink-0 select-none" onClick={() => void copyWithToast(problem, problemText.current, t('common.copied'), t('agents.copyFailed'))}>
+            <CopyIcon aria-hidden />
+          </Button>
+        </div>}
         {item&&!transfer&&(!item.resumable||(profile.host&&!resume))&&<div className="flex flex-wrap items-center gap-2 rounded-lg border p-2 text-xs text-muted-foreground"><span>{t('chat.readOnlyHistory')}</span>
-          <Button size="sm" variant="outline" disabled={busy} onClick={()=>{setTransfer(true);setHandoff(prior.map(m=>`${m.role}: ${m.text}`).join('\n\n').slice(-12000))}}>{t('chat.handoff')}</Button></div>}
+          <Button size="sm" variant="outline" disabled={busy} onClick={()=>{setTransfer(true);setHandoff(prior.filter(m=>m.role!=='tool').map(m=>`${m.role}: ${m.text}`).join('\n\n').slice(-12000))}}>{t('chat.handoff')}</Button></div>}
         {transfer&&<label className="grid gap-1 text-xs">{t('chat.handoffHint')}<Textarea rows={3} value={handoff} onChange={e=>setHandoff(e.target.value)} maxLength={12000}/></label>}
         <ChatComposer bridge={bridge} prompt={prompt} setPrompt={setPrompt} tools={nativeTools??[]} models={models.data??[]}
-          profile={profile} setProfile={setProfile} efforts={efforts} skills={skills} setSkills={setSkills}
+          files={files} setFiles={setFiles} profile={profile} setProfile={setProfile} efforts={efforts} skills={skills} setSkills={setSkills}
           boards={boards} boardId={boardId} setBoardId={setBoardId} taskMode={taskMode}
           setTaskMode={enabled=>setParams(prev=>{
             const next=new URLSearchParams(prev)
@@ -260,12 +316,4 @@ function ChatWorkspace({bridge}:{bridge:string}) {
       drafts={drafts} update={(id,p)=>setDrafts(old=>old.map(d=>d.id===id?{...d,...p}:d))} add={()=>setDrafts(old=>[...old,newDraft()])} remove={id=>setDrafts(old=>old.filter(d=>d.id!==id))}
       approve={()=>void approve()} busy={creating||busy} onClose={()=>setParams(prev=>{ const next=new URLSearchParams(prev);next.delete('drafts');return next },{replace:true})}/>}
   </div>
-}
-
-
-function ChatAssistantMessage({text}:{text:string}) {
-  const {t}=useTranslation()
-  const titles=proposalTitles(text)
-  if(!titles.length) return <Markdown source={text}/>
-  return <div className="rounded-xl border bg-card p-4 text-ui"><p className="font-medium">{t('chat.proposalSummary',{count:titles.length})}</p><ul className="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">{titles.map((title,i)=><li key={i}>{title}</li>)}</ul></div>
 }

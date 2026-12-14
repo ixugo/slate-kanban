@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 const args = process.argv.slice(2)
 if (args[0] === 'debug') {
@@ -13,6 +13,30 @@ const root = process.env.SLATE_DESKTOP_E2E_ROOT
 // The native chat CLI omits the dispatch receipt flag.
 if (!args.includes('--output-last-message')) {
   const id=args.includes('resume') ? args.at(-2) : randomUUID()
+  if (prompt === 'Fixture expired login') {
+    console.error('WARNING: unrelated warning')
+    console.log(JSON.stringify({type:'turn.failed',error:{message:'401 Unauthorized: expired credentials\n'}}))
+    process.exit(1)
+  }
+  if (prompt === 'Fixture continue conversation') {
+    console.log(JSON.stringify({type:'item.completed', item:{type:'agent_message',text:'**正在读取项目文件**'}}))
+    console.log(JSON.stringify({type:'item.completed', item:{type:'command_execution',aggregated_output:'`native stdout 中文`'}}))
+    for (let i=0; i<200 && !fs.existsSync(path.join(root,'stream-read')); i++) {
+      await new Promise(resolve => setTimeout(resolve,50))
+    }
+    if (!fs.existsSync(path.join(root,'stream-read'))) process.exit(1)
+  }
+  if (args.includes('--image')) {
+    const file = args[args.indexOf('--image') + 1]
+    const images = args.flatMap((arg, i) => arg === '--image' ? [args[i+1]] : [])
+    const hashes = images.map(image => createHash('sha256').update(fs.readFileSync(image)).digest('hex'))
+    const note = path.join(path.dirname(file), 'attachment-2.txt')
+    fs.writeFileSync(path.join(root, 'attachment.json'), JSON.stringify({
+      path: file, hashes, extensions: images.map(image => path.extname(image)),
+      valid: prompt.includes(note) && !prompt.includes('private-file-test') &&
+        fs.readFileSync(note, 'utf8') === 'private-file-test',
+    }))
+  }
   const dir=path.join(process.env.CODEX_HOME,'sessions')
   fs.mkdirSync(dir,{recursive:true})
   const history=path.join(dir,'rollout-'+id+'.jsonl')
@@ -22,6 +46,9 @@ if (!args.includes('--output-last-message')) {
   const rows=[]
   if(!fs.existsSync(history)) rows.push({type:'session_meta',payload:{id,cwd:process.cwd()}})
   rows.push({type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text:prompt}]}})
+  if (prompt === 'Fixture continue conversation') {
+    rows.push({type:'response_item',payload:{type:'function_call_output',output:'`native stdout 中文`'}})
+  }
   rows.push({type:'response_item',payload:{type:'message',role:'assistant',content:[{type:'output_text',text:reply}]}})
   fs.appendFileSync(history,rows.map(r=>JSON.stringify(r)).join('\n')+'\n')
   console.log(JSON.stringify({type:'thread.started',thread_id:id}))

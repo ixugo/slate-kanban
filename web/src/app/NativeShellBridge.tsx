@@ -7,7 +7,7 @@ import { useTranslation } from '@/i18n/react'
 import { useTheme } from '@/lib/theme-context'
 import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
 import { useDispatchSettings } from '@/features/agents/useDispatchSettings'
-import { dispatchErrorText, dispatchProfileText, useDispatchLabels } from '@/features/agents/dispatchLabels'
+import { dispatchErrorText, useDispatchLabels } from '@/features/agents/dispatchLabels'
 import { getUpdateInfo } from '@/lib/api/endpoints'
 import type { Board, UpdateInfo } from '@/lib/api/types'
 import { queryKeys } from '@/lib/queryKeys'
@@ -49,15 +49,6 @@ export function NativeShellBridge({ boards, boardId, agentsSearch, settingsOpen 
       live: Boolean(state?.config.enabled && !state.failure),
       canStart: Boolean(state?.engineers.some(e => state.status[e.id]?.available)),
       pending: toggling || dispatch.pending, error: problem || ((dispatch.error || state?.failure) ? label.error : ''),
-      rows: (state?.engineers ?? []).map(e => {
-        const status = state?.status[e.id]
-        const runtime = ({ working: label.working, unstable: label.unstable, blocked: label.blocked } as Record<string, string>)[status?.state ?? ''] ?? label.idle
-        return { id: e.id, name: e.name + ' · ' + (e.kind === 'review' ? label.review : label.tech),
-          profile: dispatchProfileText(state?.config.profiles?.[e.id], state?.hosts ?? [], label),
-          status: status?.available ? label.available : label.unavailable, available: Boolean(status?.available),
-          activity: state?.config.enabled && status?.available ? [runtime, status.card_key, status.retry_at && new Date(status.retry_at).toLocaleTimeString()].filter(Boolean).join(' · ') : '',
-        }
-      }),
     },
   })
   useEffect(() => {

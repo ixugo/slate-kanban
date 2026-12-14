@@ -32,7 +32,7 @@ func tokensFromUsage(usage map[string]any) int64 {
 func chatReplyUsage(host string, raw []byte) *chatUsage {
 	if host == "claude" {
 		var row map[string]any
-		if json.Unmarshal(raw, &row) == nil {
+		if json.Unmarshal(claudeResult(raw), &row) == nil {
 			if tokens := tokensFromUsage(mapValue(row, "usage")); tokens > 0 {
 				return &chatUsage{Used: tokens}
 			}

@@ -38,10 +38,6 @@ function draftRows(text:string): Omit<TaskDraft,"id"|"selected">[] {
 export function parseTaskDrafts(text:string):TaskDraft[] {
   return draftRows(text).map(row=>({...row,id:crypto.randomUUID(),selected:true}))
 }
-export function proposalTitles(text:string) {
-  return draftRows(text).map(d=>d.title)
-}
-
 export const taskProposalPrompt = (language: string) =>
   `Based on our discussion, propose practical Slate task drafts in language ${language}. Do not modify code, create tasks, or execute changes. Return only a JSON array (up to 20) with title, description, acceptance (array of clear verifiable checks), risk ("low", "medium", or "high"). Separate independent work; include scope and non-goals. The human will review the drafts before creation.`
 

@@ -127,7 +127,12 @@ export function writeSelection(root: HTMLElement, anchor: number, head: number):
  * prev 和实际行数对不上说明 DOM 被浏览器改过，整个重建。
  */
 export function patchLines(root: HTMLElement, prev: readonly string[], next: readonly string[]): void {
-  if (prev.length === 0 || prev.length !== root.children.length) {
+  // IME 上屏时浏览器已经写入正文。按真实 DOM 校对，不要清空编辑器再重建选区。
+  if (!prev.length && root.childNodes.length === next.length &&
+      Array.from(root.childNodes).every(node => node.nodeName === 'DIV')) {
+    prev = lineEls(root).map(line => line.outerHTML)
+  }
+  if (!prev.length || prev.length !== root.childNodes.length || prev.length !== root.children.length) {
     root.innerHTML = next.join('')
     return
   }
@@ -138,8 +143,34 @@ export function patchLines(root: HTMLElement, prev: readonly string[], next: rea
   while (tail < max - head && prev[prev.length - 1 - tail] === next[next.length - 1 - tail]) tail++
   if (head === prev.length && head === next.length) return
   const els = lineEls(root)
-  for (let i = head; i < prev.length - tail; i++) els[i].remove()
-  const tpl = document.createElement('template')
+  const tpl = root.ownerDocument.createElement('template')
   tpl.innerHTML = next.slice(head, next.length - tail).join('')
-  root.insertBefore(tpl.content, root.children[head] ?? null)
+  // 任务框由行本身的 ::before 绘制。保留行和行首记号，只更新变化的正文。
+  for (let i = head; i < prev.length - tail; i++) {
+    const line = els[i]
+    const replacement = tpl.content.firstElementChild
+    if (!replacement) {
+      line.remove()
+      continue
+    }
+    if (line.isEqualNode(replacement)) {
+      replacement.remove()
+      continue
+    }
+    if (line.hasAttribute('data-task') && line.cloneNode(false).isEqualNode(replacement.cloneNode(false))) {
+      const prefix = line.firstChild
+      if (prefix && prefix.isEqualNode(replacement.firstChild)) {
+        while (prefix.nextSibling) prefix.nextSibling.remove()
+        replacement.firstChild!.remove()
+        line.append(...replacement.childNodes)
+      } else {
+        // WebKit 有时会把空任务行里的记号一起替换掉。
+        line.replaceChildren(...replacement.childNodes)
+      }
+      replacement.remove()
+    } else {
+      line.replaceWith(replacement)
+    }
+  }
+  root.insertBefore(tpl.content, els[prev.length - tail] ?? null)
 }

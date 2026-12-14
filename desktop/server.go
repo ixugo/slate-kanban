@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os/exec"
@@ -98,6 +99,11 @@ func startService(bc conf.Bootstrap, build app.BuildInfo, language *desktopLangu
 		dispatch = newDesktopDispatch(services.Kanban, bc.Runtime.ConfigDir, language.text)
 		handler = dispatch.wrap(origin, handler)
 		chat = newChatBridge(closing, bc.Runtime.ConfigDir, services.Kanban)
+		if err := services.DB.AutoMigrate(&desktopChatPreference{}); err != nil {
+			slog.Error("Chat preferences unavailable", "err", err)
+		} else {
+			chat.db = services.DB
+		}
 		chat.metrics = &dispatch.transcripts
 		chat.createTask = services.Kanban.CreateCard
 		handler = chat.wrap(origin, handler)

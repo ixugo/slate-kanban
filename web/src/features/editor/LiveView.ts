@@ -279,7 +279,7 @@ export class LiveView {
     this.paint()
   }
 
-  /** 按当前状态重画变过的行；force 为真时整个重建（DOM 被浏览器改乱了的时候用） */
+  /** 按当前状态重画变过的行；force 为真时用真实 DOM 校对（输入法可能改过正文） */
   private draw(force = false): void {
     const { lo, hi } = { lo: Math.min(this.state.anchor, this.state.head), hi: Math.max(this.state.anchor, this.state.head) }
     const next = renderLines(this.state.value, this.focused ? { lo, hi } : null)
@@ -361,7 +361,7 @@ export class LiveView {
     this.paint()
   }
 
-  /** 从 DOM 把文字和选区整个读回来（输入法结束、浏览器偷偷改了 DOM 时用），再整体重画 */
+  /** 从 DOM 把文字和选区整个读回来（输入法结束、浏览器偷偷改了 DOM 时用），再校对投影 */
   private resync(): void {
     if (this.composing) return
     this.dirty = false

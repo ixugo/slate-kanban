@@ -19,22 +19,13 @@ type nativeBoard struct {
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
 }
-type nativeAgent struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	Profile   string `json:"profile"`
-	Status    string `json:"status"`
-	Available bool   `json:"available"`
-	Activity  string `json:"activity"`
-}
 type nativeDispatch struct {
-	Visible  bool          `json:"visible"`
-	Enabled  bool          `json:"enabled"`
-	Live     bool          `json:"live"`
-	CanStart bool          `json:"canStart"`
-	Pending  bool          `json:"pending"`
-	Error    string        `json:"error"`
-	Rows     []nativeAgent `json:"rows"`
+	Visible  bool   `json:"visible"`
+	Enabled  bool   `json:"enabled"`
+	Live     bool   `json:"live"`
+	CanStart bool   `json:"canStart"`
+	Pending  bool   `json:"pending"`
+	Error    string `json:"error"`
 }
 type nativeSnapshot struct {
 	Sequence     int64             `json:"sequence"`
@@ -150,8 +141,8 @@ func (a *nativeShell) openSettings(tab string) {
 // Keep the native chrome in the same neutral palette as the React app.
 // The colors follow the current app theme (including manual light/dark).
 var (
-	nativeBG         = s.LightDark(s.Oklch(.972, .002, 264), s.Oklch(.165, .004, 270))
-	nativeSidebarBG  = s.LightDark(s.Oklch(.961, .002, 264), s.Oklch(.216, .004, 270))
+	nativeBG         = s.LightDark(s.Oklch(.972, .002, 264), s.RGBA(24, 24, 24, 1))
+	nativeSidebarBG  = s.LightDark(s.Oklch(.961, .002, 264), s.RGBA(30, 30, 30, 1))
 	nativeText       = s.LightDark(s.Oklch(.225, .004, 270), s.Oklch(.965, .003, 90))
 	nativeSecondary  = s.LightDark(s.Oklch(.50, .006, 264), s.Oklch(.72, .01, 270))
 	nativeSelection  = s.LightDark(s.Oklch(.925, .004, 264), s.Oklch(.30, .006, 270))
@@ -216,6 +207,9 @@ func nativeNavButton(name, title string, selected bool, click func()) ui.Element
 func nativeSmallButton(name, title string, click func()) ui.Element {
 	return ui.ButtonBase().Label(title).Tooltip(title).Style(nativeItem, s.Width(32), s.Height(32), s.NoShrink(true), s.Justify(s.Center), s.Padding(5)).OnClick(click).Children(func() { nativeIcon(name) })
 }
+
+const nativeSidebarWidth = 224
+
 func (a *nativeShell) view() {
 	c := ui.Current()
 	// GTK popover theme can become transparent under some compositors. The
@@ -224,17 +218,18 @@ func (a *nativeShell) view() {
 		c.SetMenuPresentation(ui.PopoverMenus)
 	}
 	bar := c.TitleBar()
+	sidebarHidden := func() bool { return !a.sidebar.Get() || !a.state.Get().Ready }
 	ui.Column().Style(nativeFill).Children(func() {
 		ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
 			b := bar.Get()
-			left := float32(8)
-			right := float32(8)
-			if runtime.GOOS == "darwin" {
-				left += b.Left
-				right += b.Right
+			height := b.Height
+			if height == 0 {
+				height = 44
 			}
-			return s.Of(s.Height(max(float32(44), b.Height)), s.Padding(0, right, 0, left), s.Align(s.Center), s.Gap(8), s.Background(nativeBG), s.NoShrink(true))
+			return s.Of(s.Height(height), s.Padding(0, b.Right+8, 0, b.Left+8), s.Align(s.Center), s.Gap(8), s.Background(nativeBG), s.NoShrink(true))
 		})).Children(func() {
+			ui.Box().Hidden(sidebarHidden).Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(nativeSidebarWidth), s.Background(nativeSidebarBG))
+			ui.Box().Hidden(sidebarHidden).Style(s.Position(s.Absolute), s.Left(nativeSidebarWidth), s.Top(0), s.Bottom(0), s.Width(1), s.Background(nativeBorder))
 			ui.Dynamic(func() {
 				data := a.state.Get()
 				label := data.text("expand", "Expand sidebar")
@@ -249,13 +244,12 @@ func (a *nativeShell) view() {
 			})
 			a.modalShade()
 		})
-		ui.Box().Style(nativeDivider)
 		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
-			ui.Column().Hidden(func() bool { return !a.sidebar.Get() || !a.state.Get().Ready }).Style(s.Width(224), s.NoShrink(true), s.Background(nativeSidebarBG)).Children(func() {
+			ui.Column().Hidden(sidebarHidden).Style(s.Width(nativeSidebarWidth), s.NoShrink(true), s.Background(nativeSidebarBG)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Padding(14, 10, 12, 10), s.Gap(5)).Disabled(func() bool { return a.state.Get().SettingsOpen }).Children(func() { ui.Dynamic(func() { a.navigation(a.state.Get()) }) })
 				a.modalShade()
 			})
-			ui.Box().Hidden(func() bool { return !a.sidebar.Get() || !a.state.Get().Ready }).Style(s.Width(1), s.Background(nativeBorder), s.NoShrink(true))
+			ui.Box().Hidden(sidebarHidden).Style(s.Width(1), s.Background(nativeBorder), s.NoShrink(true))
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 				ui.Dynamic(func() {
 					data := a.state.Get()
@@ -329,7 +323,7 @@ func (a *nativeShell) navigation(data nativeSnapshot) {
 func (a *nativeShell) agentMonitor(data nativeSnapshot) {
 	d := data.Dispatch
 	label := data.text
-	ui.Column().Style(s.NoShrink(true), s.Padding(12, 18), s.Gap(8), s.Background(s.Palette.Surface)).Disabled(data.SettingsOpen).Children(func() {
+	ui.Column().Style(s.NoShrink(true), s.Padding(12, 18), s.Gap(8), s.Background(nativeBG)).Disabled(data.SettingsOpen).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 			color := s.Hex("#dc6268")
 			status := label("disabled", "Disabled")
@@ -345,29 +339,15 @@ func (a *nativeShell) agentMonitor(data nativeSnapshot) {
 			if d.Enabled {
 				toggle = label("stop", "Disable")
 			}
-			ui.Button(toggle).Disabled(d.Pending || (!d.Enabled && !d.CanStart)).OnClick(func() { a.send("toggleDispatch", strconv.FormatBool(!d.Enabled)) })
+			button := ui.Button(toggle)
+			if d.Enabled {
+				button = button.Style(s.TextColor(s.Palette.Danger))
+			}
+			button.Disabled(d.Pending || (!d.Enabled && !d.CanStart)).OnClick(func() { a.send("toggleDispatch", strconv.FormatBool(!d.Enabled)) })
 		})
 		if !d.CanStart {
 			ui.Text(label("configure", "Configure a local tool and model.")).Style(nativeMuted)
 		}
-		ui.ScrollView().Style(s.MaxHeight(160), s.Grow(0), s.Gap(4)).Children(func() {
-			for _, agent := range d.Rows {
-				ui.Row().Style(s.Padding(5, 0), s.Gap(10), s.Align(s.Center)).Children(func() {
-					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-						ui.Text(agent.Name).Style(s.FontWeight(s.Medium), s.SingleLine(true))
-						ui.Text(agent.Profile).Style(nativeMuted, s.SingleLine(true))
-						if agent.Activity != "" {
-							ui.Text(agent.Activity).Style(nativeMuted, s.SingleLine(true))
-						}
-					})
-					color := s.Palette.TextMuted
-					if agent.Available {
-						color = s.Hex("#228c5b")
-					}
-					ui.Text(agent.Status).Style(s.FontSize(12), s.TextColor(color))
-				})
-			}
-		})
 		if d.Error != "" {
 			ui.Text(d.Error).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
 		}

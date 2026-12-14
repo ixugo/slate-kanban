@@ -370,6 +370,7 @@ describe('输入法与浏览器自行改 DOM', () => {
   it.each(['- [ ] ', '- [x]', '- [ ]'])('空任务项 %s 组合上屏时保留被浏览器替换的记号', async (marker) => {
     const { root, view, changes } = setup('首行\n' + marker + '\n末行')
     select(root, 3 + marker.length)
+    const originalRow = root.children[1]
     root.dispatchEvent(new CompositionEvent('compositionstart'))
     root.children[1].textContent = '中文'
     writeSelection(root, 5, 5)
@@ -378,6 +379,7 @@ describe('输入法与浏览器自行改 DOM', () => {
     await vi.waitFor(() => expect(changes).toEqual([value]))
     const caret = 3 + marker.trimEnd().length + 3
     expect(view.getState()).toEqual({ value, anchor: caret, head: caret })
+    expect(root.children[1]).toBe(originalRow)
     expect(root.children[1]).toHaveAttribute('data-task', marker.includes('x') ? '1' : '0')
     expect(readSelection(root)).toEqual({ anchor: caret, head: caret })
   })

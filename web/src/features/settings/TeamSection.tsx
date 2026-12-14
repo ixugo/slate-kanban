@@ -16,9 +16,12 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
+import { useDispatchSettings, type DispatchProfile } from '@/features/agents/useDispatchSettings'
 import { EngineerCard } from '@/features/engineers/EngineerCard'
 import { useEngineers, useTeamMutations } from '@/features/engineers/useEngineers'
-import type { Engineer } from '@/lib/api/types'
+import { ENGINEER_KINDS, KIND_META } from './engineerKinds'
+import type { Engineer, EngineerKind } from '@/lib/api/types'
 import { ENGINEERS_PER_BOARD_MAX } from '@/lib/limits'
 import { EngineerAvatar } from './EngineerAvatar'
 
@@ -31,6 +34,8 @@ interface Props {
 /** 团队管理区块：招募和解绑 */
 export function TeamSection({ boardId, team }: Props) {
   const { t } = useTranslation()
+  const bridge = useDesktopDispatch()
+  const profiles = useDispatchSettings(bridge).state?.config.profiles
   const { recruit, unbind } = useTeamMutations(boardId)
   const [recruiting, setRecruiting] = useState(false)
   const [unbinding, setUnbinding] = useState<Engineer | null>(null)
@@ -56,6 +61,7 @@ export function TeamSection({ boardId, team }: Props) {
             <EngineerCard
               key={e.id}
               engineer={e}
+              profile={profiles?.[e.id]}
               actions={
                 <Button type="button" size="icon-sm" variant="ghost" aria-label={t('settings.team.unbind')} title={t('settings.team.unbind')} onClick={() => setUnbinding(e)}>
                   <UserMinusIcon />
@@ -65,7 +71,7 @@ export function TeamSection({ boardId, team }: Props) {
           ))}
         </ul>
       )}
-      {recruiting && <RecruitDialog team={team} busy={recruit.isPending} onClose={() => setRecruiting(false)} onPick={(id) => recruit.mutate(id, { onSuccess: () => setRecruiting(false) })} />}
+      {recruiting && <RecruitDialog profiles={profiles} team={team} busy={recruit.isPending} onClose={() => setRecruiting(false)} onPick={(id) => recruit.mutate(id)} />}
       <AlertDialog open={unbinding !== null} onOpenChange={(v) => !v && setUnbinding(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -91,19 +97,35 @@ export function TeamSection({ boardId, team }: Props) {
 }
 
 /** 招募对话框：列出还没在团队里的工程师，点一位就招募 */
-function RecruitDialog({ team, busy, onClose, onPick }: { team: Engineer[]; busy: boolean; onClose: () => void; onPick: (id: number) => void }) {
+function RecruitDialog({ profiles, team, busy, onClose, onPick }: { profiles?: Record<string, DispatchProfile>; team: Engineer[]; busy: boolean; onClose: () => void; onPick: (id: number) => void }) {
   const { t } = useTranslation()
-  const { data } = useEngineers()
+  const { data, isPending } = useEngineers()
+  const [kind, setKind] = useState<EngineerKind | 'all'>('all')
+  const full = team.length >= ENGINEERS_PER_BOARD_MAX
   const inTeam = new Set(team.map((e) => e.id))
-  const candidates = (data ?? []).filter((e) => !inTeam.has(e.id))
+  const available = (data ?? []).filter((e) => !inTeam.has(e.id))
+  const candidates = available.filter(e => kind === 'all' || e.kind === kind)
 
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="sm:max-w-lg" aria-describedby={undefined}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t('settings.team.recruitTitle')}</DialogTitle>
         </DialogHeader>
-        {candidates.length === 0 ? (
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t('settings.engineers.kind')}>
+          {(['all', ...ENGINEER_KINDS] as const).map(value => (
+            <Button key={value} size="sm" variant={kind === value ? 'secondary' : 'ghost'}
+              className="rounded-full" aria-pressed={kind === value} onClick={() => setKind(value)}>
+              {value === 'all' ? t('settings.team.allKinds') : t(KIND_META[value].label)}
+            </Button>
+          ))}
+          <span className="ms-auto px-1 text-xs tabular-nums text-muted-foreground">{team.length} / {ENGINEERS_PER_BOARD_MAX}</span>
+        </div>
+        {full ? <p role="status" className="py-4 text-ui">{t('settings.team.full')}</p>
+        : isPending ? <Loader2Icon className="mx-auto animate-spin" />
+        : !candidates.length && available.length ? (
+          <p className="py-4 text-ui text-muted-foreground">{t('settings.team.noKindMatch')}</p>
+        ) : candidates.length === 0 ? (
           <p className="py-4 text-ui text-muted-foreground">
             {t('settings.team.recruitEmpty')} <Link className="underline" to="/agents">{t('agents.title')}</Link>
           </p>
@@ -113,6 +135,7 @@ function RecruitDialog({ team, busy, onClose, onPick }: { team: Engineer[]; busy
               <EngineerCard
                 key={e.id}
                 engineer={e}
+                profile={profiles?.[e.id]}
                 actions={
                   <Button type="button" size="sm" disabled={busy} onClick={() => onPick(e.id)}>
                     {t('settings.team.recruit')}

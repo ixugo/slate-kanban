@@ -123,7 +123,7 @@ func (c *chatHistoryRecord) add(role, text string) {
 	if role == "human" {
 		role = "user"
 	}
-	if role != "user" && role != "assistant" || strings.TrimSpace(text) == "" {
+	if role != "user" && role != "assistant" && role != "tool" || strings.TrimSpace(text) == "" {
 		return
 	}
 	if role == "user" {
@@ -143,7 +143,7 @@ func (c *chatHistoryRecord) add(role, text string) {
 		c.Title = clipChatText(strings.Join(strings.Fields(text), " "), 100)
 	}
 	if len(c.Messages) < chatMessageLimit {
-		c.Messages = append(c.Messages, chatMessage{Role: role, Text: clipChatText(text, 40000)})
+		c.Messages = append(c.Messages, chatMessage{Role: role, Text: text})
 	}
 }
 func (c *chatHistoryRecord) finish() {
@@ -173,8 +173,45 @@ func codexContextMessage(text string) bool {
 	return false
 }
 
-// Native formats differ. Only human/assistant text is exposed: tool output,
-// hidden reasoning and system messages are deliberately not copied.
+// Include visible tool output in the transcript, never in the session index.
+// Keep private reasoning and system messages out of chat.
+func nativeToolText(host, typ string, row map[string]any) string {
+	var parts []string
+	switch host {
+	case "codex":
+		if typ != "response_item" {
+			return ""
+		}
+		payload := mapValue(row, "payload")
+		switch stringValue(payload, "type") {
+		case "function_call_output", "custom_tool_call_output":
+			return chatText(payload["output"])
+		case "function_call":
+			var args map[string]any
+			if json.Unmarshal([]byte(stringValue(payload, "arguments")), &args) == nil {
+				return toolInputText(args)
+			}
+		}
+	case "claude", "pi", "on-my-pi":
+		msg := mapValue(row, "message")
+		if stringValue(msg, "role") == "toolResult" {
+			return chatText(msg["content"])
+		}
+		for _, part := range listValue(msg, "content") {
+			block, _ := part.(map[string]any)
+			switch stringValue(block, "type") {
+			case "tool_result":
+				parts = append(parts, chatText(block["content"]))
+			case "tool_use":
+				parts = append(parts, toolInputText(mapValue(block, "input")))
+			case "toolCall":
+				parts = append(parts, toolInputText(mapValue(block, "arguments")))
+			}
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
 func parseNativeChat(path, host string, reader io.Reader, updated time.Time) (chatHistoryRecord, error) {
 	return readNativeChat(path, host, reader, updated, false)
 }
@@ -253,9 +290,18 @@ func readNativeChat(path, host string, reader io.Reader, updated time.Time, inde
 				c.Title = explicitTitle
 			}
 		}
+		if !indexOnly {
+			if output := nativeToolText(host, typ, row); output != "" {
+				if text == "" || role == "toolResult" {
+					role, text = "tool", output
+				} else {
+					text += "\n\n" + output
+				}
+			}
+		}
 		c.add(role, text)
 		if !indexOnly && entryID != "" && (parentID != "" || role == "user" || role == "assistant") {
-			branches[entryID] = branchEntry{parentID, role, clipChatText(text, 40000)}
+			branches[entryID] = branchEntry{parentID, role, text}
 			leaf = entryID
 			if role == "user" || role == "assistant" {
 				linkedMessages++

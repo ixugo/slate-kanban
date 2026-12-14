@@ -139,6 +139,7 @@ function body(parts: Part[]): string {
   const html = merge(parts)
     .map((p) => {
       if (p.img) return `<img class="md-img" src="${esc(p.img.src)}" alt="${esc(p.img.alt)}" draggable="false" contenteditable="false">`
+      if (p.cls === 'md-hide md-task-prefix') return `<span class="md-hide md-task-prefix" contenteditable="false">${esc(p.text)}</span>`
       if (!p.cls) return esc(p.text)
       return `<span class="${p.cls}"${p.href ? ` data-href="${esc(p.href)}"` : ''}>${esc(p.text)}</span>`
     })
@@ -255,6 +256,7 @@ export function renderLines(value: string, sel: Span | null): string[] {
             html[l] = row('md-cont', ` data-d="${d}"`, [...lead, ...parts[k]])
             return
           }
+          if (info.checked !== undefined) zone.cls = 'md-hide md-task-prefix'
           const task = info.checked === undefined ? '' : ` data-task="${info.checked ? 1 : 0}"`
           const bullet = info.ordered ? `${ordinal.get(i) ?? info.number}.` : BULLETS[d % BULLETS.length]
           html[l] = row('md-item', ` data-d="${d}" data-b="${esc(bullet)}"${task}`, [...lead, ...parts[k]])

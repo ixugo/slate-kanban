@@ -55,6 +55,21 @@ func (a *networkAccess) current() context.Context {
 	return a.active
 }
 
+// Shared REST callers act as human users. Only the local desktop may
+// approve, enable or trigger execution of scripts on this machine.
+func localScheduleControl(r *http.Request) bool {
+	path := strings.TrimRight(r.URL.Path, "/")
+	switch r.Method {
+	case http.MethodPatch:
+		return strings.HasPrefix(path, "/api/v1/schedules/")
+	case http.MethodPost:
+		return strings.HasPrefix(path, "/api/v1/schedule-recipes/") ||
+			strings.HasPrefix(path, "/api/v1/schedules/") ||
+			(strings.HasPrefix(path, "/api/v1/schedule-runs/") && strings.HasSuffix(path, "/repair"))
+	}
+	return false
+}
+
 func (a *networkAccess) wrap(origin, settingPath string, local, public http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Only the socket peer is authoritative. Ignore all proxy headers.
@@ -73,7 +88,7 @@ func (a *networkAccess) wrap(origin, settingPath string, local, public http.Hand
 		}
 		active := a.current()
 		path := r.URL.Path
-		if active == nil || path == "/mcp" || strings.HasPrefix(path, "/mcp/") ||
+		if active == nil || localScheduleControl(r) || path == "/mcp" || strings.HasPrefix(path, "/mcp/") ||
 			strings.HasPrefix(path, "/.slate-desktop/") || path == "/api/v1/update" {
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return

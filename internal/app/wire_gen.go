@@ -44,6 +44,7 @@ func WireApp(bc *conf.Bootstrap, log *slog.Logger) (Services, func(), error) {
 	}
 	handler := api.NewHTTPHandler(usecase)
 	services := Services{
+		DB:      db,
 		Handler: handler,
 		Kanban:  kanbanCore,
 	}

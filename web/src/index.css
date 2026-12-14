@@ -147,7 +147,7 @@ html:lang(ja) {
 
 /* 深色：近黑的底配比底色略亮的卡片，不用纯黑；蓝色换成深色下更亮的那一档 */
 .dark {
-  --background: oklch(0.165 0.004 270);
+  --background: #181818;
   --foreground: oklch(0.965 0.003 90);
   --card: oklch(0.255 0.005 270);
   --card-foreground: oklch(0.965 0.003 90);
@@ -180,7 +180,7 @@ html:lang(ja) {
   --chart-3: oklch(0.76 0.13 280);
   --chart-4: oklch(0.7 0.2 25);
   --chart-5: oklch(0.7 0.03 270);
-  --sidebar: oklch(0.2 0.004 270);
+  --sidebar: #1e1e1e;
   --sidebar-foreground: oklch(0.965 0.003 90);
   --sidebar-primary: oklch(0.965 0.003 90);
   --sidebar-primary-foreground: oklch(0.2 0.004 270);
@@ -306,7 +306,6 @@ html:lang(ja) {
 }
 
 :root[data-slate-mac] .app-header {
-  background: var(--background);
   box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -385,6 +384,10 @@ html:lang(ja) {
     animation-duration: 120ms !important;
     animation-iteration-count: 1 !important;
   }
+}
+
+.dark .app-header[data-sidebar-open="true"] {
+  background: linear-gradient(to right, var(--sidebar) 14rem, var(--background) 14rem);
 }
 
 /* MyGo recognizes this CSS property natively, unlike the Wails JS drag bridge. */

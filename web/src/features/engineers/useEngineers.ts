@@ -8,7 +8,7 @@ import {
   unbindEngineer,
   updateEngineer,
 } from '@/lib/api/endpoints'
-import type { EngineerInput, UpdateEngineerInput } from '@/lib/api/types'
+import type { EngineerInput, Snapshot, UpdateEngineerInput } from '@/lib/api/types'
 import { queryKeys } from '@/lib/queryKeys'
 import { useErrorToast } from '@/lib/useErrorToast'
 
@@ -49,7 +49,10 @@ export function useTeamMutations(boardId: number) {
   }
   const recruit = useMutation({
     mutationFn: (engineerId: number) => recruitEngineer(boardId, engineerId),
-    onSuccess: refresh,
+    onSuccess: (engineers) => {
+      queryClient.setQueryData<Snapshot>(queryKeys.board(boardId), old => old && { ...old, engineers })
+      refresh()
+    },
     onError: toastError,
   })
   const unbind = useMutation({

@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { en } from '../src/i18n/locales/en'
 
@@ -181,19 +181,74 @@ test('native chat persists a conversation and resumes the same thread after relo
     await expect(send).toBeEnabled()
   }
   await prompt.fill('Fixture native conversation')
+  const saved = page.waitForResponse(response => response.request().method() === 'PUT' &&
+    new URL(response.url()).searchParams.get('action') === 'profile')
   await selectChatModel()
+  expect((await saved).ok()).toBe(true)
+  await page.reload()
+  await expect(page.getByRole('button',{name:en.chat.model,exact:true})).toHaveText('fixture-model')
+  await prompt.fill('Fixture native conversation')
+  await prompt.fill('Fixture expired login')
+  await send.click()
+  const error = page.getByRole('alert').filter({hasText:'expired credentials'})
+  await expect(error).toContainText(en.chat.hint_auth)
+  await expect(prompt).toHaveValue('Fixture expired login')
+  await page.context().grantPermissions(['clipboard-read','clipboard-write'])
+  await error.getByRole('button', {name:en.common.copy}).click()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    'Codex · fixture-model (exit status 1) — 401 Unauthorized: expired credentials ' + en.chat.hint_auth)
+  await prompt.fill('Fixture native conversation')
+  const originals = await prompt.evaluate(async el => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 3200
+    canvas.height = 1600
+    const ctx = canvas.getContext('2d')!
+    const pixels = ctx.createImageData(600, 600)
+    for (let i = 0; i < pixels.data.length; i += 65536) crypto.getRandomValues(pixels.data.subarray(i, i + 65536))
+    ctx.putImageData(pixels, 0, 0)
+    const encode = (type: string) => new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b!), type))
+    const blob = await encode('image/png')
+    if (blob.size <= 1048576) throw new Error('Expected a PNG larger than 1 MiB')
+    canvas.width = 64
+    canvas.height = 64
+    const jpg = await encode('image/jpeg')
+    const webp = await encode('image/webp')
+    const data = new DataTransfer()
+    data.items.add(new File([blob], 'shot.png', { type: 'image/png' }))
+    data.items.add(new File(['private-file-test'], 'notes.txt', { type: 'text/plain' }))
+    data.items.add(new File([jpg], 'photo.jpg', { type: 'image/jpeg' }))
+    data.items.add(new File([webp], 'photo.webp', { type: 'image/webp' }))
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    return Promise.all([blob, jpg, webp].map(async image => {
+      const digest = await crypto.subtle.digest('SHA-256', await image.arrayBuffer())
+      return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
+    }))
+  })
+  await expect(page.getByText('shot.png', {exact:true})).toBeVisible()
+  await expect(page.getByText('notes.txt', {exact:true})).toBeVisible()
   await send.click()
   await expect(page.getByText('Fixture native chat answer',{exact:true}).first()).toBeVisible()
   await expect(page).toHaveURL(/session=[0-9a-f]{32}/)
+  const attachment = JSON.parse(readFileSync(join(root, 'attachment.json'), 'utf8'))
+  expect(attachment.hashes).toEqual(originals)
+  expect(attachment.extensions).toEqual(['.png', '.jpg', '.webp'])
+  expect(attachment.valid).toBe(true)
+  expect(existsSync(attachment.path)).toBe(false)
   const session=new URL(page.url()).searchParams.get('session')
   await page.reload()
   await expect(page.getByText('Fixture native chat answer',{exact:true}).first()).toBeVisible()
   await prompt.fill('Fixture continue conversation')
-  await selectChatModel()
+  await expect(send).toBeEnabled()
   await send.click()
+  await expect(page.locator('strong').filter({hasText:'正在读取项目文件'})).toBeVisible()
+  await expect(page.locator('code').filter({hasText:'native stdout 中文'})).toBeVisible()
+  await expect(page.getByRole('button', {name: en.chat.stop,exact:true})).toBeVisible()
+  writeFileSync(join(root, 'stream-read'), 'ok')
   await expect(page.getByText('Fixture continue conversation',{exact:true})).toBeVisible()
   await expect(page.getByText('Fixture native chat answer',{exact:true})).toHaveCount(2)
   expect(new URL(page.url()).searchParams.get('session')).toBe(session)
+  await page.reload()
+  await expect(page.locator('code').filter({hasText:'native stdout 中文'})).toHaveCount(1)
 })
 
 test('update timeout unblocks the real dialog and stops further restart probes',async({page})=>{

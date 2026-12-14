@@ -1,12 +1,14 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -17,21 +19,28 @@ import (
 	"sync"
 	"time"
 	"uuid"
+
+	"gorm.io/gorm"
 )
 
+type chatEffortKey struct{ session, model string }
+
 type chatBridge struct {
-	metrics    *dispatchTranscripts
-	createTask chatCardCreator
-	core       dispatchCore
-	path       string
-	config     string
-	roots      []chatSourceRoot
-	ctx        context.Context
-	mu         sync.Mutex
-	items      []chatHistoryItem
-	indexed    time.Time
-	indexCache map[string]chatIndexEntry
-	running    bool
+	// Only accessed by the single active run. Never replace a user-selected effort.
+	recoveredEfforts map[chatEffortKey]string
+	db               *gorm.DB
+	metrics          *dispatchTranscripts
+	createTask       chatCardCreator
+	core             dispatchCore
+	path             string
+	config           string
+	roots            []chatSourceRoot
+	ctx              context.Context
+	mu               sync.Mutex
+	items            []chatHistoryItem
+	indexed          time.Time
+	indexCache       map[string]chatIndexEntry
+	running          bool
 }
 
 func newChatBridge(ctx context.Context, config string, core dispatchCore) *chatBridge {
@@ -88,6 +97,8 @@ func chatPageOffset(r *http.Request) int {
 }
 
 type chatTurn struct {
+	emit        func(string)
+	files       []chatAttachment
 	Profile     dispatchProfile `json:"profile"`
 	SourceID    string          `json:"source_id"`
 	Directory   string          `json:"directory"`
@@ -96,18 +107,19 @@ type chatTurn struct {
 	TaskBoardID int64           `json:"task_board_id,omitempty"`
 }
 type chatTurnResult struct {
-	ID        string           `json:"id"`
-	NativeID  string           `json:"native_id"`
-	Reply     string           `json:"reply"`
-	Usage     *chatUsage       `json:"usage,omitempty"`
-	Task      *chatCreatedTask `json:"task,omitempty"`
-	TaskError string           `json:"task_error,omitempty"`
+	RecoveredEffort string           `json:"recovered_effort,omitempty"`
+	ID              string           `json:"id"`
+	NativeID        string           `json:"native_id"`
+	Reply           string           `json:"reply"`
+	Usage           *chatUsage       `json:"usage,omitempty"`
+	Task            *chatCreatedTask `json:"task,omitempty"`
+	TaskError       string           `json:"task_error,omitempty"`
 }
 
 // chatCommand builds an ordinary read-only planning conversation, not a
 // dispatch job: do not enforce a dispatch receipt, bypass approval, or
 // attach an existing task worktree to a new chat.
-func chatCommand(profile dispatchProfile, source *chatHistoryItem, dir, piDir, promptFile string) ([]string, error) {
+func chatCommand(profile dispatchProfile, source *chatHistoryItem, dir, piDir, promptFile string, files ...chatAttachment) ([]string, error) {
 	var args []string
 	switch profile.Host {
 	case "codex":
@@ -117,6 +129,11 @@ func chatCommand(profile dispatchProfile, source *chatHistoryItem, dir, piDir, p
 		}
 		args = append(args, profile.modelArgs()...)
 		args = append(args, "--json", "--skip-git-repo-check")
+		for _, file := range files {
+			if file.picture {
+				args = append(args, "--image", file.path)
+			}
+		}
 		if source != nil {
 			if _, err := uuid.Parse(source.NativeID); err != nil {
 				return nil, err
@@ -125,7 +142,10 @@ func chatCommand(profile dispatchProfile, source *chatHistoryItem, dir, piDir, p
 		}
 		args = append(args, "-")
 	case "claude":
-		args = []string{"--print", "--output-format", "json", "--permission-mode", "plan", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`, "--tools", "Read,Glob,Grep"}
+		args = []string{"--print", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "plan", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`, "--tools", "Read,Glob,Grep"}
+		if len(files) > 0 {
+			args = append(args, "--add-dir", filepath.Dir(files[0].path))
+		}
 		args = append(args, profile.modelArgs()...)
 		if source != nil {
 			if _, err := uuid.Parse(source.NativeID); err != nil {
@@ -150,10 +170,16 @@ func chatCommand(profile dispatchProfile, source *chatHistoryItem, dir, piDir, p
 	return args, nil
 }
 
+// Claude stream-json ends with the result record used for session ID and usage.
+func claudeResult(raw []byte) []byte {
+	raw = bytes.TrimSpace(raw)
+	return raw[bytes.LastIndexByte(raw, '\n')+1:]
+}
+
 func chatReply(host string, raw []byte) (id, reply string) {
 	if host == "claude" {
 		var row map[string]any
-		if json.Unmarshal(raw, &row) == nil && row["is_error"] != true {
+		if json.Unmarshal(claudeResult(raw), &row) == nil && row["is_error"] != true {
 			return stringValue(row, "session_id"), stringValue(row, "result")
 		}
 		return "", ""
@@ -211,6 +237,7 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 	if err != nil {
 		return chatTurnResult{}, err
 	}
+	localContext += input.fileContext()
 	var taskNonce string
 	if input.TaskBoardID != 0 {
 		if input.TaskBoardID < 0 || b.core == nil || b.createTask == nil {
@@ -285,23 +312,51 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 			}
 		}
 	}
-	args, err := chatCommand(input.Profile, source, dir, piDir, promptFile)
-	if err != nil {
-		return chatTurnResult{}, err
+	automatic := input.Profile.Host == "codex" && input.Profile.Effort == ""
+	if automatic && source != nil {
+		input.Profile.Effort = b.recoveredEfforts[chatEffortKey{source.NativeID, input.Profile.Model}]
 	}
-	cmd := exec.CommandContext(ctx, exe, args...)
-	configureDispatchProcess(cmd)
-	cmd.Dir = dir
-	cmd.Env = append(cmd.Environ(), "PATH="+desktopHostPath(exe))
-	cmd.Stdin = strings.NewReader(input.Prompt)
-	cmd.WaitDelay = 5 * time.Second
-	out, stderr := newDispatchOutput(), newDispatchOutput()
-	cmd.Stdout = out
-	cmd.Stderr = stderr
-	if err = cmd.Run(); err != nil {
-		return chatTurnResult{}, fmt.Errorf("the selected tool did not complete: %w", err)
+	var out *dispatchOutput
+	var detail, id, reply string
+	for {
+		args, err := chatCommand(input.Profile, source, dir, piDir, promptFile, input.files...)
+		if err != nil {
+			return chatTurnResult{}, err
+		}
+		cmd := exec.CommandContext(ctx, exe, args...)
+		configureDispatchProcess(cmd)
+		cmd.Dir = dir
+		cmd.Env = append(cmd.Environ(), "PATH="+desktopHostPath(exe))
+		cmd.Stdin = strings.NewReader(input.Prompt)
+		cmd.WaitDelay = 5 * time.Second
+		out = newDispatchOutput()
+		stderr := newDispatchOutput()
+		cmd.Stdout = out
+		live := chatStream{emit: input.emit, task: input.TaskBoardID != 0}
+		if input.emit != nil {
+			cmd.Stdout = io.MultiWriter(out, &live)
+		}
+		cmd.Stderr = stderr
+		err = cmd.Run()
+		live.flush()
+		if err == nil {
+			id, reply = chatReply(input.Profile.Host, out.Bytes())
+			if reply != "" {
+				break
+			}
+		}
+		var fallback string
+		detail, fallback = chatDiagnostic(out.String(), stderr.String())
+		if err == nil {
+			break
+		}
+		if ctx.Err() == nil && automatic && input.Profile.Effort == "" && fallback != "" {
+			input.Profile.Effort = fallback
+			continue
+		}
+		return chatTurnResult{}, chatRunError(ctx, input, err, detail)
 	}
-	id, reply := chatReply(input.Profile.Host, out.Bytes())
+
 	if id == "" && input.Profile.Host == "codex" {
 		id = codexThreadID(out.first.String())
 	}
@@ -315,7 +370,7 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		}
 	}
 	if reply == "" {
-		return chatTurnResult{}, errors.New("the tool returned no assistant message")
+		return chatTurnResult{}, chatRunError(ctx, input, errors.New("no assistant message"), detail)
 	}
 	if id == "" {
 		return chatTurnResult{}, errors.New("the tool did not return a session ID")
@@ -324,6 +379,13 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		return chatTurnResult{}, errors.New("the tool returned a different session ID")
 	}
 	result := chatTurnResult{ID: chatID(input.Profile.Host, "", id), NativeID: id, Reply: reply, Usage: chatReplyUsage(input.Profile.Host, out.Bytes())}
+	if automatic && input.Profile.Effort != "" {
+		if b.recoveredEfforts == nil {
+			b.recoveredEfforts = make(map[chatEffortKey]string)
+		}
+		b.recoveredEfforts[chatEffortKey{id, input.Profile.Model}] = input.Profile.Effort
+		result.RecoveredEffort = input.Profile.Effort
+	}
 	if taskNonce != "" {
 		prose, payload := splitChatTaskReply(reply)
 		result.Reply = prose
@@ -357,6 +419,10 @@ func (b *chatBridge) wrap(origin string, next http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
 		q := r.URL.Query()
+		if q.Get("action") == "profile" {
+			b.chatProfile(w, r)
+			return
+		}
 		switch r.Method {
 		case http.MethodGet:
 			switch q.Get("action") {
@@ -443,13 +509,30 @@ func (b *chatBridge) wrap(origin string, next http.Handler) http.Handler {
 				return
 			}
 			var input chatTurn
-			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10))
-			dec.DisallowUnknownFields()
-			if dec.Decode(&input) != nil {
+			var dir string
+			if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+				var err error
+				dir, err = os.MkdirTemp("", "slate-attachments-")
+				if err != nil {
+					http.Error(w, "Unable to prepare attachments", 500)
+					return
+				}
+				defer os.RemoveAll(dir)
+			}
+			if readChatTurn(w, r, &input, dir) != nil {
 				http.Error(w, "Invalid conversation request", 400)
 				return
 			}
+			if r.Header.Get("Accept") == "application/x-ndjson" {
+				b.streamTurn(w, r, input)
+				return
+			}
 			result, err := b.run(r.Context(), input)
+			if failure, ok := errors.AsType[*chatFailure](err); ok {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				writeDispatchJSON(w, failure)
+				return
+			}
 			if err != nil {
 				http.Error(w, err.Error(), 422)
 				return

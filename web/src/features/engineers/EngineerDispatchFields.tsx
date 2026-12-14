@@ -1,6 +1,6 @@
 // 工程师的本机执行设置，只在桌面私有桥接可用时显示。
 
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useDispatchLabels } from '@/features/agents/dispatchLabels'
@@ -18,6 +18,8 @@ export function EngineerDispatchFields({ bridge, hosts, profile, onChange }: Pro
   const label = useDispatchLabels()
   const host = hosts.find((item) => item.id === profile.host)
   const { data: models, isError } = useDispatchModels(bridge, host)
+  // A shorter model ID can be a prefix of a longer one while typing.
+  const initialEffort = useRef<string | null>(null)
   const model = models?.find((item) => item.id === profile.model)
   const choices = dispatchEffortChoices(profile, host, model)
   const effortInvalid = Boolean(profile.effort && profile.model && choices.length > 0 && !choices.includes(profile.effort))
@@ -41,7 +43,14 @@ export function EngineerDispatchFields({ bridge, hosts, profile, onChange }: Pro
       <div className="space-y-1.5">
         <Label htmlFor="eng-model">{label.model}</Label>
         <Input id="eng-model" list="eng-model-options" maxLength={DISPATCH_MODEL_MAX} placeholder={label.modelHint}
-          disabled={!host} value={profile.model} onChange={(event) => onChange({ ...profile, model: event.target.value, effort: '' })} />
+          disabled={!host} value={profile.model} onFocus={() => { initialEffort.current = profile.effort }}
+          onBlur={() => { initialEffort.current = null }}
+          onChange={(event) => {
+            const model = event.target.value
+            const effort = initialEffort.current ?? profile.effort
+            const supported = models?.find(item => item.id === model)?.efforts
+            onChange({ ...profile, model, effort: supported?.length && !supported.includes(effort) ? '' : effort })
+          }} />
         <datalist id="eng-model-options">
           {models?.map((item) => <option key={item.id} value={item.id} />)}
         </datalist>

@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { en } from '@/i18n/locales/en'
@@ -14,7 +14,7 @@ const webSource={...source,id:'c'.repeat(32),host:'chatgpt',title:'Imported Chat
 const hosts=[{id:'codex',name:'Codex',available:true,efforts:['low','high']},{id:'pi',name:'Pi',available:true,efforts:['high']},{id:'chatgpt',name:'ChatGPT',available:false,efforts:[]}]
 afterEach(()=>vi.unstubAllGlobals())
 
-function setup(route='/chat?board=1') {
+function setup(route='/chat?board=1', profile={host:'',model:'',effort:''}) {
   vi.stubGlobal('slateDesktopChat','/chat-bridge')
   const board=makeBoard({id:1,name:'Slate',project_path:'/project'})
   const api=installFakeApi({
@@ -22,6 +22,7 @@ function setup(route='/chat?board=1') {
     'GET /api/v1/boards/1/snapshot':makeSnapshot(board),
     'GET /chat-bridge':(call:FakeCall)=>{
       const action=call.query.get('action')
+      if(action==='profile')return {body:profile}
       if(action==='hosts')return {body:hosts}
       if(action==='skills')return {body:[{name:'design-review',description:'Review design',source:'agents'}]}
       if(action==='models')return {body:[{id:'model-test',efforts:['high']}]}
@@ -29,6 +30,7 @@ function setup(route='/chat?board=1') {
       if(action==='messages')return {body:{item:call.query.get('id')===pi.id?pi:source,messages:[{role:'user',text:'Improve navigation'},{role:'assistant',text:'Use a sidebar.'}],more:false}}
       return {status:404}
     },
+    'PUT /chat-bridge': (call:FakeCall)=>({body:call.body}),
     'POST /chat-bridge': (call:FakeCall)=>({body:{
       id:source.id,native_id:'native',reply:'The navigation plan is ready.',usage:{used:4200,limit:16000},
       ...((call.body as {task_board_id?:number}).task_board_id ? {task:{id:4,key:'SLATE-4',board_id:1,title:'Build navigation'}} : {}),
@@ -51,6 +53,60 @@ async function setChatModel() {
 }
 
 describe('Chat workspace',()=>{
+  it('limits pasted files, allows attachment-only turns and preserves the draft after failure', async () => {
+    const api = setup()
+    await setChatModel()
+    const prompt = screen.getByRole('textbox', { name: en.chat.prompt })
+    const send = screen.getByRole('button', { name: en.chat.send })
+    const file = new File(['hello'], 'demo.txt', { type: 'text/plain' })
+    fireEvent.paste(prompt, { clipboardData: { files: Array(7).fill(file) } })
+    expect(screen.getByText(en.chat.fileLimit)).toBeVisible()
+    expect(send).toBeDisabled()
+    fireEvent.paste(prompt, { clipboardData: { files: [file] } })
+    expect(send).toBeEnabled()
+    api.set('POST /chat-bridge', () => ({ status: 422, body: 'failed' }))
+    await userEvent.click(send)
+    await waitFor(() => expect(api.count('POST /chat-bridge')).toBe(1))
+    await waitFor(() => expect(send).toBeEnabled())
+    expect(screen.getByText('demo.txt')).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Remove demo.txt' }))
+    expect(send).toBeDisabled()
+  })
+
+  it('saves one complete custom model and keeps it when another tool has no selection', async () => {
+    const api = setup()
+    const modelButton = screen.getByRole('button', { name: en.chat.model })
+    await userEvent.click(modelButton)
+    await selectOption(en.chat.tool, 'Pi')
+    await userEvent.type(screen.getByRole('textbox', { name: en.chat.model }), 'provider/my-model')
+    expect(api.count('PUT /chat-bridge')).toBe(0)
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(api.count('PUT /chat-bridge')).toBe(1))
+    expect(api.calls.find(call => call.method === 'PUT')?.body).toEqual({
+      host: 'pi', model: 'provider/my-model', effort: '',
+    })
+    await userEvent.click(modelButton)
+    await selectOption(en.chat.tool, 'Codex')
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(screen.getByRole('button', { name: en.chat.new }))
+    expect(modelButton).toHaveTextContent('provider/my-model')
+    expect(api.count('PUT /chat-bridge')).toBe(1)
+  })
+
+  it('restores the saved reasoning effort and keeps it out of a different tool’s history', async () => {
+    const profile = { host: 'codex', model: 'model-test', effort: 'high' }
+    const api = setup('/chat', profile)
+    const modelButton = screen.getByRole('button', { name: en.chat.model })
+    await waitFor(() => expect(modelButton).toHaveTextContent(profile.model))
+    await userEvent.click(modelButton)
+    expect(screen.getByRole('combobox', { name: en.chat.effort })).toHaveTextContent('high')
+    await userEvent.keyboard('{Escape}')
+    await selectOption(en.chat.historyTool, 'Pi')
+    await userEvent.click(await screen.findByRole('button', { name: /Pi history/ }))
+    expect(modelButton).toHaveTextContent(en.chat.chooseModel)
+    expect(api.count('PUT /chat-bridge')).toBe(0)
+  })
+
   it('automatically loads and filters history by native host, then restores the selected session',async()=>{
     const api=setup()
     await screen.findByRole('button',{name:/Discuss navigation/})

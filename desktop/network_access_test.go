@@ -41,6 +41,14 @@ func TestDesktopNetworkAccess(t *testing.T) {
 	check(remote, "GET", "/", origin, 200)
 	server = start()
 	check("203.0.113.1", "GET", "/api/v1/boards", origin, 200)
+	for _, path := range []string{"/api/v1/schedule-recipes/1/approve", "/api/v1/schedule-recipes/1/test", "/api/v1/schedules/1/run", "/api/v1/schedule-runs/1/repair"} {
+		check(remote, "POST", path, origin, 403)
+		check(local, "POST", path, origin, 201)
+	}
+	check(remote, "PATCH", "/api/v1/schedules/1/enabled", origin, 403)
+	check(remote, "GET", "/api/v1/schedules/1/runs", origin, 200)
+	check(remote, "POST", "/api/v1/schedule-runs/1/cancel", origin, 200)
+	check(remote, "POST", "/api/v1/boards/1/cards", origin, 200)
 	check(remote, "POST", "/mcp", origin, 403)
 	check(remote, "POST", "/api/v1/update", origin, 403)
 	check(remote, "POST", settings+"?enabled=false", origin, 403)

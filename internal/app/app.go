@@ -15,6 +15,7 @@ import (
 	"github.com/ixugo/goddd/pkg/logger"
 	"github.com/ixugo/goddd/pkg/server"
 	"github.com/ixugo/goddd/pkg/system"
+	"gorm.io/gorm"
 
 	"slate-kanban/internal/conf"
 	"slate-kanban/internal/core/kanban"
@@ -23,6 +24,7 @@ import (
 
 // Services 汇总同一份数据上的 HTTP 服务和看板领域，供服务端和桌面端启动。
 type Services struct {
+	DB      *gorm.DB
 	Handler http.Handler
 	Kanban  kanban.Core
 }

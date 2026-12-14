@@ -1,7 +1,8 @@
-import { useId, useRef, useState } from 'react'
+import { isPicture, maxFiles, maxFileBytes } from './chatAttachments'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Popover } from 'radix-ui'
-import { ArrowUpIcon, ChevronDownIcon, FolderIcon, ListChecksIcon, SquareIcon, XIcon } from 'lucide-react'
+import { PaperclipIcon, FileIcon, ArrowUpIcon, ChevronDownIcon, FolderIcon, ListChecksIcon, SquareIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
@@ -20,8 +21,10 @@ interface Props {
   tools: ChatHost[]
   models: DispatchModel[]
   profile: DispatchProfile
-  setProfile: (profile: DispatchProfile) => void
+  setProfile: (profile: DispatchProfile, editing?: boolean) => void
   efforts: string[]
+  files: File[]
+  setFiles: (files: File[]) => void
   skills: ChatSkill[]
   setSkills: (skills: ChatSkill[]) => void
   boards: Board[]
@@ -36,14 +39,45 @@ interface Props {
   usage?: ChatUsage
 }
 
+function FilePreview({ file }: { file: File }) {
+  const [url, setURL] = useState('')
+  useEffect(() => {
+    if (!isPicture(file)) return
+    const src = URL.createObjectURL(file)
+    setURL(src)
+    return () => URL.revokeObjectURL(src)
+  }, [file])
+  return isPicture(file) && url
+    ? <img src={url} alt="" className="size-9 rounded-lg object-cover" />
+    : <FileIcon className="size-5 shrink-0 text-muted-foreground" />
+}
+
 export function ChatComposer(p: Props) {
   const { t } = useTranslation()
   const listId = useId()
+  const picker = useRef<HTMLInputElement>(null)
+  const [overLimit, setOverLimit] = useState(false)
+  useEffect(() => setOverLimit(false), [p.files])
+  function attach(files: FileList) {
+    if (p.busy || !files.length) return
+    const next = [...p.files, ...Array.from(files)]
+    if (next.length > maxFiles || next.reduce((n, file) => n + file.size, 0) > maxFileBytes) {
+      setOverLimit(true)
+      return
+    }
+    p.setFiles(next)
+    input.current?.focus()
+  }
   const input = useRef<HTMLTextAreaElement>(null)
   const [caret, setCaret] = useState(0)
   const [suppressed, setSuppressed] = useState(false)
   const [active, setActive] = useState(0)
+  const editingModel = useRef(false)
   const [modelOpen, setModelOpen] = useState(false)
+  function commitProfile(profile: DispatchProfile) {
+    editingModel.current = false
+    p.setProfile({ ...profile, model: profile.model.trim() })
+  }
   const slash = /(?:^|\s)\/([\p{L}\p{N}_.-]*)$/u.exec(p.prompt.slice(0, caret))
   const showSkills = Boolean(slash && !suppressed && !p.busy)
   const catalog = useQuery({
@@ -84,6 +118,8 @@ export function ChatComposer(p: Props) {
     : t('chat.tokensUnknown')
 
   return <form className="relative rounded-[26px] border border-input bg-card px-3 py-2.5 shadow-card"
+    onDragOver={event => event.preventDefault()}
+    onDrop={event => { event.preventDefault(); attach(event.dataTransfer.files) }}
     onSubmit={event => { event.preventDefault(); p.send() }}>
     {showSkills && <div className="absolute inset-x-0 bottom-[calc(100%+8px)] z-20 overflow-hidden rounded-2xl border bg-popover p-1.5 shadow-float">
       <div className="px-2.5 py-1.5 text-xs font-medium text-muted-foreground">{t('chat.localSkills')}</div>
@@ -110,7 +146,27 @@ export function ChatComposer(p: Props) {
         /{skill.name}<XIcon className="size-3" aria-hidden />
       </button>)}
     </div>}
-    <Textarea ref={input} rows={2} className="max-h-48 min-h-14 resize-none border-0 bg-transparent px-2 pt-1.5 shadow-none focus-visible:ring-0"
+    {overLimit && <p role="alert" className="px-2 py-1 text-xs text-destructive">{t('chat.fileLimit')}</p>}
+    {p.files.length > 0 && <div className="mb-1 space-y-1 px-1">
+      <div className="flex flex-wrap gap-2">{p.files.map((file, i) =>
+        <div key={i + file.name} className="flex max-w-full items-center gap-2 rounded-xl border bg-secondary/50 p-1.5">
+          <FilePreview file={file}/>
+          <div className="min-w-0 text-xs">
+            <div className="max-w-36 truncate font-medium" title={file.name}>{file.name}</div>
+            <div className="text-muted-foreground">{file.size >= 1048576 ? (file.size / 1048576).toFixed(1) + ' MiB' : Math.ceil(file.size / 1024) + ' KiB'}</div>
+          </div>
+          <Button type="button" variant="ghost" size="icon-sm" disabled={p.busy}
+            aria-label={t('chat.removeFile', {name: file.name})} onClick={() => p.setFiles(p.files.filter((_, j) => j !== i))}><XIcon/></Button>
+        </div>)}</div>
+      <p className="text-xs text-muted-foreground">{t('chat.fileHint')}</p>
+    </div>}
+    <Textarea ref={input}
+      onPaste={event => {
+        if (event.clipboardData.files.length) {
+          event.preventDefault()
+          attach(event.clipboardData.files)
+        }
+      }} rows={2} className="max-h-48 min-h-14 resize-none border-0 bg-transparent px-2 pt-1.5 shadow-none focus-visible:ring-0"
       placeholder={t('chat.prompt')} aria-label={t('chat.prompt')} value={p.prompt} disabled={p.busy}
       aria-controls={showSkills ? listId : undefined} aria-activedescendant={showSkills && matches.length && p.skills.length < 4 ? listId+'-'+activeIndex : undefined}
       onSelect={event => setCaret(event.currentTarget.selectionStart)}
@@ -136,6 +192,12 @@ export function ChatComposer(p: Props) {
         }
       }} />
     <div className="flex flex-wrap items-center gap-1.5">
+      <input hidden type="file" multiple ref={picker} onChange={event => {
+        if (event.target.files) attach(event.target.files)
+        event.target.value = ''
+      }}/>
+      <Button type="button" size="icon-sm" variant="ghost" className="rounded-full" disabled={p.busy}
+        title={t('chat.attach')} aria-label={t('chat.attach')} onClick={() => picker.current?.click()}><PaperclipIcon/></Button>
       <Button type="button" size="sm" variant={p.taskMode ? 'secondary' : 'ghost'} aria-pressed={p.taskMode}
         className={cn('rounded-full', p.taskMode && 'bg-blue-500/12 text-blue-700 hover:bg-blue-500/20 dark:text-blue-300')}
         disabled={p.busy} onClick={() => p.setTaskMode(!p.taskMode)}>
@@ -175,7 +237,12 @@ export function ChatComposer(p: Props) {
             </TooltipContent>
           </Tooltip>
         </TooltipProvider>
-        <Popover.Root open={modelOpen} onOpenChange={setModelOpen}>
+        <Popover.Root open={modelOpen} onOpenChange={open => {
+          if (!open && editingModel.current) {
+            commitProfile(p.profile)
+          }
+          setModelOpen(open)
+        }}>
           <Popover.Trigger asChild>
             <Button type="button" size="sm" variant="ghost" className="max-w-44 rounded-full" disabled={p.busy} aria-label={t('chat.model')}>
               <span className="truncate">{p.profile.model || t('chat.chooseModel')}</span><ChevronDownIcon className="size-3.5 opacity-70" aria-hidden />
@@ -185,7 +252,7 @@ export function ChatComposer(p: Props) {
             <Popover.Content side="top" align="end" sideOffset={10} collisionPadding={12}
               className="z-50 w-64 space-y-2.5 rounded-2xl border bg-popover p-3 shadow-float">
               <div className="grid gap-1 text-xs font-medium">{t('chat.tool')}
-                <Select value={p.profile.host} onValueChange={host => p.setProfile({ host, model: '', effort: '' })}>
+                <Select value={p.profile.host} onValueChange={host => commitProfile({ host, model: '', effort: '' })}>
                   <SelectTrigger aria-label={t('chat.tool')} className="w-full rounded-xl">
                     <SelectValue placeholder={t('chat.chooseTool')} />
                   </SelectTrigger>
@@ -198,16 +265,19 @@ export function ChatComposer(p: Props) {
               </div>
               <label className="grid gap-1 text-xs font-medium">{t('chat.model')}
                 <input className={cn(field, 'disabled:opacity-50')} value={p.profile.model} placeholder={t('chat.chooseModel')} disabled={!toolAvailable}
-                  onChange={event => p.setProfile({ ...p.profile, model: event.target.value, effort: '' })} />
+                  onChange={event => {
+                    editingModel.current = true
+                    p.setProfile({ ...p.profile, model: event.target.value, effort: '' }, true)
+                  }} />
               </label>
               {p.models.length > 0 && <div className="max-h-36 overflow-y-auto rounded-lg border p-1">
                 {p.models.map(model => <button key={model.id} type="button" title={model.id}
                   aria-pressed={p.profile.model===model.id} className={cn('block w-full truncate rounded-md px-2 py-1.5 text-left text-ui hover:bg-secondary', p.profile.model===model.id && 'bg-secondary')}
-                  onClick={()=>p.setProfile({...p.profile,model:model.id,effort:''})}>{model.id}</button>)}
+                  onClick={()=>commitProfile({...p.profile,model:model.id,effort:''})}>{model.id}</button>)}
               </div>}
               {p.efforts.length > 0 && <div className="grid gap-1 text-xs font-medium">{t('chat.effort')}
                 <Select value={p.profile.effort || 'default'} disabled={!p.profile.model.trim()}
-                  onValueChange={effort => p.setProfile({ ...p.profile, effort: effort === 'default' ? '' : effort })}>
+                  onValueChange={effort => commitProfile({ ...p.profile, effort: effort === 'default' ? '' : effort })}>
                   <SelectTrigger aria-label={t('chat.effort')} className="w-full rounded-xl"><SelectValue /></SelectTrigger>
                   <SelectContent position="popper" className="border bg-popover">
                     <SelectItem value="default">{t('chat.effortDefault')}</SelectItem>
@@ -221,7 +291,7 @@ export function ChatComposer(p: Props) {
         {p.busy
           ? <Button size="icon" variant="secondary" type="button" className="size-9 rounded-full" aria-label={t('chat.stop')} onClick={p.stop}><SquareIcon /></Button>
           : <Button size="icon" type="submit" className="size-9 rounded-full bg-[#1677ff] text-white hover:bg-[#0067f5] disabled:bg-[#549bff] disabled:opacity-100"
-            aria-label={t('chat.send')} disabled={!p.canSend || !p.prompt.trim()}><ArrowUpIcon /></Button>}
+            aria-label={t('chat.send')} disabled={!p.canSend || (!p.prompt.trim() && !p.files.length)}><ArrowUpIcon /></Button>}
       </div>
     </div>
   </form>
