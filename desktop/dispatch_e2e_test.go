@@ -96,7 +96,7 @@ func waitCardColumn(t *testing.T, core kanban.Core, id, column int64, timeout ti
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		card, err := core.GetCardDetail(t.Context(), id)
-		if err == nil && card.ColumnID == column && !card.ClaimActive {
+		if err == nil && (card.ColumnID == column || column == 0 && card.PendingAcceptance && !card.Done) && !card.ClaimActive {
 			return card
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -139,7 +139,7 @@ func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 
-	got := waitCardColumn(t, core, card.ID, flow.done, 60*time.Second)
+	got := waitCardColumn(t, core, card.ID, 0, 60*time.Second)
 	cancel()
 	<-done
 
@@ -337,7 +337,7 @@ func TestDesktopDispatchRealClaudeRunsFullFlowThroughMerge(t *testing.T) {
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 
-	got := waitCardColumn(t, core, card.ID, flow.done, 10*time.Minute)
+	got := waitCardColumn(t, core, card.ID, 0, 10*time.Minute)
 	cancel()
 	<-done
 

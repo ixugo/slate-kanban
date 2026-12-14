@@ -210,6 +210,14 @@ def apply(args, project, state, receipt_path, task_path, branch_ref):
                                   args.base, args.reviewed_head, receipt)
     require_clean(project)
     target_ref = git(project, "symbolic-ref", "-q", "HEAD")
+    card = json.loads(args.card_json.read_text(encoding="utf-8"))
+    if not card.get("target_branch") or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", card.get("base_sha", "")):
+        if receipt is None or receipt.get("target_ref") != target_ref:
+            raise IntegrationError("missing original task baseline; preserve worktree and verify target")
+    elif target_ref != "refs/heads/" + card["target_branch"]:
+        raise IntegrationError("checked-out branch differs from the recorded task target")
+    if card.get("base_sha") and not is_ancestor(project, card["base_sha"], target_ref):
+        raise IntegrationError("recorded baseline is no longer on target branch")
     before = git(project, "rev-parse", "--verify", target_ref)
     if target_ref == branch_ref:
         raise IntegrationError("task branch is checked out in the main worktree")
@@ -239,11 +247,11 @@ def apply(args, project, state, receipt_path, task_path, branch_ref):
         receipt = stage(project, state, {**requested, "approval_line": approval_line},
                         before, commits, receipt_path)
 
-    publish(project, state, receipt, branch_ref)
+    publish(project, state, receipt, branch_ref, args.check_publication)
     return receipt
 
 
-def publish(project, state, receipt, branch_ref):
+def publish(project, state, receipt, branch_ref, check_publication=False):
     target_ref, before, head = (receipt[key] for key in ("target_ref", "before", "head"))
     with lock_index(project) as index:
         synchronized = False
@@ -256,6 +264,11 @@ def publish(project, state, receipt, branch_ref):
                     raise IntegrationError("main branch changed during staging")
                 require_clean(project)
                 protect_ignored_paths(project, before, head)
+                if check_publication:
+                    print("SLATE_CHECK_PUBLICATION", flush=True)
+                    if sys.stdin.readline().strip() != "publish":
+                        raise IntegrationError("publication authorization revoked")
+                    require_clean(project)
                 with tempfile.TemporaryDirectory(prefix="slate-index-", dir=index.parent) as temporary:
                     candidate = Path(temporary) / "index"
                     shutil.copyfile(index, candidate)
@@ -425,7 +438,8 @@ def cleanup_receipt(args, project, path):
     receipt = json.loads(path.read_text(encoding="utf-8"))
     if any(receipt[key] != getattr(args, key) for key in ("card_id", "approval", "key", "branch")):
         raise IntegrationError("saved integration belongs to a different task")
-    card_evidence(args, project, {"done": True, "merged_commits": receipt["merged_commits"]},
+    status = "pending_acceptance" if json.loads(args.card_json.read_text(encoding="utf-8")).get("pending_acceptance") else "done"
+    card_evidence(args, project, {status: True, "merged_commits": receipt["merged_commits"]},
                   receipt["base"], receipt["reviewed_head"], receipt)
     return receipt
 
@@ -801,6 +815,7 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", type=Path, required=True)
+    parser.add_argument("--check-publication", action="store_true")
     parser.add_argument("--card-id", type=int)
     parser.add_argument("--key")
     parser.add_argument("--branch")

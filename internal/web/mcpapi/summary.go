@@ -28,17 +28,20 @@ type cardBrief struct {
 	HumanOnly bool     `json:"human_only"`
 	ClaimedBy string   `json:"claimed_by"`
 	// EngineerID 是任务绑定或分配的研发工程师，ClaimEngineerID 是现在领取它的工程师，0 时不出现。
-	EngineerID      int64      `json:"engineer_id,omitempty"`
-	ClaimEngineerID int64      `json:"claim_engineer_id,omitempty"`
-	WaitsOn         []int64    `json:"waits_on"`
-	DueAt           *time.Time `json:"due_at"`
-	StartedAt       *time.Time `json:"started_at"`
-	FinishedAt      *time.Time `json:"finished_at"`
-	Branch          string     `json:"branch"`
-	MergedCommits   []string   `json:"merged_commits,omitempty"`
-	URL             string     `json:"url"`
-	Version         int64      `json:"version"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	EngineerID        int64      `json:"engineer_id,omitempty"`
+	ClaimEngineerID   int64      `json:"claim_engineer_id,omitempty"`
+	WaitsOn           []int64    `json:"waits_on"`
+	DueAt             *time.Time `json:"due_at"`
+	StartedAt         *time.Time `json:"started_at"`
+	FinishedAt        *time.Time `json:"finished_at"`
+	Branch            string     `json:"branch"`
+	PendingAcceptance bool       `json:"pending_acceptance,omitempty"`
+	TargetBranch      string     `json:"target_branch,omitempty"`
+	BaseSHA           string     `json:"base_sha,omitempty"`
+	MergedCommits     []string   `json:"merged_commits,omitempty"`
+	URL               string     `json:"url"`
+	Version           int64      `json:"version"`
+	UpdatedAt         time.Time  `json:"updated_at"`
 }
 
 // cardSummary 是任务的摘要：cardBrief 加上所在列的名称和三个派生状态。要看全文用 get_card。
@@ -58,7 +61,7 @@ func briefOf(c *kanban.Card, tags []string) cardBrief {
 		Tags: tags, TagIDs: c.TagIDs, HumanOnly: c.HumanOnly, ClaimedBy: c.ClaimedBy, WaitsOn: c.WaitsOn,
 		EngineerID: c.EngineerID, ClaimEngineerID: c.ClaimEngineerID,
 		DueAt: c.DueAt, StartedAt: c.StartedAt, FinishedAt: c.FinishedAt,
-		Branch: c.Branch, MergedCommits: c.MergedCommits, URL: c.URL, Version: c.Version, UpdatedAt: c.UpdatedAt,
+		PendingAcceptance: c.PendingAcceptance, TargetBranch: c.TargetBranch, BaseSHA: c.BaseSHA, Branch: c.Branch, MergedCommits: c.MergedCommits, URL: c.URL, Version: c.Version, UpdatedAt: c.UpdatedAt,
 	}
 	if b.Tags == nil {
 		b.Tags = []string{}

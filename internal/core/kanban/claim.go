@@ -54,7 +54,7 @@ func checkClaimable(actor Actor, card *Card, ix *boardIndex) error {
 	if err := checkCardUnarchived(card); err != nil {
 		return err
 	}
-	if card.HumanOnly || (ix.columns[card.ColumnID] != nil && ix.columns[card.ColumnID].HumanGate) {
+	if card.PendingAcceptance || card.HumanOnly || (ix.columns[card.ColumnID] != nil && ix.columns[card.ColumnID].HumanGate) {
 		return ErrCardHumanOnly
 	}
 	if waiting := unfinishedDeps(card, ix.cards, ix.doneCols); len(waiting) > 0 {
@@ -123,16 +123,12 @@ const (
 	leaseUnchanged leaseRenewal = iota
 	// leaseExtended 租约一直有效，只顺延了到期时间。续租不改变任务内容：保存时不涨版本，也没有事件。
 	leaseExtended
-	// leaseRestarted 租约已经到期，持有者回来继续干活，按新的领取处理：
-	// 租约到期和新的领取两条事件已经写好，保存任务时要涨版本，和重新领取一致。
-	leaseRestarted
 )
 
 // renewLease 在持有者对自己的任务有动作（改卡、写评论）时顺延租约，调用方负责保存任务。
 // 顺延到"现在加默认租约时长"，但从不缩短：agent 领取时要的更长租约会被保留。
 // 租约一直有效就只顺延到期时间，不写事件：续租没断过，不重复记录。
-// 租约已经到期、还没人接手的持有者回来继续干活，等于重新领取：先追加租约到期，再追加新的领取，
-// 活动里才看得出中间断过一次；事件记在持有者自己名下，不会推给他自己。
+// 过期后必须重新领取，评论不能恢复租约。
 // 不是 agent、或者不是这张卡的持有者，什么都不做。
 func (u *unit) renewLease(ctx context.Context, actor Actor, card *Card) (leaseRenewal, error) {
 	if !actor.IsAgent() || card.ClaimedBy != actor.Name {
@@ -143,23 +139,11 @@ func (u *unit) renewLease(ctx context.Context, actor Actor, card *Card) (leaseRe
 	if card.ClaimExpiresAt != nil && !card.ClaimExpiresAt.Before(renewed) {
 		return leaseUnchanged, nil
 	}
-	if card.ClaimExpiresAt == nil || claimActive(card, now) {
-		card.ClaimExpiresAt = &renewed
-		return leaseExtended, nil
-	}
-	if err := u.expireClaim(ctx, actor, card, now); err != nil {
-		return leaseUnchanged, err
+	if !claimActive(card, now) {
+		return leaseUnchanged, ErrNotHolder
 	}
 	card.ClaimExpiresAt = &renewed
-	var engineerName *string
-	if card.ClaimEngineerID != 0 {
-		// 空名称和普通 agent 的新领取一致：显示名由事件的 actor 决定。
-		engineerName = new(string)
-	}
-	if err := u.emitClaimed(ctx, actor, card, renewed, engineerName); err != nil {
-		return leaseUnchanged, err
-	}
-	return leaseRestarted, nil
+	return leaseExtended, nil
 }
 
 // emitClaimed 追加 card.claimed 事件，记录谁领取、用哪位工程师的名额、租约到什么时候；

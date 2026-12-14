@@ -39,10 +39,10 @@ async function requestCleanup(endpoint: string, cardID: number, action: CleanupA
   return response.json()
 }
 
-export function CardCleanup({ card }: { card: Pick<CardDetail, 'id' | 'done' | 'merged_commits'> }) {
+export function CardCleanup({ card }: { card: Pick<CardDetail, 'id' | 'done' | 'pending_acceptance' | 'merged_commits'> }) {
   const endpoint = useSyncExternalStore(subscribe, getEndpoint)
   const commits = card.merged_commits ?? []
-  if (!card.done || commits.length === 0) return null
+  if ((!card.done && !card.pending_acceptance) || commits.length === 0) return null
   return (
     <section className="grid gap-2 rounded-lg border border-border p-3 text-sm" aria-label={commits.join(', ')}>
       <MergeCommits commits={commits} />

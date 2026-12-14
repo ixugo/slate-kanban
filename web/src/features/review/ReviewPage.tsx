@@ -19,6 +19,8 @@ import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, A
 
 const reviewNames = new Set(['审查','審查','review','レビュー','검토'])
 export function needsReview(card:CardView,snapshot:Snapshot) {
+  if (card.pending_acceptance) return !card.done
+  if (card.branch?.startsWith('slate/'+card.key.toLowerCase()+'-')&&!card.human_only&&!card.human_gate) return false
   return !card.done && (card.human_only || !!card.human_gate || snapshot.columns.some(c=>c.id===card.column_id&&(c.human_gate||c.workflow_stage==="review")) || reviewNames.has(card.column.toLowerCase()))
 }
 export default function ReviewPage(){

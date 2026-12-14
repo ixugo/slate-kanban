@@ -4,6 +4,8 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md)
 
+[Git baselines, delivery review and MCP context recovery (Chinese)](docs/dispatch-context.md)
+
 ## Install
 
 1. Open the [latest release](https://github.com/ixugo/slate-kanban/releases/latest) and download the package for your system:

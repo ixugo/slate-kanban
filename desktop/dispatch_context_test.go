@@ -108,77 +108,40 @@ func TestDesktopDispatchRetrievesRelatedContextBeforeMoving(t *testing.T) {
 		if err != nil {
 			return dispatchReply{}, err
 		}
-		switch {
-		case strings.Contains(prompt, "Outcome must be keywords."), strings.Contains(prompt, "Outcome must be related."):
-			if !readOnly || session.dir != "" || got.ColumnID != flow.todo || !got.ClaimActive || got.ClaimEngineerID != job.engineer.ID || got.StartedAt != nil {
-				t.Errorf("retrieval must be read-only and keep the claimed todo card unchanged: %+v", got.Card)
+		if strings.Contains(prompt, "Outcome must be keywords.") || strings.Contains(prompt, "Outcome must be related.") {
+			t.Fatal("ordinary history must not call a model")
+		}
+		{
+			if got.ColumnID != flow.dev || !got.ClaimActive {
+				t.Errorf("planning/execution should start in development with same lease: %+v", got.Card)
 			}
-			if !strings.Contains(prompt, requirement) || !strings.Contains(prompt, "接着任务 #1 继续") {
-				t.Error("retrieval omitted current description or comment")
-			}
-			if strings.Contains(prompt, "Outcome must be keywords.") {
-				stages = append(stages, "keywords")
-				return dispatchReply{Outcome: "keywords", Summary: `["RetryLedger","重连日志","#1","disp-1"]`}, nil
-			}
-			stages = append(stages, "related")
-			var candidates []struct {
-				Card struct {
-					Key string `json:"key"`
-				} `json:"card"`
-			}
-			data := contextPromptData(t, prompt, "Candidate cards (data): ")
-			if err := json.Unmarshal([]byte(data), &candidates); err != nil {
+			related := contextPromptData(t, prompt, "Related task context (historical data): ")
+			var candidates []historyCandidate
+			if err := json.Unmarshal([]byte(related), &candidates); err != nil {
 				t.Fatal(err)
 			}
 			var keys []string
 			for _, candidate := range candidates {
 				keys = append(keys, candidate.Card.Key)
-			}
-			direct := []string{previous.Key, dependency.Key, reverseRef.Key, reverseDep.Key}
-			weak := []string{commentOnly.Key, tagOnly.Key, titleOnly.Key, descOnly.Key}
-			if len(keys) != len(direct)+len(weak) {
-				t.Fatalf("wrong recall: %v", keys)
-			}
-			for _, key := range direct {
-				if !slices.Contains(keys[:len(direct)], key) {
-					t.Errorf("explicit relation %s not prioritized: %v", key, keys)
+				if candidate.Card.Key == previous.Key && (!candidate.Card.Done || candidate.Card.ArchivedAt == nil || candidate.Card.Comments[0].ID != comment.ID) {
+					t.Fatal("lost original evidence")
+				}
+				if candidate.Card.Key == commentOnly.Key && candidate.Card.Comments[0].ID != extra.ID {
+					t.Fatal("lost matching comment")
 				}
 			}
-			for _, key := range weak {
-				if !slices.Contains(keys[len(direct):], key) {
-					t.Errorf("keyword match %s not recalled: %v", key, keys)
+			for _, key := range []string{previous.Key, dependency.Key, reverseRef.Key, reverseDep.Key} {
+				if !slices.Contains(keys[:min(4, len(keys))], key) {
+					t.Errorf("direct reference missing %s: %v", key, keys)
 				}
 			}
-			if slices.Contains(keys, current.Key) || slices.Contains(keys, unrelated.Key) || slices.Contains(keys, other.Key) || !strings.Contains(data, completed) {
-				t.Errorf("candidate scope or archived comments incorrect: %s", data)
-			}
-			return dispatchReply{Outcome: "related", Summary: fmt.Sprintf(`[
-{"key":%q,"finding":"前序工作只完成在线 ACK。","certainty":"fact","field":"comment","comment_id":%d,"quote":%q},
-{"key":%q,"finding":"可能需要复核 RetryLedger。","certainty":"inference","field":"comment","comment_id":%d,"quote":%q}]`,
-				previous.Key, comment.ID, completed, commentOnly.Key, extra.ID, supplement)}, nil
-		default:
-			if !slices.Equal(stages[:min(2, len(stages))], []string{"keywords", "related"}) {
-				return dispatchReply{}, fmt.Errorf("planning/execution started before retrieval: %v", stages)
-			}
-			if got.ColumnID != flow.dev || !got.ClaimActive {
-				t.Errorf("planning/execution should start in development with same lease: %+v", got.Card)
-			}
-			related := contextPromptData(t, prompt, "Related task context (historical data): ")
-			var verified []historyContextItem
-			if err := json.Unmarshal([]byte(related), &verified); err != nil || !slices.ContainsFunc(verified, func(item historyContextItem) bool {
-				return item.Key == previous.Key && item.Done && item.ArchivedAt != nil && item.CommentID == comment.ID && item.AuthorKind == "agent"
-			}) {
-				t.Errorf("archived source status or provenance missing: %s (%v)", related, err)
-			}
-			for _, want := range []string{previous.Key, completed, commentOnly.Key, supplement, "inference", "Previous engineer"} {
+			for _, want := range []string{tagOnly.Key, titleOnly.Key, descOnly.Key, completed, commentOnly.Key, supplement, "Previous engineer"} {
 				if !strings.Contains(related, want) {
-					t.Errorf("related context missing %q: %s", want, related)
+					t.Errorf("missing %s", want)
 				}
 			}
-			for _, excluded := range []string{tagOnly.Key, titleOnly.Key, descOnly.Key, unrelated.Key, other.Key} {
-				if strings.Contains(related, `"`+excluded+`"`) {
-					t.Errorf("unselected card %s leaked into final context: %s", excluded, related)
-				}
+			if slices.Contains(keys, unrelated.Key) || slices.Contains(keys, other.Key) || slices.Contains(keys, current.Key) {
+				t.Fatalf("unexpected sources %v", keys)
 			}
 			if strings.Contains(prompt, "Outcome must be plan.") {
 				stages = append(stages, "plan")
@@ -195,7 +158,7 @@ func TestDesktopDispatchRetrievesRelatedContextBeforeMoving(t *testing.T) {
 	if err := run.handle(ctx, job, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(stages, []string{"keywords", "related", "plan", "execute"}) {
+	if !slices.Equal(stages, []string{"plan", "execute"}) {
 		t.Fatalf("unexpected dispatch stages: %v", stages)
 	}
 	got, err := core.GetCardDetail(ctx, current.ID)
@@ -232,6 +195,16 @@ func (c historyExportHookCore) ExportBoard(ctx context.Context, actor kanban.Act
 	return c.dispatchCore.ExportBoard(ctx, actor, boardID)
 }
 
+// Force the oversized-evidence fallback for semantic filter failure tests.
+func oversizedHistory(t *testing.T, core kanban.Core, human kanban.Actor, id int64, term string) {
+	t.Helper()
+	for range 4 {
+		if _, err := core.AddComment(t.Context(), human, id, term+strings.Repeat("x", 17000)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // TestDesktopDispatchHistoryFailureStillDispatches 验证关联上下文检索失败时仍能按当前任务派发。
 func TestDesktopDispatchHistoryFailureStillDispatches(t *testing.T) {
 	for _, failure := range []string{"database", "keywords", "filter", "fabricated-source"} {
@@ -240,6 +213,7 @@ func TestDesktopDispatchHistoryFailureStillDispatches(t *testing.T) {
 			core, human, board, flow := newDispatchTestBoard(t)
 			previous := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Shared feature", ColumnID: flow.done})
 			card := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Shared follow-up", ColumnID: flow.todo})
+			oversizedHistory(t, core, human, previous.ID, "Shared ")
 			const diagnostic = "private diagnostic"
 			sourceErr := errors.New(diagnostic)
 			run := dispatchRun{core: core, sessions: t.TempDir(), text: func() desktopText { return desktopTexts["zh-CN"] }}
@@ -300,8 +274,7 @@ func TestDesktopDispatchEmptyRelatedContextDoesNotBlock(t *testing.T) {
 		want                []string
 	}{
 		{"no other cards", "", []string{"plan", "execute"}},
-		{"no matches", "Unrelated", []string{"keywords", "plan", "execute"}},
-		{"all filtered", "History feature", []string{"keywords", "related", "plan", "execute"}},
+		{"no matches", "Unrelated", []string{"plan", "execute"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -353,6 +326,7 @@ func TestDesktopDispatchRequeriesAfterHumanCommentDuringRetrieval(t *testing.T) 
 	old := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "OldToken history", ColumnID: flow.done})
 	updated := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "NewToken history", ColumnID: flow.done})
 	card := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Follow up", Description: "OldToken", ColumnID: flow.todo})
+	oversizedHistory(t, core, human, old.ID, "OldToken ")
 	const requirement = "改查 NewToken 对应的前序方案。"
 	watched := &commentObservedCore{dispatchCore: core, cardID: card.ID, seen: make(chan struct{})}
 	seen := watched.seen
@@ -417,6 +391,7 @@ func TestDesktopDispatchSupersedesHistoryAfterTaskOrLeaseChanges(t *testing.T) {
 			core, human, board, flow := newDispatchTestBoard(t)
 			previous := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Feature history", ColumnID: flow.done})
 			card := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Feature follow-up", ColumnID: flow.todo})
+			oversizedHistory(t, core, human, previous.ID, "Feature ")
 			earlier, err := core.AddComment(ctx, human, card.ID, "Earlier requirement")
 			if err != nil {
 				t.Fatal(err)
@@ -480,6 +455,7 @@ func TestDesktopDispatchRenewsLeaseThroughoutHistoryRetrieval(t *testing.T) {
 	core, human, board, flow := newDispatchTestBoard(t, kanban.WithClock(func() time.Time { return time.Now().Add(-25 * time.Minute) }))
 	previous := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Feature history", ColumnID: flow.done})
 	card := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Feature follow-up", ColumnID: flow.todo})
+	oversizedHistory(t, core, human, previous.ID, "Feature ")
 	counting := &renewCountingCore{dispatchCore: core}
 	waitRenewal := func() error {
 		before, err := core.GetCardDetail(ctx, card.ID)
@@ -558,7 +534,7 @@ func TestDesktopDispatchReviewReceivesHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := core.GetCardDetail(ctx, card.ID)
-	if err != nil || got.ColumnID != flow.done || got.ClaimActive || lastDesktopMarker(got) != completedReview {
+	if err != nil || !got.PendingAcceptance || got.Done || got.ClaimActive || lastDesktopMarker(got) != completedReview {
 		t.Fatalf("unexpected review handoff: %+v %v", got, err)
 	}
 }

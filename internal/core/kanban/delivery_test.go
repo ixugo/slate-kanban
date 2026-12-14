@@ -46,7 +46,7 @@ func TestDeliveryReviewDoesNotBypassMergeOrActiveClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	pending, err := e.core.ReviewDelivery(ctx, testActor, card.ID, kanban.DeliveryReviewInput{Decision: "approve", Version: &updated.Version})
-	if err != nil || pending.Done || pending.ColumnID != e.col(colReview) || !strings.Contains(pending.Comments[0].Body, "approved_pending_merge") {
+	if err == nil || pending != nil {
 		t.Fatalf("%+v %v", pending, err)
 	}
 	claimed, err := e.core.ClaimCard(ctx, testAgent, card.ID, kanban.ClaimCardInput{})

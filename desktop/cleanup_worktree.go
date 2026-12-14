@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json/v2"
@@ -90,7 +92,7 @@ func runWorktreeCleanup(core kanban.Core) cleanupRunner {
 		if err != nil {
 			return nil, err
 		}
-		if !card.Done || len(card.MergedCommits) == 0 || !strings.HasPrefix(card.Branch, "slate/"+strings.ToLower(card.Key)+"-") {
+		if (!card.Done && !card.PendingAcceptance) || len(card.MergedCommits) == 0 || !strings.HasPrefix(card.Branch, "slate/"+strings.ToLower(card.Key)+"-") {
 			return json.Marshal(map[string]string{"status": "unknown"})
 		}
 		board, err := core.GetBoard(ctx, card.BoardID)
@@ -121,6 +123,12 @@ func invokeCleanup(ctx context.Context, project string, card *kanban.CardDetail,
 // approval 大于 0 时作为审批评论编号传给脚本；失败时返回脚本写在 stderr 里的原因。
 // 桌面端的合并和清理共用它，保证两边对脚本的调用方式一致。
 func runIntegrate(ctx context.Context, project string, card *kanban.CardDetail, approval int64, action ...string) ([]byte, error) {
+	return runIntegrateChecked(ctx, project, card, approval, nil, action...)
+}
+
+// During apply the helper prepares and locks the exact refs before asking Go
+// for permission to publish. EOF, cancellation and failed checks abort it.
+func runIntegrateChecked(ctx context.Context, project string, card *kanban.CardDetail, approval int64, check func() error, action ...string) ([]byte, error) {
 	python, err := exec.LookPath("python3")
 	if err != nil && runtime.GOOS == "windows" {
 		python, err = exec.LookPath("python")
@@ -149,8 +157,46 @@ func runIntegrate(ctx context.Context, project string, card *kanban.CardDetail, 
 	if approval > 0 {
 		args = append(args, "--approval", fmt.Sprint(approval))
 	}
+	if check != nil {
+		args = append(args, "--check-publication")
+	}
 	command := exec.CommandContext(ctx, python, append(args, action...)...)
 	command.Dir = dir
+	if check != nil {
+		var stderr bytes.Buffer
+		command.Stderr = &stderr
+		input, err := command.StdinPipe()
+		if err != nil {
+			return nil, err
+		}
+		defer input.Close()
+		output, err := command.StdoutPipe()
+		if err != nil {
+			return nil, err
+		}
+		if err := command.Start(); err != nil {
+			return nil, err
+		}
+		reader := bufio.NewReader(output)
+		first, _ := reader.ReadString('\n')
+		if first == "SLATE_CHECK_PUBLICATION\n" || first == "SLATE_CHECK_PUBLICATION\r\n" {
+			first = ""
+			err = check()
+			if err == nil {
+				_, err = io.WriteString(input, "publish\n")
+			}
+		}
+		_ = input.Close()
+		rest, readErr := io.ReadAll(reader)
+		waitErr := command.Wait()
+		if err != nil {
+			return nil, err
+		}
+		if waitErr != nil {
+			return nil, fmt.Errorf("%w: %s", waitErr, strings.TrimSpace(stderr.String()))
+		}
+		return append([]byte(first), rest...), readErr
+	}
 	result, err := command.Output()
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok && len(exit.Stderr) > 0 {
 		return nil, errors.New(strings.TrimSpace(string(exit.Stderr)))

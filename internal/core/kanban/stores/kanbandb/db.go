@@ -118,6 +118,17 @@ func (d DB) AutoMigrate(ok bool) DB {
 	if err := d.migrateProjectTemplates(); err != nil {
 		panic(err)
 	}
+	var cols []kanban.Column
+	if err := d.db.Select("id", "instruction").Find(&cols).Error; err != nil {
+		panic(err)
+	}
+	for _, col := range cols {
+		if updated := kanban.UpdatedInstruction(col.Instruction); updated != col.Instruction {
+			if err := d.db.Model(&kanban.Column{}).Where("id = ? AND instruction = ?", col.ID, col.Instruction).UpdateColumn("instruction", updated).Error; err != nil {
+				panic(err)
+			}
+		}
+	}
 	if err := d.renameDefaultDeliveryColumns(); err != nil {
 		panic(err)
 	}

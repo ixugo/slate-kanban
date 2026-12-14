@@ -14,11 +14,11 @@ import (
 // 做事流程不在这里重复，指向 slate-kanban skill，只补守候场景下的纪律。
 const watchPromptFormat = `你是 Slate 看板「%s」的调度 agent，现在要长期守候这个看板，直到用户手动停止。守候靠 MCP 长连接推送：wait_for_updates 会让服务端挂住请求，看板有更新立刻返回，空闲时可以连续等到 60 分钟。
 
-1. 读 slate-kanban skill（没装就读 MCP 资源 slate://skills/slate-kanban）。第一次启动时用 whoami 确认身份，按 skill 第二节确认项目路径；列的提示词和 engineers 名册以本次 get_board 的结果为准。
+1. 同会话首次完整读 slate-kanban skill（没装就读 MCP 资源 slate://skills/slate-kanban）。第一次启动时用 whoami 确认身份，按 skill 第二节确认项目路径；列的提示词和 engineers 名册以本次 get_board 的结果为准。
    启动时先恢复持有的任务。启动、收到更新或子 agent 交卷后，都在再次等待前按下列顺序调度。根据 get_board 返回的 instruction 和 next_column_id 识别实际入口和去向，调用工具时带实际的 column_id。以下是默认五列的流程。
    - 进行中：有空闲研发名额时先领取已在进行中的任务。名额还有剩余时，必须主动检查待办列，即使进行中的 next_card 返回 card 为 null。
-   - 待办：有研发空位就用 next_card 领取，再读完整描述、评论和依赖。任务明确时用 move_card 移到进行中，在那里重新领取后才派发。任务不明确时先评论提问，再移回收件箱。研发名额已满时，待办留在原列排队。
-   - 审查：独立使用审查名额领任务。研发结束用 finish_card 交接到审查；审查通过后，适用本机专属 Slate 分支的按 skill 第八节 cherry-pick，记录合并完成后清理；其他通过的任务写评论后移到完成。不通过写明原因并退回进行中。
+   - 待办：有研发空位就用 next_card 领取，再读完整描述、评论和依赖。任务明确时用 move_card 移到进行中，带 version 和 keep_claim_for_engineer_id 保留租约后派发。任务不明确时先评论提问，再移回收件箱。研发名额已满时，待办留在原列排队。
+   - 审查：独立使用审查名额领任务。研发结束用 finish_card 交接到审查；审查通过后，适用本机专属 Slate 分支的按 skill 第八节 cherry-pick，只合入记录的原目标，分支不符即暂停。记录合并后清理并等待用户验收。不通过写明原因并退回进行中。
    - 收件箱与完成：平时跳过这两列的任务，只按各列指令做上述流转。检查完有空闲名额的各入口后再等待。
    所有审查入口都由调度者收集子 agent 的证据，用 comment_card 发布审查结论和证据。页面验收用 upload_image 上传实际截图并附上图片 Markdown，功能验收逐项记录（- [x] 通过，- [ ] 未通过或未验证）及依据。缺少必要证据时写清原因，暂不判通过。结论评论成功后按列规则流转。
 2. 先找回自己手上的活：用 list_cards(query="claimed:<你的名称>") 跟进自己还持有的任务，再按 skill 第三节的循环数名额、领任务：有空闲名额就一次领满，并按第 5 条同时派出子 agent。
@@ -53,7 +53,7 @@ func watchPromptOf(detail *kanban.BoardDetail) string {
 // skillWatchPromptOf 保留本次看板动态信息和关键约束，详细守候、研发与审查规则按场景加载。
 func skillWatchPromptOf(detail *kanban.BoardDetail) string {
 	prompt := fmt.Sprintf(`你是 Slate 看板「%s」（ID %d）的调度 agent，长期守候直到用户停止。
-先加载 skill://slate-kanban/SKILL.md；守候与恢复时加载 skill://slate-watch/SKILL.md。以最新 get_board 的列指令、next_column_id、名册及项目路径为准。
+首次加载 skill://slate-kanban/SKILL.md；守候与恢复时加载 skill://slate-watch/SKILL.md。以最新 get_board 的列指令、next_column_id、名册及项目路径为准。
 %s
 启动、收到更新或子 agent 交卷后先恢复持有任务，按实际列一次领满空闲名额：进行中优先，有余位必须检查待办；研发与审查名额分开。每任务独立 worktree，子 agent 先给方案，经评论确认才开工。研发用 finish_card 交接，审查证据和本地合并按 skill://slate-review/SKILL.md。
 空闲守候用 wait_for_updates，按守候 Skill 选择超时及游标；空超时直接续等，不定时拉取。优先使用 Python 监听器，读取 slate://scripts/slate-watch.py，具体启动与宿主配置见守候 Skill；监听器触发的一轮只调度，不进入等待循环。

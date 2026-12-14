@@ -22,7 +22,7 @@ var isTests = []namedTest{
 	{"open", func(c *Card, ix *boardIndex) bool { return !ix.doneCols[c.ColumnID] }},
 	{"human", func(c *Card, _ *boardIndex) bool { return c.HumanOnly }},
 	{"claimed", func(c *Card, ix *boardIndex) bool { return claimActive(c, ix.now) }},
-	{"free", func(c *Card, ix *boardIndex) bool { return !claimActive(c, ix.now) }},
+	{"free", func(c *Card, ix *boardIndex) bool { return !c.PendingAcceptance && !claimActive(c, ix.now) }},
 	{"waiting", func(c *Card, ix *boardIndex) bool { return ix.isWaiting(c) }},
 	{"overdue", func(c *Card, ix *boardIndex) bool {
 		return c.DueAt != nil && c.DueAt.Before(ix.now) && !ix.doneCols[c.ColumnID]

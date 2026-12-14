@@ -238,11 +238,11 @@ func (u *unit) loadCard(ctx context.Context, boardID, cardID int64) (*Card, erro
 // checkCardWritable 判断操作者能不能写这个任务：人可以；agent 只能写自己持有的。
 // 持有的判断只看 ClaimedBy，租约过期但还没被别人接手时仍然算持有，
 // 这样耗时很长的任务不会因为忘了续租而白做。
-func checkCardWritable(actor Actor, card *Card) error {
+func (u *unit) checkCardWritable(actor Actor, card *Card) error {
 	if err := checkCardUnarchived(card); err != nil {
 		return err
 	}
-	if actor.IsAgent() && card.ClaimedBy != actor.Name {
+	if actor.IsAgent() && (card.ClaimedBy != actor.Name || !claimActive(card, u.now())) {
 		return ErrNotHolder
 	}
 	return nil
@@ -308,7 +308,7 @@ func (c Core) UpdateCard(ctx context.Context, actor Actor, cardID int64, in Upda
 
 // updateCard 在事务里完成 UpdateCard 的检查、赋值和保存。card 是刚读出的最新数据。
 func (u *unit) updateCard(ctx context.Context, actor Actor, card *Card, in UpdateCardInput) error {
-	if err := checkCardWritable(actor, card); err != nil {
+	if err := u.checkCardWritable(actor, card); err != nil {
 		return err
 	}
 	if in.Version != nil && *in.Version != card.Version {

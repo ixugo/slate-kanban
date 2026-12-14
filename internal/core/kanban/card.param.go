@@ -52,20 +52,22 @@ type CreateCardInput struct {
 // Tags 在入库前由 resolveCardTags 换成 TagIDs，apply 只认 TagIDs。
 // Version 是调用方上次读到的版本号，带了而且和当前不一致就说明有人先改过，返回 409。
 type UpdateCardInput struct {
-	Title       *string   `json:"title"`
-	Description *string   `json:"description"`
-	Priority    *int      `json:"priority"`
-	Tags        *[]string `json:"tags"`
-	TagIDs      *[]int64  `json:"tag_ids"`
-	HumanOnly   *bool     `json:"human_only"`
-	EngineerID  *int64    `json:"engineer_id"`
-	WaitsOn     *[]int64  `json:"waits_on"`
-	DueAt       *string   `json:"due_at"`
-	StartedAt   *string   `json:"started_at"`
-	FinishedAt  *string   `json:"finished_at"`
-	Branch      *string   `json:"branch"`
-	URL         *string   `json:"url"`
-	Version     *int64    `json:"version"`
+	TargetBranch string    `json:"-"`
+	BaseSHA      string    `json:"-"`
+	Title        *string   `json:"title"`
+	Description  *string   `json:"description"`
+	Priority     *int      `json:"priority"`
+	Tags         *[]string `json:"tags"`
+	TagIDs       *[]int64  `json:"tag_ids"`
+	HumanOnly    *bool     `json:"human_only"`
+	EngineerID   *int64    `json:"engineer_id"`
+	WaitsOn      *[]int64  `json:"waits_on"`
+	DueAt        *string   `json:"due_at"`
+	StartedAt    *string   `json:"started_at"`
+	FinishedAt   *string   `json:"finished_at"`
+	Branch       *string   `json:"branch"`
+	URL          *string   `json:"url"`
+	Version      *int64    `json:"version"`
 }
 
 // MoveCardInput 是移动任务的入参。ColumnID 为 0 表示留在当前列（只调整顺序）。
@@ -154,7 +156,28 @@ func (in UpdateCardInput) applyTexts(c *Card) ([]string, error) {
 		}
 		assign(&c.Description, in.Description, "description", &changed)
 	}
+	if in.TargetBranch != "" || in.BaseSHA != "" {
+		if in.Branch == nil || *in.Branch == "" || in.Version == nil || in.TargetBranch == *in.Branch || strings.HasPrefix(in.TargetBranch, "-") || strings.ContainsAny(in.TargetBranch, " ~^:?*[\\") || strings.Contains(in.TargetBranch, "..") || strings.Contains(in.TargetBranch, "@{") {
+			return nil, invalidf("需要任务分支、目标分支、完整 Git SHA 及任务版本")
+		}
+		if err := checkLine("目标分支", in.TargetBranch, 1, 255); err != nil {
+			return nil, err
+		}
+		if !fullCommit.MatchString(in.BaseSHA) {
+			return nil, invalidf("需要完整 Git SHA")
+		}
+		if c.BaseSHA != "" && (c.BaseSHA != in.BaseSHA || c.TargetBranch != in.TargetBranch) {
+			return nil, ErrCardVersionConflict
+		}
+		if c.BaseSHA == "" {
+			c.TargetBranch, c.BaseSHA = in.TargetBranch, in.BaseSHA
+			changed = append(changed, "target_branch", "base_sha")
+		}
+	}
 	if in.Branch != nil {
+		if (c.BaseSHA != "" || c.PendingAcceptance) && c.Branch != "" && c.Branch != strings.TrimSpace(*in.Branch) {
+			return nil, invalidf("不能更改已锁定的任务分支")
+		}
 		branch := strings.TrimSpace(*in.Branch)
 		if err := checkLine("分支名", branch, 0, maxCardBranchLen); err != nil {
 			return nil, err

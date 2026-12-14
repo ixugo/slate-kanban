@@ -111,7 +111,7 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err = core.GetCardDetail(ctx, card.ID)
-			if err != nil || got.ColumnID != flow.done || calls != len(outcomes) {
+			if err != nil || !got.PendingAcceptance || got.Done || calls != len(outcomes) {
 				t.Fatalf("unexpected review handoff: calls=%d err=%v", calls, err)
 			}
 			// 审查通过后桌面端先留审查证据（末尾带审批行），合并完成后再留一条合并说明，两条都跟随界面语言（合并提交列表由看板核心追加）。

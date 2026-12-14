@@ -93,6 +93,7 @@ var errDispatchTemplate = errors.New("desktop dispatch requires a development bo
 type dispatchCore interface {
 	ListBoards(context.Context) ([]*kanban.Board, error)
 	ListEngineers(context.Context) ([]*kanban.Engineer, error)
+	LatestSeq(context.Context, int64) (int64, error)
 	BoardSnapshot(context.Context, int64) (*kanban.Snapshot, error)
 	ExportBoard(context.Context, kanban.Actor, int64) (*kanban.BoardExport, error)
 	ListEvents(context.Context, int64, int64, int) (*kanban.EventPage, error)
@@ -117,14 +118,15 @@ type engineerStatus struct {
 }
 
 type dispatchJob struct {
-	id       int64
-	boardID  int64
-	cardKey  string
-	review   bool
-	engineer kanban.Engineer
-	profile  dispatchProfile
-	flow     dispatchFlow
-	project  string
+	id                 int64
+	boardID            int64
+	cardKey            string
+	review             bool
+	engineer           kanban.Engineer
+	profile            dispatchProfile
+	flow               dispatchFlow
+	project            string
+	projectDescription string
 	// retries 是这张任务此前已经自动放行重试的次数，来自它被屏蔽时的记录。
 	retries int
 }
@@ -203,6 +205,7 @@ func (s *dispatchSchedule) storeEventSeq(id, seq int64) {
 }
 
 type dispatchRun struct {
+	history     *historyIndex
 	core        dispatchCore
 	config      dispatchConfig
 	host        dispatchHost
@@ -229,6 +232,7 @@ type dispatchRun struct {
 // 订阅信号只能由观察者读取：信号通道容量为 1，主循环若也读，会抢走信号，
 // 观察者就要等到下一次定时轮询才发现移列。主循环只响应观察者合并后的唤醒和定时刷新。
 func (d *dispatchRun) run(ctx context.Context) {
+	d.history = &historyIndex{boards: make(map[int64]*kanban.BoardExport)}
 	ctx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	defer workers.Wait()
@@ -355,6 +359,7 @@ func (s *dispatchSchedule) applyBoardChanges(changes dispatchCardChanges) {
 // refresh 先刷新工程师，再读取相关看板快照与新增事件；单个项目不可用不会阻塞其他项目。
 func (d *dispatchRun) refresh(ctx context.Context, schedule *dispatchSchedule, workers *sync.WaitGroup) {
 	// 调用方持有 schedule.mu。
+	previous := schedule.snapshots
 	schedule.boards = nil
 	schedule.snapshots = make(map[int64]*kanban.Snapshot)
 	if !d.refreshWorkers(ctx, schedule, workers) {
@@ -367,7 +372,7 @@ func (d *dispatchRun) refresh(ctx context.Context, schedule *dispatchSchedule, w
 	seen := make(map[int64]bool)
 	for _, board := range boards {
 		seen[board.ID] = true
-		snapshot, err := d.core.BoardSnapshot(ctx, board.ID)
+		snapshot, err := d.currentSnapshot(ctx, board, previous[board.ID])
 		if err != nil {
 			continue
 		}
@@ -399,6 +404,26 @@ func (d *dispatchRun) refresh(ctx context.Context, schedule *dispatchSchedule, w
 			delete(schedule.snapshots, id)
 		}
 	}
+}
+
+// A heartbeat changes expiry without emitting an event. Refresh once the
+// cached deadline is reached, even on a completely idle board.
+func (d *dispatchRun) currentSnapshot(ctx context.Context, b *kanban.Board, prior *kanban.Snapshot) (*kanban.Snapshot, error) {
+	if prior != nil && prior.ProjectPath == b.ProjectPath && prior.UpdatedAt.Equal(b.UpdatedAt) {
+		deadline := slices.ContainsFunc(prior.Cards, func(c *kanban.CardView) bool {
+			return c.ClaimActive && (c.ClaimExpiresAt == nil || !c.ClaimExpiresAt.After(time.Now()))
+		})
+		if !deadline {
+			if seq, err := d.core.LatestSeq(ctx, b.ID); err == nil && seq == prior.Seq {
+				next := *prior
+				details := *prior.BoardDetail
+				details.Board = b
+				next.BoardDetail = &details
+				return &next, nil
+			}
+		}
+	}
+	return d.core.BoardSnapshot(ctx, b.ID)
 }
 
 // dispatchBoardFlow 只允许本机项目目录可访问、列结构仍符合研发模板的看板参与取卡。
@@ -597,7 +622,7 @@ func (d *dispatchRun) pickDispatchJob(boards []dispatchBoard, req dispatchWorkRe
 				job = dispatchJob{
 					id: card.ID, boardID: snapshot.ID, cardKey: card.Key,
 					review: req.review, engineer: *snapshot.Engineers[index], profile: req.profile,
-					flow: board.flow, project: snapshot.ProjectPath, retries: blockRetries(blocked[card.ID]),
+					flow: board.flow, project: snapshot.ProjectPath, projectDescription: snapshot.Description, retries: blockRetries(blocked[card.ID]),
 				}
 			}
 		}
@@ -616,7 +641,7 @@ func dispatchCardAvailable(card *kanban.CardView, flow dispatchFlow, req dispatc
 		return false
 	}
 	block := blocked[card.ID]
-	return card.AutoClaimAfter <= time.Now().UnixMilli() && !card.Waiting && !card.HumanOnly && !card.HumanGate && !card.ClaimActive && !reserved[card.ID] &&
+	return !card.PendingAcceptance && card.AutoClaimAfter <= time.Now().UnixMilli() && !card.Waiting && !card.HumanOnly && !card.HumanGate && !card.ClaimActive && !reserved[card.ID] &&
 		(block == nil || (block.version != 0 && card.Version > block.version) || block.retryDue()) &&
 		(req.review || card.EngineerID == 0 || card.EngineerID == req.engineer.ID)
 }

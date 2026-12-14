@@ -2,6 +2,7 @@ package kanban
 
 import (
 	"context"
+	"fmt"
 	"strings"
 )
 
@@ -71,6 +72,9 @@ func (c Core) ReviewDelivery(ctx context.Context, actor Actor, cardID int64, in 
 		if !deliveryReviewColumn(from, cols) {
 			return invalidf("仅能审核处于交付审查节点的任务")
 		}
+		if !card.PendingAcceptance && (in.Decision == "approve" || !(card.HumanOnly || from.HumanGate)) && strings.HasPrefix(card.Branch, "slate/"+strings.ToLower(card.Key)+"-") {
+			return invalidf("请等待技术审查和合并后再验收")
+		}
 		target := from.NextColumnID
 		marker := "approved"
 		summary := "交付审核：通过"
@@ -94,23 +98,37 @@ func (c Core) ReviewDelivery(ctx context.Context, actor Actor, cardID int64, in 
 			if target == 0 {
 				return invalidf("未配置交付审查前的返工列")
 			}
-		} else if strings.HasPrefix(card.Branch, "slate/"+strings.ToLower(card.Key)+"-") {
-			// A human-only gate cannot be claimed by the desktop reviewer.
-			// Do not promise an automatic merge that can never run.
-			if card.HumanOnly || from.HumanGate {
-				return invalidf("仅人工任务无法自动合并专属分支，请先在本地核对并合并分支，再清除任务分支关联后审核")
+		}
+		if card.PendingAcceptance && in.Decision == "return" {
+			if card.Branch != "" {
+				summary += "\n\n" + card.Branch
+				if card.BaseSHA != "" {
+					summary += fmt.Sprintf(" @ %s → %s", card.BaseSHA, card.TargetBranch)
+				}
+				if len(card.MergedCommits) > 0 {
+					summary += " · " + strings.Join(card.MergedCommits, ", ")
+				}
 			}
-			marker, summary = "approved_pending_merge", "交付审核：通过，等待专属分支合并（尚未交付）"
-			target = from.ID
+			card.startCorrection()
 		}
 		if reason != "" {
 			summary += "\n\n" + reason
 		}
 		summary += "\n\n<!-- slate-delivery-review:" + marker + " -->"
-		return u.finishCard(ctx, actor, card, summary, "", FinishCardInput{Summary: summary, ColumnID: target, Version: in.Version})
+		card.PendingAcceptance = false
+		return u.finishCard(ctx, actor, card, summary, "", FinishCardInput{Acceptance: true, Summary: summary, ColumnID: target, Version: in.Version})
 	})
 	if err != nil {
 		return nil, err
 	}
 	return c.GetCardDetail(ctx, cardID)
+}
+
+func (card *Card) dedicatedDevelopment() bool {
+	return card.BaseSHA != "" || strings.HasPrefix(card.Branch, "slate/"+strings.ToLower(card.Key)+"-")
+}
+func (card *Card) startCorrection() {
+	card.Iteration++
+	card.Branch, card.TargetBranch, card.BaseSHA = "", "", ""
+	card.MergedCommits = []string{}
 }

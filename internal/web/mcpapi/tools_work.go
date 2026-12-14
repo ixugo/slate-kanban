@@ -22,6 +22,7 @@ type nextCardOut struct {
 
 // nextCardIn 是 next_card 的入参。
 type nextCardIn struct {
+	contextCursor
 	ColumnID     int64 `json:"column_id" jsonschema:"必填，先读取 get_board 各列的 instruction，再选择应由你处理的列编号"`
 	BoardID      int64 `json:"board_id" jsonschema:"看板编号，来自 list_boards"`
 	LeaseMinutes int   `json:"lease_minutes,omitempty" jsonschema:"领取的租约分钟数，默认 30，最多 1440"`
@@ -30,6 +31,8 @@ type nextCardIn struct {
 
 // claimCardIn 是 claim_card 的入参。
 type claimCardIn struct {
+	RenewOnly bool `json:"renew_only,omitempty" jsonschema:"仅续有效租约，需原工程师"`
+	contextCursor
 	CardID       int64 `json:"card_id" jsonschema:"任务编号，是数字 id，不是 SLATE-12 这样的 key"`
 	LeaseMinutes int   `json:"lease_minutes,omitempty" jsonschema:"领取的租约分钟数，默认 30，最多 1440"`
 	EngineerID   int64 `json:"engineer_id,omitempty" jsonschema:"由哪位工程师承担，来自 get_board 的 engineers，按列提示词选择研发类或测试类型；不填则任务绑定的优先，否则服务端挑一位空闲的；看板没有工程师时忽略"`
@@ -37,6 +40,9 @@ type claimCardIn struct {
 
 // finishCardIn 是 finish_card 的入参。
 type finishCardIn struct {
+	Compact       bool     `json:"compact,omitempty"`
+	NoCode        bool     `json:"no_code,omitempty" jsonschema:"无分支报告经测试工程师审查后交付"`
+	HumanDigest   string   `json:"human_digest,omitempty" jsonschema:"最近一次读取的用户指令摘要，变化时拒绝交接"`
 	CardID        int64    `json:"card_id" jsonschema:"任务编号，是数字 id，不是 SLATE-12 这样的 key"`
 	MergedCommits []string `json:"merged_commits,omitempty" jsonschema:"仅审查通过的本地任务：已合入主工作区的提交哈希前六位，保持顺序；同时传 version，工具会把列表加进评论"`
 	Version       *int64   `json:"version,omitempty" jsonschema:"记录合并结果时必填，使用审查时读到的任务版本"`
@@ -50,8 +56,9 @@ type finishCardIn struct {
 
 // commentCardIn 是 comment_card 的入参。
 type commentCardIn struct {
-	CardID int64  `json:"card_id" jsonschema:"任务编号，是数字 id，不是 SLATE-12 这样的 key"`
-	Body   string `json:"body" jsonschema:"评论正文，1 到 20000 字；引用同板任务写 #数字（如 #86），网页上可悬浮和点击；引用评论写 评论 ID 加数字（如 评论 ID 801），跨卡引用写 任务卡 #86 下的评论 ID 801；评论只能新增，不能修改"`
+	Compact bool   `json:"compact,omitempty"`
+	CardID  int64  `json:"card_id" jsonschema:"任务编号，是数字 id，不是 SLATE-12 这样的 key"`
+	Body    string `json:"body" jsonschema:"评论正文，1 到 20000 字；引用同板任务写 #数字（如 #86），网页上可悬浮和点击；引用评论写 评论 ID 加数字（如 评论 ID 801），跨卡引用写 任务卡 #86 下的评论 ID 801；评论只能新增，不能修改"`
 }
 
 // createCardIn 是创建任务的入参，agent 视图只有这些字段。
@@ -80,14 +87,17 @@ type createCardAdminIn struct {
 
 // updateCardIn 是修改任务的入参，agent 视图只有这些字段。指针字段为 null 或不填都表示不改。
 type updateCardIn struct {
-	CardID      int64     `json:"card_id" jsonschema:"任务编号，是数字 id，不是 SLATE-12 这样的 key"`
-	Version     *int64    `json:"version,omitempty" jsonschema:"你上次读到的 version；带上后，任务已被别人改过就返回 ErrCardVersionConflict，而不是覆盖对方的修改"`
-	Title       *string   `json:"title,omitempty" jsonschema:"新标题；不填不改"`
-	Description *string   `json:"description,omitempty" jsonschema:"新描述，整体替换；不填不改"`
-	Tags        *[]string `json:"tags,omitempty" jsonschema:"新标签文字列表，整体替换（没有文字的标签会被去掉，要保留请用 tag_ids）；agent 不要用它新建标签，优先用 tag_ids；传空数组清空；不填不改；和 tag_ids 只填一个"`
-	TagIDs      *[]int64  `json:"tag_ids,omitempty" jsonschema:"新标签主键列表，来自 get_board 的 tags，整体替换；agent 只能贴已有的标签；传空数组清空；不填不改；和 tags 只填一个"`
-	Branch      *string   `json:"branch,omitempty" jsonschema:"分支名；传空字符串清除；不填不改"`
-	URL         *string   `json:"url,omitempty" jsonschema:"链接，必须以 http:// 或 https:// 开头；传空字符串清除；不填不改"`
+	Compact      bool      `json:"compact,omitempty"`
+	TargetBranch string    `json:"target_branch,omitempty" jsonschema:"任务创建时的本地目标分支，与 branch、base_sha、version 同传"`
+	BaseSHA      string    `json:"base_sha,omitempty" jsonschema:"创建任务分支的完整提交 SHA"`
+	CardID       int64     `json:"card_id" jsonschema:"任务编号，是数字 id，不是 SLATE-12 这样的 key"`
+	Version      *int64    `json:"version,omitempty" jsonschema:"你上次读到的 version；带上后，任务已被别人改过就返回 ErrCardVersionConflict，而不是覆盖对方的修改"`
+	Title        *string   `json:"title,omitempty" jsonschema:"新标题；不填不改"`
+	Description  *string   `json:"description,omitempty" jsonschema:"新描述，整体替换；不填不改"`
+	Tags         *[]string `json:"tags,omitempty" jsonschema:"新标签文字列表，整体替换（没有文字的标签会被去掉，要保留请用 tag_ids）；agent 不要用它新建标签，优先用 tag_ids；传空数组清空；不填不改；和 tag_ids 只填一个"`
+	TagIDs       *[]int64  `json:"tag_ids,omitempty" jsonschema:"新标签主键列表，来自 get_board 的 tags，整体替换；agent 只能贴已有的标签；传空数组清空；不填不改；和 tags 只填一个"`
+	Branch       *string   `json:"branch,omitempty" jsonschema:"分支名；传空字符串清除；不填不改"`
+	URL          *string   `json:"url,omitempty" jsonschema:"链接，必须以 http:// 或 https:// 开头；传空字符串清除；不填不改"`
 }
 
 // updateCardAdminIn 是管理视图的修改任务入参：在 agent 的字段之外还有规划类字段。
@@ -104,10 +114,14 @@ type updateCardAdminIn struct {
 
 // moveCardIn 是 move_card 的入参。
 type moveCardIn struct {
-	CardID   int64 `json:"card_id" jsonschema:"任务编号，是数字 id，不是 SLATE-12 这样的 key"`
-	ColumnID int64 `json:"column_id,omitempty" jsonschema:"移到哪一列；不填表示留在当前列，只调整顺序"`
-	BeforeID int64 `json:"before_id,omitempty" jsonschema:"放到这个任务（数字 id）的前面；和 after_id 最多填一个"`
-	AfterID  int64 `json:"after_id,omitempty" jsonschema:"放到这个任务（数字 id）的后面；和 before_id 最多填一个；都不填放到目标列最顶部"`
+	contextCursor
+	Compact  bool   `json:"compact,omitempty"`
+	Version  *int64 `json:"version,omitempty"`
+	Keep     int64  `json:"keep_claim_for_engineer_id,omitempty" jsonschema:"同工程师连续研发移列，需有效租约和版本"`
+	CardID   int64  `json:"card_id" jsonschema:"任务编号，是数字 id，不是 SLATE-12 这样的 key"`
+	ColumnID int64  `json:"column_id,omitempty" jsonschema:"移到哪一列；不填表示留在当前列，只调整顺序"`
+	BeforeID int64  `json:"before_id,omitempty" jsonschema:"放到这个任务（数字 id）的前面；和 after_id 最多填一个"`
+	AfterID  int64  `json:"after_id,omitempty" jsonschema:"放到这个任务（数字 id）的后面；和 before_id 最多填一个；都不填放到目标列最顶部"`
 }
 
 // setProjectPathIn 是 set_project_path 的入参。
@@ -137,7 +151,7 @@ func (in createCardAdminIn) input() kanban.CreateCardInput {
 func (in updateCardIn) patch() kanban.UpdateCardInput {
 	return kanban.UpdateCardInput{
 		Title: in.Title, Description: in.Description, Tags: in.Tags, TagIDs: in.TagIDs,
-		Branch: in.Branch, URL: in.URL, Version: in.Version,
+		Branch: in.Branch, URL: in.URL, Version: in.Version, TargetBranch: in.TargetBranch, BaseSHA: in.BaseSHA,
 	}
 }
 
@@ -170,7 +184,7 @@ func (a API) registerSharedWork(s *mcp.Server) {
 	}, a.releaseCard)
 	register(s, spec{
 		name: "finish_card", kind: kindWrite,
-		desc: "一次事务写交接评论、更新分支和链接、移到下一列并结束领取。按列指令和 skill 更新任务项及审查结果。",
+		desc: "原子交接并释放领取。合并回执进入交付待验收，用户通过才完成。",
 	}, a.finishCard)
 	register(s, spec{
 		name: "comment_card", kind: kindWrite,
@@ -178,7 +192,7 @@ func (a API) registerSharedWork(s *mcp.Server) {
 	}, a.commentCard)
 	register(s, spec{
 		name: "move_card", kind: kindWrite,
-		desc: "移动或重排任务。换列结束领取并触发自动化；研发交接用 finish_card。",
+		desc: "移动或重排任务。默认换列释放，连续研发可保留同一有效领取。",
 	}, a.moveCard)
 }
 
@@ -225,6 +239,10 @@ func (a API) nextCard(ctx context.Context, actor kanban.Actor, in nextCardIn) (a
 	if err != nil {
 		return nil, err
 	}
+	if card != nil && (in.Delta || in.Cursor != "") {
+		result, err := a.cardResult(actor, in.contextCursor, card)
+		return map[string]any{"card": result}, err
+	}
 	out := nextCardOut{Card: card}
 	if card != nil {
 		out.Notice = unclearTaskNotice
@@ -234,11 +252,11 @@ func (a API) nextCard(ctx context.Context, actor kanban.Actor, in nextCardIn) (a
 
 // claimCard 领取指定的任务，返回任务全文和「任务不清楚先反馈」的提示。
 func (a API) claimCard(ctx context.Context, actor kanban.Actor, in claimCardIn) (any, error) {
-	detail, err := a.core.ClaimCard(ctx, actor, in.CardID, kanban.ClaimCardInput{LeaseMinutes: in.LeaseMinutes, EngineerID: in.EngineerID})
+	detail, err := a.core.ClaimCard(ctx, actor, in.CardID, kanban.ClaimCardInput{RenewOnly: in.RenewOnly, LeaseMinutes: in.LeaseMinutes, EngineerID: in.EngineerID})
 	if err != nil {
 		return nil, err
 	}
-	return withNotice(detail), nil
+	return a.cardResult(actor, in.contextCursor, detail)
 }
 
 // releaseCard 释放领取。
@@ -249,13 +267,16 @@ func (a API) releaseCard(ctx context.Context, actor kanban.Actor, in cardIn) (an
 
 // finishCard 完成交接，返回交接后的任务摘要（带着新的所在列），不回显评论和描述。
 func (a API) finishCard(ctx context.Context, actor kanban.Actor, in finishCardIn) (any, error) {
-	detail, err := a.core.FinishCard(ctx, actor, in.CardID, kanban.FinishCardInput{
+	detail, err := a.core.FinishCard(ctx, actor, in.CardID, kanban.FinishCardInput{NoCode: in.NoCode,
 		Summary: in.Summary, Branch: in.Branch, URL: in.URL, ColumnID: in.ColumnID,
 		BeforeID: in.BeforeID, AfterID: in.AfterID, Top: true,
-		MergedCommits: in.MergedCommits, Version: in.Version,
+		HumanDigest: in.HumanDigest, MergedCommits: in.MergedCommits, Version: in.Version,
 	})
 	if err != nil {
 		return nil, err
+	}
+	if in.Compact {
+		return writeResult(detail.Card), nil
 	}
 	return summarize(detail.CardView), nil
 }
@@ -265,6 +286,9 @@ func (a API) commentCard(ctx context.Context, actor kanban.Actor, in commentCard
 	written, err := a.core.AddComment(ctx, actor, in.CardID, in.Body)
 	if err != nil {
 		return nil, err
+	}
+	if in.Compact {
+		return map[string]any{"id": written.Comment.ID, "card_id": in.CardID, "seq": written.EventSeq}, nil
 	}
 	return written.Comment, nil
 }
@@ -292,32 +316,53 @@ func (a API) makeCard(ctx context.Context, actor kanban.Actor, boardID int64, in
 
 // updateCard 以 agent 的字段修改任务。
 func (a API) updateCard(ctx context.Context, actor kanban.Actor, in updateCardIn) (any, error) {
-	return a.saveCard(ctx, actor, in.CardID, in.patch())
+	return a.saveCard(ctx, actor, in.CardID, in.patch(), in.Compact)
 }
 
 // updateCardAdmin 以管理视图的字段修改任务，规划类字段也可以改。
 func (a API) updateCardAdmin(ctx context.Context, actor kanban.Actor, in updateCardAdminIn) (any, error) {
-	return a.saveCard(ctx, actor, in.CardID, in.patch())
+	return a.saveCard(ctx, actor, in.CardID, in.patch(), in.Compact)
 }
 
 // saveCard 修改任务并返回简要字段。两个视图的修改共用它，权限和校验都在 Core。
-func (a API) saveCard(ctx context.Context, actor kanban.Actor, cardID int64, patch kanban.UpdateCardInput) (any, error) {
+func (a API) saveCard(ctx context.Context, actor kanban.Actor, cardID int64, patch kanban.UpdateCardInput, compact bool) (any, error) {
 	card, err := a.core.UpdateCard(ctx, actor, cardID, patch)
 	if err != nil {
 		return nil, err
+	}
+	if compact {
+		return writeResult(card), nil
 	}
 	return a.briefOf(ctx, card)
 }
 
 // moveCard 移动任务并返回简要字段。
 func (a API) moveCard(ctx context.Context, actor kanban.Actor, in moveCardIn) (any, error) {
-	card, err := a.core.MoveCard(ctx, actor, in.CardID, kanban.MoveCardInput{
+	if in.Keep != 0 && in.Version == nil {
+		return nil, kanban.ErrInvalidInput
+	}
+	card, err := a.core.MoveCard(ctx, actor, in.CardID, kanban.MoveCardInput{ExpectedVersion: in.Version, KeepClaimForEngineerID: in.Keep,
 		ColumnID: in.ColumnID, BeforeID: in.BeforeID, AfterID: in.AfterID, Top: true,
 	})
 	if err != nil {
 		return nil, err
 	}
+	if in.Delta || in.Cursor != "" {
+		return a.getCard(ctx, actor, readCardIn{cardIn: cardIn{CardID: card.ID}, contextCursor: in.contextCursor})
+	}
+	if in.Compact {
+		return writeResult(card), nil
+	}
 	return a.briefOf(ctx, card)
+}
+
+func writeResult(c *kanban.Card) map[string]any {
+	out := map[string]any{"id": c.ID, "key": c.Key, "version": c.Version, "column_id": c.ColumnID, "claimed_by": c.ClaimedBy, "claim_expires_at": c.ClaimExpiresAt, "claim_engineer_id": c.ClaimEngineerID}
+	if c.PendingAcceptance {
+		out["pending_acceptance"] = true
+		out["merged_commits"] = c.MergedCommits
+	}
+	return out
 }
 
 // briefOf 取出写入类工具返回的简要字段，tags 的文字在这里从看板的标签库里查出来。

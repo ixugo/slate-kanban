@@ -49,7 +49,7 @@ func (c Core) FinishCardWithExt(ctx context.Context, actor Actor, cardID int64, 
 
 // finishCard 在事务里依次完成：检查权限、确定目标列、写总结评论、写分支和链接、换列并清除领取。
 func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary, ext string, in FinishCardInput) error {
-	if err := checkCardWritable(actor, card); err != nil {
+	if err := u.checkCardWritable(actor, card); err != nil {
 		return err
 	}
 	from, to, err := u.finishTarget(ctx, card, in.ColumnID)
@@ -65,11 +65,30 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 	if in.Version != nil && card.Version != *in.Version {
 		return ErrCardVersionConflict
 	}
-	if len(in.MergedCommits) > 0 {
+	if card.PendingAcceptance && !in.Acceptance {
+		return invalidf("请在交付中通过或退回")
+	}
+	if in.HumanDigest != "" {
+		comments, err := u.comment.ListByCard(ctx, card.ID)
+		if err != nil {
+			return err
+		}
+		if HumanDigest(comments) != in.HumanDigest {
+			return ErrCardVersionConflict
+		}
+	}
+	if in.NoCode && (len(in.MergedCommits) != 0 || card.Branch != "" && ext == "") {
+		return invalidf("有关联分支的任务不能跳过合并")
+	}
+	if len(in.MergedCommits) > 0 || in.NoCode {
 		if err := u.checkReviewedMerge(ctx, actor, card, from, to, in); err != nil {
 			return err
 		}
 		card.MergedCommits = in.MergedCommits
+		card.PendingAcceptance = true
+		to = from
+	} else if to.IsDone && !in.Acceptance && card.dedicatedDevelopment() {
+		return invalidf("请先完成技术审查并交付")
 	}
 	if _, _, err := u.addComment(ctx, actor, card, summary, ext); err != nil {
 		return err
@@ -80,6 +99,7 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 	return u.handOver(ctx, actor, card, from, to, in)
 }
 
+var fullCommit = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 var shortCommit = regexp.MustCompile(`^[0-9a-f]{6}$`)
 
 // finishSummary 把合并提交一并写入审查评论，和卡片的状态使用同一份数据。
@@ -116,7 +136,7 @@ func (u *unit) checkReviewedMerge(ctx context.Context, actor Actor, card *Card, 
 	if from.IsDone || !to.IsDone || from.NextColumnID != to.ID {
 		return invalidf("记录合并时目标必须是审查列的下一列且标记为完成")
 	}
-	if in.Branch != "" || !strings.HasPrefix(card.Branch, "slate/"+strings.ToLower(card.Key)+"-") {
+	if in.Branch != "" || !in.NoCode && !strings.HasPrefix(card.Branch, "slate/"+strings.ToLower(card.Key)+"-") {
 		return invalidf("只能记录卡片已有的专属 Slate 分支")
 	}
 	engineers, err := u.engineer.ListByBoard(ctx, card.BoardID)

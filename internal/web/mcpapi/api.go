@@ -41,6 +41,7 @@ const (
 
 // API 持有看板业务入口与 HTTP 会话共用的资源通知器。
 type API struct {
+	window   *contextWindow
 	core     kanban.Core
 	version  string
 	notifier *notifier
@@ -88,6 +89,7 @@ func (a API) Handler() http.Handler {
 // newServer 为每个逻辑会话创建一个 Server。SDK 的注册表属于 Server，
 // 因此在一个会话披露管理工具不会改变同名 agent 的其他会话。
 func (a API) newServer(v view) *mcp.Server {
+	a.window = &contextWindow{}
 	var s *mcp.Server
 	caps := &mcp.ServerCapabilities{Logging: &mcp.LoggingCapabilities{}}
 	caps.AddExtension(skills.ExtensionID, nil)

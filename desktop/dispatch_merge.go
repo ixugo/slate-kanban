@@ -38,14 +38,17 @@ func approvalLine(base, head string) string {
 }
 
 // reviewedMergeBase 判断审查通过的分支是否需要由桌面端合并，需要时返回审查范围的起点。
-// 只有专属分支（slate/<编号>-xxx）才合并；起点取项目当前分支与任务分支的共同祖先。
+// 只有专属分支才合并。审查范围使用原目标和任务头的共同祖先。
 // 分支没有领先的提交（例如只回复评论的任务，或已经合入）时不需要合并，返回 false。
-func reviewedMergeBase(ctx context.Context, project, key, branch, head string) (string, bool, error) {
+func reviewedMergeBase(ctx context.Context, project, key, branch, head, target string) (string, bool, error) {
 	pattern := regexp.MustCompile(`^slate/` + regexp.QuoteMeta(strings.ToLower(key)) + `-[a-z0-9][a-z0-9-]*$`)
 	if !pattern.MatchString(branch) {
+		if target != "" {
+			return "", false, errors.New("task branch is not owned by this card")
+		}
 		return "", false, nil
 	}
-	base, err := gitOutput(ctx, project, "merge-base", "HEAD", head)
+	base, err := gitOutput(ctx, project, "merge-base", "refs/heads/"+target, head)
 	if err != nil {
 		return "", false, err
 	}
@@ -56,12 +59,32 @@ func reviewedMergeBase(ctx context.Context, project, key, branch, head string) (
 	return base, ahead != "0", nil
 }
 
+// Bind approval to the full OIDs and reviewed requirements. Claim and
+// release change the version, so version alone cannot authorize a retry.
+func approvalProof(c *kanban.CardDetail, base, head string) string {
+	raw, _ := json.Marshal([]any{c.Title, c.Description, c.Tags, c.ColumnInstruction, c.Dependencies, kanban.HumanDigest(c.Comments), c.Branch, c.TargetBranch, c.BaseSHA, c.Iteration, base, head})
+	return cardDescriptionHash(string(raw))
+}
+func validApproval(c *kanban.CardDetail, id int64, base, head string) bool {
+	for _, comment := range c.Comments {
+		if comment.ID != id {
+			continue
+		}
+		var fields map[string]string
+		return json.Unmarshal([]byte(comment.Ext), &fields) == nil && fields[markerExtKey] == reviewApproved && fields["proof"] == approvalProof(c, base, head)
+	}
+	return false
+}
+
 // pendingApproval 找出还没合并的审查通过评论。从最新的评论往回找：
-// 人的评论和桌面端写的"合并被挡住"说明不影响审批；遇到别的桌面端标记
+// 新人工评论使审批失效，桌面端的阻断说明不影响审批；遇到别的桌面端标记
 // （研发交接、重新审查、中断说明等）说明审批已经被后续流程取代，返回 false。
 func pendingApproval(card *kanban.CardDetail) (id int64, base, head string, ok bool) {
 	for i := len(card.Comments) - 1; i >= 0; i-- {
 		comment := card.Comments[i]
+		if comment.AuthorKind == string(kanban.ActorHuman) {
+			return 0, "", "", false
+		}
 		if comment.AuthorKind != string(kanban.ActorAgent) {
 			continue
 		}
@@ -103,24 +126,37 @@ func rebaseTarget(card *kanban.CardDetail) string {
 }
 
 // completeReviewPassed 处理审查通过的结论：需要合并的分支先留下带审批行的评论再合并，
-// 不需要合并的任务沿用原来的做法，留证据后直接移入完成列。
+// 无代码任务保留技术结论并进入待用户验收。
 func (d *dispatchRun) completeReviewPassed(ctx context.Context, job dispatchJob, card *kanban.CardDetail, summary, head string, text desktopText, baseline **dispatchBlock) error {
-	base, merge, err := reviewedMergeBase(ctx, job.project, card.Key, card.Branch, head)
+	if strings.HasPrefix(card.Branch, "slate/"+strings.ToLower(card.Key)+"-") {
+		if err := checkIntegrationTarget(ctx, job.project, card); err != nil {
+			return d.recordMergeFailure(ctx, job, err, text)
+		}
+	}
+	base, merge, err := reviewedMergeBase(ctx, job.project, card.Key, card.Branch, head, card.TargetBranch)
 	if err != nil {
 		return d.recordDispatchFailure(ctx, job, err, text, baseline)
 	}
 	if !merge {
-		if _, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, summary, markerExt(completedReview)); err != nil {
-			return err
+		_, err := d.core.FinishCardWithExt(ctx, job.actor(), job.id, kanban.FinishCardInput{NoCode: true, Summary: summary, Version: &card.Version, HumanDigest: kanban.HumanDigest(card.Comments)}, markerExt(completedReview))
+		// A report-only iteration has no Git receipt. Release its dedicated
+		// clean checkout without force, preserving the branch and local files.
+		if err == nil && head == card.BaseSHA && card.BaseSHA != "" {
+			if dir, e := dispatchExistingWorktree(ctx, job.project, card.Key, card.Branch); e == nil {
+				if status, e := gitOutput(ctx, dir, "status", "--porcelain", "--ignored", "--untracked-files=all"); e == nil && status == "" {
+					if _, e := gitOutput(ctx, job.project, "worktree", "remove", "--", dir); e != nil {
+						slog.Warn("report worktree retained", "card", card.Key, "error", e)
+					}
+				}
+			}
 		}
-		_, err := d.core.MoveCard(ctx, job.actor(), job.id, kanban.MoveCardInput{ColumnID: job.flow.done})
 		return err
 	}
-	comment, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, summary+"\n\n"+approvalLine(base, head), markerExt(reviewApproved))
+	comment, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, summary+"\n\n"+approvalLine(base, head), fmt.Sprintf(`{%q:%q,"proof":%q}`, markerExtKey, reviewApproved, approvalProof(card, base, head)))
 	if err != nil {
 		return err
 	}
-	return d.integrateApproved(ctx, job, comment.ID, base, head, text)
+	return d.integrateApproved(ctx, job, comment.ID, base, head, text, card)
 }
 
 // resumeApproved 在任务带着未合并的审批回到审查列时，不重新审查，直接重试合并。
@@ -130,30 +166,52 @@ func (d *dispatchRun) resumeApproved(ctx context.Context, job dispatchJob, card 
 	if !ok || card.Branch == "" {
 		return false, nil
 	}
+	if err := checkIntegrationTarget(ctx, job.project, card); err != nil {
+		return true, d.recordMergeFailure(ctx, job, err, text)
+	}
 	head, err := gitOutput(ctx, job.project, "rev-parse", "--verify", "refs/heads/"+card.Branch+"^{commit}")
 	if err != nil || !strings.HasPrefix(head, head6) {
 		return false, nil
 	}
-	base, merge, err := reviewedMergeBase(ctx, job.project, card.Key, card.Branch, head)
-	if err != nil || !merge || !strings.HasPrefix(base, base6) {
+	base, merge, err := reviewedMergeBase(ctx, job.project, card.Key, card.Branch, head, card.TargetBranch)
+	if err != nil || !merge || !strings.HasPrefix(base, base6) || !validApproval(card, id, base, head) {
 		return false, nil
 	}
-	return true, d.integrateApproved(ctx, job, id, base, head, text)
+	return true, d.integrateApproved(ctx, job, id, base, head, text, card)
 }
 
-// integrateApproved 用内置脚本把审查过的提交合入项目当前分支，再带着合并提交把任务移入完成列。
+// integrateApproved 用内置脚本把审查过的提交合入原目标，再记录合并并等待用户验收。
 // 合并不动用模型：脚本先在临时工作树里逐个 cherry-pick，成功后才快进项目分支；
 // 主工作区有未提交修改等问题会原样保留现场，只在卡片上说明原因。
 // 提交有冲突时，把任务退回「进行中」，让研发变基并解决冲突，之后重新审查再合并。
-func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, approval int64, base, head string, text desktopText) error {
+func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, approval int64, base, head string, text desktopText, expected *kanban.CardDetail) error {
 	card, err := d.checkJob(ctx, job)
 	if err != nil {
 		return err
 	}
+	if expected.Version != card.Version || !sameHumanComments(expected.Comments, card.Comments) {
+		return errDispatchPlanSuperseded
+	}
+	if err := checkIntegrationTarget(ctx, job.project, card); err != nil {
+		return d.recordMergeFailure(ctx, job, err, text)
+	}
 	// 合并发布期间不能被取消打断，否则可能留下半截状态；脚本自带的回执保证重启后能续办。
 	run, stop := context.WithTimeout(context.WithoutCancel(ctx), integrateTimeout)
 	defer stop()
-	output, err := runIntegrate(run, job.project, card, approval, "apply", "--base", base, "--reviewed-head", head)
+	recheck := func() error {
+		latest, err := d.checkJob(run, job)
+		if err != nil {
+			return err
+		}
+		if latest.Version != card.Version || !validApproval(latest, approval, base, head) {
+			return errDispatchPlanSuperseded
+		}
+		if current, _, _, ok := pendingApproval(latest); !ok || current != approval {
+			return errDispatchPlanSuperseded
+		}
+		return nil
+	}
+	output, err := runIntegrateChecked(run, job.project, card, approval, recheck, "apply", "--base", base, "--reviewed-head", head)
 	if err != nil {
 		return d.recordMergeFailure(ctx, job, err, text)
 	}
@@ -169,7 +227,7 @@ func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, ap
 	finalize, stopFinalize := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer stopFinalize()
 	merged, err := d.core.FinishCardWithExt(finalize, job.actor(), job.id, kanban.FinishCardInput{
-		Summary: text.dispatchMerged, MergedCommits: receipt.MergedCommits, Version: &card.Version,
+		HumanDigest: kanban.HumanDigest(card.Comments), Summary: text.dispatchMerged, MergedCommits: receipt.MergedCommits, Version: &card.Version,
 	}, markerExt(completedReview))
 	if err != nil {
 		return err

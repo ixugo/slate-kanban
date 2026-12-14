@@ -24,7 +24,7 @@ export function CardDelivery({card,columns,events,renderCardReference,onRaw}:{ca
   const summary=deliverySummary(card,events)
   const col=columns.find(c=>c.id===card.column_id)
   const review=isDeliveryReview(col,columns)&&!card.archived_at
-  const merging=card.branch.startsWith('slate/'+card.key.toLowerCase()+'-')
+  const merging=!card.done&&!card.pending_acceptance&&card.branch.startsWith('slate/'+card.key.toLowerCase()+'-')
   const manualMerge=merging&&(card.human_only||card.human_gate||!!col?.human_gate)
   const pendingMerge=review&&merging&&latestDeliveryDecision(card.comments,events)==='approved_pending_merge'
   const mutate=useMutation({
@@ -41,8 +41,9 @@ export function CardDelivery({card,columns,events,renderCardReference,onRaw}:{ca
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="flex items-center gap-2 text-body font-semibold"><ClipboardCheckIcon className="size-5"/>{t('delivery.title')}</h3>
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant={card.done?'default':'outline'}>{t(card.done?'delivery.delivered':pendingMerge?'delivery.pendingMerge':'delivery.awaiting')}</Badge>
-        {review&&<>
+        {card.target_branch&&<code title={card.base_sha} className="text-xs">{card.target_branch} · {card.base_sha?.slice(0,8)}</code>}
+        <Badge variant={card.done?'default':'outline'}>{t(card.done?'delivery.delivered':merging?'delivery.pendingMerge':'delivery.awaiting')}</Badge>
+        {review&&(!merging||manualMerge)&&<>
           <Button size="sm" variant="outline" disabled={card.claim_active} onClick={()=>open('return')}><CornerUpLeftIcon/>{t('delivery.return')}</Button>
           <Button size="sm" disabled={card.claim_active||pendingMerge||manualMerge} onClick={()=>open('approve')}><CheckCircle2Icon/>{t('delivery.approve')}</Button>
         </>}

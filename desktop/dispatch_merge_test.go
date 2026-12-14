@@ -37,7 +37,7 @@ func newMergeTestCard(t *testing.T, core kanban.Core, human kanban.Actor, board 
 		t.Fatal(err)
 	}
 	branch := "slate/" + strings.ToLower(card.Key) + "-task"
-	card, err = core.UpdateCard(t.Context(), human, card.ID, kanban.UpdateCardInput{Branch: &branch})
+	card, err = core.UpdateCard(t.Context(), human, card.ID, kanban.UpdateCardInput{Branch: &branch, TargetBranch: mergeTestGit(t, board.ProjectPath, "branch", "--show-current"), BaseSHA: mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD"), Version: &card.Version})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestDesktopDispatchReviewIntegratesApprovedBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	head := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
-	if got.ColumnID != flow.done || !slices.Equal(got.MergedCommits, []string{head[:6]}) || got.ClaimActive {
+	if !got.PendingAcceptance || got.Done || !slices.Equal(got.MergedCommits, []string{head[:6]}) || got.ClaimActive {
 		t.Fatalf("want integrated completion, got column=%d merged=%v claim=%v", got.ColumnID, got.MergedCommits, got.ClaimActive)
 	}
 	if calls.Load() != 1 || head == mainBefore || mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD^") != mainBefore {
@@ -122,7 +122,7 @@ func TestDesktopDispatchReviewRetainsDirtyMainAndResumes(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err = core.GetCardDetail(t.Context(), card.ID)
-	if err != nil || got.ColumnID != flow.done || len(got.MergedCommits) != 1 || calls.Load() != 1 {
+	if err != nil || !got.PendingAcceptance || got.Done || len(got.MergedCommits) != 1 || calls.Load() != 1 {
 		t.Fatalf("approved merge was not resumed without another model call: %v, %v, calls=%d", got, err, calls.Load())
 	}
 }
@@ -164,7 +164,7 @@ func TestDesktopDispatchReviewResumesPublishedReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err = core.GetCardDetail(t.Context(), card.ID)
-	if err != nil || got.ColumnID != flow.done || !slices.Equal(got.MergedCommits, []string{published[:6]}) || calls.Load() != 1 ||
+	if err != nil || !got.PendingAcceptance || got.Done || !slices.Equal(got.MergedCommits, []string{published[:6]}) || calls.Load() != 1 ||
 		mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD") != published {
 		t.Fatalf("published approval was not resumed exactly once: %v, %v, calls=%d", got, err, calls.Load())
 	}
@@ -234,7 +234,7 @@ func TestDesktopDispatchConflictIsResolvedByRebaseAndMerged(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err = core.GetCardDetail(t.Context(), card.ID)
-	if err != nil || got.ColumnID != flow.done || len(got.MergedCommits) != 1 {
+	if err != nil || !got.PendingAcceptance || got.Done || len(got.MergedCommits) != 1 {
 		t.Fatalf("resolved branch was not merged: %v, %v", got, err)
 	}
 	if data, err := os.ReadFile(filepath.Join(board.ProjectPath, "feature.txt")); err != nil || string(data) != "branch\n" {
@@ -253,7 +253,7 @@ func TestDesktopDispatchReviewSkipsIntegrationWithoutNewCommits(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := core.GetCardDetail(t.Context(), card.ID)
-	if err != nil || got.ColumnID != flow.done || len(got.MergedCommits) != 0 {
+	if err != nil || !got.PendingAcceptance || got.Done || len(got.MergedCommits) != 0 {
 		t.Fatalf("task without commits should complete without a merge record: %v, %v", got, err)
 	}
 }
@@ -316,7 +316,7 @@ func TestDesktopDispatchMergeReceiptSurvivesStop(t *testing.T) {
 		t.Fatal("fixture did not stop dispatch while recording receipt")
 	}
 	got, err := core.GetCardDetail(t.Context(), card.ID)
-	if err != nil || !got.Done || len(got.MergedCommits) == 0 {
+	if err != nil || !got.PendingAcceptance || got.Done || len(got.MergedCommits) == 0 {
 		t.Fatalf("missing merge receipt: %+v, %v", got, err)
 	}
 	if _, err := os.Stat(source); !os.IsNotExist(err) {

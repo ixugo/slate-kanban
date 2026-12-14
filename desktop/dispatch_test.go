@@ -166,7 +166,7 @@ func TestDesktopDispatchRunsDevelopmentThenReview(t *testing.T) {
 	waitDesktopCheck(t, func() bool {
 		got, err := core.GetCardDetail(ctx, card.ID)
 		// A passed review completes the card; the review evidence stays as a comment.
-		return err == nil && got.ColumnID == flow.done && !got.ClaimActive &&
+		return err == nil && got.PendingAcceptance && !got.Done && !got.ClaimActive &&
 			strings.Contains(got.Description, "- [x] Implementation") && lastDesktopMarker(got) == completedReview
 	})
 	if got := calls.Load(); got != 4 {
@@ -945,8 +945,8 @@ exit 1`,
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.ClaimActive || got.ColumnID != flow.dev || got.Branch != "" {
-				t.Fatalf("expected unclaimed, unchanged development task: %+v", got.Card)
+			if got.ClaimActive || got.ColumnID != flow.dev || tt.worktree != (got.Branch == "") {
+				t.Fatalf("expected unclaimed, safely prepared development task: %+v", got.Card)
 			}
 			if len(got.Comments) == 0 {
 				t.Fatal("expected a preparation failure comment")
@@ -1626,7 +1626,7 @@ func TestDesktopDispatchReviewOutcomeMovesCard(t *testing.T) {
 		outcome string
 		column  func(dispatchFlow) int64
 	}{
-		{"passed", func(f dispatchFlow) int64 { return f.done }},
+		{"passed", func(f dispatchFlow) int64 { return f.review }},
 		{"waiting", func(f dispatchFlow) int64 { return f.inbox }},
 	} {
 		t.Run(tt.outcome, func(t *testing.T) {
@@ -1662,7 +1662,7 @@ func TestDesktopDispatchReviewOutcomeMovesCard(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := core.GetCardDetail(ctx, card.ID)
-			if err != nil || !formal || got.ColumnID != tt.column(flow) || got.ClaimActive ||
+			if err != nil || !formal || got.ColumnID != tt.column(flow) || got.PendingAcceptance != (tt.outcome == "passed") || got.ClaimActive ||
 				lastDesktopMarker(got) != completedReview || lastDesktopComment(got) != "Evidence" {
 				t.Fatalf("unexpected review result: formal=%v column=%d claim=%v err=%v", formal, got.ColumnID, got.ClaimActive, err)
 			}
@@ -1720,7 +1720,7 @@ func TestDesktopDispatchReviewRunsAgainWhenHumanRequeues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if formal.Load() != 2 || got.ColumnID != flow.done || got.ClaimActive {
+	if formal.Load() != 2 || !got.PendingAcceptance || got.Done || got.ClaimActive {
 		t.Fatalf("unexpected second review: formal=%d column=%d claim=%v", formal.Load(), got.ColumnID, got.ClaimActive)
 	}
 }
@@ -1752,7 +1752,7 @@ func TestDesktopDispatchReviewPullsCardParkedByOlderVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if formal.Load() != 1 || got.ColumnID != flow.done || got.ClaimActive {
+	if formal.Load() != 1 || !got.PendingAcceptance || got.Done || got.ClaimActive {
 		t.Fatalf("unexpected pulled review: formal=%d column=%d claim=%v", formal.Load(), got.ColumnID, got.ClaimActive)
 	}
 }
@@ -2007,7 +2007,7 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 			want: []string{
 				"Outcome must be ready or reported.", "posts your summary on the card as a comment",
 				"a shell command like date", "Return " + outcomeReported, "ready or reported result, items has one Markdown checkbox",
-				"only after a new commit", "Do not return " + outcomeReady, "proposal without implementation",
+				"for the desktop to commit", "Do not return " + outcomeReady, "proposal without implementation",
 			},
 			missing: []string{"Outcome must be plan."},
 		},

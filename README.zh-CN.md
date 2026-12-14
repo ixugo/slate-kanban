@@ -4,6 +4,8 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md)
 
+[任务分支、合并与交付验收、MCP 增量读取](docs/dispatch-context.md)
+
 ## 安装
 
 1. 打开[最新 release](https://github.com/ixugo/slate-kanban/releases/latest)，下载对应系统的包：

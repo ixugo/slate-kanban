@@ -154,6 +154,10 @@ export interface Card {
   claim_engineer_id: number
   branch: string
   /** 审查 agent 记录的主工作区合并提交前六位；没有合并记录时省略 */
+  pending_acceptance?: boolean
+  target_branch?: string
+  base_sha?: string
+  iteration?: number
   merged_commits?: string[]
   url: string
   /** 乐观锁版本号 */

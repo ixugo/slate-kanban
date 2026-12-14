@@ -307,15 +307,55 @@ func historyBatches(candidates []historyCandidate) ([][]historyCandidate, error)
 	return batches, nil
 }
 
-// retrieveHistory 只读整板数据库快照，先用宿主提取词，再按引用、依赖及关键词召回，最后甄别和验证来源。
-// 提取关键词及筛选都使用临时只读会话；不创建研发工作树、不发布计划，也不开始正式执行。
+// Resolve ordinary relationships locally. Only an oversized set of matching
+// evidence needs the read-only semantic filter and its source verification.
+var historyWord = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_]{4,}|[\p{Han}]{3,}`)
+
+func localHistory(card *kanban.CardDetail, cards []*kanban.ExportCard) (string, bool) {
+	words := historyWord.FindAllString(card.Title+" "+card.Description, -1)
+	for _, c := range card.Comments {
+		if c.AuthorKind == string(kanban.ActorHuman) {
+			words = append(words, historyWord.FindAllString(c.Body, -1)...)
+		}
+	}
+	for i, w := range words {
+		words[i] = strings.TrimPrefix(w, "和")
+	}
+	candidates := recallHistory(card, cards, words)
+	// Direct links include the entire evidence. For fuzzy matches send only
+	// matching sources, with their original IDs, without inventing findings.
+	for i := range candidates {
+		c := &candidates[i]
+		if !strings.HasPrefix(c.Matches[0], "keyword: ") {
+			continue
+		}
+		matches := func(text string) bool {
+			return slices.ContainsFunc(c.Matches, func(term string) bool {
+				return strings.Contains(strings.ToLower(text), strings.TrimPrefix(term, "keyword: "))
+			})
+		}
+		if !matches(c.Card.Description) {
+			c.Card.Description = ""
+		}
+		c.Card.Comments = slices.DeleteFunc(c.Card.Comments, func(c historyComment) bool { return !matches(c.Body) })
+	}
+	if len(candidates) == 0 {
+		return "[]", true
+	}
+	raw, err := json.Marshal(candidates)
+	return string(raw), err == nil && len(raw) <= historyBatchBytes
+}
+
 func (d *dispatchRun) retrieveHistory(ctx context.Context, job dispatchJob, card *kanban.CardDetail) (string, error) {
-	board, err := d.core.ExportBoard(ctx, job.actor(), card.BoardID)
+	board, err := d.historySnapshot(ctx, job, card.BoardID)
 	if err != nil {
 		return "", err
 	}
 	if !slices.ContainsFunc(board.Cards, func(other *kanban.ExportCard) bool { return other.BoardID == card.BoardID && other.ID != card.ID }) {
 		return "[]", nil
+	}
+	if local, ok := localHistory(card, board.Cards); ok {
+		return local, nil
 	}
 	current, err := json.Marshal(historyCardOf(card.CardView, card.Comments))
 	if err != nil {

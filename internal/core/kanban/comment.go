@@ -77,7 +77,7 @@ func (c Core) AddCommentWithExt(ctx context.Context, actor Actor, cardID int64, 
 		if err != nil {
 			return err
 		}
-		// 先续租再写评论：租约到期后重新开始的那两条事件要排在评论前面
+		// 仅有效持有者可以顺延租约。
 		if err := u.saveRenewedLease(ctx, actor, card); err != nil {
 			return err
 		}
@@ -189,7 +189,7 @@ func (c Core) DeleteComment(ctx context.Context, actor Actor, commentID int64) e
 
 // saveRenewedLease 持有者在自己的任务下写评论时顺延租约并保存。
 // 租约一直有效时，续租不改变任务内容，所以不涨版本号也不写事件；
-// 租约已经到期则按新的领取处理（事件由 renewLease 写好），保存时涨版本号。
+// 租约过期时需要重新领取。
 func (u *unit) saveRenewedLease(ctx context.Context, actor Actor, card *Card) error {
 	renewal, err := u.renewLease(ctx, actor, card)
 	if err != nil {
@@ -200,8 +200,7 @@ func (u *unit) saveRenewedLease(ctx context.Context, actor Actor, card *Card) er
 		if err := u.card.Save(ctx, card); err != nil {
 			return wrapDB("顺延租约", err)
 		}
-	case leaseRestarted:
-		return u.saveCard(ctx, actor, card)
+
 	}
 	return nil
 }

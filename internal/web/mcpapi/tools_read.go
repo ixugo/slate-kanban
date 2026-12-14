@@ -2,6 +2,7 @@ package mcpapi
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -10,6 +11,7 @@ import (
 
 // boardIn 是 get_board 的入参。
 type boardIn struct {
+	contextCursor
 	BoardID            int64 `json:"board_id" jsonschema:"看板编号"`
 	IncludeWatchPrompt *bool `json:"include_watch_prompt,omitempty" jsonschema:"缺省返回守候说明；传 false 省略"`
 }
@@ -83,7 +85,7 @@ func (a API) registerReadTools(s *mcp.Server, v view) {
 	}, a.listCards)
 	register(s, spec{
 		name: "get_card", kind: kindRead,
-		desc: "读取任务全文、评论、依赖和列指令。按最新评论及列指令处理。",
+		desc: "读取任务或上下文差量。领取已含详情，评论变动独立于版本。",
 	}, a.getCard)
 }
 
@@ -117,12 +119,18 @@ func (a API) listBoards(ctx context.Context, _ kanban.Actor, in listBoardsIn) (a
 }
 
 // getBoard 返回看板、列和规则，列里带着给 agent 的指令，并附上这个看板的守候提示词 watch_prompt。
-func (a API) getBoard(ctx context.Context, _ kanban.Actor, in boardIn) (any, error) {
+func (a API) getBoard(ctx context.Context, actor kanban.Actor, in boardIn) (any, error) {
 	detail, err := a.core.GetBoard(ctx, in.BoardID)
 	if err != nil {
 		return nil, err
 	}
 	out := boardOut{BoardDetail: kanban.WithEffectivePrompts(detail)}
+	if in.Delta || in.Cursor != "" {
+		return a.difference(actor, fmt.Sprintf("board:%d", in.BoardID), in.Cursor, struct {
+			*kanban.BoardDetail
+			SkillDigest string `json:"skill_digest"`
+		}{out.BoardDetail, skillVersion}, []string{"id"}, nil)
+	}
 	if in.IncludeWatchPrompt == nil || *in.IncludeWatchPrompt {
 		if skillsAware(ctx) {
 			out.WatchPrompt = skillWatchPromptOf(detail)
@@ -143,10 +151,37 @@ func (a API) listCards(ctx context.Context, _ kanban.Actor, in listCardsIn) (any
 }
 
 // getCard 返回任务的完整信息：全文、评论、依赖和所在列的指令，并附上「任务不清楚先反馈」的提示。
-func (a API) getCard(ctx context.Context, _ kanban.Actor, in cardIn) (any, error) {
+type readCardIn struct {
+	cardIn
+	contextCursor
+	CommentID int64  `json:"comment_id,omitempty" jsonschema:"按本卡评论 ID 取原始证据"`
+	Limit     int    `json:"comment_limit,omitempty" jsonschema:"与 after_id 同用的评论分页条数"`
+	AfterID   *int64 `json:"after_id,omitempty" jsonschema:"仅取此评论 ID 之后的评论；同步删除用 context_cursor"`
+}
+
+func (a API) getCard(ctx context.Context, actor kanban.Actor, in readCardIn) (any, error) {
 	detail, err := a.core.GetCardDetail(ctx, in.CardID)
 	if err != nil {
 		return nil, err
 	}
-	return withNotice(detail), nil
+	if in.CommentID != 0 {
+		for _, c := range detail.Comments {
+			if c.ID == in.CommentID {
+				return c, nil
+			}
+		}
+		return nil, kanban.ErrInvalidInput.WithMsg("任务中找不到该评论")
+	}
+	if in.AfterID != nil {
+		i := 0
+		for i < len(detail.Comments) && detail.Comments[i].ID <= *in.AfterID {
+			i++
+		}
+		end := len(detail.Comments)
+		if in.Limit > 0 && in.Limit < end-i {
+			end = i + in.Limit
+		}
+		return map[string]any{"id": detail.ID, "has_more": end < len(detail.Comments), "comments": detail.Comments[i:end], "human_digest": kanban.HumanDigest(detail.Comments)}, nil
+	}
+	return a.cardResult(actor, in.contextCursor, detail)
 }

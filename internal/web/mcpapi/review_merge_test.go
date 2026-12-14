@@ -1,6 +1,7 @@
 package mcpapi_test
 
 import (
+	"slate-kanban/internal/core/kanban"
 	"strings"
 	"testing"
 )
@@ -34,7 +35,7 @@ func TestFinishReviewedMerge(t *testing.T) {
 	fails(t, call(t, reviewer, "finish_card", input), "ErrCardVersionConflict")
 	input["version"] = updated["version"]
 	done := ok(t, reviewer, "finish_card", input).Data
-	if done["done"] != true || done["claimed_by"] != "" {
+	if done["done"] != false || done["pending_acceptance"] != true || done["claimed_by"] != "" {
 		t.Fatalf("合并记录应随完成流转保存: %v", done)
 	}
 	full := ok(t, admin, "get_card", id).Data
@@ -46,7 +47,12 @@ func TestFinishReviewedMerge(t *testing.T) {
 	if len(comments) != 1 || !strings.Contains(comments[0]["body"].(string), "`abc123`, `def456`") {
 		t.Fatalf("合并提交应写进审查结论，失败请求不留评论: %v", comments)
 	}
-	ok(t, admin, "move_card", map[string]any{"card_id": c.ID, "column_id": b.doing})
+	fails(t, call(t, reviewer, "claim_card", id), "ErrCardHumanOnly")
+	v := int64(done["version"].(float64))
+	corrected, err := s.core.ReviewDelivery(t.Context(), humanActor, c.ID, kanban.DeliveryReviewInput{Decision: "return", Reason: "修正", Version: &v})
+	if err != nil || corrected.Iteration != 1 || corrected.Branch != "" || corrected.ColumnID != b.doing {
+		t.Fatal(corrected, err)
+	}
 	ok(t, admin, "move_card", map[string]any{"card_id": c.ID, "column_id": b.done})
 	if got := ok(t, admin, "get_card", id).Data; got["merged_commits"] != nil {
 		t.Fatalf("返工再手动完成不能沿用旧合并标记: %v", got)

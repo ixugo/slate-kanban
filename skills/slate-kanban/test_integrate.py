@@ -43,7 +43,7 @@ class IntegrationTest(unittest.TestCase):
 
     def write_card(self, source, *, merged=None, note=None, approval=77):
         self.card_json.write_text(json.dumps({
-            "id": 42, "key": KEY, "branch": BRANCH, "done": merged is not None,
+            "id": 42, "key": KEY, "branch": BRANCH, "target_branch": "dev", "base_sha": self.base, "done": merged is not None,
             "claim_active": merged is None, "merged_commits": merged,
             "comments": [{"id": approval, "author_kind": "agent",
                           "body": note or f"review passed\nSlate review: {self.base}..{source}"}],

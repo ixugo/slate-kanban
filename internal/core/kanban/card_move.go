@@ -13,6 +13,9 @@ func checkCardMovable(actor Actor, card *Card, now time.Time) error {
 	if err := checkCardUnarchived(card); err != nil {
 		return err
 	}
+	if actor.IsAgent() && card.ClaimedBy == actor.Name && !claimActive(card, now) {
+		return ErrNotHolder
+	}
 	if actor.IsAgent() && card.ClaimedBy != actor.Name && claimActive(card, now) {
 		return ErrCardClaimed.WithMsg("任务正被 " + card.ClaimedBy + " 持有，等它交接或释放之后再移动")
 	}
@@ -51,6 +54,9 @@ func (c Core) MoveCard(ctx context.Context, actor Actor, cardID int64, in MoveCa
 
 // moveCard 在事务里完成 MoveCard：检查权限、找出原列和目标列、计算新位置，再按换列或同列分别保存。
 func (u *unit) moveCard(ctx context.Context, actor Actor, card *Card, in MoveCardInput) error {
+	if card.PendingAcceptance {
+		return invalidf("请在交付中通过或退回")
+	}
 	now := u.now()
 	if err := checkCardMovable(actor, card, now); err != nil {
 		return err
@@ -65,6 +71,12 @@ func (u *unit) moveCard(ctx context.Context, actor Actor, card *Card, in MoveCar
 	from, to, err := u.resolveMove(ctx, card, in.ColumnID)
 	if err != nil {
 		return err
+	}
+	if keepClaim && (from.NextColumnID != to.ID || to.IsDone || from.HumanGate || to.HumanGate) {
+		return ErrInvalidInput
+	}
+	if !from.IsDone && to.IsDone && card.dedicatedDevelopment() {
+		return invalidf("请先完成技术审查并交付")
 	}
 	if err := u.checkHumanTransition(ctx, actor, card, from, to); err != nil {
 		return err
@@ -161,7 +173,11 @@ func (u *unit) commitMove(ctx context.Context, actor Actor, card *Card, from, to
 	if err != nil {
 		return err
 	}
+
 	if from.IsDone && !to.IsDone {
+		if card.BaseSHA != "" {
+			card.startCorrection()
+		}
 		card.MergedCommits = []string{}
 	}
 	if err := u.newRuleRun(card).moved(ctx, from.ID, to.ID, 0); err != nil {

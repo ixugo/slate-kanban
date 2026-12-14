@@ -2,7 +2,7 @@ package kanban_test
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -31,7 +31,7 @@ func (e *cardEnv) expiry(t *testing.T, id int64) time.Time {
 }
 
 // TestHolderUpdateRenewsLease 验证持有者改卡会顺延租约：比默认时长短的租约顺延到"现在加 30 分钟"，
-// 更长的租约保持不变（从不缩短）；租约已经过期但仍是持有者时，也会续上。
+// 更长的租约保持不变（从不缩短）；过期写入不得续租。
 func TestHolderUpdateRenewsLease(t *testing.T) {
 	ctx := context.Background()
 	e := newClaimEnv(t)
@@ -41,7 +41,7 @@ func TestHolderUpdateRenewsLease(t *testing.T) {
 	e.holdUntil(t, expired, "claude", claimNow.Add(-time.Hour))
 	title := "新标题"
 
-	for _, id := range []int64{short, long, expired} {
+	for _, id := range []int64{short, long} {
 		if _, err := e.core.UpdateCard(ctx, testAgent, id, kanban.UpdateCardInput{Title: &title}); err != nil {
 			t.Fatalf("持有者改卡失败: %v", err)
 		}
@@ -52,8 +52,8 @@ func TestHolderUpdateRenewsLease(t *testing.T) {
 	if got := e.expiry(t, long); !got.Equal(claimNow.Add(120 * time.Minute)) {
 		t.Errorf("长租约不应该被缩短，实际 %v", got)
 	}
-	if got := e.expiry(t, expired); !got.Equal(claimNow.Add(30 * time.Minute)) {
-		t.Errorf("已过期的持有者继续干活应该续上，实际 %v", got)
+	if _, err := e.core.UpdateCard(ctx, testAgent, expired, kanban.UpdateCardInput{Title: &title}); err == nil || !e.expiry(t, expired).Before(claimNow) {
+		t.Fatal("expired lease revived")
 	}
 }
 
@@ -118,68 +118,31 @@ func eventTypes(events []*kanban.Event) []string {
 	return types
 }
 
-// 租约到期后没人接手，原持有者回来继续写入：租约没有续上过，这是一次新的领取。
-// 先记租约到期，再记新的领取，最后才是评论或修改本身；%s 是事件发生时任务的标题。
-const (
-	wantLapsedPayload  = `{"agent":"claude","expired_at":"2026-11-17T11:00:00Z","key":"TST-1","title":"%s","why":"expired"}`
-	wantRestartPayload = `{"agent":"claude","engineer_id":0,"expires_at":"2026-11-17T12:30:00Z","key":"TST-1","title":"%s"}`
-)
-
-// TestHolderCommentAfterExpiryRecordsNewClaim 验证租约已经到期的持有者写评论：
-// 事件依次是租约到期、新的领取、评论；版本加一，租约从现在起重新算 30 分钟。
-func TestHolderCommentAfterExpiryRecordsNewClaim(t *testing.T) {
-	ctx := t.Context()
-	e := newClaimEnv(t)
-	c := e.card(t, colDoing, "任务")
-	e.holdUntil(t, c.ID, testAgent.Name, claimNow.Add(-time.Hour))
-	events := len(e.events(t))
-
-	if _, err := e.core.AddComment(ctx, testAgent, c.ID, "回来继续"); err != nil {
-		t.Fatalf("租约到期的持有者写评论失败: %v", err)
-	}
-	got := e.stored(t, c.ID)
-	if !got.ClaimExpiresAt.Equal(claimNow.Add(30*time.Minute)) || got.Version != c.Version+1 {
-		t.Fatalf("应该从现在起重新算 30 分钟租约，并按新领取涨版本: %+v", got)
-	}
-	after := e.events(t)[events:]
-	want := []string{kanban.EventCardReleased, kanban.EventCardClaimed, kanban.EventCommentAdded}
-	if types := eventTypes(after); !slices.Equal(types, want) {
-		t.Fatalf("事件顺序应该是 %v，实际 %v", want, types)
-	}
-	if after[0].Payload != fmt.Sprintf(wantLapsedPayload, "任务") || after[1].Payload != fmt.Sprintf(wantRestartPayload, "任务") {
-		t.Fatalf("租约到期或新领取的内容不对: %s / %s", after[0].Payload, after[1].Payload)
-	}
-	for _, ev := range after {
-		if ev.CardID != c.ID || ev.Actor != testAgent.Name {
-			t.Fatalf("事件应该记在持有者名下: %+v", ev)
+func TestExpiredCommentsCannotClaim(t *testing.T) {
+	for _, engineer := range []int64{0, 7} {
+		e := newClaimEnv(t)
+		c := e.card(t, colDoing, "任务")
+		expired := claimNow.Add(-time.Hour)
+		c.ClaimedBy, c.ClaimExpiresAt, c.ClaimEngineerID = testAgent.Name, &expired, engineer
+		if err := e.db.Card().Save(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
+		count := len(e.events(t))
+		_, err := e.core.AddComment(t.Context(), testAgent, c.ID, "回来继续")
+		if !errors.Is(err, kanban.ErrNotHolder) || len(e.events(t)) != count || !e.expiry(t, c.ID).Equal(expired) {
+			t.Fatal("expired comment revived a lease", err)
 		}
 	}
 }
 
-// TestHolderUpdateAfterExpiryRecordsNewClaim 验证租约已经到期的持有者改卡：
-// 事件依次是租约到期、新的领取、card.updated；改卡本来就涨一次版本，不会因为重新领取多涨。
-func TestHolderUpdateAfterExpiryRecordsNewClaim(t *testing.T) {
-	ctx := t.Context()
+func TestHolderUpdateAfterExpiryRejected(t *testing.T) {
 	e := newClaimEnv(t)
 	c := e.card(t, colDoing, "任务")
 	e.holdUntil(t, c.ID, testAgent.Name, claimNow.Add(-time.Hour))
-	events := len(e.events(t))
-	title := "新标题"
-
-	if _, err := e.core.UpdateCard(ctx, testAgent, c.ID, kanban.UpdateCardInput{Title: &title}); err != nil {
-		t.Fatalf("租约到期的持有者改卡失败: %v", err)
-	}
-	got := e.stored(t, c.ID)
-	if !got.ClaimExpiresAt.Equal(claimNow.Add(30*time.Minute)) || got.Version != c.Version+1 {
-		t.Fatalf("应该重新算 30 分钟租约，版本只涨一次: %+v", got)
-	}
-	after := e.events(t)[events:]
-	want := []string{kanban.EventCardReleased, kanban.EventCardClaimed, kanban.EventCardUpdated}
-	if types := eventTypes(after); !slices.Equal(types, want) {
-		t.Fatalf("事件顺序应该是 %v，实际 %v", want, types)
-	}
-	if after[0].Payload != fmt.Sprintf(wantLapsedPayload, title) || after[1].Payload != fmt.Sprintf(wantRestartPayload, title) {
-		t.Fatalf("租约到期或新领取的内容不对: %s / %s", after[0].Payload, after[1].Payload)
+	count := len(e.events(t))
+	_, err := e.core.UpdateCard(t.Context(), testAgent, c.ID, kanban.UpdateCardInput{Title: new("新标题")})
+	if err == nil || e.stored(t, c.ID).Version != c.Version || len(e.events(t)) != count {
+		t.Fatal("expired update should not write any change")
 	}
 }
 
@@ -197,32 +160,5 @@ func TestHolderUpdateWithinLeaseWritesNoClaimEvents(t *testing.T) {
 	}
 	if types := eventTypes(e.events(t)[events:]); !slices.Equal(types, []string{kanban.EventCardUpdated}) {
 		t.Fatalf("租约有效时只应该写 card.updated，实际 %v", types)
-	}
-}
-
-// TestHolderCommentAfterExpiryKeepsEngineer 验证带工程师名额的领取在到期后被续上时，
-// 新的领取事件沿用原来的工程师编号，名称留空（和普通 agent 的新领取一样，由事件的 actor 决定显示名）。
-func TestHolderCommentAfterExpiryKeepsEngineer(t *testing.T) {
-	ctx := t.Context()
-	e := newClaimEnv(t)
-	c := e.card(t, colDoing, "任务")
-	stored := e.stored(t, c.ID)
-	expired := claimNow.Add(-time.Hour)
-	stored.ClaimedBy, stored.ClaimExpiresAt, stored.ClaimEngineerID = testAgent.Name, &expired, 7
-	if err := e.db.Card().Save(ctx, stored); err != nil {
-		t.Fatal(err)
-	}
-	events := len(e.events(t))
-
-	if _, err := e.core.AddComment(ctx, testAgent, c.ID, "回来继续"); err != nil {
-		t.Fatal(err)
-	}
-	want := `{"agent":"claude","engineer_id":7,"engineer_name":"","expires_at":"2026-11-17T12:30:00Z","key":"TST-1","title":"任务"}`
-	after := e.events(t)[events:]
-	if len(after) < 2 || after[1].Type != kanban.EventCardClaimed || after[1].Payload != want {
-		t.Fatalf("第二条应该是带原来工程师编号的新领取，实际 %v，期望内容 %s", after, want)
-	}
-	if got := e.stored(t, c.ID); got.ClaimEngineerID != 7 {
-		t.Fatalf("工程师编号不应该丢: %+v", got)
 	}
 }

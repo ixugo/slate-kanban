@@ -6,7 +6,7 @@ import (
 )
 
 // 起步模板只在创建看板时使用一次：列名、指令和默认规则的名称按界面语言生成，
-// 之后全部是看板自己的数据，用户可以随意修改。所以这里的文案不会随版本升级而回头改动已有看板。
+// 升级时只替换指纹完全匹配的旧内置指令，保留用户定制。
 
 // textKind 标识起步模板里用到的是哪一段列文案。
 type textKind int
@@ -124,15 +124,15 @@ var templateTexts = map[string]localeTexts{
 			},
 			textTodo: {
 				Name:        "待办",
-				Instruction: "这一列的任务已确定但还没安排开始，由你（agent）管理：用 next_card（column_id 选这一列）从上到下领取，读完描述、评论和依赖。任务清楚且研发工程师有空闲名额（只数研发工程师，审查占用的不算）时，用 move_card 移到「进行中」，再在那里重新领取并开工（换列会结束这里的领取）；有几个空闲名额就一次移几个，名额满了才留在这一列排队，不要硬领。任务不明确，先在任务下留言写出疑问，再把任务移回「收件箱」等人回复，留在这一列会被马上又领到。不要在这一列派发子 agent，也不要把任务移进完成列。",
+				Instruction: "有空位先查进行中，再用 next_card 领取待办（只数研发工程师，审查占用的不算）。读领取结果，用 move_card 带 version 和 keep_claim_for_engineer_id 进入进行中。按 Slate Skill 处理权限或证据阻断。",
 			},
 			textDoing: {
 				Name:        "进行中",
-				Instruction: "这一列是研发区：只有这一列的任务才可以派发研发子 agent 处理。你作为调度者领取任务（next_card 或 claim_card，带上 engineer_id 拿到租约；任务已经在这一列就直接领取，不用移动），先读完任务的描述、评论和依赖，把任务原文按你的理解写成角色和提示词，交给子 agent 完成，自己不写具体代码。每个任务都由你先在项目目录之外建好独立的 git worktree 和分支（例如 git worktree add ../<项目目录名>-<任务key小写> -b slate/<key小写>-<英文标题>），再把 worktree 的绝对路径交给子 agent，要求它只在里面改动，测试通过后提交到这个分支，不合并、不推送；并发时（同时有两个及以上任务在做，或者还有别的调度 agent 在守候同一个看板）这一步必须由你主动做，绝不能让多个任务共用同一个目录。子 agent 先只读拟定研发方案并回传给你，你用 comment_card 代发到任务下，评论成功后才通知它开始开发。一个终端只跑一个调度 agent：你只负责领任务、建 worktree 和分支、派子 agent、收结果。并发按名册算：研发工程师有几位空闲，就一次领几个研发任务、同时派出各自的子 agent，不要领一个等它做完再领下一个；一个任务新开一个子 agent，不要把新任务交给做过别的任务的子 agent，只有同一个任务返工才继续用原来的。审查的名额另算，不占研发名额；人明确给了并发数就按人说的。任务不明确或遇到需要人拍板的问题，先在任务下留言写出疑问，再把任务移回「收件箱」等人回复，不要直接开始。领取后先对照任务内容用 update_card 调整标签：只能从看板已有的标签里挑（用 tag_ids），不要新建标签，没有合适的就不贴。做完调用 finish_card 之前，先用 update_card 在描述末尾补上「任务项」清单：每项一行，已实现的写成「- [x] 内容」，没做完的写成「- [ ] 内容」，让人看描述就知道实现了什么。做完后确认子 agent 的成果已经提交到分支，再调用 finish_card，写一段总结并填上分支名和链接，任务会自动进入下一列。任务是否完成不由你决定，不要把任务移进完成列。",
+				Instruction: "一个终端只跑一个调度 agent。并发按名册算，有几个空闲研发名额就一次领几个研发任务、同时派出各自的子 agent，一个任务新开一个子 agent。审查的名额另算，不占研发名额。工作区隔离必须由你主动做，绝不能让多个任务共用同一个目录。新建前按 Skill 固定主工作区当前分支或显式目标及完整 SHA，git worktree add 使用该 SHA，已有现场直接复用。用 comment_card 发布只读计划，评论成功后再开发、测试和提交。用 update_card 贴已有标签，不要新建标签，补「任务项」清单，再用 finish_card 交审，不自行合并或推送。",
 			},
 			textReview: {
 				Name:        "审查",
-				Instruction: "这一列是审查区：只有这一列的任务才可以派发审查子 agent 处理，审查只验收，不修改代码。任务在这一列就直接在这里领取并审查，不要先移到「进行中」：只有研发任务才在「进行中」处理，审查不通过需要返工时才放回去。领取任务后读完描述、评论、研发的交接总结和分支，把任务原文按你的理解写成审查要求，派子 agent 逐条对照验收、跑测试，必要时实际运行。子 agent 先只读拟定审查方案并回传给你，你用 comment_card 代发到任务下，评论成功后才通知它开始验收。用 comment_card 发布结论和证据：页面验收附实际截图，功能验收逐项勾选并写明依据（- [x] 通过，- [ ] 未通过或未验证）。缺少必要证据时写清原因，暂不判通过。通过：在任务下留言写出审查结论。适用本机专属 Slate 分支时，由调度 agent 按 Slate 技能第八节合并，记录提交后移到完成列并清理；其他任务直接移到完成列。不通过：在任务下留言写清楚哪里不对、怎么改，再把任务放回 agent 领取任务的那一列（通常是「进行中」），由研发返工。",
+				Instruction: "直接领取审查，不要先移到「进行中」。用 comment_card 发布独立只读方案，评论成功后开始验证，不改源码。comment_card 记录实际截图、命令和证据，逐项标明 - [x] 或 - [ ]。证据不足不得通过。技术退回到研发。通过后按 Slate Skill 安全合入原目标分支，finish_card 记录回执后等待用户在交付中验收，禁止提前完成。",
 			},
 			textDone: {
 				Name:        "交付",
@@ -149,15 +149,15 @@ var templateTexts = map[string]localeTexts{
 			},
 			textTodo: {
 				Name:        "待辦",
-				Instruction: "這一列的任務已確定但還沒安排開始。不要派發子 agent，不要領取，也不要自己移動任務；由人排好優先順序後拖到下一列。需要時可以留言補充分析。",
+				Instruction: "有空位先查進行中，再用 next_card 領取待辦。move_card 帶 version 和 keep_claim_for_engineer_id 進入研發。",
 			},
 			textDoing: {
 				Name:        "進行中",
-				Instruction: "這一列是研發區：只有這一列的任務才可以派發研發子 agent 處理。你作為調度者領取任務（next_card 或 claim_card），先讀完任務的描述、留言與相依項目，把任務原文依你的理解寫成角色與提示詞，交給子 agent 在專用 worktree 裡完成，自己不寫具體程式碼。先為這個任務建立專用 worktree 和分支。子 agent 先以唯讀方式擬定研發方案並回傳給你，由你用 comment_card 代為留言，留言成功後才通知它開始開發。同時進行的任務數不超過人告訴你的並行數（沒說就是 2）。任務不明確或遇到需要人決定的問題，先在任務下留言寫出疑問，再把任務移回「待辦」這類不領取的列等人回覆，不要直接開始。領取後先對照任務內容用 update_card 調整標籤：只能從看板已有的標籤裡挑（用 tag_ids），不要新建標籤，沒有合適的就不貼。做完呼叫 finish_card 之前，先用 update_card 在描述末尾補上「任務項」清單：每項一行，已實作的寫成「- [x] 內容」，沒做完的寫成「- [ ] 內容」，讓人看描述就知道實作了什麼。做完後呼叫 finish_card，寫一段總結並填上分支名稱與連結，任務會自動進入下一列。任務是否完成不由你決定，不要把任務移進完成列。",
+				Instruction: "依 Slate Skill 隔離工作區，git worktree add 使用主工作區目前分支或明確指定分支的完整 SHA，既有現場直接復用。唯讀方案以 comment_card 留言成功後開始開發、測試和提交。update_card 僅貼既有標籤，不要新建標籤，補「任務項」清單，再用 finish_card 交接審查。",
 			},
 			textReview: {
 				Name:        "審查",
-				Instruction: "這一列是審查區：只有這一列的任務才可以派發審查子 agent 處理，審查只驗收，不修改程式碼。領取任務後讀完描述、留言、研發的交接總結與分支，把任務原文依你的理解寫成審查要求，派子 agent 逐條對照驗收、跑測試，必要時實際執行。子 agent 先以唯讀方式擬定審查方案並回傳給你，由你用 comment_card 代為留言，留言成功後才通知它開始驗收。用 comment_card 發布結論與證據：頁面驗收附上實際畫面截圖，功能驗收逐項勾選並寫明依據（- [x] 通過，- [ ] 未通過或未驗證）。缺少必要證據時寫明原因，暫不判通過。通過：在任務下留言寫出審查結論。使用本機專屬 Slate 分支時，由調度 agent 按 Slate 技能第八節合併，記錄提交後移到完成列並清理；其他任務直接移到完成列。不通過：在任務下留言寫清楚哪裡不對、怎麼改，再把任務放回 agent 領取任務的那一列（通常是「進行中」），由研發返工。",
+				Instruction: "在審查欄領取，獨立唯讀方案以 comment_card 留言成功後驗證，不改程式碼。comment_card 記錄實際畫面截圖及 - [x] / - [ ] 證據，缺證據不通過。失敗退回研發。通過後依 Slate Skill 合入原目標分支，finish_card 記錄回執後等待使用者驗收。",
 			},
 			textDone: {
 				Name:        "交付",
@@ -174,15 +174,15 @@ var templateTexts = map[string]localeTexts{
 			},
 			textTodo: {
 				Name:        "To do",
-				Instruction: "Tasks here are confirmed but not scheduled to start. Do not dispatch sub-agents, do not claim them, and do not move tasks yourself; a person sets the priority and drags them to the next column. You may leave a comment with extra analysis if it helps.",
+				Instruction: "With development capacity, check active work then claim via next_card. Move to development with version and keep_claim_for_engineer_id.",
 			},
 			textDoing: {
 				Name:        "In progress",
-				Instruction: "This is the development column: only tasks here may be handed to development sub-agents. As the dispatcher, claim a task (next_card or claim_card), read its description, comments and dependencies first, then write a role and prompt from the original task as you understand it and hand it to a sub-agent that works in the dedicated worktree; do not write the code yourself. Create a dedicated worktree and branch for the task before dispatch. The sub-agent first inspects the task without editing and sends you a development plan. Post it to the task with comment_card and tell the sub-agent to start development only after the comment is saved. Keep the number of tasks in progress within the concurrency a person gave you (2 if none was given). If the task is unclear or needs a human decision, leave a comment with your questions first, then move the task back to a column that agents do not pick up from, such as “To do”, and wait for a reply instead of starting. After claiming a task, adjust its tags to match the content with update_card: pick only from the tags that already exist on the board (use tag_ids) and do not create new tags; if none fits, leave it untagged. Before calling finish_card, use update_card to append a list of task items to the end of the description, one per line, written as \"- [x] what was done\" or \"- [ ] what is left\", so people can see what was implemented from the description alone. When done, call finish_card with a summary plus the branch name and links; the task moves to the next column automatically. Whether the task is complete is not your call: never move a task into the Done column.",
+				Instruction: "Use the Slate Skill to isolate work. Run git worktree add at the full SHA of the explicit target or current project branch. Resume existing work. Post the plan via comment_card. Implement, test and commit only after the comment is saved with the read-only plan. Use update_card for existing tags (do not create new tags) and the list of task items, then finish_card for review.",
 			},
 			textReview: {
 				Name:        "Review",
-				Instruction: "This is the review column: only tasks here may be handed to review sub-agents, and review only checks the work and never edits code. After claiming a task, read its description, comments, the developer's hand-over summary and the branch, write review requirements from the original task as you understand it, and have a sub-agent verify each point, run the tests and run the code when needed. The sub-agent first inspects the task without editing and sends you a review plan. Post it to the task with comment_card and tell the sub-agent to start review only after the comment is saved. Use comment_card to publish the conclusion and evidence: attach screenshots of the actual pages reviewed. For functional review, record evidence and mark each checklist item (- [x] passed, - [ ] failed or unverified). If required evidence is missing, explain why and withhold a pass. Pass: leave the review conclusion in a comment. For a dedicated local Slate branch, the dispatcher follows section eight of the Slate skill to integrate, record the commits, move to Done and clean up. Other reviewed tasks go directly to Done. Fail: leave a comment saying what is wrong and how to fix it, then put the task back in the column where agents pick up work (usually “In progress”) for rework.",
+				Instruction: "Claim in review. Post the plan via comment_card. Verify independently only after the comment is saved with the review plan. Record screenshots of the actual pages, commands and - [x] / - [ ] evidence with comment_card. Return failures to development. On success integrate into the recorded target per Slate Skill, record the receipt via finish_card, then wait for human acceptance.",
 			},
 			textDone: {
 				Name:        "Delivered",
@@ -199,15 +199,15 @@ var templateTexts = map[string]localeTexts{
 			},
 			textTodo: {
 				Name:        "未着手",
-				Instruction: "この列のタスクは決まっていますが、まだ着手の予定がありません。サブエージェントを割り当てず、担当せず、タスクを自分で動かさないでください。人が優先順位を決めて次の列へドラッグします。必要ならコメントで分析を補足できます。",
+				Instruction: "開発枠が空いたら進行中を先に確認し、next_card で取得後、version と keep_claim_for_engineer_id を付けて開発へ移動します。",
 			},
 			textDoing: {
 				Name:        "進行中",
-				Instruction: "この列は開発用です。サブエージェントに開発を任せられるのは、この列のタスクだけです。あなたは手配役としてタスクを担当し（next_card または claim_card）、まず説明、コメント、依存関係を読み、タスクの原文を自分の理解で役割とプロンプトにまとめて、専用の worktree で作業するサブエージェントに渡します。自分ではコードを書きません。割り当て前に、タスク専用の worktree とブランチを用意します。サブエージェントは最初に読み取りだけを行い、開発計画をあなたに返します。あなたが comment_card でタスクに計画を投稿し、保存されたことを確認してから開発を始めさせます。同時に進めるタスク数は、人から伝えられた並行数までです（指定がなければ 2）。タスクが不明確、または人の判断が必要なときは、先にタスクへ疑問をコメントし、タスクを「未着手」のような担当対象外の列へ戻して返事を待ち、勝手に始めないでください。担当したら、タスクの内容に合わせて update_card でタグを調整します。選べるのはボードに既にあるタグだけ（tag_ids を使う）で、新しいタグは作らず、合うものがなければ付けません。finish_card を呼ぶ前に、update_card で説明の末尾にタスク項目の一覧を追記します。1 項目 1 行で、実装したものは「- [x] 内容」、残っているものは「- [ ] 内容」と書き、説明を見るだけで何を実装したか分かるようにします。 終わったら finish_card を呼び、要約とブランチ名、リンクを記入します。タスクは自動的に次の列へ移ります。タスクが完了したかどうかはあなたが決めることではないので、タスクを完了列へ移さないでください。",
+				Instruction: "Slate Skill に従い既存の作業を再開します。新規の git worktree add は明示されたブランチまたは現在のブランチの完全な SHA を使用します。計画が comment_card で保存されたことを確認してから実装、テスト、コミットします。update_card で新しいタグは作らず、タスク項目の一覧を追記し finish_card でレビューに渡します。",
 			},
 			textReview: {
 				Name:        "レビュー",
-				Instruction: "この列はレビュー用です。サブエージェントにレビューを任せられるのは、この列のタスクだけで、レビューは検収のみでコードは変更しません。タスクを担当したら、説明、コメント、開発側の引き継ぎ要約、ブランチを読み、タスクの原文を自分の理解でレビュー要件にまとめ、サブエージェントに 1 項目ずつ検収させ、テストを実行し、必要なら実際に動かさせます。サブエージェントは最初に読み取りだけを行い、レビュー計画をあなたに返します。あなたが comment_card でタスクに計画を投稿し、保存されたことを確認してから検収を始めさせます。comment_card で結論と証拠を投稿します。画面の検収では実際の画面のスクリーンショットを添付し、機能の検収では各項目に根拠と結果（- [x] 合格、- [ ] 不合格または未確認）を記録します。必要な証拠がない場合は理由を記載し、合格判定を保留します。合格：レビュー結果をタスクにコメントします。ローカルの専用 Slate ブランチがある場合は、Slate スキルの第8節に従って取り込み、結果を記録して完了列に移し、作業領域を片付けます。それ以外は完了列へ移します。不合格：どこが違うか、どう直すかをコメントしてから、エージェントが作業を担当する列（通常は「進行中」）へタスクを戻し、開発側にやり直させます。",
+				Instruction: "レビュー列で取得し、計画が comment_card で保存されたことを確認してから独立して検証します。comment_card にスクリーンショットと - [x] / - [ ] の根拠を記載します。不合格なら開発に戻します。合格なら元のブランチに統合し finish_card で記録して利用者の承認を待ちます。",
 			},
 			textDone: {
 				Name:        "納品",

@@ -165,7 +165,7 @@ export function ColumnView({
       >
         <SortableContext items={cardIds} strategy={verticalListSortingStrategy}>
           {cards.map((card) => (
-            <CardTile key={card.id} card={card} dragDisabled={dragDisabled} highlights={highlights} />
+            <CardTile key={card.id} card={card} dragDisabled={dragDisabled || !!card.pending_acceptance} highlights={highlights} />
           ))}
         </SortableContext>
       </div>
