@@ -1,11 +1,16 @@
 package desktop
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"slate-kanban/internal/core/kanban"
 )
 
 func TestChatSkillsPreferAgentsAndLoadOnlySelected(t *testing.T) {
@@ -42,14 +47,14 @@ func TestChatTaskCreatesInSelectedBoardThroughMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := createChatTask(t.Context(), core.CreateCard, board.ID, "codex/session", "another-turn", string(raw)); err == nil {
+	if _, err := createChatTasks(t.Context(), core.CreateCard, board.ID, "codex/session", "another-turn", string(raw)); err == nil {
 		t.Fatal("accepted a request from another turn")
 	}
-	created, err := createChatTask(t.Context(), core.CreateCard, board.ID, "codex/session", "current-turn", string(raw))
+	created, err := createChatTasks(t.Context(), core.CreateCard, board.ID, "codex/session", "current-turn", string(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
-	detail, err := core.GetCardDetail(t.Context(), created.ID)
+	detail, err := core.GetCardDetail(t.Context(), created[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,5 +73,79 @@ func TestChatUsageUsesHostTelemetry(t *testing.T) {
 	output := []byte("{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":40,\"cached_input_tokens\":10,\"output_tokens\":8}}")
 	if usage := chatReplyUsage("codex", output); usage == nil || usage.Used != 48 || usage.Limit != 0 {
 		t.Fatalf("usage = %+v", usage)
+	}
+}
+
+func TestChatTaskBatch(t *testing.T) {
+	ctx := t.Context()
+	core, _, board, _ := newDispatchTestBoard(t)
+	prompt, nonce := chatTaskContext(board.ID, board.Name, board.ProjectPath)
+	if !strings.Contains(prompt, "实际使用可用的只读工具") || !strings.Contains(prompt, "独立验收") || strings.Contains(prompt, "一次只创建一张") {
+		t.Fatal("missing task planning rules")
+	}
+	empty, _ := chatTaskContext(board.ID, board.Name, "")
+	if !strings.Contains(empty, "未绑定项目目录") {
+		t.Fatal("unbound workspace described as project")
+	}
+	encode := func(cards []chatTaskRequest) string {
+		raw, err := json.Marshal(cards)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	first := chatTaskRequest{Turn: nonce, Title: "Search", Description: "Find orders", Acceptance: []string{"Shows matching orders"}, Risk: "low"}
+	second := first
+	second.Title = "Notify"
+	third := first
+	third.Title = "Export"
+	third.After = []int{1, 2}
+	for _, bad := range []chatTaskRequest{
+		{Turn: nonce, Title: "Incomplete"},
+		{Turn: "old", Title: "Invalid turn", Description: "Invalid", Acceptance: []string{"Invalid"}, Risk: "low"},
+		third, // the second task cannot depend on itself
+	} {
+		if _, err := createChatTasks(ctx, core.CreateCard, board.ID, "codex/s", nonce, encode([]chatTaskRequest{first, bad})); err == nil {
+			t.Fatal("accepted invalid batch")
+		}
+	}
+	before, err := core.BoardSnapshot(ctx, board.ID)
+	if err != nil || len(before.Cards) != 0 {
+		t.Fatal("invalid batch wrote cards", err)
+	}
+	raw := encode([]chatTaskRequest{first, second, third})
+	var record chatHistoryRecord
+	record.add("assistant", "Plan"+chatTaskFence+raw+"\n```")
+	if len(record.Messages) != 1 || record.Messages[0].Text != "Plan" {
+		t.Fatal("private payload leaked into history")
+	}
+	tasks, err := createChatTasks(ctx, core.CreateCard, board.ID, "codex/s", nonce, raw)
+	if err != nil || len(tasks) != 3 {
+		t.Fatal(tasks, err)
+	}
+	for i, task := range tasks {
+		card, err := core.GetCardDetail(ctx, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var expected []int64
+		if i == 2 {
+			expected = []int64{tasks[0].ID, tasks[1].ID}
+		}
+		if !slices.Equal(card.WaitsOn, expected) {
+			t.Fatalf("%s waits on %v, want %v", task.Key, card.WaitsOn, expected)
+		}
+	}
+	attempts := 0
+	failSecond := func(ctx context.Context, actor kanban.Actor, id int64, in kanban.CreateCardInput) (*kanban.Card, error) {
+		attempts++
+		if attempts == 2 {
+			return nil, errors.New("storage unavailable")
+		}
+		return core.CreateCard(ctx, actor, id, in)
+	}
+	partial, err := createChatTasks(ctx, failSecond, board.ID, "codex/s", nonce, raw)
+	if err == nil || len(partial) != 1 || attempts != 2 {
+		t.Fatal("partial batch result", partial, err)
 	}
 }

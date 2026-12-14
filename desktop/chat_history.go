@@ -129,10 +129,9 @@ func (c *chatHistoryRecord) add(role, text string) {
 	if role == "user" {
 		text, _, _ = strings.Cut(text, chatContextMarker)
 	}
-	if role == "assistant" {
+	if role == "assistant" && strings.Contains(text, "```slate-task") {
 		prose, payload := splitChatTaskReply(text)
-		var request chatTaskRequest
-		if json.Unmarshal([]byte(payload), &request) == nil && request.Turn != "" {
+		if requests, err := decodeChatTasks(payload); err == nil && requests[0].Turn != "" {
 			text = prose
 		}
 	}

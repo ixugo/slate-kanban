@@ -69,7 +69,7 @@ function ChatWorkspace({bridge}:{bridge:string}) {
   const [prompt,setPrompt]=useState('')
   const [files,setFiles]=useState<File[]>([])
   const [skills,setSkills]=useState<ChatSkill[]>([])
-  const [lastTurn,setLastTurn]=useState<{ id: string; recoveredEffort?: string; usage?: ChatUsage; task?: ChatCreatedTask }>()
+  const [lastTurn,setLastTurn]=useState<{ id: string; recoveredEffort?: string; usage?: ChatUsage; tasks: ChatCreatedTask[] }>()
   const taskMode=params.get('task')==='1'
   const draftKey=sessionId||'new'
   const sets=useDraftSets()
@@ -138,7 +138,7 @@ function ChatWorkspace({bridge}:{bridge:string}) {
   useEffect(()=>()=>controller.current?.abort(),[])
   useEffect(()=>{
     if (scroll.current) scroll.current.scrollTop=scroll.current.scrollHeight
-  },[sessionId,optimistic.length,newestMessageCount,currentTurn?.task?.id])
+  },[sessionId,optimistic.length,newestMessageCount,currentTurn?.tasks])
   useEffect(() => {
     if (streamedMarkdown && scroll.current && followOutput.current) scroll.current.scrollTop = scroll.current.scrollHeight
   }, [streamedMarkdown])
@@ -175,9 +175,10 @@ function ChatWorkspace({bridge}:{bridge:string}) {
         ...(taskMode ? {task_board_id:boardId} : {}),
       },files, chunk => setLive(old => old + chunk))
       setLive('')
-      setLastTurn({id: reply.id, recoveredEffort:reply.recovered_effort, usage:reply.usage, task:reply.task})
+      const tasks = reply.tasks ?? (reply.task ? [reply.task] : [])
+      setLastTurn({id: reply.id, recoveredEffort:reply.recovered_effort, usage:reply.usage, tasks})
       setSkills([]);setFiles([])
-      if(reply.task) void client.invalidateQueries({queryKey:queryKeys.board(reply.task.board_id)})
+      if(tasks[0]) void client.invalidateQueries({queryKey:queryKeys.board(tasks[0].board_id)})
       if(reply.task_error) setProblem(t('chat.taskFailed',{error:reply.task_error}))
       // Refresh the real host's transcript. Retain the visible response until
       // the native session appears in the index.
@@ -272,13 +273,13 @@ function ChatWorkspace({bridge}:{bridge:string}) {
             <p className="text-xs font-medium text-muted-foreground">{msg.role==='user'?t('chat.you'):(item?.host??profile.host)}</p>
             {msg.role!=='user'?<Markdown source={msg.text}/>:<p className="whitespace-pre-wrap wrap-anywhere text-ui">{msg.text}</p>}
           </article>)}
-          {currentTurn?.task && <Link to={`/b/${currentTurn.task.board_id}?card=${currentTurn.task.id}`}
+          {currentTurn?.tasks.map(task => <Link key={task.id} to={`/b/${task.board_id}?card=${task.id}`}
             className="flex items-center gap-3 rounded-2xl border bg-card p-3 text-ui hover:bg-secondary">
             <ListChecksIcon className="size-4 text-blue-600" aria-hidden />
-            <span className="min-w-0 flex-1"><span className="block text-xs text-muted-foreground">{t('chat.taskCreated')} · {currentTurn.task.key}</span>
-              <span className="block truncate font-medium">{currentTurn.task.title}</span></span>
+            <span className="min-w-0 flex-1"><span className="block text-xs text-muted-foreground">{t('chat.taskCreated')} · {task.key}</span>
+              <span className="block truncate font-medium">{task.title}</span></span>
             <ArrowUpRightIcon className="size-4" aria-hidden />
-          </Link>}
+          </Link>)}
           {!busy && currentTurn?.recoveredEffort && <p className="text-xs text-muted-foreground">
             {t('chat.recoveredEffort', { effort: currentTurn.recoveredEffort })}
           </p>}

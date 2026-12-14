@@ -107,13 +107,13 @@ type chatTurn struct {
 	TaskBoardID int64           `json:"task_board_id,omitempty"`
 }
 type chatTurnResult struct {
-	RecoveredEffort string           `json:"recovered_effort,omitempty"`
-	ID              string           `json:"id"`
-	NativeID        string           `json:"native_id"`
-	Reply           string           `json:"reply"`
-	Usage           *chatUsage       `json:"usage,omitempty"`
-	Task            *chatCreatedTask `json:"task,omitempty"`
-	TaskError       string           `json:"task_error,omitempty"`
+	RecoveredEffort string            `json:"recovered_effort,omitempty"`
+	ID              string            `json:"id"`
+	NativeID        string            `json:"native_id"`
+	Reply           string            `json:"reply"`
+	Usage           *chatUsage        `json:"usage,omitempty"`
+	Tasks           []chatCreatedTask `json:"tasks,omitempty"`
+	TaskError       string            `json:"task_error,omitempty"`
 }
 
 // chatCommand builds an ordinary read-only planning conversation, not a
@@ -249,7 +249,7 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		}
 		dir = board.ProjectPath
 		var taskContext string
-		taskContext, taskNonce = chatTaskContext(input.TaskBoardID, board.Name)
+		taskContext, taskNonce = chatTaskContext(input.TaskBoardID, board.Name, dir)
 		localContext += taskContext
 	}
 	if localContext != "" {
@@ -390,11 +390,9 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		prose, payload := splitChatTaskReply(reply)
 		result.Reply = prose
 		if payload != "" {
-			task, err := createChatTask(ctx, b.createTask, input.TaskBoardID, input.Profile.Host+"/"+result.ID, taskNonce, payload)
+			result.Tasks, err = createChatTasks(ctx, b.createTask, input.TaskBoardID, input.Profile.Host+"/"+result.ID, taskNonce, payload)
 			if err != nil {
 				result.TaskError = err.Error()
-			} else {
-				result.Task = task
 			}
 		} else if prose != reply {
 			result.TaskError = "invalid task request for this turn"
