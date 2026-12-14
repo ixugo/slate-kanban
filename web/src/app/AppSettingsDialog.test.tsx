@@ -29,6 +29,30 @@ describe('AppSettingsDialog', () => {
     expect(trigger).toHaveFocus()
   })
 
+  it('桌面网络开关按服务返回值更新，保存失败时保留原状态', async () => {
+    const accessPath = '/.slate-desktop/test/network'
+    const api = installFakeApi({
+      [`GET ${accessPath}`]: () => ({ body: false }),
+      [`POST ${accessPath}`]: () => ({ body: true }),
+    })
+    window.slateDesktopServer = { port: 49152, openPath: '', accessPath }
+    try {
+      renderApp(<AppSettingsButton />)
+      await userEvent.click(screen.getByRole('button', { name: en.nav.settings }))
+      const toggle = await screen.findByRole('checkbox', { name: en.preferences.allowNetwork })
+      await waitFor(() => expect(toggle).toBeEnabled())
+      expect(toggle).not.toBeChecked()
+      await userEvent.click(toggle)
+      await waitFor(() => expect(toggle).toBeChecked())
+      api.set(`POST ${accessPath}`, () => ({ status: 500 }))
+      await userEvent.click(toggle)
+      expect(await screen.findByRole('alert')).toHaveTextContent(en.preferences.networkError)
+      expect(toggle).toBeChecked()
+    } finally {
+      delete window.slateDesktopServer
+    }
+  })
+
   it('桌面设置按钮请求打开当前服务，并允许在失败后重试', async () => {
     const openPath = '/.slate-desktop/test/browser'
     const api = installFakeApi({ [`POST ${openPath}`]: () => ({ status: 500 }) })

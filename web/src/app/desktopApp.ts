@@ -2,7 +2,7 @@
 
 declare global {
   interface Window {
-    slateDesktopServer?: { port: number; openPath: string }
+    slateDesktopServer?: { port: number; openPath: string; accessPath?: string }
   }
 }
 

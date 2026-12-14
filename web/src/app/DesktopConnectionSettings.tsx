@@ -3,18 +3,6 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useTranslation } from '@/i18n/react'
 
-interface DesktopServer {
-  port: number
-  openPath: string
-  accessPath?: string
-}
-
-declare global {
-  interface Window {
-    slateDesktopServer?: DesktopServer
-  }
-}
-
 export function DesktopConnectionSettings() {
   const { t } = useTranslation()
   const [server, setServer] = useState(() => window.slateDesktopServer)
