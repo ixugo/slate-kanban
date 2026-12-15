@@ -640,6 +640,7 @@ export const en = {
     submit: 'Save / send',
   },
   card: {
+    reviewOnly: 'Pending review only',
     previousCard: 'Previous card',
     nextCard: 'Next card',
     terminal: {

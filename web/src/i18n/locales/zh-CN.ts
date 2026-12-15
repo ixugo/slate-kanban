@@ -637,6 +637,7 @@ export const zhCN: Messages = {
     submit: '保存 / 发送',
   },
   card: {
+    reviewOnly: '仅待审核',
     previousCard: '上一张任务卡',
     nextCard: '下一张任务卡',
     terminal: {

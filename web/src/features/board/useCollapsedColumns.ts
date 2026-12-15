@@ -70,26 +70,29 @@ export interface CollapsedColumnsHandle {
  * 只记录用户在当前页面手动切换过的列；没切换过的列每次渲染时按存储值和默认值现算，
  * 所以列增删、改成完成列都不需要额外同步。
  */
-export function useCollapsedColumns(boardId: number, columns: Column[]): CollapsedColumnsHandle {
+export function useCollapsedColumns(boardId: number, columns: Column[], reviewOnly = false): CollapsedColumnsHandle {
   const [overrides, setOverrides] = useState<Record<string, boolean>>({})
   const columnsById = useMemo(() => new Map(columns.map((c) => [c.id, c])), [columns])
 
   const isCollapsed = useCallback(
     (columnId: number) => {
-      const override = overrides[columnCollapseKey(boardId, columnId)]
+      const key = columnCollapseKey(boardId, columnId)
+      if (reviewOnly) return overrides['review.' + key] ?? false
+      const override = overrides[key]
       if (override !== undefined) return override
       const column = columnsById.get(columnId)
       return column ? readCollapsed(boardId, column) : false
     },
-    [boardId, overrides, columnsById],
+    [boardId, overrides, columnsById, reviewOnly],
   )
 
   const setCollapsed = useCallback(
     (columnId: number, collapsed: boolean) => {
-      setOverrides((prev) => ({ ...prev, [columnCollapseKey(boardId, columnId)]: collapsed }))
-      persistCollapsed(boardId, columnId, collapsed)
+      const key = columnCollapseKey(boardId, columnId)
+      setOverrides((prev) => ({ ...prev, [reviewOnly ? 'review.' + key : key]: collapsed }))
+      if (!reviewOnly) persistCollapsed(boardId, columnId, collapsed)
     },
-    [boardId],
+    [boardId, reviewOnly],
   )
 
   const expandColumn = useCallback((columnId: number) => setCollapsed(columnId, false), [setCollapsed])

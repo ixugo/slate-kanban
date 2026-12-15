@@ -637,6 +637,7 @@ export const zhTW: Messages = {
     submit: '儲存 / 送出',
   },
   card: {
+    reviewOnly: '僅待審核',
     previousCard: '上一張任務卡',
     nextCard: '下一張任務卡',
     terminal: {

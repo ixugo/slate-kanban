@@ -9,6 +9,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { describeError } from '@/lib/errors'
 import { parseId } from '@/lib/route'
 import { useDocumentTitle } from '@/lib/useDocumentTitle'
+import { needsReview } from '@/features/card/deliveryModel'
 import { useBoardSnapshot, useBoardView } from './useBoard'
 import { useBoardLive } from './useBoardLive'
 import { useMoveCard } from './useMoveCard'
@@ -56,6 +57,13 @@ export default function BoardPage() {
   const tagOptions = useMemo(() => collectTagOptions(snapshot?.cards ?? []), [snapshot])
   const claimers = useMemo(() => collectClaimers(snapshot?.cards ?? []), [snapshot])
   const search = useBoardSearch(boardId, filterTerms)
+  const [reviewOnly, setReviewOnly] = useState(false)
+  const visibleIds = useMemo(() => {
+    if (!reviewOnly || !snapshot) return search.visibleIds
+    return new Set(snapshot.cards
+      .filter(card => (!search.visibleIds || search.visibleIds.has(card.id)) && needsReview(card, snapshot))
+      .map(card => card.id))
+  }, [reviewOnly, snapshot, search.visibleIds])
   const move = useMoveCard(boardId ?? 0)
   const create = useCreateCard(boardId ?? 0)
 
@@ -65,7 +73,7 @@ export default function BoardPage() {
 
   useDocumentTitle(snapshot?.name)
 
-  const dragDisabled = filterCount > 0
+  const dragDisabled = reviewOnly || filterCount > 0
 
   const focusFirstAdd = useCallback(() => {
     const first = columns[0]
@@ -75,6 +83,7 @@ export default function BoardPage() {
   const clearSearchAndAdd = useCallback(() => {
     search.setQuery('')
     clearFilters()
+    setReviewOnly(false)
     setAddColumnId(null)
   }, [search, clearFilters])
 
@@ -149,11 +158,13 @@ export default function BoardPage() {
           searchRef={searchRef}
           query={search.query}
           onQueryChange={search.setQuery}
-          noResults={(search.visibleIds?.size ?? snapshot.cards.length) === 0}
+          noResults={(visibleIds?.size ?? snapshot.cards.length) === 0}
           truncated={search.truncated}
           syntaxError={search.syntaxError}
           searching={search.searching}
-          searchActive={search.query.trim().length > 0 || filterCount > 0}
+          reviewOnly={reviewOnly}
+          onToggleReviewOnly={() => setReviewOnly(value => !value)}
+          searchActive={reviewOnly || search.query.trim().length > 0 || filterCount > 0}
           filter={{ filters, onChange: setFilters, columns, tags: tagOptions, claimers }}
           liveState={live.state}
           onLiveRetry={live.retry}
@@ -168,10 +179,11 @@ export default function BoardPage() {
         )}
         {viewMode === 'board' ? (
           <BoardCanvas
+            reviewOnly={reviewOnly}
             boardId={boardId}
             columns={columns}
             cardsById={cardsById}
-            visibleIds={search.visibleIds}
+            visibleIds={visibleIds}
             highlights={search.highlights}
             dragDisabled={dragDisabled}
             onClearSearch={search.query ? () => search.setQuery('') : undefined}
@@ -187,7 +199,7 @@ export default function BoardPage() {
             <ListView
               columns={columns}
               cards={snapshot.cards}
-              visibleIds={search.visibleIds}
+              visibleIds={visibleIds}
               highlights={search.highlights}
               listAddOpen={listAddOpen}
               onListAddOpen={() => setListAddOpen(true)}
@@ -201,7 +213,7 @@ export default function BoardPage() {
           </Suspense>
         )}
         <Suspense fallback={null}>
-          <CardDialog boardId={boardId} visibleIds={search.visibleIds} />
+          <CardDialog boardId={boardId} visibleIds={visibleIds} />
         </Suspense>
         {archive.loaded && (
           <Suspense fallback={null}>

@@ -32,6 +32,7 @@ interface BoardCanvasProps {
   cardsById: Map<number, CardView>
   visibleIds: ReadonlySet<number> | null
   highlights?: SearchHighlights
+  reviewOnly?: boolean
   dragDisabled: boolean
   /** 搜索框有文字时提供清空回调，拾起卡片后恢复完整看板 */
   onClearSearch?: () => void
@@ -80,6 +81,7 @@ export function BoardCanvas({
   cardsById,
   visibleIds,
   highlights,
+  reviewOnly,
   dragDisabled,
   onClearSearch,
   onMove,
@@ -89,7 +91,7 @@ export function BoardCanvas({
   onAddCard,
   addBusy,
 }: BoardCanvasProps) {
-  const collapse = useCollapsedColumns(boardId, columns)
+  const collapse = useCollapsedColumns(boardId, columns, reviewOnly)
   const cards = useMemo(() => [...cardsById.values()], [cardsById])
   const baseItems = useMemo(() => buildItems(columns, cards, visibleIds), [columns, cards, visibleIds])
   const [dragItems, setDragItems] = useState<Items | null>(null)
@@ -251,6 +253,7 @@ export function BoardCanvas({
       >
         {columns.map((column, columnIndex) => {
           const ids = shownItems[column.id] ?? []
+          if (reviewOnly && !ids.length) return null
           const columnCards = ids.map((id) => cardsById.get(id)).filter((c): c is CardView => c !== undefined)
           return (
             <ColumnView

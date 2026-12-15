@@ -5,7 +5,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from '@/i18n/react'
 import { ApiError } from '@/lib/api/client'
-import { archiveCard, deleteCard, forkCard, releaseCard } from '@/lib/api/endpoints'
+import { getCardDetail, archiveCard, deleteCard, forkCard, releaseCard } from '@/lib/api/endpoints'
 import { describeError } from '@/lib/errors'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -91,6 +91,8 @@ function CardDialogStack({ boardId, visibleIds, rootId, closeAll, openFork }: Ca
     .filter(c => c.column_id === card?.column_id && !c.archived_at && (!visibleIds || visibleIds.has(c.id)))
     .sort(compareCards), [snapshot?.cards, card?.column_id, visibleIds])
   const index = siblings.findIndex(c => c.id === cardId)
+  const previousId = index > 0 ? siblings[index - 1]?.id : undefined
+  const nextId = index >= 0 ? siblings[index + 1]?.id : undefined
   const goTo = (offset: number) => {
     const target = index >= 0 && siblings[index + offset]
     if (!target) return undefined
@@ -104,6 +106,22 @@ function CardDialogStack({ boardId, visibleIds, rootId, closeAll, openFork }: Ca
   const queryClient = useQueryClient()
   const toastError = useErrorToast()
   const { tryMark } = useMarkCardRead(boardId)
+
+  // Fetch only the visible neighbours. Read receipts belong to the open card.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      for (const id of [previousId, nextId]) {
+        if (id === undefined) continue
+        void queryClient.prefetchQuery({
+          queryKey: queryKeys.card(id),
+          queryFn: ({ signal }) => getCardDetail(id, signal),
+          staleTime: 5000,
+          retry: false,
+        })
+      }
+    }, 90)
+    return () => window.clearTimeout(timer)
+  }, [previousId, nextId, queryClient])
 
   useEffect(() => {
     tryMark(cardId)
@@ -255,14 +273,23 @@ function CardDialogStack({ boardId, visibleIds, rootId, closeAll, openFork }: Ca
           content.current?.focus({ preventScroll: true })
         }}
         onKeyDown={event => {
-          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-          if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+          if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey) return
+          const reviewKey = event.key === 'Enter' && (event.ctrlKey !== event.metaKey)
+          if (!reviewKey && (event.ctrlKey || event.metaKey || event.shiftKey || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight'))) return
           if (!card || card.archived_at || actionBusy || move.isPending) return
           // React 的 Portal 事件也会冒泡到父弹窗，交给内层菜单、终端和图片预览处理。
           const target = event.target
           if (!(target instanceof Element) || !event.currentTarget.contains(target)) return
           if (target.closest('input, textarea, select, [contenteditable], [role="textbox"], [role="combobox"], [role="slider"], [role="tablist"], [role="menu"], [role="listbox"], [data-card-actions-expanded="true"]')) return
           if (document.querySelector('[data-slot="image-overlay"][data-state="open"]')) return
+          if (reviewKey) {
+            const action = event.shiftKey ? 'return' : 'approve'
+            const button = event.currentTarget.querySelector<HTMLButtonElement>(`button[data-review-action="${action}"]`)
+            if (!button || button.disabled || event.repeat || event.currentTarget.getAttribute('aria-hidden') === 'true') return
+            event.preventDefault()
+            button.click()
+            return
+          }
           const navigate = event.key === 'ArrowLeft' ? previous : next
           if (!navigate) return
           event.preventDefault()
@@ -284,6 +311,7 @@ function CardDialogStack({ boardId, visibleIds, rootId, closeAll, openFork }: Ca
         <CardHeaderBar
           card={card}
           columns={columns}
+          position={index >= 0 ? `${index + 1} / ${siblings.length}` : undefined}
           onPrevious={previous}
           onNext={next}
           onColumn={onColumn}

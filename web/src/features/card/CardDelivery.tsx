@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation,useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2Icon, ClipboardCheckIcon, FileCheckIcon, ImageIcon, TriangleAlertIcon, CornerUpLeftIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { Badge } from '@/components/ui/badge'
 import { Textarea } from '@/components/ui/textarea'
 import { Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle,DialogFooter } from '@/components/ui/dialog'
@@ -18,6 +19,7 @@ export function CardDelivery({card,columns,events,renderCardReference,onRaw,onRe
   const {t}=useTranslation()
   const client=useQueryClient()
   const toastError=useErrorToast()
+  const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
   const [decision,setDecision]=useState<'approve'|'return'|null>(null)
   const [reason,setReason]=useState('')
   const [reviewVersion,setReviewVersion]=useState(card.version)
@@ -50,10 +52,20 @@ export function CardDelivery({card,columns,events,renderCardReference,onRaw,onRe
         {card.target_branch&&<code title={card.base_sha} className="text-xs">{card.target_branch} · {card.base_sha?.slice(0,8)}</code>}
         {merging && <Badge variant="outline">{t('delivery.pendingMerge')}</Badge>}
         {approved && <Badge variant="outline">{t('delivery.accepted')}</Badge>}
-        {review&&(!merging||manualMerge)&&<>
-          <Button size="sm" variant="outline" disabled={card.claim_active} onClick={()=>open('return')}><CornerUpLeftIcon/>{t('delivery.return')}</Button>
-          <Button size="sm" disabled={card.claim_active||pendingMerge||manualMerge} onClick={()=>open('approve')}><ClipboardCheckIcon/>{t('delivery.reviewAction')}</Button>
-        </>}
+        {review&&(!merging||manualMerge)&&<TooltipProvider delayDuration={250}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button size="sm" variant="outline" data-review-action="return" aria-keyshortcuts="Meta+Shift+Enter Control+Shift+Enter" disabled={card.claim_active||mutate.isPending} onClick={()=>open('return')}><CornerUpLeftIcon/>{t('delivery.return')}</Button>
+            </TooltipTrigger>
+            <TooltipContent>{t('delivery.return')} <kbd>{modifier} + Shift + Enter</kbd></TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button size="sm" data-review-action="approve" aria-keyshortcuts="Meta+Enter Control+Enter" disabled={card.claim_active||pendingMerge||manualMerge||mutate.isPending} onClick={()=>open('approve')}><ClipboardCheckIcon/>{t('delivery.reviewAction')}</Button>
+            </TooltipTrigger>
+            <TooltipContent>{t('delivery.reviewAction')} <kbd>{modifier} + Enter</kbd></TooltipContent>
+          </Tooltip>
+        </TooltipProvider>}
       </div>
     </div>
     {review&&<p className="text-xs text-muted-foreground">{t(card.claim_active?'delivery.claimed':manualMerge?'delivery.manualMergeHint':merging?'delivery.mergeHint':'delivery.reviewHint')}</p>}

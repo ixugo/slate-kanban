@@ -12,16 +12,12 @@ import { useDesktopChat } from '@/lib/useDesktopChat'
 import { pendingDraftCount, useDraftSets } from '@/features/chat/draftStore'
 import { chatMetrics, type DispatchMetric } from '@/features/chat/chatApi'
 import { modelStats, failureRuns } from './metrics'
-import { isDeliveryReview, needsDeliveryReview } from '@/features/card/deliveryModel'
+import { isDeliveryReview, needsReview } from '@/features/card/deliveryModel'
 import { SkillDraftDialog } from './SkillDraftDialog'
-import type { CardView, Snapshot } from '@/lib/api/types'
+import type { CardView } from '@/lib/api/types'
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog'
 
-export function needsReview(card: CardView, snapshot: Snapshot) {
-  if (card.archived_at) return false
-  if (card.done || card.pending_acceptance) return needsDeliveryReview(card)
-  return !!(card.human_only || card.human_gate || snapshot.columns.some(c => c.id === card.column_id && c.human_gate))
-}
+export { needsReview } from '@/features/card/deliveryModel'
 export default function ReviewPage(){
   const {t}=useTranslation()
   const client=useQueryClient()

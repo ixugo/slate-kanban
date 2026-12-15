@@ -140,7 +140,13 @@ describe('CardDialog', () => {
     })
     renderApp(<Routes><Route path="/b/:boardId" element={<BoardPage />} /></Routes>, { route: '/b/1?card=1' })
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: decision === 'approve' ? en.delivery.reviewAction : en.delivery.return }))
+    const trigger = await screen.findByRole('button', { name: decision === 'approve' ? en.delivery.reviewAction : en.delivery.return })
+    const dialog = screen.getByRole('dialog')
+    const keys = { key: 'Enter', metaKey: decision === 'approve', ctrlKey: decision === 'return', shiftKey: decision === 'return' }
+    fireEvent.keyDown(within(dialog).getByRole('textbox', { name: en.card.field.title }), keys)
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(trigger.getAttribute('aria-keyshortcuts')).toContain(decision === 'approve' ? 'Meta+Enter' : 'Control+Shift+Enter')
+    fireEvent.keyDown(dialog, keys)
     const label = decision === 'approve' ? en.delivery.approve : en.delivery.return
     const confirm = within(await screen.findByRole('dialog', { name: label }))
     if (decision === 'return') await user.type(confirm.getByRole('textbox', { name: en.delivery.reason }), 'Fix tests')
@@ -153,7 +159,7 @@ describe('CardDialog', () => {
     installFakeEventSource()
     const previous = { ...baseDetail, id: 3, key: 'TST-3', position: 10, title: 'Previous task' }
     const other = { ...baseDetail, id: 2, column_id: 2, position: 20 }
-    installFakeApi({
+    const api = installFakeApi({
       'GET /api/v1/boards/:id/snapshot': makeSnapshot({ cards: [baseDetail, other, previous] }),
       'GET /api/v1/cards/1': baseDetail,
       'GET /api/v1/cards/3': previous,
@@ -164,6 +170,10 @@ describe('CardDialog', () => {
     const prev = () => screen.findByRole('button', { name: en.card.previousCard })
     expect(await next()).toBeDisabled()
     const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('2 / 2')).toBeInTheDocument()
+    await waitFor(() => expect(api.count('GET /api/v1/cards/3')).toBe(1))
+    expect(api.count('GET /api/v1/cards/2')).toBe(0)
+    expect(api.count('POST /api/v1/cards/3/read')).toBe(0)
     const title = within(dialog).getByRole('textbox', { name: en.card.field.title })
     fireEvent.keyDown(title, { key: 'ArrowLeft' })
     fireEvent.keyDown(dialog, { key: 'ArrowLeft', altKey: true })
@@ -172,6 +182,7 @@ describe('CardDialog', () => {
     fireEvent.keyDown(dialog, { key: 'ArrowLeft' })
     await waitFor(() => expect(screen.getByRole('button', { name: en.card.previousCard })).toBeDisabled())
     expect(screen.getByRole('dialog')).toBe(dialog)
+    expect(within(dialog).getByText('1 / 2')).toBeInTheDocument()
     fireEvent.keyDown(dialog, { key: 'ArrowRight' })
     await waitFor(() => expect(screen.getByRole('button', { name: en.card.nextCard })).toBeDisabled())
     await userEvent.click(await prev())

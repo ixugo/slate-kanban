@@ -1,7 +1,13 @@
-import type { BoardEvent, CardDetail, CardView, Column, Comment } from '@/lib/api/types'
+import type { BoardEvent, CardDetail, CardView, Column, Comment, Snapshot } from '@/lib/api/types'
 
 export function needsDeliveryReview(card: CardView) {
   return !card.archived_at && (card.done ? !card.delivery_approved : !!card.pending_acceptance)
+}
+
+export function needsReview(card: CardView, snapshot: Snapshot) {
+  if (card.archived_at) return false
+  if (card.done || card.pending_acceptance) return needsDeliveryReview(card)
+  return !!(card.human_only || card.human_gate || snapshot.columns.some(c => c.id === card.column_id && c.human_gate))
 }
 
 export type DeliveryField = 'result' | 'evidence' | 'risks' | 'preview'

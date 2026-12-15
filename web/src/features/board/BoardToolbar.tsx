@@ -1,7 +1,7 @@
 // 看板页顶栏：名称、搜索与筛选、活动、归档、实时状态。
 
 import type { RefObject } from 'react'
-import { ActivityIcon, ArchiveIcon, EllipsisIcon, LayoutGridIcon, ListIcon, MessageSquarePlusIcon } from 'lucide-react'
+import { ClipboardCheckIcon, ActivityIcon, ArchiveIcon, EllipsisIcon, LayoutGridIcon, ListIcon, MessageSquarePlusIcon } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { Link } from 'react-router-dom'
 import { useDesktopChat } from '@/lib/useDesktopChat'
@@ -25,6 +25,8 @@ interface BoardToolbarProps {
   syntaxError: string
   searching: boolean
   searchActive: boolean
+  reviewOnly?: boolean
+  onToggleReviewOnly?: () => void
   /** 「筛选」按钮和弹层的数据 */
   filter: FilterPopoverProps
   liveState: LiveState
@@ -47,6 +49,8 @@ export function BoardToolbar({
   syntaxError,
   searching,
   searchActive,
+  reviewOnly,
+  onToggleReviewOnly,
   filter,
   liveState,
   onLiveRetry,
@@ -118,6 +122,16 @@ export function BoardToolbar({
           active={searchActive}
           actions={(
             <>
+              {onToggleReviewOnly && (
+                <Button type="button" variant="outline" aria-pressed={reviewOnly}
+                  aria-label={t('card.reviewOnly')} title={t('card.reviewOnly')}
+                  className={cn('h-9 shrink-0 rounded-full border-input bg-field px-2.5',
+                    reviewOnly && 'border-amber-400/60 bg-amber-100 text-amber-900 hover:bg-amber-200 dark:bg-amber-400/15 dark:text-amber-300')}
+                  onClick={onToggleReviewOnly}>
+                  <ClipboardCheckIcon aria-hidden />
+                  <span className="hidden lg:inline">{t('card.reviewOnly')}</span>
+                </Button>
+              )}
               <FilterPopover {...filter} />
               <DropdownMenu.Root modal={false}>
                 <DropdownMenu.Trigger asChild>

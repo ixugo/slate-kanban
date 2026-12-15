@@ -637,6 +637,7 @@ export const ja: Messages = {
     submit: '保存 / 送信',
   },
   card: {
+    reviewOnly: '承認待ちのみ',
     previousCard: '前のカード',
     nextCard: '次のカード',
     terminal: {

@@ -14,6 +14,7 @@ import { CardTerminal } from './CardTerminal'
 interface CardHeaderBarProps {
   card: CardDetail | undefined
   columns: Column[]
+  position?: string
   onPrevious?: () => void
   onNext?: () => void
   onColumn: (columnId: number) => void
@@ -24,12 +25,12 @@ interface CardHeaderBarProps {
 }
 
 /** 弹窗顶栏；任务还没加载出来时只显示通用标题 */
-export function CardHeaderBar({ card, columns, onPrevious, onNext, onColumn, onDelete, onArchive, onFork, actionBusy }: CardHeaderBarProps) {
+export function CardHeaderBar({ card, columns, position, onPrevious, onNext, onColumn, onDelete, onArchive, onFork, actionBusy }: CardHeaderBarProps) {
   const { t } = useTranslation()
   const { columnName } = useTemplateText()
 
   return (
-    <div className="flex shrink-0 items-center gap-1.5 border-b border-border/60 py-3 pr-4 pl-4 sm:gap-3 sm:pl-6">
+    <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 py-3 pr-4 pl-4 sm:gap-3 sm:pl-6">
       {card?.archived_at && (
         <span className="shrink-0 rounded-full bg-secondary px-2 py-1 text-xs text-muted-foreground">{t('card.archive.readOnly')}</span>
       )}
@@ -55,6 +56,7 @@ export function CardHeaderBar({ card, columns, onPrevious, onNext, onColumn, onD
           <Button type="button" variant="ghost" size="icon-sm" aria-label={t('card.previousCard')} title={t('card.previousCard')} disabled={!onPrevious || actionBusy} onClick={onPrevious}>
             <ChevronLeftIcon />
           </Button>
+          {position && <span className="whitespace-nowrap px-1 text-xs tabular-nums text-muted-foreground">{position}</span>}
           <Button type="button" variant="ghost" size="icon-sm" aria-label={t('card.nextCard')} title={t('card.nextCard')} disabled={!onNext || actionBusy} onClick={onNext}>
             <ChevronRightIcon />
           </Button>

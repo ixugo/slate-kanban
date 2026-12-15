@@ -75,6 +75,26 @@ describe('CardTile 是指向任务的链接', () => {
   beforeEach(() => installFakeEventSource())
   afterEach(() => localStorage.clear())
 
+  it('仅待审核临时展开交付列，隐藏已审核和普通任务，关闭后恢复', async () => {
+    renderBoard('/b/1', {
+      'GET /api/v1/boards/:id/snapshot': makeSnapshot({ cards: [
+        alpha,
+        makeCard({ id: 2, column_id: 3, done: true, title: 'Awaiting acceptance' }),
+        makeCard({ id: 3, column_id: 3, done: true, delivery_approved: true, title: 'Accepted delivery' }),
+      ] }),
+    })
+    const toggle = await screen.findByRole('button', { name: en.card.reviewOnly })
+    expect(screen.queryByText('Awaiting acceptance')).toBeNull()
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('Awaiting acceptance')).toBeVisible()
+    expect(screen.queryByText('Accepted delivery')).toBeNull()
+    expect(screen.queryByText('Alpha')).toBeNull()
+    await userEvent.click(toggle)
+    expect(screen.getByText('Alpha')).toBeVisible()
+    expect(screen.queryByText('Awaiting acceptance')).toBeNull()
+  })
+
   it('每张磁贴是 ?card= 链接：沿用地址里的其他参数，且不会被浏览器原生拖走', async () => {
     renderBoard('/b/1?x=1')
     const link = await screen.findByRole('link', { name: '#1 Alpha' })
