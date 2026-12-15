@@ -1,0 +1,37 @@
+name: Publish Slate v0.6.1
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-v061.yml]
+permissions:
+  contents: write
+  actions: write
+jobs:
+  publish:
+    if: github.event.before == 'a31c76d7efbc77b8f25f1a0055ed4192dbd1d143'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TARGET: a31c76d7efbc77b8f25f1a0055ed4192dbd1d143
+    steps:
+      - name: Verify the exact release revision
+        run: |
+          test "$(gh run view 49481126643 --json headSha,conclusion --jq '.headSha+" "+.conclusion')" = "$TARGET success"
+      - name: Publish v0.6.1
+        run: |
+          gh release create v0.6.1 --target "$TARGET" --title 'Slate v0.6.1' --notes-file - <<'NOTES'
+          ## 交付审核与 Git 合入
+
+          - 看板和列表用琥珀色「审核」标签标出需要人工审核的交付卡片。审核通过后标签消失，卡片淡化。
+          - 已审代码先在临时工作树 Rebase 到任务原目标分支的最新提交，再快进合入。遇到冲突时退回研发 Agent，解决冲突并重测后重新审查。
+          - 修复快进合入后看板写入中断时可能重复审查的问题。
+          - 修复桌面端启动后立即打开设置时，预加载可能重建表单并丢失操作结果的问题。
+          NOTES
+      - name: Start server release workflow
+        id: server
+        run: gh workflow run release.yml --ref v0.6.1 -f tag=v0.6.1
+      - name: Start desktop release workflow
+        if: success() || steps.server.outcome == 'failure'
+        run: gh workflow run desktop-release.yml --ref v0.6.1 -f tag=v0.6.1
