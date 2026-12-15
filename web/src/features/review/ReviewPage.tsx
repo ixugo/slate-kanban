@@ -18,8 +18,9 @@ import type { CardView, Snapshot } from '@/lib/api/types'
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog'
 
 export function needsReview(card: CardView, snapshot: Snapshot) {
-  if (card.pending_acceptance) return true
-  return !card.done && !!(card.human_only || card.human_gate || snapshot.columns.some(c => c.id === card.column_id && c.human_gate))
+  if (card.archived_at) return false
+  if (card.done) return !card.delivery_approved
+  return !!(card.pending_acceptance || card.human_only || card.human_gate || snapshot.columns.some(c => c.id === card.column_id && c.human_gate))
 }
 export default function ReviewPage(){
   const {t}=useTranslation()
@@ -75,7 +76,7 @@ export default function ReviewPage(){
       {!reviewRows.length&&!snapshots.some(s=>s.isPending)&&<p className="text-ui text-muted-foreground">{t('review.empty')}</p>}
       {reviewRows.map(({card,board})=>{
         const col=board.columns.find(c=>c.id===card.column_id)
-        const delivery=card.pending_acceptance || isDeliveryReview(col,board.columns)
+        const delivery=card.done || card.pending_acceptance || isDeliveryReview(col,board.columns)
         const next=col?.human_gate&&!delivery?col.next_column_id:undefined
         return <div key={card.id} className="flex flex-wrap items-center gap-3 rounded-xl border p-3 text-ui">
           <Link to={`/b/${board.id}?card=${card.id}`} className="min-w-0 flex-1 hover:underline">
@@ -83,7 +84,7 @@ export default function ReviewPage(){
           </Link>
           {card.human_only&&<Badge variant="outline">{t('chat.humanOnly')}</Badge>}
           {col?.human_gate&&<Badge variant="outline">{t('chat.humanGate')}</Badge>}
-          {card.human_only&&!card.claim_active&&<Button variant="outline" size="sm" onClick={()=>setConfirm({card})}>{t('review.releaseRisk')}</Button>}
+          {!card.done&&card.human_only&&!card.claim_active&&<Button variant="outline" size="sm" onClick={()=>setConfirm({card})}>{t('review.releaseRisk')}</Button>}
           {delivery&&<Button asChild size="sm" variant="outline"><Link to={`/b/${board.id}?card=${card.id}`}>{t('delivery.title')}</Link></Button>}
           {next&&!card.claim_active&&<Button size="sm" disabled={card.human_only} onClick={()=>setConfirm({card,next})}>{t('review.advance')}</Button>}
           <Button asChild variant="ghost" size="icon-sm" aria-label={t('review.openCard')}><Link to={`/b/${board.id}?card=${card.id}`}><ExternalLinkIcon/></Link></Button>

@@ -91,6 +91,7 @@ export function BoardCanvas({
 }: BoardCanvasProps) {
   const collapse = useCollapsedColumns(boardId, columns)
   const cards = useMemo(() => [...cardsById.values()], [cardsById])
+  // Pending deliveries stay in their persisted column and are not drag targets.
   const sortableCards = useMemo(() => cards.filter(c => !c.pending_acceptance), [cards])
   const baseItems = useMemo(() => buildItems(columns, sortableCards, visibleIds), [columns, sortableCards, visibleIds])
   const [dragItems, setDragItems] = useState<Items | null>(null)

@@ -32,13 +32,16 @@ function DialogClose({
 
 function DialogOverlay({
   className,
+  dim = true,
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Overlay>) {
+}: React.ComponentProps<typeof DialogPrimitive.Overlay> & { dim?: boolean }) {
   return (
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
+      data-undimmed={dim ? undefined : true}
       className={cn(
-        "fixed inset-0 isolate z-50 bg-black/30 duration-300 ease-sheet supports-backdrop-filter:backdrop-blur-[3px] data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "fixed inset-0 isolate z-50",
+        dim && "bg-black/30 duration-300 ease-sheet supports-backdrop-filter:backdrop-blur-[3px] data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
         className
       )}
       {...props}
@@ -50,14 +53,16 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  dim = true,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
+  dim?: boolean
   showCloseButton?: boolean
 }) {
   const { t } = useTranslation()
   return (
     <DialogPortal>
-      <DialogOverlay />
+      <DialogOverlay dim={dim} />
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(

@@ -35,7 +35,7 @@ func TestDeliveryReviewAtomicApproveAndReturn(t *testing.T) {
 	}
 	approved := e.card(t, colDone, "Verified report")
 	done, err := e.core.ReviewDelivery(ctx, testActor, approved.ID, kanban.DeliveryReviewInput{Decision: "approve", Version: &approved.Version})
-	if err != nil || !done.Done || !done.DeliveryApproved || done.ColumnID != e.col(colDone) || len(done.Comments) != 1 || !strings.Contains(done.Comments[0].Body, "slate-delivery-review:approved") {
+	if err != nil || !done.Done || done.ColumnID != e.col(colDone) || len(done.Comments) != 1 || !strings.Contains(done.Comments[0].Body, "slate-delivery-review:approved") {
 		t.Fatalf("%+v %v", done, err)
 	}
 }

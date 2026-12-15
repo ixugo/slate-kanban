@@ -31,9 +31,28 @@ func (d DB) renameDefaultDeliveryColumns() error {
 	})
 }
 
-// Move legacy receipts to their linked delivery column without replaying Git or rules.
+// Older releases displayed pending cards in delivery but persisted them in review.
+// Move only unambiguous, already delivered receipts. Do not replay rules or Git.
 func (d DB) migratePendingDeliveries() error {
 	return d.db.Transaction(func(tx *gorm.DB) error {
+		// Older human decisions were recorded only in comments. Never infer
+		// approval from a merge or reuse a decision for a new pending delivery.
+		const approved = "%<!-- slate-delivery-review:approved -->"
+		const returned = "%<!-- slate-delivery-review:returned -->"
+		lastDecision := tx.Table("comments").Select("MAX(id)").
+			Where("author_kind = ? AND (body LIKE ? OR body LIKE ?)", kanban.ActorHuman, approved, returned).
+			Group("card_id")
+		// A legacy approval could move the card into delivery once. Moving
+		// out and back again starts a new review, even with the same branch.
+		accepted := tx.Table("comments AS decision").Select("decision.card_id").
+			Where("decision.id IN (?) AND decision.body LIKE ?", lastDecision, approved).
+			Where("(SELECT COUNT(*) FROM events e WHERE e.card_id = decision.card_id AND e.type = ? AND e.created_at >= decision.created_at) <= 1", kanban.EventCardMoved)
+		if err := tx.Model(&kanban.Card{}).
+			Where("NOT delivery_approved AND NOT pending_acceptance AND id IN (?)", accepted).
+			Where("column_id IN (?)", tx.Table("board_columns").Select("id").Where("is_done")).
+			UpdateColumn("delivery_approved", true).Error; err != nil {
+			return err
+		}
 		var rows []struct{ ID, SourceID, TargetID int64 }
 		if err := tx.Table("cards AS c").Select("c.id, c.column_id AS source_id, dst.id AS target_id").
 			Joins("JOIN board_columns AS src ON src.id=c.column_id AND src.board_id=c.board_id").

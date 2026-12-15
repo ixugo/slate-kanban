@@ -1,5 +1,7 @@
 import { useState } from 'react'
-import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
+import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
+import { useDispatchSettings } from './useDispatchSettings'
 import { Badge } from '@/components/ui/badge'
 import { useTranslation } from '@/i18n/react'
 import { dispatchErrorText, useDispatchLabels } from './dispatchLabels'
@@ -11,16 +13,15 @@ export function DispatchAvailability({ available }: { available: boolean }) {
   return <Badge variant="outline" className={available ? 'border-green-500/40 text-green-600 dark:text-green-400' : 'text-muted-foreground'}>{available ? label.available : label.unavailable}</Badge>
 }
 
-/** 全局调度面板：只展示全局状态和启停操作。 */
-export function DesktopDispatch({ settings }: { settings: DispatchSettings }) {
+export function DispatchSidebar() {
   const { t } = useTranslation()
   const label = useDispatchLabels()
+  const settings = useDispatchSettings(useDesktopDispatch())
   const { state, pending } = settings
   const [problem, setProblem] = useState('')
-  const live = state?.config.enabled && !state.failure
-  const canStart = state?.engineers.some((engineer) => state.status[engineer.id]?.available)
-
-  const toggle = async (enabled: boolean) => {
+  if (!settings.bridge) return null
+  const canStart = state?.engineers.some(e => state.status[e.id]?.available)
+  async function toggle(enabled: boolean) {
     setProblem('')
     try {
       await settings.toggle(enabled)
@@ -28,6 +29,22 @@ export function DesktopDispatch({ settings }: { settings: DispatchSettings }) {
       setProblem(dispatchErrorText(error, label))
     }
   }
+  return <>
+    <label className="flex items-center justify-between gap-2 px-3 py-2 text-ui font-medium">
+      {t('agents.methods.desktop')}
+      <Switch size="sm" checked={state?.config.enabled ?? false} onCheckedChange={toggle}
+        disabled={pending || (!state?.config.enabled && !canStart)} />
+    </label>
+    {(problem || settings.error || state?.failure) && <p role="alert" className="px-3 text-xs text-destructive">{problem || label.error}</p>}
+  </>
+}
+
+export function DesktopDispatch({ settings }: { settings: DispatchSettings }) {
+  const { t } = useTranslation()
+  const label = useDispatchLabels()
+  const { state } = settings
+  const live = state?.config.enabled && !state.failure
+  const canStart = state?.engineers.some(e => state.status[e.id]?.available)
   return (
     <section className="space-y-4 rounded-2xl bg-card p-5 shadow-card">
       <header className="flex items-center justify-between gap-3">
@@ -36,16 +53,8 @@ export function DesktopDispatch({ settings }: { settings: DispatchSettings }) {
           {live && <span aria-hidden="true" className="absolute inline-flex size-full animate-ping rounded-full bg-green-500 opacity-75 motion-reduce:animate-none" />}
           <span aria-hidden="true" className={`relative inline-flex size-2.5 rounded-full ${live ? 'bg-green-500' : 'bg-red-500'}`} />
         </span>
-        <div className="ml-auto shrink-0">
-          {state?.config.enabled ? (
-            <Button type="button" variant="outline" size="sm" className="text-destructive hover:text-destructive" disabled={pending} onClick={() => void toggle(false)}>{label.stop}</Button>
-          ) : (
-            <Button type="button" size="sm" disabled={pending || !canStart} onClick={() => void toggle(true)}>{label.start}</Button>
-          )}
-        </div>
       </header>
       {state && !canStart && <p className="text-ui text-muted-foreground">{label.configure}</p>}
-      {(problem || settings.error || state?.failure) && <p role="alert" className="text-ui text-destructive">{problem || label.error}</p>}
     </section>
   )
 }

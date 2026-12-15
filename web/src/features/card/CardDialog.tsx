@@ -215,6 +215,7 @@ function CardDialogStack({ boardId, rootId, closeAll, openFork }: CardDialogProp
   return (
     <Dialog open onOpenChange={(open) => !open && closeCard(cardId)}>
       <DialogContent
+        dim={false}
         ref={content}
         tabIndex={-1}
         showCloseButton={false}

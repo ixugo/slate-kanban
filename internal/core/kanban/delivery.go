@@ -72,6 +72,9 @@ func (c Core) ReviewDelivery(ctx context.Context, actor Actor, cardID int64, in 
 		if from == nil {
 			return ErrColumnNotFound
 		}
+		// Ordinary technical review belongs to AI. Explicit human gates still
+		// support their configured manual workflow. Older receipts may be
+		// parked in review until the database has been migrated.
 		if !from.IsDone && !(deliveryReviewColumn(from, cols) && (card.PendingAcceptance || from.HumanGate || card.HumanOnly)) {
 			return invalidf("请等待 AI 审查并交付后再进行人工审核")
 		}
@@ -90,6 +93,8 @@ func (c Core) ReviewDelivery(ctx context.Context, actor Actor, cardID int64, in 
 		if in.Decision == "return" {
 			marker, summary = "returned", "交付审核：退回返工"
 			target = 0
+			// Delivery is one step beyond AI review. Follow the configured
+			// links backwards, never send corrections back to the reviewer.
 			review := from
 			if from.IsDone {
 				review = nil

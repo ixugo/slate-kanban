@@ -2,6 +2,7 @@ package kanbandb_test
 
 import (
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -105,6 +106,82 @@ func TestDefaultDeliveryColumnMigrationPreservesIdentity(t *testing.T) {
 			}
 			if got.Name != want || got.ID != rows[i].ID || got.IsDone != rows[i].IsDone || got.Instruction != rows[i].Instruction || got.WorkflowStage != rows[i].WorkflowStage {
 				t.Fatalf("migration changed identity or custom names: %+v", got)
+			}
+		}
+	})
+}
+
+func TestMigratePendingDeliveryOnlyOnce(t *testing.T) {
+	kanbantest.ForEachRawBackend(t, func(t *testing.T, raw *gorm.DB) {
+		db := kanbandb.NewDB(raw).AutoMigrate(true)
+		b := newBoard(t, db.Board(), "MIG")
+		done := &kanban.Column{BoardID: b.ID, Name: "Custom delivery", IsDone: true}
+		if err := db.Column().Create(t.Context(), done); err != nil {
+			t.Fatal(err)
+		}
+		review := &kanban.Column{BoardID: b.ID, Name: "Technical", NextColumnID: done.ID, WorkflowStage: "review"}
+		if err := db.Column().Create(t.Context(), review); err != nil {
+			t.Fatal(err)
+		}
+		pending := &kanban.Card{BoardID: b.ID, ColumnID: review.ID, Number: 1, Key: "MIG-1", PendingAcceptance: true, Version: 7, MergedCommits: []string{"abc123"}}
+		active := &kanban.Card{BoardID: b.ID, ColumnID: review.ID, Number: 2, Key: "MIG-2", Version: 3}
+		for _, card := range []*kanban.Card{pending, active} {
+			if err := db.Card().Create(t.Context(), card); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 2 {
+			db.AutoMigrate(true)
+		}
+		moved, err := db.Card().GetByID(t.Context(), pending.ID)
+		if err != nil || moved.ColumnID != done.ID || moved.Version != 8 || !moved.PendingAcceptance || len(moved.MergedCommits) != 1 || moved.MergedCommits[0] != "abc123" {
+			t.Fatal(moved, err)
+		}
+		unchanged, err := db.Card().GetByID(t.Context(), active.ID)
+		if err != nil || unchanged.ColumnID != review.ID || unchanged.Version != 3 {
+			t.Fatal(unchanged, err)
+		}
+	})
+}
+
+func TestLegacyHumanReviewMigration(t *testing.T) {
+	kanbantest.ForEachRawBackend(t, func(t *testing.T, raw *gorm.DB) {
+		db := kanbandb.NewDB(raw).AutoMigrate(true)
+		b := newBoard(t, db.Board(), "LEG")
+		done := &kanban.Column{BoardID: b.ID, Name: "Delivery", IsDone: true}
+		if err := db.Column().Create(t.Context(), done); err != nil {
+			t.Fatal(err)
+		}
+		for i, key := range []string{"LEG-1", "LEG-2", "LEG-3", "LEG-4", "LEG-5"} {
+			card := &kanban.Card{BoardID: b.ID, ColumnID: done.ID, Number: int64(i + 1), Key: key, PendingAcceptance: i == 2}
+			if err := db.Card().Create(t.Context(), card); err != nil {
+				t.Fatal(err)
+			}
+			comment := &kanban.Comment{BoardID: b.ID, CardID: card.ID, AuthorKind: "human", Body: "审核通过\n\n<!-- slate-delivery-review:approved -->"}
+			if i == 3 {
+				comment.AuthorKind = "agent"
+			}
+			if err := db.Comment().Create(t.Context(), comment); err != nil {
+				t.Fatal(err)
+			}
+			if i == 4 {
+				for range 2 {
+					if err := raw.Create(&kanban.Event{CardID: card.ID, BoardID: b.ID, Type: kanban.EventCardMoved, CreatedAt: comment.CreatedAt.Add(time.Hour)}).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if i == 1 {
+				comment.ID = 0
+				comment.Body = "<!-- slate-delivery-review:returned -->"
+				if err := db.Comment().Create(t.Context(), comment); err != nil {
+					t.Fatal(err)
+				}
+			}
+			db.AutoMigrate(true)
+			got, err := db.Card().GetByID(t.Context(), card.ID)
+			if err != nil || got.DeliveryApproved != (i == 0) {
+				t.Fatal(key, got, err)
 			}
 		}
 	})

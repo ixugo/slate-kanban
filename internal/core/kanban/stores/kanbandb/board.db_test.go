@@ -206,6 +206,9 @@ func TestReviewCount(t *testing.T) {
 			{Key: "QA-4", ColumnID: review.ID, HumanOnly: true},
 			{Key: "QA-5", ColumnID: done.ID, HumanOnly: true},
 			{Key: "QA-6", ColumnID: review.ID, ArchivedAt: &now},
+			{Key: "QA-7", ColumnID: done.ID, DeliveryApproved: true},
+			{Key: "QA-8", ColumnID: done.ID, ArchivedAt: &now},
+			{Key: "QA-9", ColumnID: done.ID, MergedCommits: []string{"abc123"}},
 		}
 		for i, c := range cards {
 			c.BoardID = b.ID
@@ -215,7 +218,7 @@ func TestReviewCount(t *testing.T) {
 			}
 		}
 		boards, err := db.Board().List(ctx)
-		if err != nil || len(boards) != 1 || boards[0].ReviewCount != 2 {
+		if err != nil || len(boards) != 1 || boards[0].ReviewCount != 4 {
 			t.Fatalf("review count: %+v %v", boards, err)
 		}
 	})

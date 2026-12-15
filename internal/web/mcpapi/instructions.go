@@ -4,7 +4,7 @@ import "slate-kanban/skills"
 
 // 初始化只下发入口和交接约束。按需从 skill 资源获取完整流程。
 const agentInstructions = `首次完整读 slate://skills/slate-kanban。用 whoami、list_boards、get_board 核对身份及项目。同会话用 delta=true 和 context_cursor。
-子 agent 先只读拟定方案，评论成功后开工。用 finish_card 交接。只合入原目标，合入后交付，人工审核独立进行。
+子 agent 先只读拟定方案，评论成功后开工。用 finish_card 交接。只合入原目标，合入后移入交付，人工审核独立进行。
 长期守候可用 Python 监听脚本 ` + skills.WatchURI + `，配置见看板的 watch_prompt。由监听器触发的一轮调度不重复等待。
 仅用户明确要求管理时用 enable_management。`
 

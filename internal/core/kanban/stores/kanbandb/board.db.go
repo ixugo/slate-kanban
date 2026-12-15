@@ -69,6 +69,7 @@ func (d Board) List(ctx context.Context) ([]*kanban.Board, error) {
 	if err := d.db.WithContext(ctx).Where("is_template = ?", false).Order("id ASC").Find(&items).Error; err != nil {
 		return nil, err
 	}
+	// Count delivered work independently from explicit manual intervention.
 	var rows []struct {
 		BoardID int64
 		Total   int
@@ -76,7 +77,7 @@ func (d Board) List(ctx context.Context) ([]*kanban.Board, error) {
 	err := d.db.WithContext(ctx).Table("cards AS c").
 		Select("c.board_id, COUNT(*) AS total").
 		Joins("JOIN board_columns AS col ON col.id = c.column_id").
-		Where("c.archived_at IS NULL AND (c.pending_acceptance OR (NOT col.is_done AND (c.human_only OR col.human_gate)))").
+		Where("c.archived_at IS NULL AND ((col.is_done AND NOT c.delivery_approved) OR (NOT col.is_done AND (c.pending_acceptance OR c.human_only OR col.human_gate)))").
 		Group("c.board_id").Scan(&rows).Error
 	if err != nil {
 		return nil, err

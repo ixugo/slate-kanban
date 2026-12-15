@@ -24,12 +24,13 @@ type nativeBoard struct {
 	Name string `json:"name"`
 }
 type nativeDispatch struct {
-	Visible  bool   `json:"visible"`
-	Enabled  bool   `json:"enabled"`
-	Live     bool   `json:"live"`
-	CanStart bool   `json:"canStart"`
-	Pending  bool   `json:"pending"`
-	Error    string `json:"error"`
+	Available bool   `json:"available"`
+	Visible   bool   `json:"visible"`
+	Enabled   bool   `json:"enabled"`
+	Live      bool   `json:"live"`
+	CanStart  bool   `json:"canStart"`
+	Pending   bool   `json:"pending"`
+	Error     string `json:"error"`
 }
 type nativeSnapshot struct {
 	ReviewCount  int               `json:"reviewCount"`
@@ -40,6 +41,7 @@ type nativeSnapshot struct {
 	AgentsSearch string            `json:"agentsSearch"`
 	Boards       []nativeBoard     `json:"boards"`
 	Theme        string            `json:"theme"`
+	CardOpen     bool              `json:"cardOpen"`
 	ModalDepth   int               `json:"modalDepth"`
 	SettingsOpen bool              `json:"settingsOpen"`
 	Update       bool              `json:"update"`
@@ -48,7 +50,7 @@ type nativeSnapshot struct {
 }
 
 func (data nativeSnapshot) modalOpen() bool {
-	return data.SettingsOpen || data.ModalDepth > 0
+	return data.CardOpen || data.SettingsOpen || data.ModalDepth > 0
 }
 
 func (data nativeSnapshot) text(key, fallback string) string {
@@ -269,12 +271,13 @@ func (a *nativeShell) view() {
 			a.modalShade()
 		})
 		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
-			ui.Column().Hidden(sidebarHidden).Style(sidebarSize, s.NoShrink(true), s.Overflow(s.Clip)).Children(func() {
+			ui.Column().Hidden(sidebarHidden).Style(sidebarSize, s.NoShrink(true), s.Overflow(s.Clip), s.Background(nativeSidebarBG)).Children(func() {
 				ui.Column().Style(s.Position(s.Absolute), s.Right(1), s.Top(0), s.Bottom(0), s.Width(nativeSidebarWidth), s.Background(nativeSidebarBG)).Children(func() {
 					ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Padding(14, 10, 12, 10), s.Gap(5)).Disabled(func() bool { return a.state.Get().modalOpen() }).Children(func() { ui.Dynamic(func() { a.navigation(a.state.Get()) }) })
-					a.modalShade()
 				})
 				ui.Box().Style(s.Position(s.Absolute), s.Right(0), s.Top(0), s.Bottom(0), s.Width(1), s.Background(nativeBorder))
+				// Cover the divider as well as the sidebar, just like the title bar.
+				a.modalShade()
 			})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 				ui.Dynamic(func() {
@@ -303,7 +306,7 @@ func (a *nativeShell) modalShade() {
 	// 300ms sheet transition. The title bar and sidebar are outside the DOM.
 	shade := ui.AnimateTo(func() float32 {
 		data := a.state.Get()
-		if !data.modalOpen() {
+		if !data.SettingsOpen && data.ModalDepth == 0 {
 			return 0
 		}
 		return float32(1 - math.Pow(.7, float64(max(1, data.ModalDepth))))
@@ -356,6 +359,20 @@ func (a *nativeShell) navigation(data nativeSnapshot) {
 	if data.Update {
 		nativeNavButton("update", label("checkUpdate", "Check for updates"), false, func() { a.send("showUpdate", "") })
 	}
+	if d := data.Dispatch; d.Available {
+		ui.Row().Style(s.Align(s.Center), s.Padding(6, 10), s.Gap(6)).Children(func() {
+			title := label("dispatch", "Agent dispatch")
+			ui.Text(title).Style(s.FontSize(14))
+			ui.Spacer()
+			enabled := ui.NewSignal(d.Enabled)
+			ui.Switch(enabled, "").Label(title).Disabled(d.Pending || (!d.Enabled && !d.CanStart)).OnChange(func() {
+				a.send("toggleDispatch", strconv.FormatBool(enabled.Peek()))
+			})
+		})
+		if !d.Visible && d.Error != "" {
+			ui.Text(d.Error).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
+		}
+	}
 	nativeNavButton("settings", label("settings", "Settings"), false, func() { a.openSettings("general") })
 }
 
@@ -373,16 +390,6 @@ func (a *nativeShell) agentMonitor(data nativeSnapshot) {
 			ui.Box().Style(s.Width(9), s.Height(9), s.Radius(5), s.Background(color))
 			ui.Text(label("dispatch", "Agent dispatch")).Style(s.FontWeight(s.Semibold), s.FontSize(14))
 			ui.Text(status).Style(nativeMuted)
-			ui.Spacer()
-			toggle := label("start", "Enable")
-			if d.Enabled {
-				toggle = label("stop", "Disable")
-			}
-			button := ui.Button(toggle)
-			if d.Enabled {
-				button = button.Style(s.TextColor(s.Palette.Danger))
-			}
-			button.Disabled(d.Pending || (!d.Enabled && !d.CanStart)).OnClick(func() { a.send("toggleDispatch", strconv.FormatBool(!d.Enabled)) })
 		})
 		if !d.CanStart {
 			ui.Text(label("configure", "Configure a local tool and model.")).Style(nativeMuted)

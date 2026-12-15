@@ -13,6 +13,7 @@ import { UpdatePrompt } from '@/features/update/UpdatePrompt'
 import { agentsSearchFromBoardSlug } from '@/lib/agentsProject'
 import { parseId } from '@/lib/route'
 import { cn } from '@/lib/utils'
+import { DispatchSidebar } from '@/features/agents/DesktopDispatch'
 import { CheckUpdatesButton } from '@/features/update/CheckUpdatesButton'
 import { AppSettingsButton } from './AppSettingsButton'
 import { startWindowDrag } from './windowDrag'
@@ -180,6 +181,7 @@ export function AppShell() {
           </nav>
           <div className="mt-3 border-t pt-3">
             <CheckUpdatesButton />
+            <DispatchSidebar />
             <AppSettingsButton sidebar />
           </div>
         </aside>}

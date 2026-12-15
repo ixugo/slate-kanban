@@ -14,6 +14,8 @@ it('shows reported sections and requires a reason for rework with the reviewed v
  const api=installFakeApi({'POST /api/v1/cards/1/delivery-review':{...card,column_id:1,column:'In progress'}})
  renderApp(<CardDelivery card={card} columns={columns} events={[]} renderCardReference={(_,s)=>s}/>)
  for(const text of ['Daily report goal','Report ready','3 checks passed','Windows untested'])expect(screen.getByText(text)).toBeInTheDocument()
+ expect(screen.getByText(en.delivery.delivered)).toBeVisible()
+ expect(screen.getByText(en.delivery.awaiting)).toBeVisible()
  expect(screen.getByRole('link',{name:'Actual preview'})).toBeInTheDocument()
  await userEvent.click(screen.getByRole('button',{name:en.delivery.return}))
  const dialog=screen.getByRole('dialog')

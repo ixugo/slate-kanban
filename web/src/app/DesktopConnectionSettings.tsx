@@ -1,5 +1,6 @@
 import { ExternalLinkIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
 import { useTranslation } from '@/i18n/react'
 
@@ -95,10 +96,10 @@ function NetworkAccess({ path }: { path: string }) {
 
   return (
     <div className="space-y-1.5 pt-1">
-      <label className="flex items-center gap-2 font-medium">
-        <input type="checkbox" className="size-4 accent-blue-600" checked={enabled ?? false}
-          disabled={pending || enabled === undefined} onChange={event => void save(event.target.checked)} />
+      <label className="flex items-center justify-between gap-3 font-medium">
         {t('preferences.allowNetwork')}
+        <Switch checked={enabled ?? false} disabled={pending || enabled === undefined}
+          onCheckedChange={next => void save(next)} />
       </label>
       {failed && <p role="alert" className="text-xs text-destructive">{t('preferences.networkError')}</p>}
     </div>

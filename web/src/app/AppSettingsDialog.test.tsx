@@ -39,7 +39,7 @@ describe('AppSettingsDialog', () => {
     try {
       renderApp(<AppSettingsButton />)
       await userEvent.click(screen.getByRole('button', { name: en.nav.settings }))
-      const toggle = await screen.findByRole('checkbox', { name: en.preferences.allowNetwork })
+      const toggle = await screen.findByRole('switch', { name: en.preferences.allowNetwork })
       await waitFor(() => expect(toggle).toBeEnabled())
       expect(toggle).not.toBeChecked()
       await userEvent.click(toggle)

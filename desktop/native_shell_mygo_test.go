@@ -84,3 +84,36 @@ func TestNativeTitleBarFollowsCardOverlay(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeCardKeepsChromeAndSettingsShadesSeam(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		shell := newNativeShell()
+		state := nativeSnapshot{Ready: true, Dispatch: nativeDispatch{Available: true, CanStart: true}}
+		shell.state.Set(state)
+		view := ui.NewTester(shell.view, 960, 700)
+		view.SetDark(dark)
+		view.Frame()
+		toggle, ok := view.Find("Agent dispatch")
+		settings, found := view.Find("Settings")
+		if !ok || !found || toggle.Y >= settings.Y || toggle.X >= nativeSidebarWidth {
+			t.Fatalf("dispatch must sit above settings: %+v %+v", toggle, settings)
+		}
+		start := view.Image()
+		state.CardOpen = true
+		shell.state.Set(state)
+		view.Frame()
+		view.Advance(350 * time.Millisecond)
+		if !state.modalOpen() || start.RGBAAt(600, 20) != view.Image().RGBAAt(600, 20) {
+			t.Fatal("card must block native navigation without tinting the title bar")
+		}
+		state.CardOpen = false
+		state.SettingsOpen = true
+		shell.state.Set(state)
+		view.Frame()
+		view.Advance(350 * time.Millisecond)
+		frame := view.Image()
+		if got, want := frame.RGBAAt(nativeSidebarWidth, 300), frame.RGBAAt(nativeSidebarWidth, 20); got != want {
+			t.Errorf("dark=%t: sidebar seam %v, title seam %v", dark, got, want)
+		}
+	}
+}

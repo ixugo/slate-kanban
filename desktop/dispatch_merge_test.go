@@ -62,6 +62,10 @@ func setupMergeTest(t *testing.T) (kanban.Core, kanban.Actor, *kanban.BoardDetai
 func TestDesktopDispatchReviewIntegratesApprovedBranch(t *testing.T) {
 	core, human, board, flow := setupMergeTest(t)
 	card, source := newMergeTestCard(t, core, human, board, flow)
+	dependent, err := core.CreateCard(t.Context(), human, board.ID, kanban.CreateCardInput{Title: "Follow up", ColumnID: flow.todo, WaitsOn: []int64{card.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	mergeTestCommit(t, source, "feature.txt", "approved\n")
 	mainBefore := mergeTestCommit(t, board.ProjectPath, "main.txt", "independent change\n")
 	host, calls := newReviewHost("passed")
@@ -90,6 +94,26 @@ func TestDesktopDispatchReviewIntegratesApprovedBranch(t *testing.T) {
 	if _, err := os.Stat(source); !os.IsNotExist(err) || mergeTestGit(t, board.ProjectPath, "branch", "--list", card.Branch) != "" {
 		t.Fatalf("integrated worktree or branch was not cleaned: %v", err)
 	}
+	next, err := core.GetCardDetail(t.Context(), dependent.ID)
+	if err != nil || next.Waiting || got.ColumnID != flow.done {
+		t.Fatal(next, err)
+	}
+	boards, err := core.ListBoards(t.Context())
+	if err != nil || len(boards) != 1 || boards[0].ReviewCount != 1 {
+		t.Fatal(boards, err)
+	}
+	accepted, err := core.ReviewDelivery(t.Context(), human, card.ID, kanban.DeliveryReviewInput{Decision: "approve", Version: &got.Version})
+	if err != nil || accepted.PendingAcceptance || !accepted.DeliveryApproved || accepted.ColumnID != flow.done || !accepted.Done || !slices.Equal(accepted.MergedCommits, got.MergedCommits) || mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD") != head {
+		t.Fatal(accepted, err)
+	}
+	boards, err = core.ListBoards(t.Context())
+	if err != nil || len(boards) != 1 || boards[0].ReviewCount != 0 {
+		t.Fatal(boards, err)
+	}
+	if _, err = core.ReviewDelivery(t.Context(), human, card.ID, kanban.DeliveryReviewInput{Decision: "approve", Version: &accepted.Version}); err == nil {
+		t.Fatal("duplicate approval")
+	}
+
 }
 
 // TestDesktopDispatchReviewRetainsDirtyMainAndResumes 验证主工作区有修改时保留现场，恢复后继续合并。

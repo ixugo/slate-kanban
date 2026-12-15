@@ -33,7 +33,10 @@ function watchOverlays(notify: () => void) {
 }
 
 function overlayDepth() {
-  return document.querySelectorAll(`:is(${overlays})[data-state="open"]`).length
+  const open = document.querySelectorAll(`:is(${overlays})[data-state="open"]`)
+  const shaded = Array.from(open).filter(node => !node.hasAttribute('data-undimmed')).length
+  // A transparent card backdrop still blocks native navigation.
+  return shaded || (open.length ? 'card' : 0)
 }
 
 export function NativeShellBridge({ reviewCount, boards, boardId, agentsSearch, settingsOpen = false, onCreate }: {
@@ -46,7 +49,7 @@ export function NativeShellBridge({ reviewCount, boards, boardId, agentsSearch, 
   const client = useQueryClient()
   const dispatchBridge = useDesktopDispatch()
   const onAgents = location.pathname === '/agents'
-  const dispatch = useDispatchSettings(onAgents ? dispatchBridge : undefined)
+  const dispatch = useDispatchSettings(dispatchBridge)
   const label = useDispatchLabels()
   const update = useQuery({ queryKey: queryKeys.update, queryFn: ({ signal }) => getUpdateInfo(signal), staleTime: Infinity, retry: false })
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
@@ -58,7 +61,7 @@ export function NativeShellBridge({ reviewCount, boards, boardId, agentsSearch, 
   const snapshot = JSON.stringify({
     ready: true, reviewCount, route: location.pathname, boardId: boardId ?? 0, agentsSearch,
     boards: (boards ?? []).map(({ id, name }) => ({ id, name })),
-    theme, settingsOpen, modalDepth, update: Boolean(update.data?.has_update), labels: {
+    theme, settingsOpen, modalDepth: modalDepth === 'card' ? 0 : modalDepth, cardOpen: modalDepth === 'card', update: Boolean(update.data?.has_update), labels: {
       chat: t('nav.chat'), review: t('nav.review'), projects: t('nav.boards'), newProject: t('boards.new'), newSession: t('chat.new'),
       projectSettings: t('board.settings'), agents: t('nav.agents'), schedules: t('nav.schedules'),
       settings: t('nav.settings'), collapse: t('nav.collapseSidebar'), expand: t('nav.expandSidebar'),
@@ -66,7 +69,7 @@ export function NativeShellBridge({ reviewCount, boards, boardId, agentsSearch, 
       enabled: label.active, disabled: label.ready, configure: label.configure,
     },
     dispatch: {
-      visible: onAgents && Boolean(dispatchBridge), enabled: Boolean(state?.config.enabled),
+      available: Boolean(dispatchBridge), visible: onAgents && Boolean(dispatchBridge), enabled: Boolean(state?.config.enabled),
       live: Boolean(state?.config.enabled && !state.failure),
       canStart: Boolean(state?.engineers.some(e => state.status[e.id]?.available)),
       pending: toggling || dispatch.pending, error: problem || ((dispatch.error || state?.failure) ? label.error : ''),
@@ -80,7 +83,7 @@ export function NativeShellBridge({ reviewCount, boards, boardId, agentsSearch, 
   useEffect(() => {
     const handle = async (action: NativeShellAction) => {
       // A native sidebar click must not navigate away from a modal editor.
-      if ((settingsOpen || modalDepth > 0) && action.kind !== 'settings') return
+      if ((settingsOpen || modalDepth !== 0) && action.kind !== 'settings') return
       switch (action.kind) {
         case 'navigate': {
           const value = action.value ?? ''
@@ -97,7 +100,9 @@ export function NativeShellBridge({ reviewCount, boards, boardId, agentsSearch, 
           }
           break
         case 'toggleDispatch':
-          if (!onAgents || toggling || dispatch.pending) break
+          if (!dispatchBridge || !state || toggling || dispatch.pending || !['true', 'false'].includes(action.value ?? '')) break
+          if (state.config.enabled === (action.value === 'true')) break
+          if (action.value === 'true' && !state.engineers.some(e => state.status[e.id]?.available)) break
           setProblem(''); setToggling(true)
           try { await dispatch.toggle(action.value === 'true') }
           catch (error) { setProblem(dispatchErrorText(error, label)) }
@@ -111,7 +116,7 @@ export function NativeShellBridge({ reviewCount, boards, boardId, agentsSearch, 
       }
     }
     return window.mygo?.on('slate:native-action', action => void handle(action))
-  }, [navigate, onCreate, settingsOpen, modalDepth, onAgents, toggling, dispatch, label, update.data, client])
+  }, [navigate, onCreate, settingsOpen, modalDepth, dispatchBridge, state, toggling, dispatch, label, update.data, client])
 
   return updateInfo && <Suspense fallback={null}><UpdateDialog info={updateInfo} onClose={() => setUpdateInfo(null)} /></Suspense>
 }

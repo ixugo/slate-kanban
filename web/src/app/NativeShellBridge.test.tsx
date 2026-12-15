@@ -96,11 +96,24 @@ describe('native desktop shell', () => {
         return { body: state }
       },
     })
-    renderApp(<NativeShellBridge reviewCount={0} agentsSearch="" onCreate={() => {}} />, { route: '/agents' })
+    renderApp(<NativeShellBridge reviewCount={0} agentsSearch="" onCreate={() => {}} />, { route: '/review' })
     await waitFor(() => expect(call).toHaveBeenCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({
-      dispatch: expect.objectContaining({ visible: true, enabled: false, canStart: true }),
+      dispatch: expect.objectContaining({ available: true, visible: false, enabled: false, canStart: true }),
     })))
     expect(JSON.stringify(call.mock.calls)).not.toContain('Atlas')
+    const backdrop = document.createElement('div')
+    backdrop.dataset.slot = 'dialog-overlay'
+    backdrop.dataset.state = 'open'
+    backdrop.dataset.undimmed = 'true'
+    document.body.append(backdrop)
+    try {
+      await waitFor(() => expect(call).toHaveBeenLastCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({ cardOpen: true, modalDepth: 0 })))
+      act(() => listener?.({ kind: 'toggleDispatch', value: 'true' }))
+      expect(api.count(`PUT ${path}`)).toBe(0)
+    } finally {
+      backdrop.remove()
+    }
+    await waitFor(() => expect(call).toHaveBeenLastCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({ cardOpen: false })))
     act(() => listener?.({ kind: 'toggleDispatch', value: 'true' }))
     await waitFor(() => expect(call).toHaveBeenCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({
       dispatch: expect.objectContaining({ enabled: true, live: true }),

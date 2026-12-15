@@ -24,7 +24,7 @@ export function CardDelivery({card,columns,events,renderCardReference,onRaw}:{ca
   const summary=deliverySummary(card,events)
   const col=columns.find(c=>c.id===card.column_id)
   const decisionState=latestDeliveryDecision(card.comments,events)
-  const approved=card.done && !card.pending_acceptance && (card.delivery_approved || decisionState==='approved')
+  const approved=card.done && !card.pending_acceptance && (card.delivery_approved ?? decisionState==='approved')
   const manualGate=isDeliveryReview(col,columns) && (card.human_only || card.human_gate || col?.human_gate)
   const review=!card.archived_at && !approved && (card.done || card.pending_acceptance || manualGate)
   const merging=!card.done&&!card.pending_acceptance&&card.branch.startsWith('slate/'+card.key.toLowerCase()+'-')

@@ -2,6 +2,7 @@ import { act, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { en } from '@/i18n/locales/en'
+import { DispatchSidebar } from './DesktopDispatch'
 import AgentsPage from '@/features/agents/AgentsPage'
 import type { ConnectGuide, Engineer } from '@/lib/api/types'
 import { installFakeApi, type FakeCall, type FakeHandler } from '@/test/fakeApi'
@@ -126,7 +127,7 @@ describe('AgentsPage', () => {
         return { body: state }
       },
     })
-    renderApp(<AgentsPage />, { route: '/agents' })
+    renderApp(<><DispatchSidebar /><AgentsPage /></>, { route: '/agents' })
     await screen.findByRole('tab', { name: promptTab })
     expect(screen.queryByRole('tab', { name: desktopTab })).not.toBeInTheDocument()
 
@@ -139,11 +140,11 @@ describe('AgentsPage', () => {
     expect(await screen.findByText('Unavailable')).toBeInTheDocument()
     expect(within(panel).queryByText('Atlas')).not.toBeInTheDocument()
     expect(within(panel).queryByRole('combobox')).not.toBeInTheDocument()
-    expect(within(panel).getByRole('button', { name: 'Enable' })).toBeDisabled()
+    expect(screen.getByRole('switch', { name: en.agents.methods.desktop })).toBeDisabled()
 
     await user.click(await screen.findByRole('button', { name: en.common.edit }))
     const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByLabelText('Tool')).toHaveValue('codex')
+    expect(within(dialog).getByLabelText('Agent')).toHaveValue('codex')
     expect(within(dialog).getByLabelText('Model')).toHaveValue('')
     await vi.waitFor(() => expect(dialog.querySelector('datalist option[value="gpt-test"]')).not.toBeNull())
     await user.type(within(dialog).getByLabelText('Model'), 'gpt-test')
@@ -157,12 +158,12 @@ describe('AgentsPage', () => {
 
     await user.click(screen.getByRole('tab', { name: promptTabWithDesktop }))
     await user.click(screen.getByRole('tab', { name: desktopTab }))
-    await user.click(within(panel).getByRole('button', { name: 'Enable' }))
-    expect(await within(panel).findByRole('button', { name: 'Disable' })).toBeEnabled()
+    await user.click(screen.getByRole('switch', { name: en.agents.methods.desktop }))
+    await vi.waitFor(() => expect(screen.getByRole('switch', { name: en.agents.methods.desktop })).toBeChecked())
     expect(api.count(`PUT ${bridge}`)).toBe(1)
   })
 
-  it('全局调度已启用时显示停用按钮和绿点，停用不覆盖工程师配置', async () => {
+  it('全局调度已启用时显示调度开关和绿点，停用不覆盖工程师配置', async () => {
     const user = userEvent.setup()
     const bridge = '/desktop-dispatch-enabled'
     const atlas: Engineer = { id: 12, name: 'Atlas', kind: 'dev', prompt: 'Develop', avatar: 'a', shelved: false }
@@ -184,18 +185,17 @@ describe('AgentsPage', () => {
       },
     })
     vi.stubGlobal('slateDesktopDispatch', bridge)
-    renderApp(<AgentsPage />, { route: '/agents' })
+    renderApp(<><DispatchSidebar /><AgentsPage /></>, { route: '/agents' })
     expect(await screen.findByRole('tab', { name: desktopTab, selected: true })).toBeInTheDocument()
-    const disable = await screen.findByRole('button', { name: 'Disable' })
+    const disable = await screen.findByRole('switch', { name: en.agents.methods.desktop, checked: true })
     expect(disable).toBeEnabled()
-    expect(disable).toHaveClass('text-destructive')
-    expect(disable.closest('header')).toContainElement(screen.getByRole('heading', { name: en.agents.methods.desktop }))
+    expect(within(screen.getByRole('tabpanel', { name: desktopTab })).queryByRole('switch')).toBeNull()
     const dot = screen.getByRole('img', { name: 'Enabled' })
     expect(dot.querySelector('.animate-ping')).not.toBeNull()
     expect(await screen.findByText('Working · OTHER-3')).toBeInTheDocument()
     expect(within(screen.getByRole('tabpanel', { name: desktopTab })).queryByText('Working · OTHER-3')).toBeNull()
     await user.click(disable)
-    expect(await screen.findByRole('button', { name: 'Enable' })).toBeEnabled()
+    await vi.waitFor(() => expect(disable).not.toBeChecked())
     expect(screen.getByText('Codex · model-a · high')).toBeInTheDocument()
     expect(api.count(`PUT ${bridge}`)).toBe(1)
   })
@@ -216,8 +216,10 @@ describe('AgentsPage', () => {
       [`PUT ${bridge}`]: () => ({ status: 400, body: { code: 'save' } }),
     })
     vi.stubGlobal('slateDesktopDispatch', bridge)
-    renderApp(<AgentsPage />, { route: '/agents' })
-    await user.click(await screen.findByRole('button', { name: 'Enable' }))
+    renderApp(<><DispatchSidebar /><AgentsPage /></>, { route: '/agents' })
+    const toggle = await screen.findByRole('switch', { name: en.agents.methods.desktop })
+    await vi.waitFor(() => expect(toggle).toBeEnabled())
+    await user.click(toggle)
     expect(await screen.findByRole('alert')).toHaveTextContent('Check write access to the Slate configuration directory')
   })
 
@@ -254,12 +256,12 @@ describe('AgentsPage', () => {
     })
     vi.stubGlobal('slateDesktopDispatch', bridge)
     renderApp(<AgentsPage />, { route: '/agents' })
-    await screen.findByText('Choose a tool, model, and effort when cultivating an engineer.')
+    await screen.findByText('Choose an Agent, model, and effort when cultivating an engineer.')
     await user.click(await screen.findByRole('button', { name: en.agents.cultivate.action }))
     const dialog = await screen.findByRole('dialog')
     await user.type(within(dialog).getByLabelText(en.settings.engineers.name), engineer.name)
     await user.type(within(dialog).getByLabelText(en.settings.engineers.prompt), engineer.prompt)
-    await user.selectOptions(within(dialog).getByLabelText('Tool'), 'pi')
+    await user.selectOptions(within(dialog).getByLabelText('Agent'), 'pi')
     await user.type(within(dialog).getByLabelText('Model'), 'company/model')
     await user.selectOptions(within(dialog).getByLabelText('Effort'), 'high')
     await user.click(within(dialog).getByRole('button', { name: en.agents.cultivate.action }))
@@ -429,7 +431,7 @@ describe('AgentsPage', () => {
 
     await user.click(within(section).getByRole('button', { name: en.agents.cultivate.action }))
     const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).queryByLabelText('Tool')).not.toBeInTheDocument()
+    expect(within(dialog).queryByLabelText('Agent')).not.toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: en.agents.cultivate.action }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(en.settings.engineers.errors.nameRequired)
     await user.type(within(dialog).getByLabelText(en.settings.engineers.name), 'ada')
