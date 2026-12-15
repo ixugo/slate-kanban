@@ -37,6 +37,10 @@ interface CardDialogProps {
  * Radix 先收到键盘事件，在这里保留详情，让内层继续处理。
  */
 function keepDialogWhenInnerEscapes(e: KeyboardEvent) {
+  if (document.querySelector('[data-slot="image-overlay"][data-state="open"]')) {
+    e.preventDefault()
+    return
+  }
   if ((e.target as HTMLElement | null)?.closest?.('[data-escape-cancel], [data-card-actions-expanded="true"]')) e.preventDefault()
 }
 
@@ -217,6 +221,10 @@ function CardDialogStack({ boardId, rootId, closeAll, openFork }: CardDialogProp
         onEscapeKeyDown={keepDialogWhenInnerEscapes}
         onPointerDownOutside={(event) => {
           const { target, button, ctrlKey } = event.detail.originalEvent
+          if (target instanceof Element && target.closest('[data-slot="image-overlay"]')) {
+            event.preventDefault()
+            return
+          }
           if (!(target instanceof Element) || !target.matches('[data-slot="dialog-overlay"]')) return
           event.preventDefault()
           if (button === 0 && !ctrlKey) closeAll()

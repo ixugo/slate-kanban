@@ -8,7 +8,7 @@ permissions:
   actions: write
 jobs:
   publish:
-    if: github.event.before == '790b29d022b31e947a93910ad14812de1b111183'
+    if: github.event.before == '0d97542c6ea533eaf047518d2a9769d9657f2cca'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:

@@ -22,6 +22,7 @@ export function MarkdownImage({ src, alt }: { src: string; alt: string }) {
       <Dialog.Portal>
         <Dialog.Overlay
           data-slot="image-overlay"
+          onPointerDown={event => event.stopPropagation()}
           className="fixed inset-0 z-[55] bg-black/80 backdrop-blur-sm"
           onClick={event => {
             event.stopPropagation()
@@ -36,6 +37,7 @@ export function MarkdownImage({ src, alt }: { src: string; alt: string }) {
               setOpen(false)
             }
           }}
+          data-escape-cancel=""
           aria-describedby={undefined}
           className="fixed left-1/2 top-1/2 z-[55] w-max max-w-[94vw] -translate-x-1/2 -translate-y-1/2 outline-none"
           onClick={event => event.stopPropagation()}
