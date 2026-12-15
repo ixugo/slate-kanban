@@ -268,9 +268,9 @@ test('Markdown 图片在任务内预览，关闭预览保留原任务', async ({
     await expect(modal.getByRole('img')).toBeVisible()
     expect(page.context().pages()).toHaveLength(1)
     if(method==='escape') await page.keyboard.press('Escape')
-    else if(method==='backdrop') await page.mouse.click(10,10)
+    else if(method==='backdrop') await page.locator('[data-slot="image-overlay"]').click({position:{x:10,y:10}})
     else await modal.getByRole('button',{name:en.common.close}).click()
-    await expect(modal).toHaveCount(0)
+    await expect(modal, method).toHaveCount(0)
     await expect(thumb).toBeVisible()
     await expect(page.locator('#card-title')).toHaveValue('Preview test')
   }

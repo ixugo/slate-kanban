@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Dialog } from 'radix-ui'
 import { XIcon } from 'lucide-react'
 import { useTranslation } from '@/i18n/react'
@@ -5,9 +6,10 @@ import { useTranslation } from '@/i18n/react'
 /** Only parsed Slate attachments reach this component. Keep the task dialog underneath. */
 export function MarkdownImage({ src, alt }: { src: string; alt: string }) {
   const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
   const label = alt || t('delivery.openPreview')
   return (
-    <Dialog.Root>
+    <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger
         type="button"
         aria-label={label}
@@ -21,9 +23,19 @@ export function MarkdownImage({ src, alt }: { src: string; alt: string }) {
         <Dialog.Overlay
           data-slot="image-overlay"
           className="fixed inset-0 z-[55] bg-black/80 backdrop-blur-sm"
-          onClick={event => event.stopPropagation()}
+          onClick={event => {
+            event.stopPropagation()
+            setOpen(false)
+          }}
         />
         <Dialog.Content
+          onKeyDown={event => {
+            if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+              event.preventDefault()
+              event.stopPropagation()
+              setOpen(false)
+            }
+          }}
           aria-describedby={undefined}
           className="fixed left-1/2 top-1/2 z-[55] w-max max-w-[94vw] -translate-x-1/2 -translate-y-1/2 outline-none"
           onClick={event => event.stopPropagation()}

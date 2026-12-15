@@ -8,18 +8,24 @@ permissions:
   actions: write
 jobs:
   publish:
-    if: github.event.before == 'ffcf59af81119e043142ce0b7ae0258ed758ccd0'
+    if: github.event.before == '790b29d022b31e947a93910ad14812de1b111183'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TARGET: ffcf59af81119e043142ce0b7ae0258ed758ccd0
+      TARGET: ${{ github.sha }}
     steps:
       - name: Require successful verification of the release commit
         run: |
-          test "$(gh run view 49437053522 --json headSha --jq .headSha)" = "$TARGET"
-          gh run watch 49437053522 --exit-status --interval 30
+          for attempt in {1..20}; do
+            run=$(gh run list --workflow verify.yml --commit "$TARGET" --event push --json databaseId --jq '.[0].databaseId')
+            if [[ -n "$run" && "$run" != null ]]; then break; fi
+            sleep 6
+          done
+          test "$(gh run view "$run" --json headSha --jq .headSha)" = "$TARGET"
+          gh run watch "$run" --exit-status --interval 30
+          test "$(gh run view "$run" --json conclusion --jq .conclusion)" = success
       - name: Publish v0.5.6
         run: |
           gh release create v0.5.6 --target "$TARGET" --title "Slate v0.5.6" --notes '需求交付与人工审核独立记录。AI 审查通过并合并后，任务进入交付列并解锁依赖。人工退回会保留已合入的代码及历史记录，开启修正迭代。
