@@ -8,6 +8,7 @@ import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react
 import { Button } from '@/components/ui/button'
 import { useDesktopChat } from '@/lib/useDesktopChat'
 import { pendingDraftCount, useDraftSets } from '@/features/chat/draftStore'
+import { projectDrag } from '@/features/boards/projectOrder'
 import { useBoards } from '@/features/boards/useBoards'
 import { UpdatePrompt } from '@/features/update/UpdatePrompt'
 import { agentsSearchFromBoardSlug } from '@/lib/agentsProject'
@@ -146,6 +147,7 @@ export function AppShell() {
                 <ProjectContextMenu key={board.id} boardId={board.id}>
                   <li className={cn('flex items-center rounded-lg', board.id === boardId && selected)}>
                     <Link
+                      {...projectDrag(boards, board.id)}
                       to={`/b/${board.id}`}
                       aria-current={board.id === boardId && !onBoardSettings ? 'page' : undefined}
                       title={board.name}

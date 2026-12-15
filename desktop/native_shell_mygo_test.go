@@ -117,3 +117,23 @@ func TestNativeCardKeepsChromeAndSettingsShadesSeam(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeProjectDrag(t *testing.T) {
+	shell := newNativeShell()
+	data := nativeSnapshot{Ready: true, BoardID: 2, Boards: []nativeBoard{{ID: 1, Name: "Alpha"}, {ID: 2, Name: "Beta"}, {ID: 3, Name: "Gamma"}}}
+	var moves [][2]int64
+	view := ui.NewTester(func() {
+		shell.projectList(data, func(from, to int64) { moves = append(moves, [2]int64{from, to}) })
+	}, 224, 400)
+	for _, pair := range [][2]string{{"Gamma", "Alpha"}, {"Alpha", "Beta"}, {"Beta", "Beta"}} {
+		from, ok := view.Find(pair[0])
+		to, found := view.Find(pair[1])
+		if !ok || !found {
+			t.Fatal("missing project")
+		}
+		view.Drag(from.Center(), to.Center())
+	}
+	if len(moves) != 2 || moves[0] != [2]int64{3, 1} || moves[1] != [2]int64{1, 2} {
+		t.Fatalf("unexpected moves: %v", moves)
+	}
+}

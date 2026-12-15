@@ -154,7 +154,7 @@ describe('AppSettingsDialog', () => {
     expect(screen.getByRole('button', { name: en.update.check })).toHaveFocus()
   })
 
-  it('手动检查没有更新时弹出一次成功提示，失败时清除成功提示', async () => {
+  it('无更新时按钮变绿一秒后恢复，失败时不显示成功', async () => {
     const api = installFakeApi({
       'GET /api/v1/version': { version: 'v0.1.0' },
       'GET /api/v1/update': { current: 'v0.1.0', latest: 'v0.1.0', has_update: false, check_state: 'ok' },
@@ -163,10 +163,11 @@ describe('AppSettingsDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: en.nav.settings }))
     await userEvent.click(await screen.findByRole('tab', { name: en.nav.about }))
     await userEvent.click(screen.getByRole('button', { name: en.update.check }))
-    await waitFor(() => expect(screen.getByRole('button', { name: en.update.check })).toBeEnabled())
-    expect(await screen.findByText(en.update.upToDate)).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: en.update.check }))
-    await waitFor(() => expect(screen.getAllByText(en.update.upToDate)).toHaveLength(1))
+    const button = await screen.findByRole('button', { name: en.update.upToDate })
+    expect(button).toHaveClass('text-green-700!', 'dark:text-green-400!')
+    expect(screen.getAllByText(en.update.upToDate)).toHaveLength(1)
+    await waitFor(() => expect(button).toHaveTextContent(en.update.check), { timeout: 2500 })
+    expect(button).not.toHaveClass('text-green-700!')
     api.set('GET /api/v1/update', { current: 'v0.1.0', latest: '', has_update: false, check_state: 'unreachable' })
     await userEvent.click(screen.getByRole('button', { name: en.update.check }))
     expect(await screen.findByText(en.update.checkUnavailable)).toBeInTheDocument()

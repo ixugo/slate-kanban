@@ -15,14 +15,16 @@ import { useDocumentTitle } from '@/lib/useDocumentTitle'
 const CreateBoardDialog = lazy(() =>
   import('./CreateBoardDialog').then((m) => ({ default: m.CreateBoardDialog })),
 )
+import { projectDrag } from './projectOrder'
 import { useBoards } from './useBoards'
 
 /** 列表里的一张项目卡片：名称、说明、最近活动时间；工作目录在项目设置中展示。 */
-function BoardCard({ board }: { board: Board }) {
+function BoardCard({ board, boards }: { board: Board; boards: Board[] }) {
   const { t } = useTranslation()
   const { lang } = useLanguage()
   return (
     <Link
+      {...projectDrag(boards, board.id)}
       to={`/b/${board.id}`}
       className="group flex min-h-36 flex-col gap-2.5 rounded-[1.25rem] bg-card p-5 shadow-card transition-[box-shadow,translate] duration-300 ease-spring outline-none hover:-translate-y-0.5 hover:shadow-card-hover focus-visible:ring-[3px] focus-visible:ring-ring/50 active:translate-y-0 active:duration-100"
     >
@@ -95,7 +97,7 @@ export function BoardListPage() {
       {boards && boards.length > 0 && (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {boards.map((board) => (
-            <BoardCard key={board.id} board={board} />
+            <BoardCard key={board.id} board={board} boards={boards} />
           ))}
         </div>
       )}

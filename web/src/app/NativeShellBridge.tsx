@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from '@/i18n/react'
 import { useTheme } from '@/lib/theme-context'
+import { moveProject } from '@/features/boards/projectOrder'
 import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
 import { useDispatchSettings } from '@/features/agents/useDispatchSettings'
 import { dispatchErrorText, useDispatchLabels } from '@/features/agents/dispatchLabels'
@@ -90,6 +91,11 @@ export function NativeShellBridge({ reviewCount, boards, boardId, agentsSearch, 
           if (/^\/(?:chat(?:\?board=\d+)?|review|agents(?:\?[^#]*)?|schedules|b\/\d+(?:\/settings|\?card=\d+)?)?$/.test(value)) navigate(value)
           break
         }
+        case 'moveProject': {
+          const [source, target] = (action.value ?? '').split(':')
+          if (boards) moveProject(boards, Number(source), Number(target))
+          break
+        }
         case 'newSession':
           if (action.value && /^\/chat(?:\?board=\d+)?$/.test(action.value)) navigate(action.value, {state:{newSession:true}})
           break
@@ -116,7 +122,7 @@ export function NativeShellBridge({ reviewCount, boards, boardId, agentsSearch, 
       }
     }
     return window.mygo?.on('slate:native-action', action => void handle(action))
-  }, [navigate, onCreate, settingsOpen, modalDepth, dispatchBridge, state, toggling, dispatch, label, update.data, client])
+  }, [boards, navigate, onCreate, settingsOpen, modalDepth, dispatchBridge, state, toggling, dispatch, label, update.data, client])
 
   return updateInfo && <Suspense fallback={null}><UpdateDialog info={updateInfo} onClose={() => setUpdateInfo(null)} /></Suspense>
 }

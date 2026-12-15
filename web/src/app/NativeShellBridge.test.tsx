@@ -45,6 +45,11 @@ describe('native desktop shell', () => {
       settingsOpen: false,
     })))
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+    act(() => listener?.({ kind: 'moveProject', value: '2:1' }))
+    await waitFor(() => expect(call).toHaveBeenLastCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({
+      boards: [{ id: 2, name: 'Website' }, { id: 1, name: 'Slate' }],
+    })))
+    expect(screen.getByTestId('native-location')).toHaveTextContent(/^\/$/)
     act(() => listener?.({ kind: 'settings', value: 'general' }))
     const dialog = await screen.findByRole('dialog', { name: en.nav.settings })
     expect(within(dialog).getByRole('tab', { name: en.preferences.general, selected: true })).toBeInTheDocument()

@@ -19,6 +19,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type projectDragID int64
+
 type nativeBoard struct {
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
@@ -334,23 +336,8 @@ func (a *nativeShell) navigation(data nativeSnapshot) {
 		nativeNavButton("projects", label("projects", "Projects"), data.Route == "/", func() { a.navigate("/") }).Style(s.Grow(1), s.NoShrink(false))
 		nativeSmallButton("plus", label("newProject", "New project"), func() { a.send("create", "") })
 	})
-	ui.ScrollView().Style(s.MaxHeight(320), s.MinHeight(0), s.Grow(0), s.Padding(0, 0, 0, 8), s.Gap(2)).Children(func() {
-		for _, board := range data.Boards {
-			path := fmt.Sprintf("/b/%d", board.ID)
-			rowStyle := s.Of(s.Align(s.Center), s.Gap(2), s.Radius(9))
-			if data.BoardID == board.ID {
-				rowStyle = s.Of(rowStyle, s.Background(nativeSelection))
-			}
-			ui.Row().Style(rowStyle).ContextMenu(func(m *ui.Menu) {
-				m.Item(label("newSession", "New chat")).OnClick(func() { a.send("newSession", fmt.Sprintf("/chat?board=%d", board.ID)) })
-				m.Item(label("projectSettings", "Project settings")).OnClick(func() { a.navigate(path + "/settings") })
-			}).Children(func() {
-				nativeNavButton("folder", board.Name, data.BoardID == board.ID, func() { a.navigate(path) }).Style(s.Grow(1), s.NoShrink(false))
-				if data.BoardID == board.ID {
-					nativeSmallButton("settings", label("projectSettings", "Project settings"), func() { a.navigate(path + "/settings") })
-				}
-			})
-		}
+	a.projectList(data, func(source, target int64) {
+		a.send("moveProject", fmt.Sprintf("%d:%d", source, target))
 	})
 	nativeNavButton("agents", label("agents", "Agents"), data.Route == "/agents", func() { a.navigate("/agents" + data.AgentsSearch) })
 	nativeNavButton("schedules", label("schedules", "Scheduled tasks"), data.Route == "/schedules", func() { a.navigate("/schedules") })
@@ -399,4 +386,38 @@ func (a *nativeShell) agentMonitor(data nativeSnapshot) {
 		}
 	})
 	ui.Box().Style(nativeDivider)
+}
+
+func (a *nativeShell) projectList(data nativeSnapshot, move func(int64, int64)) {
+	label := data.text
+	ui.ScrollView().Style(s.MaxHeight(320), s.MinHeight(0), s.Grow(0), s.Padding(0, 0, 0, 8), s.Gap(2)).Children(func() {
+		for _, board := range data.Boards {
+			path := fmt.Sprintf("/b/%d", board.ID)
+			rowStyle := s.Of(s.Align(s.Center), s.Gap(2), s.Radius(9))
+			if data.BoardID == board.ID {
+				rowStyle = s.Of(rowStyle, s.Background(nativeSelection))
+			}
+			over := ui.NewSignal(false)
+			ui.Row().Style(s.Dynamic(func() s.Attr {
+				if over.Get() {
+					return s.Of(rowStyle, s.Background(nativeSelection))
+				}
+				return rowStyle
+			})).OnDragOver(func(source projectDragID, active bool) {
+				over.Set(active && int64(source) != board.ID)
+			}).OnDrop(func(source projectDragID, _ ui.Point) {
+				if int64(source) != board.ID {
+					move(int64(source), board.ID)
+				}
+			}).ContextMenu(func(m *ui.Menu) {
+				m.Item(label("newSession", "New chat")).OnClick(func() { a.send("newSession", fmt.Sprintf("/chat?board=%d", board.ID)) })
+				m.Item(label("projectSettings", "Project settings")).OnClick(func() { a.navigate(path + "/settings") })
+			}).Children(func() {
+				nativeNavButton("folder", board.Name, data.BoardID == board.ID, func() { a.navigate(path) }).Drag(projectDragID(board.ID)).Style(s.Grow(1), s.NoShrink(false))
+				if data.BoardID == board.ID {
+					nativeSmallButton("settings", label("projectSettings", "Project settings"), func() { a.navigate(path + "/settings") })
+				}
+			})
+		}
+	})
 }

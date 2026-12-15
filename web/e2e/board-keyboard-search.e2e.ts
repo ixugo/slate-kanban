@@ -275,3 +275,22 @@ test('Markdown 图片在任务内预览，关闭预览保留原任务', async ({
     await expect(page.locator('#card-title')).toHaveValue('Preview test')
   }
 })
+
+test('项目拖动在侧栏和项目主页同步，刷新保留且不触发跳转', async ({ page, request }) => {
+  const names = ['Order Alpha', 'Order Beta', 'Order Gamma']
+  for (const name of names) {
+    const result = await request.post('/api/v1/boards', { data: { name, slug: e2eSlug(), locale: 'en' } })
+    expect(result.ok()).toBeTruthy()
+  }
+  await page.goto('/')
+  const sidebar = page.locator('#app-sidebar a').filter({ hasText: /^Order / })
+  const grid = page.locator('main h2').filter({ hasText: /^Order / })
+  await expect(sidebar).toHaveText(names)
+  await sidebar.last().dragTo(sidebar.first())
+  await expect(grid).toHaveText(['Order Gamma', 'Order Alpha', 'Order Beta'])
+  await page.reload()
+  await expect(sidebar).toHaveText(['Order Gamma', 'Order Alpha', 'Order Beta'])
+  await grid.first().dragTo(grid.last())
+  await expect(sidebar).toHaveText(names)
+  await expect(page).toHaveURL(/\/$/)
+})
