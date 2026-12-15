@@ -1089,7 +1089,7 @@ func TestDesktopDispatchRechecksHumanCommentAfterPlanning(t *testing.T) {
 		t.Fatal(err)
 	}
 	const latestComment = "Account for the new requirement."
-	watched := &commentObservedCore{dispatchCore: core, cardID: card.ID, seen: make(chan struct{})}
+	watched := watchDispatchHumanComment(core, card.ID)
 	seen := watched.seen
 	var count atomic.Int32
 	host := func(ctx context.Context, _ dispatchProfile, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
@@ -1156,7 +1156,7 @@ func verifyFailedRunAfterHumanComment(t *testing.T, stopAfterComment bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	watched := &commentObservedCore{dispatchCore: core, cardID: card.ID, seen: make(chan struct{})}
+	watched := watchDispatchHumanComment(core, card.ID)
 	seen := watched.seen
 	reached := make(chan struct{})
 	var count atomic.Int32
@@ -1250,11 +1250,12 @@ func startDispatchFixture(t *testing.T, core dispatchCore, board *kanban.BoardDe
 // dispatchObservedCore 在指定事件读到后标记快照刷新，可选地延迟事件读取以控制通知时序。
 type dispatchObservedCore struct {
 	dispatchCore
-	match     func(*kanban.Event) bool
-	allowRead <-chan struct{}
-	seen      chan struct{}
-	read      atomic.Bool
-	once      sync.Once
+	match       func(*kanban.Event) bool
+	allowRead   <-chan struct{}
+	seen        chan struct{}
+	eventSeq    atomic.Int64
+	snapshotSeq atomic.Int64
+	once        sync.Once
 }
 
 // watchDispatchHumanComment 观察指定任务的人工评论，让宿主可等到调度器看见新要求。
@@ -1281,46 +1282,38 @@ func (c *dispatchObservedCore) ListEvents(ctx context.Context, boardID, seq int6
 		}
 	}
 	page, err := c.dispatchCore.ListEvents(ctx, boardID, seq, limit)
-	if err == nil && slices.ContainsFunc(page.Events, c.match) {
-		c.read.Store(true)
-	}
-	return page, err
-}
-
-// BoardSnapshot 在目标事件读到后的首个成功快照上通知测试。
-func (c *dispatchObservedCore) BoardSnapshot(ctx context.Context, boardID int64) (*kanban.Snapshot, error) {
-	snapshot, err := c.dispatchCore.BoardSnapshot(ctx, boardID)
-	if err == nil && c.seen != nil && c.read.Load() {
-		c.once.Do(func() { close(c.seen) })
-	}
-	return snapshot, err
-}
-
-// commentObservedCore 保留人工评论读到后再返回快照的行为，用于事件先于完成的竞态测试。
-type commentObservedCore struct {
-	dispatchCore
-	cardID int64
-	seen   chan struct{}
-	dirty  bool
-}
-
-func (c *commentObservedCore) ListEvents(ctx context.Context, boardID, seq int64, limit int) (*kanban.EventPage, error) {
-	page, err := c.dispatchCore.ListEvents(ctx, boardID, seq, limit)
-	if err == nil && c.seen != nil {
+	if err == nil {
 		for _, event := range page.Events {
-			if event.CardID == c.cardID && event.Type == kanban.EventCommentAdded && event.ActorKind == string(kanban.ActorHuman) {
-				c.dirty = true
+			if c.match(event) {
+				c.eventSeq.CompareAndSwap(0, event.ID)
+				break
 			}
 		}
 	}
 	return page, err
 }
 
-func (c *commentObservedCore) BoardSnapshot(ctx context.Context, boardID int64) (*kanban.Snapshot, error) {
+// An event may already be in the scheduler's snapshot before ListEvents
+// returns. A successful cursor check then reuses it without another fetch.
+func (c *dispatchObservedCore) observeSnapshot(seq int64) {
+	if target := c.eventSeq.Load(); target > 0 && seq >= target {
+		c.once.Do(func() { close(c.seen) })
+	}
+}
+
+func (c *dispatchObservedCore) LatestSeq(ctx context.Context, boardID int64) (int64, error) {
+	seq, err := c.dispatchCore.LatestSeq(ctx, boardID)
+	if err == nil && seq == c.snapshotSeq.Load() {
+		c.observeSnapshot(seq)
+	}
+	return seq, err
+}
+
+func (c *dispatchObservedCore) BoardSnapshot(ctx context.Context, boardID int64) (*kanban.Snapshot, error) {
 	snapshot, err := c.dispatchCore.BoardSnapshot(ctx, boardID)
-	if err == nil && c.seen != nil && c.dirty {
-		close(c.seen)
-		c.seen = nil
+	if err == nil {
+		c.snapshotSeq.Store(snapshot.Seq)
+		c.observeSnapshot(snapshot.Seq)
 	}
 	return snapshot, err
 }

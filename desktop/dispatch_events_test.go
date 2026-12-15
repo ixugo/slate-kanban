@@ -125,6 +125,7 @@ func verifyDispatchOldMove(t *testing.T, missingCommit bool) {
 	failed := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Failed development", ColumnID: flow.todo, Priority: 2})
 	probe := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Pause for event delivery", ColumnID: flow.dev})
 	deliverEvents, finishProbe := make(chan struct{}), make(chan struct{})
+	probeRunning := make(chan struct{})
 	observed := watchDispatchMove(core, failed.ID)
 	observed.allowRead = deliverEvents
 	assigned := make(chan int64)
@@ -132,7 +133,7 @@ func verifyDispatchOldMove(t *testing.T, missingCommit bool) {
 		core:     observed,
 		config:   dispatchConfig{Profiles: testDispatchProfiles(map[int64]string{board.Engineers[0].ID: "codex"})},
 		sessions: t.TempDir(), installed: testInstalledHosts,
-		host: faultDispatchHost(missingCommit, finishProbe, failed.Title),
+		host: faultDispatchHost(missingCommit, finishProbe, probeRunning),
 		update: func(_ int64, status engineerStatus) {
 			if status.State == "working" {
 				select {
@@ -155,6 +156,7 @@ func verifyDispatchOldMove(t *testing.T, missingCommit bool) {
 	}
 	close(deliverEvents)
 	waitDispatchSignal(t, observed.seen, "scheduler did not read the old move after the failure")
+	waitDispatchSignal(t, probeRunning, "probe did not reach the host")
 	next := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Another available task", ColumnID: flow.dev})
 	close(finishProbe)
 	assertNextDispatch(t, assigned, next.ID)
@@ -168,19 +170,25 @@ func verifyDispatchOldMove(t *testing.T, missingCommit bool) {
 }
 
 // faultDispatchHost 让指定任务出错，其他卡片等待旧事件处理完后正常交接。
-func faultDispatchHost(missingCommit bool, proceed <-chan struct{}, failedTitle string) dispatchHost {
+func faultDispatchHost(missingCommit bool, proceed <-chan struct{}, running chan struct{}) dispatchHost {
+	// This fixture has one worker. The first non-planning run is the failed
+	// card (asserted by the caller). Its title may appear in later history.
+	first := true
+	notify := sync.OnceFunc(func() { close(running) })
 	return func(ctx context.Context, _ dispatchProfile, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		switch {
 		case strings.Contains(prompt, "Outcome must be keywords."):
 			return dispatchReply{Outcome: "keywords", Summary: "[]"}, nil
 		case readOnly:
 			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
-		case strings.Contains(prompt, `"title":"`+failedTitle+`"`):
+		case first:
+			first = false
 			if missingCommit {
 				return dispatchReply{Outcome: outcomeReady, Summary: "Claims to have implemented", Items: "- [x] Implement"}, nil
 			}
 			return dispatchReply{}, errors.New("fixture host failed")
 		}
+		notify()
 		select {
 		case <-proceed:
 			return dispatchReply{Outcome: outcomeReported, Summary: "Report", Items: "- [x] Report"}, nil

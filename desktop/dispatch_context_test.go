@@ -328,7 +328,7 @@ func TestDesktopDispatchRequeriesAfterHumanCommentDuringRetrieval(t *testing.T) 
 	card := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Follow up", Description: "OldToken", ColumnID: flow.todo})
 	oversizedHistory(t, core, human, old.ID, "OldToken ")
 	const requirement = "改查 NewToken 对应的前序方案。"
-	watched := &commentObservedCore{dispatchCore: core, cardID: card.ID, seen: make(chan struct{})}
+	watched := watchDispatchHumanComment(core, card.ID)
 	seen := watched.seen
 	var keywords, filters, plans, formal atomic.Int32
 	host := func(ctx context.Context, _ dispatchProfile, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
