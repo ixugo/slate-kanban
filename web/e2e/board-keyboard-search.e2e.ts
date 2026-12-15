@@ -290,7 +290,12 @@ test('项目拖动在侧栏和项目主页同步，刷新保留且不触发跳�
   await expect(grid).toHaveText(['Order Gamma', 'Order Alpha', 'Order Beta'])
   await page.reload()
   await expect(sidebar).toHaveText(['Order Gamma', 'Order Alpha', 'Order Beta'])
-  await grid.first().dragTo(grid.last())
+  // Earlier scenarios create enough projects to put the last row below the fold.
+  // Scroll before pressing so both cards stay under the pointer during the drag.
+  const cards = page.locator('main a').filter({ has: page.locator('h2', { hasText: /^Order / }) })
+  await cards.last().scrollIntoViewIfNeeded()
+  await expect(cards.first()).toBeInViewport()
+  await cards.first().dragTo(cards.last())
   await expect(sidebar).toHaveText(names)
   await expect(page).toHaveURL(/\/$/)
 })
