@@ -9,6 +9,18 @@ import { makeCard, makeSnapshot } from '@/test/factories'
 import { renderApp } from '@/test/renderApp'
 import { installFakeEventSource } from '@/test/fakeEventSource'
 import BoardPage from './BoardPage'
+import { TileBody } from './CardTile'
+
+it.each([
+  [{ done: true }, true],
+  [{ done: true, delivery_approved: true }, false],
+  [{ done: true, archived_at: '2026-12-15T00:00:00Z' }, false],
+  [{ done: false, pending_acceptance: true }, true],
+  [{ done: false }, false],
+] as const)('审核标签按交付状态显示 %j', (state, visible) => {
+  renderApp(<TileBody card={makeCard({ id: 1, ...state })} />)
+  expect(!!screen.queryByText(en.delivery.reviewAction)).toBe(visible)
+})
 
 const alpha = makeCard({ id: 1, title: 'Alpha', column_id: 1 })
 const snapshot = makeSnapshot({

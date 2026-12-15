@@ -625,7 +625,7 @@ if any(arg.startswith('--disambiguate=') for arg in args):
         self.assertEqual(note.read_text(encoding="utf-8"), "keep this")
         note.unlink()
 
-        self.assertIn("cherry-pick", self.apply(head, succeeds=False))
+        self.assertIn("rebase conflict", self.apply(head, succeeds=False))
         self.assertEqual(self.git(self.project, "rev-parse", "HEAD"), before)
         self.assertEqual(self.git(self.source, "rev-parse", "HEAD"), head)
         self.assertEqual(self.git(self.project, "status", "--porcelain"), "")

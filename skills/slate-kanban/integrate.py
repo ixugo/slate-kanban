@@ -238,14 +238,13 @@ def apply(args, project, state, receipt_path, task_path, branch_ref):
     else:
         if not is_ancestor(project, args.base, before) or not is_ancestor(project, args.base, args.reviewed_head):
             raise IntegrationError("recorded task base must be an ancestor of both branches")
+        if is_ancestor(project, args.reviewed_head, before):
+            raise IntegrationError("reviewed head already integrated without a saved receipt")
         history = f"{args.base}..{args.reviewed_head}"
         if git(project, "rev-list", "--merges", history):
             raise IntegrationError("task contains merge commits; a linear reviewed range is required")
-        commits = git(project, "rev-list", "--reverse", history).splitlines()
-        if not commits:
-            raise IntegrationError("reviewed task has no commits")
         receipt = stage(project, state, {**requested, "approval_line": approval_line},
-                        before, commits, receipt_path)
+                        before, receipt_path)
 
     publish(project, state, receipt, branch_ref, args.check_publication)
     return receipt
@@ -306,14 +305,22 @@ def protect_ignored_paths(project, before, head):
             raise IntegrationError(f"ignored local path overlaps the integration: {path}")
 
 
-def stage(project, state, requested, before, commits, receipt_path):
+def stage(project, state, requested, before, receipt_path):
     with tempfile.TemporaryDirectory(prefix="stage-", dir=state) as parent:
         stage_path = Path(parent) / "worktree"
-        git(project, "-c", f"core.hooksPath={state / 'no-hooks'}",
-            "worktree", "add", "--detach", "--quiet", str(stage_path), before)
+        hooks = f"core.hooksPath={state / 'no-hooks'}"
+        git(project, "-c", hooks, "worktree", "add", "--detach", "--quiet",
+            str(stage_path), requested["reviewed_head"])
         try:
-            git(stage_path, "-c", f"core.hooksPath={state / 'no-hooks'}", "-c", "rerere.enabled=false",
-                "cherry-pick", "-x", *commits)
+            # Rebase a detached copy so the approved branch and other local refs stay intact.
+            # publish() performs the ff-only update under the existing HEAD and index locks.
+            try:
+                git(stage_path, "-c", hooks, "-c", "rerere.enabled=false", "-c", "rebase.updateRefs=false",
+                    "rebase", "--reapply-cherry-picks", "--empty=keep", "--onto", before, requested["base"])
+            except IntegrationError as error:
+                if git(stage_path, "ls-files", "--unmerged", check=False):
+                    raise IntegrationError(f"rebase conflict: {error}") from error
+                raise
             head = git(stage_path, "rev-parse", "HEAD")
             hashes = git(stage_path, "rev-list", "--reverse", f"{before}..{head}").splitlines()
             receipt = {**requested, "before": before, "head": head,

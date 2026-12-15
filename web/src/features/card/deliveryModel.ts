@@ -1,4 +1,8 @@
-import type { BoardEvent, CardDetail, Column, Comment } from '@/lib/api/types'
+import type { BoardEvent, CardDetail, CardView, Column, Comment } from '@/lib/api/types'
+
+export function needsDeliveryReview(card: CardView) {
+  return !card.archived_at && (card.done ? !card.delivery_approved : !!card.pending_acceptance)
+}
 
 export type DeliveryField = 'result' | 'evidence' | 'risks' | 'preview'
 export type DeliverySection = { text: string; comment: Comment }

@@ -177,14 +177,19 @@ func (d *dispatchRun) resumeApproved(ctx context.Context, job dispatchJob, card 
 		return false, nil
 	}
 	base, merge, err := reviewedMergeBase(ctx, job.project, card.Key, card.Branch, head, card.TargetBranch)
-	if err != nil || !merge || !strings.HasPrefix(base, base6) || !validApproval(card, id, base, head) {
+	// 快进后任务 HEAD 可能已是目标的祖先。用审批中的原起点恢复回执，
+	// 仍由完整 SHA 的审批证明和脚本中的持久化回执确认本次合入。
+	if err == nil && !merge && base == head {
+		base, err = gitOutput(ctx, job.project, "rev-parse", "--disambiguate="+base6)
+	}
+	if err != nil || !strings.HasPrefix(base, base6) || !validApproval(card, id, base, head) {
 		return false, nil
 	}
 	return true, d.integrateApproved(ctx, job, id, base, head, text, card)
 }
 
 // integrateApproved 用内置脚本把审查过的提交合入原目标，再记录合并并等待用户验收。
-// 合并不动用模型：脚本先在临时工作树里逐个 cherry-pick，成功后才快进项目分支；
+// 合并不动用模型：脚本先在临时工作树里对已审提交执行 rebase，成功后才快进项目分支；
 // 主工作区有未提交修改等问题会原样保留现场，只在卡片上说明原因。
 // 提交有冲突时，把任务退回「进行中」，让研发变基并解决冲突，之后重新审查再合并。
 func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, approval int64, base, head string, text desktopText, expected *kanban.CardDetail) error {
@@ -255,35 +260,32 @@ func (d *dispatchRun) recordMergeFailure(ctx context.Context, job dispatchJob, c
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if _, err := d.checkJob(ctx, job); err != nil {
+	card, err := d.checkJob(ctx, job)
+	if err != nil {
 		return errors.Join(cause, err)
 	}
 	if isMergeConflict(cause) {
 		// 冲突是正常流转而不是故障：退回研发后由研发自动接手，不暂停这张任务。
-		return d.returnConflictToDevelopment(ctx, job, text)
+		return d.returnConflictToDevelopment(ctx, job, text, card.TargetBranch)
 	}
 	reason := cause.Error()
 	if runes := []rune(reason); len(runes) > maxMergeReasonRunes {
 		reason = string(runes[:maxMergeReasonRunes])
 	}
-	_, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, fmt.Sprintf(text.dispatchMergeBlocked, reason), markerExt(mergeBlocked))
+	_, err = d.core.AddCommentWithExt(ctx, job.actor(), job.id, fmt.Sprintf(text.dispatchMergeBlocked, reason), markerExt(mergeBlocked))
 	return errors.Join(cause, err)
 }
 
-// isMergeConflict 判断脚本失败是否因为 cherry-pick 冲突。脚本把 Git 的原话放在错误里。
+// isMergeConflict 判断脚本失败是否因为 rebase 冲突。
 func isMergeConflict(err error) bool {
 	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "cherry-pick") && strings.Contains(message, "conflict")
+	return strings.Contains(message, "rebase conflict:")
 }
 
 // returnConflictToDevelopment 记下项目分支当前的提交并把任务退回「进行中」，
 // 研发据此把分支变基过去解决冲突，交接后会重新审查。
-func (d *dispatchRun) returnConflictToDevelopment(ctx context.Context, job dispatchJob, text desktopText) error {
-	tip, err := gitOutput(ctx, job.project, "rev-parse", "HEAD")
-	if err != nil {
-		return err
-	}
-	name, err := gitOutput(ctx, job.project, "rev-parse", "--abbrev-ref", "HEAD")
+func (d *dispatchRun) returnConflictToDevelopment(ctx context.Context, job dispatchJob, text desktopText, name string) error {
+	tip, err := gitOutput(ctx, job.project, "rev-parse", "--verify", "refs/heads/"+name+"^{commit}")
 	if err != nil {
 		return err
 	}

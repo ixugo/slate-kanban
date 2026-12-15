@@ -14,6 +14,8 @@ import { cn } from '@/lib/utils'
 import { TagBadge } from '@/features/labels/TagBadge'
 import { displayKey } from '@/lib/cardKey'
 import { firstImageSrc } from '@/lib/md/cover'
+import { DeliveryReviewBadge } from '@/features/card/DeliveryReviewBadge'
+import { needsDeliveryReview } from '@/features/card/deliveryModel'
 import { CardMergeBadge } from '@/features/card/CardMergeBadge'
 import { UnreadBadge } from './UnreadBadge'
 import type { SearchHighlights } from './searchHighlights'
@@ -65,7 +67,7 @@ export function TileBody({ card, highlights }: { card: CardView; highlights?: Se
             <span className={cn('size-1.5 shrink-0 rounded-full', PRIORITY_DOT[card.priority])} aria-hidden />
           )}
           <span className="shrink-0 font-mono text-[0.6875rem] text-muted-foreground">{highlights?.key(card.key) ?? displayKey(card.key)}</span>
-          {card.pending_acceptance && <span className="text-xs font-medium text-primary">{t('delivery.awaiting')}</span>}
+          {needsDeliveryReview(card) && <DeliveryReviewBadge />}
           <CardMergeBadge card={card} compact />
           {card.claim_active && card.claimed_by && (
             <span className="flex min-w-0 items-center gap-1.5 text-[0.6875rem] font-medium text-agent">
@@ -129,7 +131,7 @@ export function CardTile({ card, dragDisabled, highlights }: CardTileProps) {
       className={cn(
         TILE_CLASS,
         'cursor-pointer hover:shadow-card-hover focus-visible:ring-[3px] focus-visible:ring-ring/50',
-        card.done && 'opacity-65',
+        card.done && !needsDeliveryReview(card) && 'opacity-65',
         isDragging && 'z-10 opacity-35',
       )}
       {...attributes}
