@@ -75,7 +75,6 @@ const boards = [
 const promptTab = 'Method 1 Use a prompt'
 const manualTab = 'Method 2 Set up manually'
 const desktopTab = `Method 1 ${en.agents.methods.desktop}`
-const promptTabWithDesktop = 'Method 2 Use a prompt'
 
 describe('AgentsPage', () => {
   it('在网页上用键盘切换两种接入方式，每次只显示一种', async () => {
@@ -135,11 +134,11 @@ describe('AgentsPage', () => {
       vi.stubGlobal('slateDesktopDispatch', bridge)
       window.dispatchEvent(new Event('slate-desktop-dispatch'))
     })
-    expect(await screen.findByRole('tab', { name: desktopTab, selected: true })).toBeInTheDocument()
-    const panel = screen.getByRole('tabpanel', { name: desktopTab })
+    expect(await screen.findByRole('tab', { name: promptTab, selected: true })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: desktopTab })).not.toBeInTheDocument()
+    const panel = screen.getByRole('tabpanel', { name: promptTab })
     expect(await screen.findByText('Unavailable')).toBeInTheDocument()
     expect(within(panel).queryByText('Atlas')).not.toBeInTheDocument()
-    expect(within(panel).queryByRole('combobox')).not.toBeInTheDocument()
     expect(screen.getByRole('switch', { name: en.agents.methods.desktop })).toBeDisabled()
 
     await user.click(await screen.findByRole('button', { name: en.common.edit }))
@@ -156,14 +155,14 @@ describe('AgentsPage', () => {
     expect(screen.getByText('Codex · gpt-test · high')).toBeInTheDocument()
     expect(api.count(`PATCH ${bridge}`)).toBe(1)
 
-    await user.click(screen.getByRole('tab', { name: promptTabWithDesktop }))
-    await user.click(screen.getByRole('tab', { name: desktopTab }))
+    await user.click(screen.getByRole('tab', { name: manualTab }))
+    await user.click(screen.getByRole('tab', { name: promptTab }))
     await user.click(screen.getByRole('switch', { name: en.agents.methods.desktop }))
     await vi.waitFor(() => expect(screen.getByRole('switch', { name: en.agents.methods.desktop })).toBeChecked())
     expect(api.count(`PUT ${bridge}`)).toBe(1)
   })
 
-  it('全局调度已启用时显示调度开关和绿点，停用不覆盖工程师配置', async () => {
+  it('全局调度已启用时显示调度开关，停用不覆盖工程师配置', async () => {
     const user = userEvent.setup()
     const bridge = '/desktop-dispatch-enabled'
     const atlas: Engineer = { id: 12, name: 'Atlas', kind: 'dev', prompt: 'Develop', avatar: 'a', shelved: false }
@@ -186,14 +185,13 @@ describe('AgentsPage', () => {
     })
     vi.stubGlobal('slateDesktopDispatch', bridge)
     renderApp(<><DispatchSidebar /><AgentsPage /></>, { route: '/agents' })
-    expect(await screen.findByRole('tab', { name: desktopTab, selected: true })).toBeInTheDocument()
+    expect(await screen.findByRole('tab', { name: promptTab, selected: true })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: desktopTab })).not.toBeInTheDocument()
     const disable = await screen.findByRole('switch', { name: en.agents.methods.desktop, checked: true })
     expect(disable).toBeEnabled()
-    expect(within(screen.getByRole('tabpanel', { name: desktopTab })).queryByRole('switch')).toBeNull()
-    const dot = screen.getByRole('img', { name: 'Enabled' })
-    expect(dot.querySelector('.animate-ping')).not.toBeNull()
+    expect(within(screen.getByRole('tabpanel', { name: promptTab })).queryByRole('switch')).toBeNull()
     expect(await screen.findByText('Working · OTHER-3')).toBeInTheDocument()
-    expect(within(screen.getByRole('tabpanel', { name: desktopTab })).queryByText('Working · OTHER-3')).toBeNull()
+    expect(within(screen.getByRole('tabpanel', { name: promptTab })).queryByText('Working · OTHER-3')).toBeNull()
     await user.click(disable)
     await vi.waitFor(() => expect(disable).not.toBeChecked())
     expect(screen.getByText('Codex · model-a · high')).toBeInTheDocument()
@@ -256,7 +254,7 @@ describe('AgentsPage', () => {
     })
     vi.stubGlobal('slateDesktopDispatch', bridge)
     renderApp(<AgentsPage />, { route: '/agents' })
-    await screen.findByText('Choose an Agent, model, and effort when cultivating an engineer.')
+    await screen.findByRole('tab', { name: promptTab })
     await user.click(await screen.findByRole('button', { name: en.agents.cultivate.action }))
     const dialog = await screen.findByRole('dialog')
     await user.type(within(dialog).getByLabelText(en.settings.engineers.name), engineer.name)

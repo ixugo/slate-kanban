@@ -1,19 +1,31 @@
-// 设置只在打开后加载，保持看板首屏轻量。
+// 原生桌面端预加载设置，浏览器按需加载。
 
 import { MenuIcon } from '@/app/MenuIcon'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { memo, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useTranslation } from '@/i18n/react'
 
 const AppSettingsDialog = lazy(() => import('./AppSettingsDialog'))
 
-export function AppSettingsButton({ sidebar = false, native = false, onOpenChange }: {
+export const AppSettingsButton = memo(function AppSettingsButton({ sidebar = false, native = false, onOpenChange }: {
   sidebar?: boolean
   native?: boolean
   onOpenChange?: (open: boolean) => void
 }) {
   const { t } = useTranslation()
+  // Use the resolved component for the first native click too. Rendering a
+  // newly suspended dialog behind a null fallback can delay its first paint.
+  const [dialog, setDialog] = useState<typeof import('./AppSettingsDialog')>()
+  useEffect(() => {
+    if (!native) return
+    const id = window.setTimeout(() => {
+      void import('./AppSettingsDialog').then(setDialog).catch(() => {})
+    }, 30)
+    return () => window.clearTimeout(id)
+  }, [native])
+  const SettingsDialog = dialog?.default ?? AppSettingsDialog
   const trigger = useRef<HTMLButtonElement>(null)
+  const [stacked, setStacked] = useState(false)
   const [tab, setTab] = useState<string | null>(null)
 
   useEffect(() => {
@@ -23,13 +35,18 @@ export function AppSettingsButton({ sidebar = false, native = false, onOpenChang
       const requestedTab = html.getAttribute(attribute)
       if (requestedTab !== 'general' && requestedTab !== 'about') return
       html.removeAttribute(attribute)
+      // A system menu command can also arrive over a card editor. Let
+      // Radix coordinate the focus scopes when stacking over another modal.
+      if (native && !document.querySelector('[data-slate-native-settings][data-state=open]')) {
+        setStacked(!!document.querySelector('[role=dialog][data-state=open], [role=alertdialog][data-state=open]'))
+      }
       setTab(requestedTab)
     }
     const observer = new MutationObserver(openRequestedTab)
     observer.observe(html, { attributeFilter: [attribute] })
     openRequestedTab()
     return () => observer.disconnect()
-  }, [])
+  }, [native])
 
   const open = tab !== null
   useEffect(() => { onOpenChange?.(open) }, [open, onOpenChange])
@@ -51,11 +68,12 @@ export function AppSettingsButton({ sidebar = false, native = false, onOpenChang
         <MenuIcon name="settings" />
         {sidebar && <span>{t('nav.settings')}</span>}
       </Button>}
-      {tab !== null && (
+      {(open || (native && dialog && !stacked)) && (
         <Suspense fallback={null}>
-          <AppSettingsDialog
-            tab={tab}
-            native={native}
+          <SettingsDialog
+            open={open}
+            tab={tab ?? 'general'}
+            native={native && !stacked}
             onTabChange={setTab}
             onClose={() => setTab(null)}
             onCloseAutoFocus={(event) => {
@@ -68,4 +86,4 @@ export function AppSettingsButton({ sidebar = false, native = false, onOpenChang
       )}
     </>
   )
-}
+})

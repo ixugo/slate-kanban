@@ -204,7 +204,7 @@ export function ChatComposer(p: Props) {
         <ListChecksIcon aria-hidden />{t('chat.taskMode')}
       </Button>
       <Select value={String(p.boardId)} disabled={p.busy} onValueChange={value => p.setBoardId(Number(value))}>
-        <SelectTrigger size="sm" aria-label={t('chat.selectProject')} title={projectName}
+        <SelectTrigger size="sm" aria-label={t('chat.selectProject')}
           className="max-w-48 min-w-0 justify-start gap-1.5 rounded-full border-transparent bg-transparent px-2.5 py-0 font-medium hover:bg-secondary data-[state=open]:bg-secondary [&>svg:last-child]:size-3">
           <FolderIcon className="size-3.5 text-muted-foreground" aria-hidden />
           <SelectValue><span className="truncate">{projectName}</span></SelectValue>

@@ -45,12 +45,11 @@ export function CardDelivery({card,columns,events,renderCardReference,onRaw}:{ca
       <h3 className="flex items-center gap-2 text-body font-semibold"><ClipboardCheckIcon className="size-5"/>{t('delivery.title')}</h3>
       <div className="flex flex-wrap items-center gap-2">
         {card.target_branch&&<code title={card.base_sha} className="text-xs">{card.target_branch} · {card.base_sha?.slice(0,8)}</code>}
-        <Badge variant={card.done?'default':'outline'}>{t(card.done?'delivery.delivered':merging?'delivery.pendingMerge':'delivery.awaiting')}</Badge>
-        {card.done && card.pending_acceptance && <Badge variant="outline">{t('delivery.awaiting')}</Badge>}
+        {merging && <Badge variant="outline">{t('delivery.pendingMerge')}</Badge>}
         {approved && <Badge variant="outline">{t('delivery.accepted')}</Badge>}
         {review&&(!merging||manualMerge)&&<>
           <Button size="sm" variant="outline" disabled={card.claim_active} onClick={()=>open('return')}><CornerUpLeftIcon/>{t('delivery.return')}</Button>
-          <Button size="sm" disabled={card.claim_active||pendingMerge||manualMerge} onClick={()=>open('approve')}><CheckCircle2Icon/>{t('delivery.approve')}</Button>
+          <Button size="sm" disabled={card.claim_active||pendingMerge||manualMerge} onClick={()=>open('approve')}><ClipboardCheckIcon/>{t('delivery.reviewAction')}</Button>
         </>}
       </div>
     </div>

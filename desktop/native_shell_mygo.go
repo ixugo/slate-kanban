@@ -27,9 +27,7 @@ type nativeBoard struct {
 }
 type nativeDispatch struct {
 	Available bool   `json:"available"`
-	Visible   bool   `json:"visible"`
 	Enabled   bool   `json:"enabled"`
-	Live      bool   `json:"live"`
 	CanStart  bool   `json:"canStart"`
 	Pending   bool   `json:"pending"`
 	Error     string `json:"error"`
@@ -164,7 +162,6 @@ var (
 	nativeBorder     = s.LightDark(s.RGBA(0, 0, 0, .09), s.RGBA(255, 255, 255, .10))
 	nativeFocus      = s.LightDark(s.Oklch(.574, .19, 256), s.Oklch(.7, .16, 256))
 	nativeFill       = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch))
-	nativeMuted      = s.Of(s.TextColor(s.Palette.TextMuted), s.FontSize(12))
 	nativeItem       = s.Of(s.Height(36), s.Padding(0, 10), s.Gap(10), s.Radius(9), s.Justify(s.Start), s.Align(s.Center), s.BorderWidth(0), s.TextColor(nativeText), s.Background(s.Transparent), s.Hover(s.Background(nativeHover)), s.Pressed(s.Background(nativeSelection)), s.FocusVisible(s.BorderColor(nativeFocus), s.BorderWidth(1)))
 	nativeSelected   = s.Of(nativeItem, s.Background(nativeSelection), s.Hover(s.Background(nativeSelection)))
 	nativeDivider    = s.Of(s.Height(1), s.Background(nativeBorder), s.NoShrink(true))
@@ -210,9 +207,6 @@ func nativeNavItem(name, title string, selected bool, click func(), count int) u
 		}
 	}
 	button := ui.ButtonBase().Label(title).Style(style, s.MinWidth(0), s.NoShrink(true)).OnClick(click)
-	if name == "folder" {
-		button.Tooltip(title)
-	}
 	return button.Children(func() {
 		nativeIcon(name)
 		ui.Text(title).Style(s.SingleLine(true), s.FontSize(fontSize), s.FontWeight(weight))
@@ -275,22 +269,13 @@ func (a *nativeShell) view() {
 		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
 			ui.Column().Hidden(sidebarHidden).Style(sidebarSize, s.NoShrink(true), s.Overflow(s.Clip), s.Background(nativeSidebarBG)).Children(func() {
 				ui.Column().Style(s.Position(s.Absolute), s.Right(1), s.Top(0), s.Bottom(0), s.Width(nativeSidebarWidth), s.Background(nativeSidebarBG)).Children(func() {
-					ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Padding(14, 10, 12, 10), s.Gap(5)).Disabled(func() bool { return a.state.Get().modalOpen() }).Children(func() { ui.Dynamic(func() { a.navigation(a.state.Get()) }) })
+					ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Padding(14, 10, 12, 10), s.Gap(5)).Disabled(func() bool { return a.state.Get().modalOpen() }).Children(a.navigation)
 				})
 				ui.Box().Style(s.Position(s.Absolute), s.Right(0), s.Top(0), s.Bottom(0), s.Width(1), s.Background(nativeBorder))
 				// Cover the divider as well as the sidebar, just like the title bar.
 				a.modalShade()
 			})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
-				ui.Dynamic(func() {
-					data := a.state.Get()
-					if data.Ready && data.Dispatch.Visible {
-						ui.Column().Style(s.NoShrink(true)).Children(func() {
-							a.agentMonitor(data)
-							a.modalShade()
-						})
-					}
-				})
 				ui.Dynamic(func() {
 					if view := a.web.Get(); view != nil {
 						ui.WebView(view).Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0))
@@ -322,7 +307,38 @@ func (a *nativeShell) modalShade() {
 	})
 }
 
-func (a *nativeShell) navigation(data nativeSnapshot) {
+// Only rebuild each section when its own inputs change. Opening a modal
+// updates Disabled and the shade, without replacing the project scroll view.
+func (a *nativeShell) navigation() {
+	section := func(read func(nativeSnapshot) nativeSnapshot, render func(nativeSnapshot)) {
+		data := ui.NewMemoFunc(func() nativeSnapshot { return read(a.state.Get()) }, func(x, y nativeSnapshot) bool { return reflect.DeepEqual(x, y) })
+		ui.Dynamic(func() { render(data.Get()) })
+	}
+	section(func(d nativeSnapshot) nativeSnapshot {
+		return nativeSnapshot{Labels: d.Labels, BoardID: d.BoardID, Route: d.Route, ReviewCount: d.ReviewCount}
+	}, a.navigationHeader)
+	section(func(d nativeSnapshot) nativeSnapshot {
+		return nativeSnapshot{Labels: d.Labels, BoardID: d.BoardID, Boards: d.Boards}
+	}, func(data nativeSnapshot) {
+		a.projectList(data, func(source, target int64) {
+			a.send("moveProject", fmt.Sprintf("%d:%d", source, target))
+		})
+	})
+	section(func(d nativeSnapshot) nativeSnapshot {
+		return nativeSnapshot{Labels: d.Labels, Route: d.Route, AgentsSearch: d.AgentsSearch}
+	}, func(data nativeSnapshot) {
+		label := data.text
+		nativeNavButton("agents", label("agents", "Agents"), data.Route == "/agents", func() { a.navigate("/agents" + data.AgentsSearch) })
+		nativeNavButton("schedules", label("schedules", "Scheduled tasks"), data.Route == "/schedules", func() { a.navigate("/schedules") })
+	})
+	ui.Spacer()
+	ui.Box().Style(nativeDivider)
+	section(func(d nativeSnapshot) nativeSnapshot {
+		return nativeSnapshot{Labels: d.Labels, Update: d.Update, Dispatch: d.Dispatch}
+	}, a.navigationFooter)
+}
+
+func (a *nativeShell) navigationHeader(data nativeSnapshot) {
 	label := data.text
 	chatPath := "/chat"
 	if data.BoardID > 0 {
@@ -336,13 +352,10 @@ func (a *nativeShell) navigation(data nativeSnapshot) {
 		nativeNavButton("projects", label("projects", "Projects"), data.Route == "/", func() { a.navigate("/") }).Style(s.Grow(1), s.NoShrink(false))
 		nativeSmallButton("plus", label("newProject", "New project"), func() { a.send("create", "") })
 	})
-	a.projectList(data, func(source, target int64) {
-		a.send("moveProject", fmt.Sprintf("%d:%d", source, target))
-	})
-	nativeNavButton("agents", label("agents", "Agents"), data.Route == "/agents", func() { a.navigate("/agents" + data.AgentsSearch) })
-	nativeNavButton("schedules", label("schedules", "Scheduled tasks"), data.Route == "/schedules", func() { a.navigate("/schedules") })
-	ui.Spacer()
-	ui.Box().Style(nativeDivider)
+}
+
+func (a *nativeShell) navigationFooter(data nativeSnapshot) {
+	label := data.text
 	if data.Update {
 		nativeNavButton("update", label("checkUpdate", "Check for updates"), false, func() { a.send("showUpdate", "") })
 	}
@@ -356,36 +369,11 @@ func (a *nativeShell) navigation(data nativeSnapshot) {
 				a.send("toggleDispatch", strconv.FormatBool(enabled.Peek()))
 			})
 		})
-		if !d.Visible && d.Error != "" {
+		if d.Error != "" {
 			ui.Text(d.Error).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
 		}
 	}
 	nativeNavButton("settings", label("settings", "Settings"), false, func() { a.openSettings("general") })
-}
-
-func (a *nativeShell) agentMonitor(data nativeSnapshot) {
-	d := data.Dispatch
-	label := data.text
-	ui.Column().Style(s.NoShrink(true), s.Padding(12, 18), s.Gap(8), s.Background(nativeBG)).Disabled(data.modalOpen()).Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-			color := s.Hex("#dc6268")
-			status := label("disabled", "Disabled")
-			if d.Live {
-				color = s.Hex("#27a86a")
-				status = label("enabled", "Enabled")
-			}
-			ui.Box().Style(s.Width(9), s.Height(9), s.Radius(5), s.Background(color))
-			ui.Text(label("dispatch", "Agent dispatch")).Style(s.FontWeight(s.Semibold), s.FontSize(14))
-			ui.Text(status).Style(nativeMuted)
-		})
-		if !d.CanStart {
-			ui.Text(label("configure", "Configure a local tool and model.")).Style(nativeMuted)
-		}
-		if d.Error != "" {
-			ui.Text(d.Error).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
-		}
-	})
-	ui.Box().Style(nativeDivider)
 }
 
 func (a *nativeShell) projectList(data nativeSnapshot, move func(int64, int64)) {

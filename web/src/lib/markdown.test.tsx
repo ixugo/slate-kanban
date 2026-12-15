@@ -42,7 +42,7 @@ describe('Markdown', () => {
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     await user.click(img)
-    await user.click(within(screen.getByRole('dialog')).getByRole('button'))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

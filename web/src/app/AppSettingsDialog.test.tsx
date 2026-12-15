@@ -8,6 +8,45 @@ import { AppSettingsButton } from './AppSettingsButton'
 import { PROJECT_URL } from './AboutSettings'
 
 describe('AppSettingsDialog', () => {
+  it('原生设置复用控件，每次重新读取网络权限，关闭后恢复工作区焦点', async () => {
+    const accessPath = '/.slate-desktop/test/network'
+    const api = installFakeApi({
+      [`GET ${accessPath}`]: false,
+      'GET /api/v1/auth/status': { required: false, authenticated: true },
+    })
+    window.slateDesktopServer = { port: 49152, openPath: '', accessPath }
+    const open = async () => {
+      await act(async () => document.documentElement.setAttribute('data-slate-settings-tab', 'general'))
+      return screen.findByRole('dialog', { name: en.nav.settings })
+    }
+    try {
+      renderApp(<><div data-slate-workspace=""><main id="main" tabIndex={-1} /></div><AppSettingsButton native /></>)
+      await waitFor(() => expect(document.querySelector('[data-slate-native-settings]')).toBeInTheDocument())
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(api.count(`GET ${accessPath}`)).toBe(0)
+      const panel = await open()
+      const tab = screen.getByRole('tab', { name: en.preferences.general })
+      await waitFor(() => expect(tab).toHaveFocus())
+      await userEvent.tab({ shift: true })
+      expect(screen.getByRole('button', { name: en.common.close })).toHaveFocus()
+      await userEvent.tab()
+      expect(tab).toHaveFocus()
+      expect(screen.getByRole('switch')).not.toBeChecked()
+      await userEvent.keyboard('{Escape}')
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(screen.getByRole('main')).toHaveFocus()
+      api.set(`GET ${accessPath}`, true)
+      expect(await open()).toBe(panel)
+      expect(screen.getByRole('tab', { name: en.preferences.general })).toBe(tab)
+      await waitFor(() => expect(screen.getByRole('switch')).toBeChecked())
+      expect(api.count(`GET ${accessPath}`)).toBe(2)
+      await userEvent.click(document.querySelector<HTMLElement>('[data-slot=dialog-overlay]')!)
+      expect(screen.queryByRole('dialog')).toBeNull()
+    } finally {
+      delete window.slateDesktopServer
+    }
+  })
+
   it('键盘打开设置、切换到关于，Escape 返回设置按钮', async () => {
     installFakeApi({ 'GET /api/v1/version': { version: 'v0.1.0' }, 'GET /api/v1/skills': [], 'GET /api/v1/templates': [] })
     renderApp(<AppSettingsButton />)

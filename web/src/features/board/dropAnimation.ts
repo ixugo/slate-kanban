@@ -1,7 +1,7 @@
 // 任务松手后的落下动画：浮起的任务飞向它的新位置，放大、倾斜和阴影同时收回，
 // 结束时和真实任务完全重合，换成真实任务的那一帧看不出跳变。
 
-import type { DropAnimation, DropAnimationKeyframeResolver, DropAnimationSideEffects } from '@dnd-kit/core'
+import type { DropAnimationFunction, DropAnimationKeyframeResolver, DropAnimationSideEffects } from '@dnd-kit/core'
 import { CSS } from '@dnd-kit/utilities'
 
 /** 落下动画的时长（毫秒） */
@@ -30,8 +30,6 @@ export const alignToSlot: DropAnimationKeyframeResolver = ({ transform, active, 
  * 藏任务用 visibility 而不是 opacity：任务的 opacity 有 CSS 过渡，恢复时会从全透明慢慢淡入，看起来像闪了一下。
  */
 export const settleOverlay: DropAnimationSideEffects = ({ active, dragOverlay }) => {
-  const original = active.node.style.visibility
-  active.node.style.visibility = 'hidden'
   const card = dragOverlay.node.firstElementChild
   if (card instanceof HTMLElement && typeof card.animate === 'function') {
     const lifted = getComputedStyle(card)
@@ -43,18 +41,48 @@ export const settleOverlay: DropAnimationSideEffects = ({ active, dragOverlay })
       { duration: DROP_DURATION_MS, easing: DROP_EASING, fill: 'forwards' },
     )
   }
+  const original = active.node.style.visibility
+  active.node.style.visibility = 'hidden'
   return () => {
     active.node.style.visibility = original
   }
 }
 
-/** 生成落下动画的配置；系统开了「减少动态效果」时时长为 0，任务直接换位，不飞行 */
-export function createDropAnimation(reduceMotion: boolean): DropAnimation {
-  return {
-    duration: reduceMotion ? 0 : DROP_DURATION_MS,
-    easing: DROP_EASING,
-    keyframes: alignToSlot,
-    sideEffects: settleOverlay,
+// dnd-kit 的默认动画只监听 finish。取消、失焦或 WebView 停止绘帧时
+// 也要归还真实卡片，并 resolve，让 AnimationManager 卸载浮层副本。
+export function createDropAnimation(reduceMotion: boolean): DropAnimationFunction {
+  let previous: (() => void) | undefined
+  return args => {
+    previous?.()
+    if (reduceMotion || typeof args.dragOverlay.node.animate !== 'function') return
+    const frames = alignToSlot({ ...args, transform: { initial: args.transform, final: args.transform } })
+    if (frames[0]?.transform === frames[1]?.transform) return
+    return new Promise<void>(resolve => {
+      let restore: (() => void) | void
+      const finish = () => {
+        if (previous !== finish) return
+        previous = undefined
+        window.clearTimeout(timer)
+        window.removeEventListener('blur', finish)
+        document.removeEventListener('pointerdown', finish, true)
+        restore?.()
+        resolve()
+      }
+      previous = finish
+      const timer = window.setTimeout(finish, DROP_DURATION_MS + 100)
+      window.addEventListener('blur', finish)
+      document.addEventListener('pointerdown', finish, true)
+      try {
+        const animation = args.dragOverlay.node.animate(frames, {
+          duration: DROP_DURATION_MS, easing: DROP_EASING, fill: 'forwards',
+        })
+        animation.onfinish = finish
+        animation.oncancel = finish
+        restore = settleOverlay(args)
+      } catch {
+        finish()
+      }
+    })
   }
 }
 

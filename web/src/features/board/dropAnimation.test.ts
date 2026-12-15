@@ -72,9 +72,28 @@ describe('settleOverlay', () => {
 })
 
 describe('createDropAnimation / prefersReducedMotion', () => {
-  it('默认有时长；开了减少动态效果时时长为 0（dnd-kit 遇到 0 就不播放动画）', () => {
-    expect(createDropAnimation(false)).toMatchObject({ duration: 300, keyframes: alignToSlot, sideEffects: settleOverlay })
-    expect(createDropAnimation(true)).toMatchObject({ duration: 0 })
+  it.each(['finish', 'cancel', 'timeout', 'blur'])('restores the card on %s', async reason => {
+    vi.useFakeTimers()
+    try {
+      const active = document.createElement('div')
+      const node = document.createElement('div')
+      const animation = { onfinish: () => {}, oncancel: () => {} }
+      Object.assign(node, { animate: vi.fn(() => animation) })
+      const args = {
+        active: { node: active, rect: { left: 40, top: 80 } }, dragOverlay: { node },
+        transform: { x: 0, y: 0, scaleX: 1, scaleY: 1 },
+      } as unknown as Parameters<ReturnType<typeof createDropAnimation>>[0]
+      expect(createDropAnimation(true)(args)).toBeUndefined()
+      const done = createDropAnimation(false)(args)
+      expect(active.style.visibility).toBe('hidden')
+      if (reason === 'finish') animation.onfinish()
+      if (reason === 'cancel') animation.oncancel()
+      if (reason === 'timeout') vi.advanceTimersByTime(400)
+      if (reason === 'blur') window.dispatchEvent(new Event('blur'))
+      await done
+      expect(active.style.visibility).toBe('')
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { vi.useRealTimers() }
   })
 
   it('读系统的减少动态效果设置；没有 matchMedia 时按没开处理', () => {

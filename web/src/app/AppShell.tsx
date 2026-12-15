@@ -1,7 +1,8 @@
 // 所有页面共用的外框：窗口标题栏、项目导航和页面内容区。
 
+import { PageFallback } from './PageFallback'
 import { MenuIcon } from '@/app/MenuIcon'
-import { lazy, Suspense, useState, type ReactElement } from 'react'
+import { Activity, lazy, Suspense, useState, type ReactElement } from 'react'
 import { ContextMenu } from 'radix-ui'
 import { useTranslation } from '@/i18n/react'
 import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom'
@@ -62,11 +63,10 @@ function ProjectContextMenu({ children, boardId, currentId }: {
   )
 }
 
-export function AppShell() {
+export function AppShell({ agents }: { agents?: ReactElement }) {
   const { t } = useTranslation()
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 640)
   const [creating, setCreating] = useState(false)
-  const [settingsOpen, setSettingsOpen] = useState(false)
   const { search } = useLocation()
   const onAgents = useMatch('/agents') !== null
   const boardMatch = useMatch('/b/:boardId/*')
@@ -83,7 +83,7 @@ export function AppShell() {
   const toggleLabel = t(sidebarOpen ? 'nav.collapseSidebar' : 'nav.expandSidebar')
 
   return (
-    <div className="flex h-dvh flex-col">
+    <div data-slate-workspace="" className="flex h-dvh flex-col">
       <a
         href="#main"
         className="app-skip-link sr-only z-50 rounded-full bg-background px-4 py-2 text-ui shadow-float focus:not-sr-only focus:absolute focus:top-3 focus:left-3"
@@ -150,7 +150,6 @@ export function AppShell() {
                       {...projectDrag(boards, board.id)}
                       to={`/b/${board.id}`}
                       aria-current={board.id === boardId && !onBoardSettings ? 'page' : undefined}
-                      title={board.name}
                       className={cn(navItem, 'min-w-0 flex-1 font-normal', board.id === boardId ? 'font-medium' : 'text-muted-foreground')}
                     >
                       <MenuIcon name="folder" small />
@@ -188,7 +187,12 @@ export function AppShell() {
           </div>
         </aside>}
         <main id="main" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto outline-none">
-          <Outlet key={boardId ?? 'global'} />
+          <Suspense fallback={<PageFallback />}><Outlet key={boardId ?? 'global'} /></Suspense>
+          {/* Keep only the static Agent controls. Activity disconnects query
+              subscriptions and polling while another page is visible. */}
+          {agents && <Activity mode={onAgents ? 'visible' : 'hidden'}>
+            <Suspense fallback={<PageFallback />}>{agents}</Suspense>
+          </Activity>}
         </main>
       </div>
       {creating && (
@@ -197,9 +201,8 @@ export function AppShell() {
         </Suspense>
       )}
       {native && <>
-        <AppSettingsButton native onOpenChange={setSettingsOpen} />
         <Suspense fallback={null}>
-          <NativeShellBridge reviewCount={reviewCount} boards={boards} boardId={boardId} agentsSearch={agentsSearch} settingsOpen={settingsOpen} onCreate={() => setCreating(true)} />
+          <NativeShellBridge reviewCount={reviewCount} boards={boards} boardId={boardId} agentsSearch={agentsSearch} onCreate={() => setCreating(true)} />
         </Suspense>
       </>}
       <UpdatePrompt />

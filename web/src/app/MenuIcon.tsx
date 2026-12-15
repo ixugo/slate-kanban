@@ -1,4 +1,4 @@
-// The desktop shell embeds the same Phosphor Regular SVGs from web/icons.
+// The desktop shell embeds the same rounded Slate SVGs from web/icons.
 const files = import.meta.glob<string>('../../icons/*.svg', { eager: true, query: '?url', import: 'default' })
 type Glyph = 'sidebar' | 'chat' | 'review' | 'projects' | 'folder' | 'agents' | 'schedules' | 'plus' | 'settings' | 'update'
 

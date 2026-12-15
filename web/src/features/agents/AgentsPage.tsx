@@ -1,4 +1,4 @@
-// Agent 接入页：按提示词、手动接入和桌面派发展示各自的设置。
+// Agent 接入页：提示词和手动接入。
 
 import { CopyIcon } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
@@ -19,8 +19,6 @@ import { parseAgentsProjectParam } from '@/lib/agentsProject'
 import { bindWatchPrompt } from './watchPrompt'
 import { WatchSection } from './WatchSection'
 import { UninstallMcp } from './UninstallMcp'
-import { DesktopDispatch } from './DesktopDispatch'
-import { isNativeShell } from '@/app/nativeShell'
 import { CultivateSection } from './CultivateSection'
 import { useDispatchSettings } from './useDispatchSettings'
 
@@ -31,8 +29,7 @@ export default function AgentsPage() {
   const [params] = useSearchParams()
   const project = parseAgentsProjectParam(params.get('project'))
   const [selectedId, setSelectedId] = useState('')
-  // 用户还没选过标签时留空：桌面端优先显示桌面派发，网页版显示提示词。
-  const [method, setMethod] = useState('')
+  const [activeMethod, setMethod] = useState('prompt')
   const desktopBridge = useDesktopDispatch()
   const dispatch = useDispatchSettings(desktopBridge)
   const { data: boards, error: boardsError, isPending: boardsPending } = useBoards()
@@ -66,10 +63,7 @@ export default function AgentsPage() {
   }
 
   const prompt = t('agents.oneLiner', { url: data.install_url })
-  const activeMethod = method === 'desktop' && !desktopBridge ? 'prompt' : method || (desktopBridge ? 'desktop' : 'prompt')
-  // 桌面端的自动派发排在最前面，作为方法一。
   const methods = [
-    ...(desktopBridge ? [{ id: 'desktop', label: t('agents.methods.desktop') }] : []),
     { id: 'prompt', label: t('agents.methods.prompt') },
     { id: 'manual', label: t('agents.methods.manual') },
   ]
@@ -139,11 +133,6 @@ export default function AgentsPage() {
           </section>
           {watch}
         </TabsContent>
-        {desktopBridge && (
-          <TabsContent value="desktop" forceMount hidden={activeMethod !== 'desktop'}>
-            {!isNativeShell() && <DesktopDispatch settings={dispatch} />}
-          </TabsContent>
-        )}
       </Tabs>
       <CultivateSection dispatch={desktopBridge ? dispatch : undefined} />
     </Page>

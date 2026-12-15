@@ -256,12 +256,16 @@ test('Markdown 图片在任务内预览，关闭预览保留原任务', async ({
   }))
   const {boardId,colA}=await seedBoard(request)
   const res=await request.post(`/api/v1/boards/${boardId}/cards`,{data:{
-    column_id:colA,title:'Preview test',description:`![Example](${src})`,
+    column_id:colA,title:'Preview test',description:`![Example](${src})\n\n![Second](${src})`,
   }})
   expect(res.ok()).toBeTruthy()
   const {id}=await res.json()
   await page.goto(`/b/${boardId}?card=${id}`)
   const thumb=page.getByRole('button',{name:'Example'})
+  await expect.poll(async () => {
+    const box = await page.locator('[data-slot=dialog-content]').first().boundingBox()
+    return box && Math.round(box.y + box.height / 2)
+  }).toBe(page.viewportSize()!.height / 2 - 15)
   const modal=page.getByRole('dialog',{name:'Example'})
   for (const method of ['escape','backdrop','close']) {
     await thumb.click()
@@ -274,6 +278,36 @@ test('Markdown 图片在任务内预览，关闭预览保留原任务', async ({
     await expect(thumb, method + ' should preserve the card at ' + page.url()).toBeVisible()
     await expect(page.locator('#card-title')).toHaveValue('Preview test')
   }
+  await thumb.click()
+  const zoom = modal.getByRole('button',{ name:en.delivery.resetZoom })
+  await modal.getByRole('button',{name:en.delivery.zoomIn}).click()
+  await expect(zoom).toHaveText('125%')
+  await page.keyboard.press('ArrowRight')
+  const second = page.getByRole('dialog', {name:'Second'})
+  await expect(second.getByRole('img')).toBeVisible()
+  await expect(second.getByRole('button',{name:en.delivery.resetZoom})).toHaveText('100%')
+  await page.keyboard.press('ArrowLeft')
+  await modal.getByRole('button',{name:en.delivery.nextImage}).click()
+  await second.getByRole('button',{name:en.delivery.prevImage}).click()
+  const box = await modal.getByRole('img').boundingBox()
+  const x = box!.x + box!.width/2, y = box!.y + box!.height/2
+  await page.mouse.move(x,y)
+  await page.mouse.down()
+  await page.mouse.move(x+40,y+25,{steps:4})
+  await page.mouse.up()
+  await expect.poll(async()=> (await modal.getByRole('img').boundingBox())!.x).toBeCloseTo(box!.x+40,0)
+  await zoom.click()
+  const session = await page.context().newCDPSession(page)
+  await session.send('Emulation.setTouchEmulationEnabled', {enabled:true,maxTouchPoints:2})
+  const fingers = (dx:number) => [{x:x-dx,y,id:1},{x:x+dx,y,id:2}]
+  await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:fingers(40)})
+  await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:fingers(80)})
+  await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+  await expect(zoom).toHaveText('200%')
+  await modal.getByRole('button',{name:en.delivery.zoomOut}).click()
+  await expect(zoom).toHaveText('160%')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#card-title')).toHaveValue('Preview test')
 })
 
 test('项目拖动在侧栏和项目主页同步，刷新保留且不触发跳转', async ({ page, request }) => {
@@ -298,4 +332,74 @@ test('项目拖动在侧栏和项目主页同步，刷新保留且不触发跳�
   await cards.first().dragTo(cards.last())
   await expect(sidebar).toHaveText(names)
   await expect(page).toHaveURL(/\/$/)
+})
+
+test('拖动中窗口失焦会取消，恢复后可继续拖动',async({page,request})=>{
+  const {boardId,colA}=await seedBoard(request)
+  await createCard(request,boardId,colA,'Recover drag')
+  await page.goto('/b/'+boardId)
+  const link=page.locator('a[data-card-id]').filter({hasText:'Recover drag'})
+  await expect(link).toBeVisible()
+  const overlay=page.locator('.cursor-grabbing[aria-hidden=true]')
+  for (const event of ['blur','pointercancel']) {
+    const box=(await link.boundingBox())!
+    await page.mouse.move(box.x+30,box.y+20)
+    await page.mouse.down()
+    await page.mouse.move(box.x+60,box.y+40,{steps:4})
+    await expect(overlay).toBeVisible()
+    await page.evaluate(event=>{
+      if(event==='blur')window.dispatchEvent(new Event('blur'))
+      else document.dispatchEvent(new PointerEvent('pointercancel'))
+    },event)
+    await expect(overlay).toHaveCount(0)
+    await expect(link).toBeVisible()
+    await page.mouse.up()
+  }
+})
+
+test('桌面侧栏切换复用设置，关闭二级弹窗后仍能用 Esc 返回工作区', async ({page}) => {
+  await page.route('**/api/v1/update*', route => route.fulfill({json:{has_update:false}}))
+  await page.addInitScript(() => {
+    window.slateNativeShell = true
+    window.mygo = {
+      on(name, callback) {
+        const receive = (event: Event) => callback((event as CustomEvent).detail)
+        window.addEventListener(name, receive)
+        return () => window.removeEventListener(name, receive)
+      },
+      async call(_method, snapshot) {
+        document.documentElement.dataset.nativeReady = String((snapshot as { ready: boolean }).ready)
+      },
+    }
+  })
+  const send = (kind: string, value: string) => page.evaluate(detail => {
+    window.dispatchEvent(new CustomEvent('slate:native-action', {detail}))
+  }, {kind, value})
+  await page.goto('/')
+  await expect(page.locator('html')).toHaveAttribute('data-native-ready', 'true')
+  const panel = page.getByRole('dialog', {name:en.nav.settings})
+  const general = panel.getByRole('tab', {name:en.preferences.general})
+  await expect(page.locator('[data-slate-native-settings]')).toHaveCount(1)
+  await expect(panel).toHaveCount(0)
+  for (let i = 0; i < 2; i++) {
+    await send('navigate', '/agents')
+    await expect(page.getByRole('heading', {name:en.agents.title, exact:true})).toBeVisible()
+    await send('navigate', '/chat')
+    await expect(page.getByRole('heading', {name:en.chat.title})).toBeVisible()
+    await send('settings', 'general')
+    await expect(general).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(panel.getByRole('button', {name:en.common.close})).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(general).toBeFocused()
+    await panel.getByRole('tab', {name:en.preferences.skills}).click()
+    await panel.getByRole('button', {name:en.app.skills.new}).click()
+    await expect(page.getByRole('dialog', {name:en.app.skills.new})).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('[data-slot=dialog-overlay]')).toHaveCount(1)
+    await expect(panel).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
+    await expect(page.locator('#main')).toBeFocused()
+  }
 })

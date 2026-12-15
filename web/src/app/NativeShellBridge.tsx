@@ -1,6 +1,6 @@
 // The native shell is a presentation layer. It consumes the same React query
 // cache and sends typed user intents back through the existing router/actions.
-import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from '@/i18n/react'
@@ -12,6 +12,7 @@ import { dispatchErrorText, useDispatchLabels } from '@/features/agents/dispatch
 import { getUpdateInfo } from '@/lib/api/endpoints'
 import type { Board, UpdateInfo } from '@/lib/api/types'
 import { queryKeys } from '@/lib/queryKeys'
+import { AppSettingsButton } from './AppSettingsButton'
 import { type NativeShellAction } from './nativeShell'
 
 let sequence = 0
@@ -40,8 +41,8 @@ function overlayDepth() {
   return shaded || (open.length ? 'card' : 0)
 }
 
-export function NativeShellBridge({ reviewCount, boards, boardId, agentsSearch, settingsOpen = false, onCreate }: {
-  reviewCount: number; boards?: Board[]; boardId?: number | null; agentsSearch: string; settingsOpen?: boolean; onCreate: () => void
+export function NativeShellBridge({ reviewCount, boards, boardId, agentsSearch, onCreate }: {
+  reviewCount: number; boards?: Board[]; boardId?: number | null; agentsSearch: string; onCreate: () => void
 }) {
   const { t } = useTranslation()
   const { theme } = useTheme()
@@ -49,11 +50,11 @@ export function NativeShellBridge({ reviewCount, boards, boardId, agentsSearch, 
   const navigate = useNavigate()
   const client = useQueryClient()
   const dispatchBridge = useDesktopDispatch()
-  const onAgents = location.pathname === '/agents'
   const dispatch = useDispatchSettings(dispatchBridge)
   const label = useDispatchLabels()
   const update = useQuery({ queryKey: queryKeys.update, queryFn: ({ signal }) => getUpdateInfo(signal), staleTime: Infinity, retry: false })
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [problem, setProblem] = useState('')
   const [toggling, setToggling] = useState(false)
   const state = dispatch.state
@@ -70,8 +71,7 @@ export function NativeShellBridge({ reviewCount, boards, boardId, agentsSearch, 
       enabled: label.active, disabled: label.ready, configure: label.configure,
     },
     dispatch: {
-      available: Boolean(dispatchBridge), visible: onAgents && Boolean(dispatchBridge), enabled: Boolean(state?.config.enabled),
-      live: Boolean(state?.config.enabled && !state.failure),
+      available: Boolean(dispatchBridge), enabled: Boolean(state?.config.enabled),
       canStart: Boolean(state?.engineers.some(e => state.status[e.id]?.available)),
       pending: toggling || dispatch.pending, error: problem || ((dispatch.error || state?.failure) ? label.error : ''),
     },
@@ -81,48 +81,50 @@ export function NativeShellBridge({ reviewCount, boards, boardId, agentsSearch, 
   }, [snapshot])
   useEffect(() => () => { void window.mygo?.call('NativeShellBridge.Snapshot', { ready: false, sequence: ++sequence }).catch(console.error) }, [])
 
-  useEffect(() => {
-    const handle = async (action: NativeShellAction) => {
-      // A native sidebar click must not navigate away from a modal editor.
-      if ((settingsOpen || modalDepth !== 0) && action.kind !== 'settings') return
-      switch (action.kind) {
-        case 'navigate': {
-          const value = action.value ?? ''
-          if (/^\/(?:chat(?:\?board=\d+)?|review|agents(?:\?[^#]*)?|schedules|b\/\d+(?:\/settings|\?card=\d+)?)?$/.test(value)) navigate(value)
-          break
-        }
-        case 'moveProject': {
-          const [source, target] = (action.value ?? '').split(':')
-          if (boards) moveProject(boards, Number(source), Number(target))
-          break
-        }
-        case 'newSession':
-          if (action.value && /^\/chat(?:\?board=\d+)?$/.test(action.value)) navigate(action.value, {state:{newSession:true}})
-          break
-        case 'create': onCreate(); break
-        case 'settings':
-          if (action.value === 'general' || action.value === 'about') {
-            document.documentElement.dataset.slateSettingsTab = action.value
-          }
-          break
-        case 'toggleDispatch':
-          if (!dispatchBridge || !state || toggling || dispatch.pending || !['true', 'false'].includes(action.value ?? '')) break
-          if (state.config.enabled === (action.value === 'true')) break
-          if (action.value === 'true' && !state.engineers.some(e => state.status[e.id]?.available)) break
-          setProblem(''); setToggling(true)
-          try { await dispatch.toggle(action.value === 'true') }
-          catch (error) { setProblem(dispatchErrorText(error, label)) }
-          finally { setToggling(false) }
-          break
-        case 'showUpdate':
-          if (update.data?.has_update) {
-            client.setQueryData(queryKeys.updatePresented, update.data.latest); setUpdateInfo(update.data)
-          }
-          break
+  const handle = useEffectEvent(async (action: NativeShellAction) => {
+    // A native sidebar click must not navigate away from a modal editor.
+    if ((settingsOpen || modalDepth !== 0) && action.kind !== 'settings') return
+    switch (action.kind) {
+      case 'navigate': {
+        const value = action.value ?? ''
+        if (/^\/(?:chat(?:\?board=\d+)?|review|agents(?:\?[^#]*)?|schedules|b\/\d+(?:\/settings|\?card=\d+)?)?$/.test(value)) navigate(value)
+        break
       }
+      case 'moveProject': {
+        const [source, target] = (action.value ?? '').split(':')
+        if (boards) moveProject(boards, Number(source), Number(target))
+        break
+      }
+      case 'newSession':
+        if (action.value && /^\/chat(?:\?board=\d+)?$/.test(action.value)) navigate(action.value, {state:{newSession:true}})
+        break
+      case 'create': onCreate(); break
+      case 'settings':
+        if (action.value === 'general' || action.value === 'about') {
+          document.documentElement.dataset.slateSettingsTab = action.value
+        }
+        break
+      case 'toggleDispatch':
+        if (!dispatchBridge || !state || toggling || dispatch.pending || !['true', 'false'].includes(action.value ?? '')) break
+        if (state.config.enabled === (action.value === 'true')) break
+        if (action.value === 'true' && !state.engineers.some(e => state.status[e.id]?.available)) break
+        setProblem(''); setToggling(true)
+        try { await dispatch.toggle(action.value === 'true') }
+        catch (error) { setProblem(dispatchErrorText(error, label)) }
+        finally { setToggling(false) }
+        break
+      case 'showUpdate':
+        if (update.data?.has_update) {
+          client.setQueryData(queryKeys.updatePresented, update.data.latest); setUpdateInfo(update.data)
+        }
+        break
     }
-    return window.mygo?.on('slate:native-action', action => void handle(action))
-  }, [boards, navigate, onCreate, settingsOpen, modalDepth, dispatchBridge, state, toggling, dispatch, label, update.data, client])
+  })
+  // Keep the native subscription alive across route changes and query refreshes.
+  useEffect(() => window.mygo?.on('slate:native-action', action => void handle(action)), [])
 
-  return updateInfo && <Suspense fallback={null}><UpdateDialog info={updateInfo} onClose={() => setUpdateInfo(null)} /></Suspense>
+  return <>
+    <AppSettingsButton native onOpenChange={setSettingsOpen} />
+    {updateInfo && <Suspense fallback={null}><UpdateDialog info={updateInfo} onClose={() => setUpdateInfo(null)} /></Suspense>}
+  </>
 }

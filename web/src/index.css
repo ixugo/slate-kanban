@@ -249,7 +249,11 @@ html:lang(ja) {
    actually compositing the blur. Keep the original React settings panel
    legible in that host; retain its corners, elevation and highlight. */
 [data-slate-native-settings] {
-  background-color: color-mix(in oklab, var(--popover) 97%, transparent);
+  /* The backdrop already dims the workspace. Avoid blurring it again. */
+  background-color: var(--popover);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  animation: none;
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {

@@ -103,7 +103,7 @@ describe('native desktop shell', () => {
     })
     renderApp(<NativeShellBridge reviewCount={0} agentsSearch="" onCreate={() => {}} />, { route: '/review' })
     await waitFor(() => expect(call).toHaveBeenCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({
-      dispatch: expect.objectContaining({ available: true, visible: false, enabled: false, canStart: true }),
+      dispatch: expect.objectContaining({ available: true, enabled: false, canStart: true }),
     })))
     expect(JSON.stringify(call.mock.calls)).not.toContain('Atlas')
     const backdrop = document.createElement('div')
@@ -121,7 +121,7 @@ describe('native desktop shell', () => {
     await waitFor(() => expect(call).toHaveBeenLastCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({ cardOpen: false })))
     act(() => listener?.({ kind: 'toggleDispatch', value: 'true' }))
     await waitFor(() => expect(call).toHaveBeenCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({
-      dispatch: expect.objectContaining({ enabled: true, live: true }),
+      dispatch: expect.objectContaining({ enabled: true }),
     })))
     expect(api.count(`PUT ${path}`)).toBe(1)
   })

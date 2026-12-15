@@ -110,6 +110,24 @@ export function BoardCanvas({
 
   useLayoutEffect(() => () => stopDragClickGuard.current?.(), [])
 
+  const pointer = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const id = pointer.current
+    if (activeId === null || id === null) return
+    // The pointer may be released outside the WebView without a pointerup.
+    // Cancel through the sensor so its listeners and internal state are cleared too.
+    const cancel = () => document.dispatchEvent(new PointerEvent('pointercancel', { pointerId: id }))
+    const checkButtons = (e: PointerEvent) => {
+      if (e.pointerId === id && e.pointerType === 'mouse' && !e.buttons) cancel()
+    }
+    window.addEventListener('blur', cancel)
+    document.addEventListener('pointermove', checkButtons, true)
+    return () => {
+      window.removeEventListener('blur', cancel)
+      document.removeEventListener('pointermove', checkButtons, true)
+    }
+  }, [activeId])
+
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } }),
@@ -128,6 +146,7 @@ export function BoardCanvas({
     const id = Number(e.active.id)
     const initialItems = visibleIds === null ? shownItems : buildItems(columns, sortableCards, null)
     originalRef.current = initialItems
+    pointer.current = e.activatorEvent instanceof PointerEvent ? e.activatorEvent.pointerId : null
     const pointerDrag = !(e.activatorEvent instanceof KeyboardEvent)
     stopDragClickGuard.current?.()
     stopDragClickGuard.current = pointerDrag ? guardDragLinkClick() : null
