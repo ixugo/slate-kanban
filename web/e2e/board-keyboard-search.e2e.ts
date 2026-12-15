@@ -33,7 +33,7 @@ async function seedBoard(request: APIRequestContext) {
   const detail = (await board.json()) as BoardDetail
   const open = detail.columns.filter((column) => !column.is_done)
   expect(open.length).toBeGreaterThanOrEqual(2)
-  return { boardId: detail.id, colA: open[0]!.id, colB: open[1]!.id }
+  return { boardId: detail.id, colA: open[0]!.id, colB: open[1]!.id, done: detail.columns.find(c => c.is_done)!.id }
 }
 
 /** 在指定列创建一张任务卡 */
@@ -435,4 +435,37 @@ test('Wails 3 反复打开设置并按 Esc，保留侧栏焦点且不累积面�
   }
   await expect(sheet).toHaveCount(1)
   await expect(page.locator('[data-slot=dialog-overlay]')).toHaveCount(1)
+})
+
+test('交付列排序刷新后仍生效，详情只切换同列任务且侧栏保持展开', async ({ page, request }) => {
+  await page.route('**/api/v1/update', route => route.fulfill({ json: { has_update: false } }))
+  const { boardId, colA, done } = await seedBoard(request)
+  await createCard(request, boardId, done, 'Delivery A')
+  await createCard(request, boardId, colA, 'Other status')
+  await createCard(request, boardId, done, 'Delivery B')
+  const deliveries = async () => (await snapshotCards(request, boardId)).filter(c => c.column_id === done)
+  const [first, second] = await deliveries()
+  await page.goto(`/b/${boardId}`)
+  await page.getByRole('button', { name: /^Expand .*2 tasks/ }).click()
+  const tile = (id: number) => page.locator(`[data-card-id="${id}"]`)
+  await tile(first!.id).focus()
+  await press(page, 'Space')
+  await press(page, 'ArrowDown')
+  await press(page, 'Space')
+  await expect.poll(async () => (await deliveries())[0]?.id).toBe(second!.id)
+  await page.reload()
+  const sidebar = page.locator('#app-sidebar')
+  await expect(sidebar).toBeVisible()
+  const bounds = await sidebar.boundingBox()
+  await tile(second!.id).click()
+  const prev = page.getByRole('button', { name: en.card.previousCard })
+  const next = page.getByRole('button', { name: en.card.nextCard })
+  await expect(prev).toBeDisabled()
+  await expect(sidebar).toHaveCSS('transform', 'none')
+  expect(await sidebar.boundingBox()).toEqual(bounds)
+  await next.click()
+  await expect(page).toHaveURL(new RegExp('card=' + first!.id + '$'))
+  await expect(next).toBeDisabled()
+  await prev.click()
+  await expect(page).toHaveURL(new RegExp('card=' + second!.id + '$'))
 })

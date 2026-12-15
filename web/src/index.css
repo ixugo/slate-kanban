@@ -398,12 +398,12 @@ html:lang(ja) {
   z-index: -1;
 }
 .dark .app-header { position: relative; isolation: isolate; }
-#app-sidebar[aria-hidden="true"], .dark .app-header[data-sidebar-open="false"]::before {
+#app-sidebar[data-collapsed="true"], .dark .app-header[data-sidebar-open="false"]::before {
   transform: translateX(-100%);
   pointer-events: none;
 }
 @media (min-width: 40rem) {
-  #app-sidebar[aria-hidden="true"] { margin-right: -14rem; }
+  #app-sidebar[data-collapsed="true"] { margin-right: -14rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
   #app-sidebar, .dark .app-header::before {

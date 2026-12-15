@@ -91,9 +91,7 @@ export function BoardCanvas({
 }: BoardCanvasProps) {
   const collapse = useCollapsedColumns(boardId, columns)
   const cards = useMemo(() => [...cardsById.values()], [cardsById])
-  // Pending deliveries stay in their persisted column and are not drag targets.
-  const sortableCards = useMemo(() => cards.filter(c => !c.pending_acceptance), [cards])
-  const baseItems = useMemo(() => buildItems(columns, sortableCards, visibleIds), [columns, sortableCards, visibleIds])
+  const baseItems = useMemo(() => buildItems(columns, cards, visibleIds), [columns, cards, visibleIds])
   const [dragItems, setDragItems] = useState<Items | null>(null)
   const [settling, setSettling] = useState<Settling | null>(null)
   const [activeId, setActiveId] = useState<number | null>(null)
@@ -144,7 +142,7 @@ export function BoardCanvas({
   /** 拖动前记住完整排列。鼠标和触摸需要先固定浮层位置，键盘拾起则直接定位到任务原位。 */
   const onDragStart = (e: DragStartEvent) => {
     const id = Number(e.active.id)
-    const initialItems = visibleIds === null ? shownItems : buildItems(columns, sortableCards, null)
+    const initialItems = visibleIds === null ? shownItems : buildItems(columns, cards, null)
     originalRef.current = initialItems
     pointer.current = e.activatorEvent instanceof PointerEvent ? e.activatorEvent.pointerId : null
     const pointerDrag = !(e.activatorEvent instanceof KeyboardEvent)
@@ -175,11 +173,19 @@ export function BoardCanvas({
     setWaitingForOverlay(false)
   }
 
+  // 待审核交付可以排序，但不能通过拖动绕开审核。预览与松手使用同一限制。
+  const outsideDelivery = (active: number, over: NonNullable<DragOverEvent['over']>) => {
+    const card = cardsById.get(active)
+    if (!card?.pending_acceptance) return false
+    const target = over.data.current?.type === 'column' ? over.data.current.columnId : cardsById.get(Number(over.id))?.column_id
+    return target !== card.column_id
+  }
+
   /** 浮层尚未固定时忽略过渡落点；恢复完整排列后按真实任务位置预览拖动。 */
   const onDragOver = (e: DragOverEvent) => {
     const active = Number(e.active.id)
     const over = e.over
-    if (!over || dragDisabled || waitingForOverlay || dragItems === null) return
+    if (!over || outsideDelivery(active, over) || dragDisabled || waitingForOverlay || dragItems === null) return
     const overData = over.data.current as { type?: string; columnId?: number } | undefined
     const targetColumnId = overData?.columnId
     if (overData?.type === 'column' && targetColumnId !== undefined) {
@@ -211,7 +217,7 @@ export function BoardCanvas({
     const active = Number(e.active.id)
     const over = e.over
     const workItems = dragItems ?? baseItems
-    if (!over || dragDisabled || waitingForOverlay) {
+    if (!over || outsideDelivery(active, over) || dragDisabled || waitingForOverlay) {
       endDrag(true)
       return
     }
@@ -245,9 +251,7 @@ export function BoardCanvas({
       >
         {columns.map((column, columnIndex) => {
           const ids = shownItems[column.id] ?? []
-          const pending = cards.filter(c => c.pending_acceptance && (!visibleIds || visibleIds.has(c.id)) &&
-            c.column_id === column.id)
-          const columnCards = pending.concat(ids.map((id) => cardsById.get(id)).filter((c): c is CardView => c !== undefined))
+          const columnCards = ids.map((id) => cardsById.get(id)).filter((c): c is CardView => c !== undefined)
           return (
             <ColumnView
               key={column.id}

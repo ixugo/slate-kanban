@@ -16,6 +16,7 @@ import { useErrorToast } from '@/lib/useErrorToast'
 import { toast } from '@/lib/toast'
 import { parseId } from '@/lib/route'
 import { fromLocalInput } from '@/lib/format'
+import { compareCards } from '@/features/board/dnd'
 import { useMoveCard } from '@/features/board/useMoveCard'
 import { useBoardSnapshot, useBoardView } from '@/features/board/useBoard'
 import { useCardDetail } from './useCardDetail'
@@ -30,6 +31,7 @@ import { CardNumberReference } from './CardNumberReference'
 
 interface CardDialogProps {
   boardId: number
+  visibleIds?: ReadonlySet<number> | null
 }
 
 /**
@@ -45,7 +47,7 @@ function keepDialogWhenInnerEscapes(e: KeyboardEvent) {
 }
 
 /** URL 只记录用户打开的根任务，切换根任务时清空引用层。 */
-export default function CardDialog({ boardId }: CardDialogProps) {
+export default function CardDialog({ boardId, visibleIds }: CardDialogProps) {
   const [params, setParams] = useSearchParams()
   const rootId = parseId(params.get('card'))
   const closeAll = useCallback(() => {
@@ -56,19 +58,19 @@ export default function CardDialog({ boardId }: CardDialogProps) {
     })
   }, [setParams])
 
-  const openFork = (id: number) => {
+  const openFork = (id: number, replace = false) => {
     setParams((prev) => {
       const next = new URLSearchParams(prev)
       next.set('card', String(id))
       return next
-    })
+    }, { replace })
   }
 
   if (rootId === null) return null
-  return <CardDialogStack key={`${boardId}:${rootId}`} boardId={boardId} rootId={rootId} closeAll={closeAll} openFork={openFork} />
+  return <CardDialogStack key={`${boardId}:${rootId}`} boardId={boardId} visibleIds={visibleIds} rootId={rootId} closeAll={closeAll} openFork={openFork} />
 }
 
-function CardDialogStack({ boardId, rootId, closeAll, openFork }: CardDialogProps & { rootId: number; closeAll: () => void; openFork: (id: number) => void }) {
+function CardDialogStack({ boardId, visibleIds, rootId, closeAll, openFork }: CardDialogProps & { rootId: number; closeAll: () => void; openFork: (id: number, replace?: boolean) => void }) {
   const { t } = useTranslation()
   const { lang } = useLanguage()
   const [references, setReferences] = useState<number[]>([])
@@ -80,6 +82,18 @@ function CardDialogStack({ boardId, rootId, closeAll, openFork }: CardDialogProp
     [snapshot?.cards],
   )
   const { columns } = useBoardView(snapshot)
+  const siblings = useMemo(() => (snapshot?.cards ?? [])
+    .filter(c => c.column_id === card?.column_id && !c.archived_at && (!visibleIds || visibleIds.has(c.id)))
+    .sort(compareCards), [snapshot?.cards, card?.column_id, visibleIds])
+  const index = siblings.findIndex(c => c.id === cardId)
+  const goTo = (offset: number) => {
+    const target = index >= 0 && siblings[index + offset]
+    if (!target) return undefined
+    return () => {
+      if (references.length) setReferences(prev => [...prev.slice(0, -1), target.id])
+      else openFork(target.id, true)
+    }
+  }
   const patch = useCardUpdate()
   const move = useMoveCard(boardId)
   const queryClient = useQueryClient()
@@ -235,6 +249,8 @@ function CardDialogStack({ boardId, rootId, closeAll, openFork }: CardDialogProp
         <CardHeaderBar
           card={card}
           columns={columns}
+          onPrevious={goTo(-1)}
+          onNext={goTo(1)}
           onColumn={onColumn}
           onDelete={() => remove.mutate(cardId)}
           onArchive={() => archive.mutate(cardId)}

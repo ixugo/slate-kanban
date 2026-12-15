@@ -63,7 +63,7 @@ function ProjectContextMenu({ children, boardId, currentId }: {
   )
 }
 
-export function AppShell({ agents }: { agents?: ReactElement }) {
+export function AppShell({ agents, switchingTo }: { agents?: ReactElement; switchingTo?: number }) {
   const { t } = useTranslation()
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 640)
   const [creating, setCreating] = useState(false)
@@ -71,13 +71,14 @@ export function AppShell({ agents }: { agents?: ReactElement }) {
   const onAgents = useMatch('/agents') !== null
   const boardMatch = useMatch('/b/:boardId/*')
   const boardId = parseId(boardMatch?.params.boardId)
+  const selectedBoardId = switchingTo ?? boardId
   const onBoardSettings = useMatch('/b/:boardId/settings') !== null
   const { data: boards, isPending } = useBoards(15000)
   const sets = useDraftSets()
   const desktopChat = useDesktopChat()
   const reviewCount = (boards ?? []).reduce((sum,b) => sum + (b.review_count ?? 0), 0)
     + (desktopChat ? Object.values(sets).reduce((sum,set) => sum + pendingDraftCount(set), 0) : 0)
-  const current = boards?.find((board) => board.id === boardId)
+  const current = boards?.find((board) => board.id === selectedBoardId)
   const agentsSearch = onAgents ? search : agentsSearchFromBoardSlug(current?.slug)
   const native = isNativeShell()
   const toggleLabel = t(sidebarOpen ? 'nav.collapseSidebar' : 'nav.expandSidebar')
@@ -110,6 +111,7 @@ export function AppShell({ agents }: { agents?: ReactElement }) {
       <div className="relative flex min-h-0 flex-1">
         {!native && <aside
           id="app-sidebar"
+          data-collapsed={!sidebarOpen}
           inert={!sidebarOpen}
           aria-hidden={!sidebarOpen}
           className="absolute inset-y-0 left-0 z-20 flex w-56 shrink-0 flex-col border-r bg-background px-3 pt-4 pb-3 shadow-lg sm:static sm:bg-muted/35 dark:bg-sidebar dark:sm:bg-sidebar sm:shadow-none"
@@ -145,17 +147,17 @@ export function AppShell({ agents }: { agents?: ReactElement }) {
             <ul className="min-h-0 space-y-0.5 overflow-y-auto pl-2" aria-label={t('nav.allBoards')} aria-busy={isPending}>
               {boards?.map((board) => (
                 <ProjectContextMenu key={board.id} boardId={board.id}>
-                  <li className={cn('flex items-center rounded-lg', board.id === boardId && selected)}>
+                  <li className={cn('flex items-center rounded-lg', board.id === selectedBoardId && selected)}>
                     <Link
                       {...projectDrag(boards, board.id)}
                       to={`/b/${board.id}`}
-                      aria-current={board.id === boardId && !onBoardSettings ? 'page' : undefined}
-                      className={cn(navItem, 'min-w-0 flex-1 font-normal', board.id === boardId ? 'font-medium' : 'text-muted-foreground')}
+                      aria-current={board.id === selectedBoardId && !onBoardSettings ? 'page' : undefined}
+                      className={cn(navItem, 'min-w-0 flex-1 font-normal', board.id === selectedBoardId ? 'font-medium' : 'text-muted-foreground')}
                     >
                       <MenuIcon name="folder" small />
                       <span className="truncate">{board.name}</span>
                     </Link>
-                    {board.id === boardId && (
+                    {board.id === selectedBoardId && (
                       <Button asChild variant="ghost" size="icon-sm" className="mr-1">
                         <Link
                           to={`/b/${board.id}/settings`}
@@ -186,7 +188,13 @@ export function AppShell({ agents }: { agents?: ReactElement }) {
             <AppSettingsButton sidebar />
           </div>
         </aside>}
-        <main id="main" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto outline-none">
+        <main
+          id="main"
+          tabIndex={-1}
+          inert={switchingTo !== undefined}
+          className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-auto outline-none motion-safe:transition-opacity',
+            switchingTo !== undefined ? 'opacity-0 duration-100 ease-in' : 'duration-150 ease-out')}
+        >
           <Suspense fallback={<PageFallback />}><Outlet key={boardId ?? 'global'} /></Suspense>
           {/* Keep only the static Agent controls. Activity disconnects query
               subscriptions and polling while another page is visible. */}

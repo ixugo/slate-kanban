@@ -1,6 +1,6 @@
 // 任务弹窗顶部：所在列、任务编号和更多操作。
 
-import { XIcon } from 'lucide-react'
+import { ChevronLeftIcon, ChevronRightIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useTranslation } from '@/i18n/react'
 import type { CardDetail, Column } from '@/lib/api/types'
@@ -14,6 +14,8 @@ import { CardTerminal } from './CardTerminal'
 interface CardHeaderBarProps {
   card: CardDetail | undefined
   columns: Column[]
+  onPrevious?: () => void
+  onNext?: () => void
   onColumn: (columnId: number) => void
   onDelete: () => void
   onArchive: () => void
@@ -22,7 +24,7 @@ interface CardHeaderBarProps {
 }
 
 /** 弹窗顶栏；任务还没加载出来时只显示通用标题 */
-export function CardHeaderBar({ card, columns, onColumn, onDelete, onArchive, onFork, actionBusy }: CardHeaderBarProps) {
+export function CardHeaderBar({ card, columns, onPrevious, onNext, onColumn, onDelete, onArchive, onFork, actionBusy }: CardHeaderBarProps) {
   const { t } = useTranslation()
   const { columnName } = useTemplateText()
 
@@ -48,6 +50,16 @@ export function CardHeaderBar({ card, columns, onColumn, onDelete, onArchive, on
       <DialogTitle className="truncate font-mono text-ui font-medium tracking-normal text-muted-foreground">
         {card ? displayKey(card.key) : t('card.title')}
       </DialogTitle>
+      {card && !card.archived_at && (
+        <div className="flex shrink-0 items-center gap-0.5">
+          <Button type="button" variant="ghost" size="icon-sm" aria-label={t('card.previousCard')} title={t('card.previousCard')} disabled={!onPrevious || actionBusy} onClick={onPrevious}>
+            <ChevronLeftIcon />
+          </Button>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label={t('card.nextCard')} title={t('card.nextCard')} disabled={!onNext || actionBusy} onClick={onNext}>
+            <ChevronRightIcon />
+          </Button>
+        </div>
+      )}
       <DialogDescription className="sr-only">{t('card.title')}</DialogDescription>
       <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-5">
         {card && (

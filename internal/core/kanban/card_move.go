@@ -54,7 +54,8 @@ func (c Core) MoveCard(ctx context.Context, actor Actor, cardID int64, in MoveCa
 
 // moveCard 在事务里完成 MoveCard：检查权限、找出原列和目标列、计算新位置，再按换列或同列分别保存。
 func (u *unit) moveCard(ctx context.Context, actor Actor, card *Card, in MoveCardInput) error {
-	if card.PendingAcceptance {
+	// 待审核交付允许人工同列排序，跨列仍须通过审核或退回。
+	if card.PendingAcceptance && (!actor.IsHuman() || (in.ColumnID != 0 && in.ColumnID != card.ColumnID)) {
 		return invalidf("请在交付中通过或退回")
 	}
 	now := u.now()

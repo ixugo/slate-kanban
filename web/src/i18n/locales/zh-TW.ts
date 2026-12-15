@@ -637,6 +637,8 @@ export const zhTW: Messages = {
     submit: '儲存 / 送出',
   },
   card: {
+    previousCard: '上一張任務卡',
+    nextCard: '下一張任務卡',
     terminal: {
       title: '終端機',
       description: 'Agent 輸出',

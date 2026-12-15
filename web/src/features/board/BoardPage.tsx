@@ -201,7 +201,7 @@ export default function BoardPage() {
           </Suspense>
         )}
         <Suspense fallback={null}>
-          <CardDialog boardId={boardId} />
+          <CardDialog boardId={boardId} visibleIds={search.visibleIds} />
         </Suspense>
         {archive.loaded && (
           <Suspense fallback={null}>

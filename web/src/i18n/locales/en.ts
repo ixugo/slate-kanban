@@ -640,6 +640,8 @@ export const en = {
     submit: 'Save / send',
   },
   card: {
+    previousCard: 'Previous card',
+    nextCard: 'Next card',
     terminal: {
       title: 'Terminal',
       description: 'Agent output',

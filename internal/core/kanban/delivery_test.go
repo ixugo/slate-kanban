@@ -80,3 +80,30 @@ func TestHumanOnlyDeliveryRejectsImpossiblePendingMerge(t *testing.T) {
 		t.Fatalf("unexpected pending approval: %+v %v", detail, err)
 	}
 }
+
+func TestPendingDeliveryReorder(t *testing.T) {
+	e := newClaimEnv(t)
+	ctx := t.Context()
+	first := e.card(t, colDone, "Earlier")
+	card := e.card(t, colDoing, "Later")
+	if _, err := e.core.ClaimCard(ctx, testAgent, card.ID, kanban.ClaimCardInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.core.FinishCard(ctx, testAgent, card.ID, kanban.FinishCardInput{Summary: "Delivered", ColumnID: first.ColumnID}); err != nil {
+		t.Fatal(err)
+	}
+	in := kanban.MoveCardInput{ColumnID: first.ColumnID, BeforeID: first.ID}
+	if _, err := e.core.MoveCard(ctx, testAgent, card.ID, in); err == nil {
+		t.Fatal("agent reordered a pending delivery")
+	}
+	if _, err := e.core.MoveCard(ctx, testActor, card.ID, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.core.MoveCard(ctx, testActor, card.ID, kanban.MoveCardInput{ColumnID: e.col(colDoing)}); err == nil {
+		t.Fatal("bypassed delivery review")
+	}
+	got, err := e.core.GetCardDetail(ctx, card.ID)
+	if err != nil || !got.PendingAcceptance || !got.Done || got.Position >= first.Position || got.ColumnID != first.ColumnID {
+		t.Fatalf("incorrect delivery after reorder: %+v %v", got, err)
+	}
+}

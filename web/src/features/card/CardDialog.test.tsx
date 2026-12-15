@@ -121,6 +121,26 @@ function openCardReferences(commentBody = 'Comment #25, `#38`, [link #44](https:
 }
 
 describe('CardDialog', () => {
+  it('按同列位置切换相邻任务，首尾禁用，不跨列', async () => {
+    installFakeEventSource()
+    const previous = { ...baseDetail, id: 3, key: 'TST-3', position: 10, title: 'Previous task' }
+    const other = { ...baseDetail, id: 2, column_id: 2, position: 20 }
+    installFakeApi({
+      'GET /api/v1/boards/:id/snapshot': makeSnapshot({ cards: [baseDetail, other, previous] }),
+      'GET /api/v1/cards/1': baseDetail,
+      'GET /api/v1/cards/3': previous,
+      'GET /api/v1/boards/:id/activity': { events: [], has_more: false, latest: 0, actors: [] },
+    })
+    renderApp(<Routes><Route path="/b/:boardId" element={<BoardPage />} /></Routes>, { route: '/b/1?card=1' })
+    const next = () => screen.findByRole('button', { name: en.card.nextCard })
+    const prev = () => screen.findByRole('button', { name: en.card.previousCard })
+    expect(await next()).toBeDisabled()
+    await userEvent.click(await prev())
+    expect(await prev()).toBeDisabled()
+    await userEvent.click(await next())
+    expect(await next()).toBeDisabled()
+  })
+
   it('终端刷新 Agent 输出，并按引用打开的任务隔离记录', async () => {
     const bridge = '/desktop-transcript'
     const user = userEvent.setup()

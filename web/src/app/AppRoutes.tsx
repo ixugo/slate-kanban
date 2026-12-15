@@ -1,12 +1,12 @@
 // 路由表：不需要登录，所有页面都在外框里面。看板页、设置页、接入页体积较大，按路由懒加载，首屏只带看板列表。
 
 import { useQueryClient } from '@tanstack/react-query'
-import { getConnectGuide } from '@/lib/api/endpoints'
+import { getConnectGuide, getSnapshot } from '@/lib/api/endpoints'
 import { queryKeys } from '@/lib/queryKeys'
 import { useDesktopApp } from './desktopApp'
 import { isNativeShell } from './nativeShell'
 import { lazy, useEffect, useState, type ComponentType } from 'react'
-import { Route, Routes } from 'react-router-dom'
+import { Route, Routes, useLocation } from 'react-router-dom'
 import { BoardListPage } from '@/features/boards/BoardListPage'
 import { AppShell } from './AppShell'
 import { NotFoundPage } from './NotFoundPage'
@@ -34,6 +34,23 @@ const AgentsPage = lazy(() => import('@/features/agents/AgentsPage'))
 /** 全部页面的路由 */
 export function AppRoutes() {
   const client = useQueryClient()
+  const location = useLocation()
+  const [shown, setShown] = useState(location)
+  const target = /^\/b\/(\d+)\/?$/.exec(location.pathname)
+  const switching = !!target && /^\/b\/\d+\/?$/.test(shown.pathname) &&
+    shown.pathname !== location.pathname && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  // Keep the outgoing board mounted during fade-out. Changing destination
+  // cancels the timer, so rapid navigation only mounts the last selection.
+  if (!switching && shown !== location) setShown(location)
+  const targetId = Number(target?.[1])
+  useEffect(() => {
+    if (!switching) return
+    void client.prefetchQuery({
+      queryKey: queryKeys.board(targetId), queryFn: ({ signal }) => getSnapshot(targetId, signal),
+    })
+    const timer = window.setTimeout(() => setShown(location), 110)
+    return () => window.clearTimeout(timer)
+  }, [client, location, switching, targetId])
   const desktop = useDesktopApp() || isNativeShell()
   useEffect(() => {
     if (!desktop) return
@@ -59,8 +76,8 @@ export function AppRoutes() {
     return () => { stopped = true; window.clearTimeout(timer); window.clearTimeout(guide) }
   }, [client, desktop])
   return (
-    <Routes>
-      <Route element={<AppShell agents={desktop ? <AgentsPage /> : undefined} />}>
+    <Routes location={shown}>
+      <Route element={<AppShell switchingTo={switching ? targetId : undefined} agents={desktop ? <AgentsPage /> : undefined} />}>
         <Route index element={<BoardListPage />} />
         <Route path="b/:boardId" element={<BoardPage />} />
         <Route path="b/:boardId/settings" element={<SettingsPage />} />

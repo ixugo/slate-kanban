@@ -637,6 +637,8 @@ export const zhCN: Messages = {
     submit: '保存 / 发送',
   },
   card: {
+    previousCard: '上一张任务卡',
+    nextCard: '下一张任务卡',
     terminal: {
       title: '终端',
       description: 'Agent 输出',

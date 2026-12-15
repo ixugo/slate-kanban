@@ -637,6 +637,8 @@ export const ja: Messages = {
     submit: '保存 / 送信',
   },
   card: {
+    previousCard: '前のカード',
+    nextCard: '次のカード',
     terminal: {
       title: 'ターミナル',
       description: 'Agent の出力',
