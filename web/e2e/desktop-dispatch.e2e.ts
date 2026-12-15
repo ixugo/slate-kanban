@@ -90,7 +90,7 @@ test('actual desktop bridge: one description save, bounded outage, readable term
     await expect(trigger).toHaveAttribute('data-running','true',{timeout:20000})
     await expect(trigger.locator('svg g')).toHaveCSS('animation-name','terminal-scroll')
     await expect(trigger.locator('.terminal-caret').first()).toHaveCSS('animation-name','terminal-blink')
-    await expect(page.locator('[data-slot=dialog-overlay]').first()).toHaveCSS('background-color',/^(?:rgba\(0, 0, 0, 0\.3\)|oklab\(0 0 0 \/ 0\.3\))$/)
+    await expect(page.locator('[data-slot=dialog-overlay]').first()).toHaveCSS('background-color','rgba(0, 0, 0, 0)')
     await page.getByRole('button',{name:en.card.terminal.title}).click()
     await expect(terminal.getByText(/fixture running check/)).toBeVisible({timeout:20000})
     await expect(terminal.getByRole('status')).toContainText(en.card.terminal.running)

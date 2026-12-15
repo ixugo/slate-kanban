@@ -22,8 +22,8 @@ fs.mkdirSync(project, { recursive: true })
 const home = path.join(root, 'home')
 fs.mkdirSync(home)
 const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'), PATH: bin + path.delimiter + process.env.PATH }
-function command(exe, args, cwd = repo) {
-  const result = spawnSync(exe, args, { cwd, env, stdio: 'inherit' })
+function command(exe, args, cwd = repo, environment = env) {
+  const result = spawnSync(exe, args, { cwd, env: environment, stdio: 'inherit' })
   if (result.status !== 0) throw new Error(`${exe} failed: ${result.status}`)
 }
 try {
@@ -35,7 +35,9 @@ try {
   fs.copyFileSync(path.join(repo,'web','e2e','fixtures','codex.mjs'), path.join(bin,'codex'))
   fs.chmodSync(path.join(bin,'codex'),0o700)
   const executable = path.join(root,'desktop-e2e')
-  command('go',['test','-c','-tags','embed_web,nomsgpack','-o',executable,'./desktop'])
+  // Build with the runner's Go caches. Read-only module directories cannot
+  // be cleaned up with the temporary HOME used by the desktop process.
+  command('go',['test','-c','-tags','embed_web,nomsgpack','-o',executable,'./desktop'], repo, process.env)
   const child = spawn(executable,['-test.run=^TestBrowserDesktopService$','-test.v'],{cwd:repo,env,stdio:['pipe','inherit','inherit']})
   let stopping = false
   function shutdown() {
