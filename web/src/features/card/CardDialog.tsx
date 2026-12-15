@@ -24,7 +24,6 @@ import { useMarkCardRead } from './useMarkCardRead'
 import { useCardUpdate } from './useCardUpdate'
 import { clearClaim } from './cardPatch'
 import { useLanguage } from '@/i18n/useLanguage'
-import { isDeliveryReview } from './deliveryModel'
 import { CardDialogBody } from './CardDialogBody'
 import { CardHeaderBar } from './CardHeaderBar'
 import { CardNumberReference } from './CardNumberReference'
@@ -67,13 +66,19 @@ export default function CardDialog({ boardId, visibleIds }: CardDialogProps) {
   }
 
   if (rootId === null) return null
-  return <CardDialogStack key={`${boardId}:${rootId}`} boardId={boardId} visibleIds={visibleIds} rootId={rootId} closeAll={closeAll} openFork={openFork} />
+  return <CardDialogStack key={boardId} boardId={boardId} visibleIds={visibleIds} rootId={rootId} closeAll={closeAll} openFork={openFork} />
 }
 
 function CardDialogStack({ boardId, visibleIds, rootId, closeAll, openFork }: CardDialogProps & { rootId: number; closeAll: () => void; openFork: (id: number, replace?: boolean) => void }) {
   const { t } = useTranslation()
   const { lang } = useLanguage()
   const [references, setReferences] = useState<number[]>([])
+  // 切换根任务时只重置引用栈，保留弹窗节点，避免重播入场缩放。
+  const [referenceRoot, setReferenceRoot] = useState(rootId)
+  if (referenceRoot !== rootId) {
+    setReferenceRoot(rootId)
+    if (references.length) setReferences([])
+  }
   const cardId = references.at(-1) ?? rootId
   const { data: card, error, isPending } = useCardDetail(cardId)
   const { data: snapshot } = useBoardSnapshot(boardId)
@@ -226,6 +231,10 @@ function CardDialogStack({ boardId, visibleIds, rootId, closeAll, openFork }: Ca
   const showNotFound = loaded && (gone || (error === null && !card))
   const loadError = loaded && !card && error !== null && !gone ? describeError(error, t).message : ''
 
+  const actionBusy = archive.isPending || fork.isPending || remove.isPending
+  const previous = goTo(-1)
+  const next = goTo(1)
+
   return (
     <Dialog open onOpenChange={(open) => !open && closeCard(cardId)}>
       <DialogContent
@@ -233,6 +242,24 @@ function CardDialogStack({ boardId, visibleIds, rootId, closeAll, openFork }: Ca
         ref={content}
         tabIndex={-1}
         showCloseButton={false}
+        onOpenAutoFocus={event => {
+          event.preventDefault()
+          content.current?.focus({ preventScroll: true })
+        }}
+        onKeyDown={event => {
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+          if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+          if (!card || card.archived_at || actionBusy || move.isPending) return
+          // React 的 Portal 事件也会冒泡到父弹窗，交给内层菜单、终端和图片预览处理。
+          const target = event.target
+          if (!(target instanceof Element) || !event.currentTarget.contains(target)) return
+          if (target.closest('input, textarea, select, [contenteditable], [role="textbox"], [role="combobox"], [role="slider"], [role="tablist"], [role="menu"], [role="listbox"], [data-card-actions-expanded="true"]')) return
+          if (document.querySelector('[data-slot="image-overlay"][data-state="open"]')) return
+          const navigate = event.key === 'ArrowLeft' ? previous : next
+          if (!navigate) return
+          event.preventDefault()
+          navigate()
+        }}
         onEscapeKeyDown={keepDialogWhenInnerEscapes}
         onPointerDownOutside={(event) => {
           const { target, button, ctrlKey } = event.detail.originalEvent
@@ -244,18 +271,18 @@ function CardDialogStack({ boardId, visibleIds, rootId, closeAll, openFork }: Ca
           event.preventDefault()
           if (button === 0 && !ctrlKey) closeAll()
         }}
-        className={'flex top-[calc(50%-min(15px,5dvh))]! h-[90dvh] w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden bg-popover! p-0 backdrop-blur-none! sm:w-full '+(card&&(card.done||card.pending_acceptance||(card.human_only||card.human_gate)&&isDeliveryReview(snapshot?.columns.find(c=>c.id===card.column_id),snapshot?.columns??[]))?'sm:max-w-6xl':'sm:max-w-4xl')}
+        className="flex top-[calc(50%-min(15px,5dvh))]! h-[90dvh] w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden bg-popover! p-0 backdrop-blur-none! sm:w-full sm:max-w-6xl"
       >
         <CardHeaderBar
           card={card}
           columns={columns}
-          onPrevious={goTo(-1)}
-          onNext={goTo(1)}
+          onPrevious={previous}
+          onNext={next}
           onColumn={onColumn}
           onDelete={() => remove.mutate(cardId)}
           onArchive={() => archive.mutate(cardId)}
           onFork={() => fork.mutate(cardId)}
-          actionBusy={archive.isPending || fork.isPending || remove.isPending}
+          actionBusy={actionBusy}
         />
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto md:overflow-hidden">
           {isPending && <Skeleton className="m-6 h-40 rounded-2xl" />}
