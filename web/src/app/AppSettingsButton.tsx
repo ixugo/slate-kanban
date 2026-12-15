@@ -6,7 +6,7 @@ import { memo, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useTranslation } from '@/i18n/react'
 
-const AppSettingsDialog = lazy(() => import('./AppSettingsDialog'))
+const SettingsDialog = lazy(() => import('./AppSettingsDialog'))
 
 export const AppSettingsButton = memo(function AppSettingsButton({ sidebar = false, native = false, onOpenChange }: {
   sidebar?: boolean
@@ -16,17 +16,14 @@ export const AppSettingsButton = memo(function AppSettingsButton({ sidebar = fal
   const { t } = useTranslation()
   // Wails owns the window but keeps its navigation and settings in React.
   const desktop = useDesktopApp() || native
-  // Use the resolved component for the first native click too. Rendering a
-  // newly suspended dialog behind a null fallback can delay its first paint.
-  const [dialog, setDialog] = useState<typeof import('./AppSettingsDialog')>()
+  // Always use the same lazy component. Switching to the resolved export
+  // during an early click remounts the form and drops in-flight results.
+  const [warm, setWarm] = useState(false)
   useEffect(() => {
     if (!desktop) return
-    const id = window.setTimeout(() => {
-      void import('./AppSettingsDialog').then(setDialog).catch(() => {})
-    }, 30)
+    const id = window.setTimeout(() => setWarm(true), 30)
     return () => window.clearTimeout(id)
   }, [desktop])
-  const SettingsDialog = dialog?.default ?? AppSettingsDialog
   const trigger = useRef<HTMLButtonElement>(null)
   const [stacked, setStacked] = useState(false)
   const [tab, setTab] = useState<string | null>(null)
@@ -71,7 +68,7 @@ export const AppSettingsButton = memo(function AppSettingsButton({ sidebar = fal
         <MenuIcon name="settings" />
         {sidebar && <span>{t('nav.settings')}</span>}
       </Button>}
-      {(open || (desktop && dialog && !stacked)) && (
+      {(open || (desktop && warm && !stacked)) && (
         <Suspense fallback={null}>
           <SettingsDialog
             open={open}
