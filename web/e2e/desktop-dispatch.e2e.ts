@@ -128,7 +128,7 @@ test('actual desktop bridge: one description save, bounded outage, readable term
 
 test('human delivery review: returns with reason, then approves verified report',async({page,request})=>{
   const board=await json<{id:number;columns:{id:number}[]}>(await request.post('/api/v1/boards',{data:{name:'Delivery browser E2E',slug:'E2EDELIV',template:'dev',locale:'en'}}))
-  const card=await json<{id:number}>(await request.post('/api/v1/boards/'+board.id+'/cards',{data:{title:'Review actual report',description:'Verify the report',column_id:board.columns[3]!.id}}))
+  const card=await json<{id:number}>(await request.post('/api/v1/boards/'+board.id+'/cards',{data:{title:'Review actual report',description:'Verify the report',column_id:board.columns[4]!.id}}))
   await json(await request.post('/api/v1/cards/'+card.id+'/comments',{data:{body:'## Actual result\nVerified report body\n## Test evidence\nThree checks passed'}}))
   await page.goto('/b/'+board.id+'?card='+card.id)
   await expect(page.getByText('Verified report body').first()).toBeVisible()
@@ -141,14 +141,16 @@ test('human delivery review: returns with reason, then approves verified report'
   await expect.poll(async()=> (await detail()).column_id).toBe(board.columns[2]!.id)
   await expect(page.getByText('Missing a final check').first()).toBeVisible()
   // A new result has been reviewed; move back via the real REST endpoint.
-  const move=await request.post('/api/v1/cards/'+card.id+'/move',{data:{column_id:board.columns[3]!.id}})
+  const move=await request.post('/api/v1/cards/'+card.id+'/move',{data:{column_id:board.columns[4]!.id}})
   expect(move.ok(),await move.text()).toBeTruthy()
   await json(await request.post('/api/v1/cards/'+card.id+'/comments',{data:{body:'## Actual result\nFinal report\n## Test evidence\nAll checks passed'}}))
   await expect(page.getByText('Final report').first()).toBeVisible()
   await page.getByRole('button',{name:en.delivery.approve,exact:true}).click()
   const approveDialog=page.getByRole('dialog',{name:en.delivery.approve,exact:true})
   await approveDialog.getByRole('button',{name:en.delivery.approve,exact:true}).click()
-  await expect.poll(async()=> (await detail()).done).toBe(true)
+  await expect(approveDialog).toHaveCount(0)
+  await expect(page.getByText(en.delivery.accepted,{exact:true})).toBeVisible()
+  expect((await detail()).column_id).toBe(board.columns[4]!.id)
   await page.reload()
   await expect(page.getByText(en.delivery.delivered,{exact:true}).first()).toBeVisible()
 

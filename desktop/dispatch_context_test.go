@@ -534,7 +534,7 @@ func TestDesktopDispatchReviewReceivesHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := core.GetCardDetail(ctx, card.ID)
-	if err != nil || !got.PendingAcceptance || got.Done || got.ClaimActive || lastDesktopMarker(got) != completedReview {
+	if err != nil || !got.PendingAcceptance || !got.Done || got.ClaimActive || lastDesktopMarker(got) != completedReview {
 		t.Fatalf("unexpected review handoff: %+v %v", got, err)
 	}
 }

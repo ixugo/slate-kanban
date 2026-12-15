@@ -146,6 +146,7 @@ export const zhCN: Messages = {
   delivery: {
     title: "交付卡片",
     delivered: "已交付",
+    accepted: "人工审核通过",
     awaiting: "待审核",
     pendingMerge: "待合并",
     goal: "目标与验收标准",

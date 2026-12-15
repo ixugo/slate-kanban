@@ -78,7 +78,7 @@ export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSav
   const snapshot = useBoardSnapshot(boardId).data
   const engineers = snapshot?.engineers ?? NO_ENGINEERS
   const columns = snapshot?.columns ?? []
-  const delivery = card.done || isDeliveryReview(columns.find(c=>c.id===card.column_id),columns)
+  const delivery = card.done || card.pending_acceptance || !!(card.human_only || card.human_gate) && isDeliveryReview(columns.find(c=>c.id===card.column_id),columns)
   const [focusComment,setFocusComment]=useState<number>()
   const activity=useCardActivity(boardId,card.id,delivery)
   const events=activity.data?.events??[]

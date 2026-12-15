@@ -161,12 +161,13 @@ export default function ListView({
                 return (
                   <tr
                     key={card.id}
-                    className={cn('border-b border-border/60 hover:bg-muted/40', card.done && 'opacity-65')}
+                    className={cn('border-b border-border/60 hover:bg-muted/40', card.done && !card.pending_acceptance && 'opacity-65')}
                   >
                     <td className="whitespace-nowrap px-3 py-2.5 font-mono text-muted-foreground">
                       <span className="inline-flex items-center gap-1.5">
                         <span>{highlights?.key(card.key) ?? displayKey(card.key)}</span>
                         <CardMergeBadge card={card} compact />
+                        {card.pending_acceptance && <span className="text-xs font-medium text-primary">{t('delivery.awaiting')}</span>}
                         <UnreadBadge count={card.unread_count ?? 0} />
                       </span>
                     </td>

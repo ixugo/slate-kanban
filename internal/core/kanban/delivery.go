@@ -69,28 +69,53 @@ func (c Core) ReviewDelivery(ctx context.Context, actor Actor, cardID int64, in 
 			return err
 		}
 		from := columnByID(cols, card.ColumnID)
-		if !deliveryReviewColumn(from, cols) {
-			return invalidf("仅能审核处于交付审查节点的任务")
+		if from == nil {
+			return ErrColumnNotFound
 		}
-		if !card.PendingAcceptance && (in.Decision == "approve" || !(card.HumanOnly || from.HumanGate)) && strings.HasPrefix(card.Branch, "slate/"+strings.ToLower(card.Key)+"-") {
+		if !from.IsDone && !(deliveryReviewColumn(from, cols) && (card.PendingAcceptance || from.HumanGate || card.HumanOnly)) {
+			return invalidf("请等待 AI 审查并交付后再进行人工审核")
+		}
+		if from.IsDone && card.DeliveryApproved {
+			return invalidf("本次交付已经审核通过")
+		}
+		if !from.IsDone && !card.PendingAcceptance && (in.Decision == "approve" || !(card.HumanOnly || from.HumanGate)) && strings.HasPrefix(card.Branch, "slate/"+strings.ToLower(card.Key)+"-") {
 			return invalidf("请等待技术审查和合并后再验收")
 		}
 		target := from.NextColumnID
+		if from.IsDone {
+			target = from.ID
+		}
 		marker := "approved"
 		summary := "交付审核：通过"
 		if in.Decision == "return" {
 			marker, summary = "returned", "交付审核：退回返工"
 			target = 0
+			review := from
+			if from.IsDone {
+				review = nil
+				for _, col := range cols {
+					if col.NextColumnID != from.ID || !deliveryReviewColumn(col, cols) {
+						continue
+					}
+					if review != nil {
+						return invalidf("交付列对应多个审查节点，无法确定返工列")
+					}
+					review = col
+				}
+				if review == nil {
+					return invalidf("未配置交付前的审查列")
+				}
+			}
 			// Explicit development stage wins; otherwise use the linked preceding column.
 			for _, col := range cols {
-				if !col.IsDone && col.ID != from.ID && col.NextColumnID == from.ID && !col.HumanGate && col.WorkflowStage == "development" {
+				if !col.IsDone && col.ID != review.ID && col.NextColumnID == review.ID && !col.HumanGate && col.WorkflowStage == "development" {
 					target = col.ID
 					break
 				}
 			}
 			if target == 0 {
 				for _, col := range cols {
-					if !col.IsDone && !col.HumanGate && col.ID != from.ID && col.NextColumnID == from.ID && col.Sort < from.Sort {
+					if !col.IsDone && !col.HumanGate && col.ID != review.ID && col.NextColumnID == review.ID && col.Sort < review.Sort {
 						target = col.ID
 					}
 				}
@@ -99,7 +124,7 @@ func (c Core) ReviewDelivery(ctx context.Context, actor Actor, cardID int64, in 
 				return invalidf("未配置交付审查前的返工列")
 			}
 		}
-		if card.PendingAcceptance && in.Decision == "return" {
+		if (from.IsDone || card.PendingAcceptance) && in.Decision == "return" {
 			if card.Branch != "" {
 				summary += "\n\n" + card.Branch
 				if card.BaseSHA != "" {
@@ -116,6 +141,7 @@ func (c Core) ReviewDelivery(ctx context.Context, actor Actor, cardID int64, in 
 		}
 		summary += "\n\n<!-- slate-delivery-review:" + marker + " -->"
 		card.PendingAcceptance = false
+		card.DeliveryApproved = in.Decision == "approve"
 		return u.finishCard(ctx, actor, card, summary, "", FinishCardInput{Acceptance: true, Summary: summary, ColumnID: target, Version: in.Version})
 	})
 	if err != nil {

@@ -251,12 +251,17 @@ func (r *ruleRun) move(ctx context.Context, rule *Rule, a RuleAction, depth int)
 		return false, "任务所在的列已经不存在", nil
 	case from.ID == to.ID:
 		return false, "", nil
+	case r.card.PendingAcceptance:
+		return false, "已交付，等待人工审核", nil
 	case crossesHumanGate(ix.cols, from, to) || (r.card.Risk != "" && r.card.HumanOnly):
 		return false, "须经人工审核后移动", nil
 	}
 	pos, err := r.u.appendPosition(ctx, to.ID)
 	if err != nil {
 		return false, "", err
+	}
+	if from.IsDone && !to.IsDone {
+		r.card.DeliveryApproved = false
 	}
 	r.card.ColumnID, r.card.Position = to.ID, pos
 	r.changed = true

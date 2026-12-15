@@ -86,9 +86,13 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 		}
 		card.MergedCommits = in.MergedCommits
 		card.PendingAcceptance = true
-		to = from
-	} else if to.IsDone && !in.Acceptance && card.dedicatedDevelopment() {
-		return invalidf("请先完成技术审查并交付")
+	} else if to.IsDone && !in.Acceptance && !from.IsDone {
+		if card.dedicatedDevelopment() {
+			return invalidf("请先完成技术审查并交付")
+		}
+		if actor.IsAgent() {
+			card.PendingAcceptance = true
+		}
 	}
 	if _, _, err := u.addComment(ctx, actor, card, summary, ext); err != nil {
 		return err

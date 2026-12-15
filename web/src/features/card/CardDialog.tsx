@@ -221,7 +221,7 @@ function CardDialogStack({ boardId, rootId, closeAll, openFork }: CardDialogProp
           event.preventDefault()
           if (button === 0 && !ctrlKey) closeAll()
         }}
-        className={'flex h-[90dvh] w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden bg-popover! p-0 backdrop-blur-none! sm:w-full '+(card&&(card.done||isDeliveryReview(snapshot?.columns.find(c=>c.id===card.column_id),snapshot?.columns??[]))?'sm:max-w-6xl':'sm:max-w-4xl')}
+        className={'flex h-[90dvh] w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden bg-popover! p-0 backdrop-blur-none! sm:w-full '+(card&&(card.done||card.pending_acceptance||(card.human_only||card.human_gate)&&isDeliveryReview(snapshot?.columns.find(c=>c.id===card.column_id),snapshot?.columns??[]))?'sm:max-w-6xl':'sm:max-w-4xl')}
       >
         <CardHeaderBar
           card={card}

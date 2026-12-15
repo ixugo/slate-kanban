@@ -91,8 +91,6 @@ export function BoardCanvas({
 }: BoardCanvasProps) {
   const collapse = useCollapsedColumns(boardId, columns)
   const cards = useMemo(() => [...cardsById.values()], [cardsById])
-  // Acceptance is displayed under delivery, but remains unfinished in the
-  // workflow. Keep these cards out of sortable anchors for both columns.
   const sortableCards = useMemo(() => cards.filter(c => !c.pending_acceptance), [cards])
   const baseItems = useMemo(() => buildItems(columns, sortableCards, visibleIds), [columns, sortableCards, visibleIds])
   const [dragItems, setDragItems] = useState<Items | null>(null)
@@ -228,7 +226,7 @@ export function BoardCanvas({
         {columns.map((column, columnIndex) => {
           const ids = shownItems[column.id] ?? []
           const pending = cards.filter(c => c.pending_acceptance && (!visibleIds || visibleIds.has(c.id)) &&
-            (columns.find(source=>source.id===c.column_id)?.next_column_id || c.column_id) === column.id)
+            c.column_id === column.id)
           const columnCards = pending.concat(ids.map((id) => cardsById.get(id)).filter((c): c is CardView => c !== undefined))
           return (
             <ColumnView

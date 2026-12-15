@@ -40,6 +40,7 @@ type Card struct {
 	TargetBranch      string     `gorm:"size:255;notNull;default:''" json:"target_branch,omitempty"`
 	BaseSHA           string     `gorm:"column:base_sha;size:64;notNull;default:''" json:"base_sha,omitempty"`
 	Iteration         int        `gorm:"notNull;default:0" json:"iteration,omitempty"`
+	DeliveryApproved  bool       `gorm:"notNull;default:false" json:"delivery_approved,omitempty"`
 	PendingAcceptance bool       `gorm:"notNull;default:false" json:"pending_acceptance,omitempty"`
 	MergedCommits     []string   `gorm:"column:merged_commits;type:text;serializer:json;notNull;default:'[]';comment:审查完成时记录的合并提交前六位" json:"merged_commits,omitempty"`
 	URL               string     `gorm:"column:url;size:500;notNull;default:'';comment:关联的链接，例如合并请求" json:"url"`

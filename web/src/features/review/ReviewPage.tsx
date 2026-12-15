@@ -17,11 +17,9 @@ import { SkillDraftDialog } from './SkillDraftDialog'
 import type { CardView, Snapshot } from '@/lib/api/types'
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog'
 
-const reviewNames = new Set(['审查','審查','review','レビュー','검토'])
-export function needsReview(card:CardView,snapshot:Snapshot) {
-  if (card.pending_acceptance) return !card.done
-  if (card.branch?.startsWith('slate/'+card.key.toLowerCase()+'-')&&!card.human_only&&!card.human_gate) return false
-  return !card.done && (card.human_only || !!card.human_gate || snapshot.columns.some(c=>c.id===card.column_id&&(c.human_gate||c.workflow_stage==="review")) || reviewNames.has(card.column.toLowerCase()))
+export function needsReview(card: CardView, snapshot: Snapshot) {
+  if (card.pending_acceptance) return true
+  return !card.done && !!(card.human_only || card.human_gate || snapshot.columns.some(c => c.id === card.column_id && c.human_gate))
 }
 export default function ReviewPage(){
   const {t}=useTranslation()
@@ -77,7 +75,7 @@ export default function ReviewPage(){
       {!reviewRows.length&&!snapshots.some(s=>s.isPending)&&<p className="text-ui text-muted-foreground">{t('review.empty')}</p>}
       {reviewRows.map(({card,board})=>{
         const col=board.columns.find(c=>c.id===card.column_id)
-        const delivery=isDeliveryReview(col,board.columns)
+        const delivery=card.pending_acceptance || isDeliveryReview(col,board.columns)
         const next=col?.human_gate&&!delivery?col.next_column_id:undefined
         return <div key={card.id} className="flex flex-wrap items-center gap-3 rounded-xl border p-3 text-ui">
           <Link to={`/b/${board.id}?card=${card.id}`} className="min-w-0 flex-1 hover:underline">

@@ -367,7 +367,7 @@ def dispatch_prompt(args, events, reconcile, dispatch_id=None):
 outcome 选择 processed（本轮已处理或无事可做）、waiting_external（本轮已处理，卡片等待外部条件）或 unconfirmed（执行失败、无法核实权限或结果、还有子 agent 需跟进）。
 失败时按看板规则记录实际情况，最终仍返回 unconfirmed。"""
     return f"""你是 Slate 看板 {args.board} 的事件调度者，身份为 {args.name}。
-只执行事件触发的一轮调度。新会话使用 slate MCP 的 whoami 核对身份和工作视图，再 get_board(delta=true) 读取项目路径、列规则和名册。已有完整上下文时复用，变化按 context_cursor 更新。合并只认已记录的目标分支，合入后等待用户验收。
+只执行事件触发的一轮调度。新会话使用 slate MCP 的 whoami 核对身份和工作视图，再 get_board(delta=true) 读取项目路径、列规则和名册。已有完整上下文时复用，变化按 context_cursor 更新。合并只认已记录的目标分支，合入后交付，人工审核独立进行。
 身份或工作视图不匹配时停止，报告实际情况，不确认成功。
 遵守看板规则和 slate-kanban skill 的领取、派发、审查、交接流程。监听器负责所有事件游标。
 本轮跳过 watch_prompt 中的守候循环，严禁调用 wait_for_updates 或 pull_updates，处理完退出。

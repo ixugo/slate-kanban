@@ -11,7 +11,11 @@ import (
 func TestDeliveryReviewAtomicApproveAndReturn(t *testing.T) {
 	e := newCardEnv(t)
 	ctx := t.Context()
-	card := e.card(t, colReview, "Deliver a report")
+	review := e.card(t, colReview, "Still under AI review")
+	if _, err := e.core.ReviewDelivery(ctx, testActor, review.ID, kanban.DeliveryReviewInput{Decision: "approve", Version: &review.Version}); err == nil {
+		t.Fatal("premature human approval")
+	}
+	card := e.card(t, colDone, "Deliver a report")
 	if _, err := e.core.ReviewDelivery(ctx, testAgent, card.ID, kanban.DeliveryReviewInput{Decision: "approve", Version: &card.Version}); !errors.Is(err, kanban.ErrHumanOnly) {
 		t.Fatal(err)
 	}
@@ -29,9 +33,9 @@ func TestDeliveryReviewAtomicApproveAndReturn(t *testing.T) {
 	if _, err = e.core.ReviewDelivery(ctx, testActor, card.ID, kanban.DeliveryReviewInput{Decision: "approve", Version: &returned.Version}); err == nil {
 		t.Fatal("approved development directly")
 	}
-	approved := e.card(t, colReview, "Verified report")
+	approved := e.card(t, colDone, "Verified report")
 	done, err := e.core.ReviewDelivery(ctx, testActor, approved.ID, kanban.DeliveryReviewInput{Decision: "approve", Version: &approved.Version})
-	if err != nil || !done.Done || done.ColumnID != e.col(colDone) || len(done.Comments) != 1 || !strings.Contains(done.Comments[0].Body, "slate-delivery-review:approved") {
+	if err != nil || !done.Done || !done.DeliveryApproved || done.ColumnID != e.col(colDone) || len(done.Comments) != 1 || !strings.Contains(done.Comments[0].Body, "slate-delivery-review:approved") {
 		t.Fatalf("%+v %v", done, err)
 	}
 }

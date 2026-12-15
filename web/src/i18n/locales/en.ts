@@ -149,6 +149,7 @@ export const en = {
   delivery: {
     title: "Delivery card",
     delivered: "Delivered",
+    accepted: "Accepted by reviewer",
     awaiting: "Awaiting review",
     pendingMerge: "Awaiting merge",
     goal: "Goal & acceptance criteria",

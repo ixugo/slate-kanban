@@ -146,6 +146,7 @@ export const zhTW: Messages = {
   delivery: {
     title: "交付卡片",
     delivered: "已交付",
+    accepted: "人工審核通過",
     awaiting: "待審核",
     pendingMerge: "待合併",
     goal: "目標與驗收標準",

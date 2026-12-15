@@ -166,7 +166,7 @@ func TestDesktopDispatchRunsDevelopmentThenReview(t *testing.T) {
 	waitDesktopCheck(t, func() bool {
 		got, err := core.GetCardDetail(ctx, card.ID)
 		// A passed review completes the card; the review evidence stays as a comment.
-		return err == nil && got.PendingAcceptance && !got.Done && !got.ClaimActive &&
+		return err == nil && got.PendingAcceptance && got.Done && !got.ClaimActive &&
 			strings.Contains(got.Description, "- [x] Implementation") && lastDesktopMarker(got) == completedReview
 	})
 	if got := calls.Load(); got != 4 {
@@ -1626,7 +1626,7 @@ func TestDesktopDispatchReviewOutcomeMovesCard(t *testing.T) {
 		outcome string
 		column  func(dispatchFlow) int64
 	}{
-		{"passed", func(f dispatchFlow) int64 { return f.review }},
+		{"passed", func(f dispatchFlow) int64 { return f.done }},
 		{"waiting", func(f dispatchFlow) int64 { return f.inbox }},
 	} {
 		t.Run(tt.outcome, func(t *testing.T) {
@@ -1720,7 +1720,7 @@ func TestDesktopDispatchReviewRunsAgainWhenHumanRequeues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if formal.Load() != 2 || !got.PendingAcceptance || got.Done || got.ClaimActive {
+	if formal.Load() != 2 || !got.PendingAcceptance || !got.Done || got.ClaimActive {
 		t.Fatalf("unexpected second review: formal=%d column=%d claim=%v", formal.Load(), got.ColumnID, got.ClaimActive)
 	}
 }
@@ -1752,7 +1752,7 @@ func TestDesktopDispatchReviewPullsCardParkedByOlderVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if formal.Load() != 1 || !got.PendingAcceptance || got.Done || got.ClaimActive {
+	if formal.Load() != 1 || !got.PendingAcceptance || !got.Done || got.ClaimActive {
 		t.Fatalf("unexpected pulled review: formal=%d column=%d claim=%v", formal.Load(), got.ColumnID, got.ClaimActive)
 	}
 }

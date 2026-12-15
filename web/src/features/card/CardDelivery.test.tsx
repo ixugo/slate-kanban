@@ -8,7 +8,7 @@ import { en } from '@/i18n/locales/en'
 import { CardDelivery } from './CardDelivery'
 import type { CardDetail,Comment } from '@/lib/api/types'
 const c:Comment={id:1,board_id:1,card_id:1,author:'Atlas',author_kind:'agent',body:'## Actual result\nReport ready\n## Test evidence\n3 checks passed\n## Remaining risks\nWindows untested\n## Screenshots or preview\n[Actual preview](https://example.com/demo)',created_at:'2026-12-04T12:00:00Z',updated_at:'2026-12-04T12:00:00Z'}
-const card:CardDetail={...makeCard({id:1,version:9,column_id:2,column:'Review',description:'Daily report goal'}),comments:[c],dependencies:[],column_instruction:''}
+const card:CardDetail={...makeCard({id:1,version:9,column_id:3,column:'Delivered',done:true,pending_acceptance:true,description:'Daily report goal'}),comments:[c],dependencies:[],column_instruction:''}
 const columns=[makeColumn({id:1,name:'In progress',next_column_id:2}),makeColumn({id:2,name:'Review',next_column_id:3}),makeColumn({id:3,name:'Delivered',is_done:true})]
 it('shows reported sections and requires a reason for rework with the reviewed version',async()=>{
  const api=installFakeApi({'POST /api/v1/cards/1/delivery-review':{...card,column_id:1,column:'In progress'}})
@@ -26,7 +26,7 @@ it('shows reported sections and requires a reason for rework with the reviewed v
 
 it('does not offer automatic branch approval for a human-only card',()=>{
  installFakeApi({})
- renderApp(<CardDelivery card={{...card,human_only:true,branch:'slate/'+card.key.toLowerCase()+'-desktop'}} columns={columns} events={[]} renderCardReference={(_,s)=>s}/>)
+ renderApp(<CardDelivery card={{...card,column_id:2,done:false,pending_acceptance:false,human_only:true,branch:'slate/'+card.key.toLowerCase()+'-desktop'}} columns={columns} events={[]} renderCardReference={(_,s)=>s}/>)
  expect(screen.getByRole('button',{name:en.delivery.approve})).toBeDisabled()
  expect(screen.getByText(en.delivery.manualMergeHint)).toBeVisible()
  expect(screen.getByRole('button',{name:en.delivery.return})).toBeEnabled()

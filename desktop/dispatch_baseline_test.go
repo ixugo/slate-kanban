@@ -68,7 +68,7 @@ func TestBaselineSurvivesSwitchAndCorrection(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err = core.GetCardDetail(ctx, card.ID)
-	if err != nil || got.Done || !got.PendingAcceptance || len(got.MergedCommits) != 1 {
+	if err != nil || !got.Done || !got.PendingAcceptance || len(got.MergedCommits) != 1 {
 		t.Fatal(got, err)
 	}
 	merged := git("rev-parse", "HEAD")

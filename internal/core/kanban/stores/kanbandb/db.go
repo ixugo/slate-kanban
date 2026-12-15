@@ -129,6 +129,9 @@ func (d DB) AutoMigrate(ok bool) DB {
 			}
 		}
 	}
+	if err := d.migratePendingDeliveries(); err != nil {
+		panic(err)
+	}
 	if err := d.renameDefaultDeliveryColumns(); err != nil {
 		panic(err)
 	}

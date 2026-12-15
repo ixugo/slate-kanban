@@ -96,7 +96,7 @@ func waitCardColumn(t *testing.T, core kanban.Core, id, column int64, timeout ti
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		card, err := core.GetCardDetail(t.Context(), id)
-		if err == nil && (card.ColumnID == column || column == 0 && card.PendingAcceptance && !card.Done) && !card.ClaimActive {
+		if err == nil && (card.ColumnID == column || column == 0 && card.PendingAcceptance && card.Done) && !card.ClaimActive {
 			return card
 		}
 		time.Sleep(100 * time.Millisecond)

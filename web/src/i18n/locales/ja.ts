@@ -146,6 +146,7 @@ export const ja: Messages = {
   delivery: {
     title: "納品カード",
     delivered: "納品済み",
+    accepted: "承認済み",
     awaiting: "レビュー待ち",
     pendingMerge: "マージ待ち",
     goal: "目標と受入基準",

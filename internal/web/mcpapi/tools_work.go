@@ -184,7 +184,7 @@ func (a API) registerSharedWork(s *mcp.Server) {
 	}, a.releaseCard)
 	register(s, spec{
 		name: "finish_card", kind: kindWrite,
-		desc: "原子交接并释放领取。合并回执进入交付待验收，用户通过才完成。",
+		desc: "原子交接并释放领取。合并回执进入交付待验收，交付和人工审核独立记录。",
 	}, a.finishCard)
 	register(s, spec{
 		name: "comment_card", kind: kindWrite,

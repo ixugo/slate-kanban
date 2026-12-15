@@ -202,7 +202,7 @@ func TestReviewCount(t *testing.T) {
 		cards := []*kanban.Card{
 			{Key: "QA-1", ColumnID: review.ID},
 			{Key: "QA-2", ColumnID: review.ID, Branch: "slate/qa-2-desktop"},
-			{Key: "QA-3", ColumnID: review.ID, Branch: "slate/qa-3-desktop", PendingAcceptance: true},
+			{Key: "QA-3", ColumnID: done.ID, Branch: "slate/qa-3-desktop", PendingAcceptance: true},
 			{Key: "QA-4", ColumnID: review.ID, HumanOnly: true},
 			{Key: "QA-5", ColumnID: done.ID, HumanOnly: true},
 			{Key: "QA-6", ColumnID: review.ID, ArchivedAt: &now},
@@ -215,7 +215,7 @@ func TestReviewCount(t *testing.T) {
 			}
 		}
 		boards, err := db.Board().List(ctx)
-		if err != nil || len(boards) != 1 || boards[0].ReviewCount != 3 {
+		if err != nil || len(boards) != 1 || boards[0].ReviewCount != 2 {
 			t.Fatalf("review count: %+v %v", boards, err)
 		}
 	})

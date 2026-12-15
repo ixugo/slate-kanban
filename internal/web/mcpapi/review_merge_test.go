@@ -35,7 +35,7 @@ func TestFinishReviewedMerge(t *testing.T) {
 	fails(t, call(t, reviewer, "finish_card", input), "ErrCardVersionConflict")
 	input["version"] = updated["version"]
 	done := ok(t, reviewer, "finish_card", input).Data
-	if done["done"] != false || done["pending_acceptance"] != true || done["claimed_by"] != "" {
+	if done["done"] != true || done["column_id"] != float64(b.done) || done["pending_acceptance"] != true || done["claimed_by"] != "" {
 		t.Fatalf("合并记录应随完成流转保存: %v", done)
 	}
 	full := ok(t, admin, "get_card", id).Data
