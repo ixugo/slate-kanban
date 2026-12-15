@@ -470,9 +470,7 @@ test('交付列排序刷新后仍生效，详情只切换同列任务且侧栏�
   await expect(page).toHaveURL(new RegExp('card=' + first!.id + '$'))
   await expect(next).toBeDisabled()
   await page.keyboard.press('ArrowLeft')
-  await expect(page).toHaveURL(new RegExp('card=' + second!.id + '
-})
-))
+  await expect(page).toHaveURL(new RegExp('card=' + second!.id + '$'))
   await expect(prev).toBeDisabled()
   await page.keyboard.press('Escape')
   await page.getByRole('link', { name: /Other status/ }).click()
