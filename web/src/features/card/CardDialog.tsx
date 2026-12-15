@@ -234,6 +234,14 @@ function CardDialogStack({ boardId, visibleIds, rootId, closeAll, openFork }: Ca
   const actionBusy = archive.isPending || fork.isPending || remove.isPending
   const previous = goTo(-1)
   const next = goTo(1)
+  const advanceAfterReview = () => {
+    // A late response must not reopen a closed dialog or replace a different card.
+    if (!next || !content.current || layer.current.cardId !== cardId || layer.current.depth !== references.length) return
+    const targetId = siblings[index + 1]?.id
+    const latest = queryClient.getQueryData<Snapshot>(queryKeys.board(boardId))
+    if (latest && !latest.cards.some(c => c.id === targetId && c.column_id === card?.column_id && !c.archived_at)) return
+    next()
+  }
 
   return (
     <Dialog open onOpenChange={(open) => !open && closeCard(cardId)}>
@@ -284,17 +292,17 @@ function CardDialogStack({ boardId, visibleIds, rootId, closeAll, openFork }: Ca
           onFork={() => fork.mutate(cardId)}
           actionBusy={actionBusy}
         />
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto md:overflow-hidden">
+        <div key={cardId} className="flex min-h-0 flex-1 flex-col overflow-y-auto md:overflow-hidden">
           {isPending && <Skeleton className="m-6 h-40 rounded-2xl" />}
           {showNotFound && <p role="alert" className="p-6">{t('card.notFound')}</p>}
           {loadError !== '' && <p role="alert" className="p-6">{loadError}</p>}
           {card && (
             <CardDialogBody
-              key={cardId}
               card={card}
               depOptions={depOptions}
               lang={lang}
               boardId={boardId}
+              onReviewed={advanceAfterReview}
               onPatch={onPatch}
               onSaveDependencies={async (waits_on, version) => {
                 const updated = await patch.mutateAsync({ cardId, boardId, input: { waits_on, version } })

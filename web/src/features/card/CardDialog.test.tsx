@@ -121,6 +121,34 @@ function openCardReferences(commentBody = 'Comment #25, `#38`, [link #44](https:
 }
 
 describe('CardDialog', () => {
+  it.each(['approve', 'return'] as const)('%s 成功后切到原列下一张，即使已经审核', async decision => {
+    installFakeEventSource()
+    const first = { ...baseDetail, column_id: 3, done: true, pending_acceptance: true, claim_active: false, claimed_by: '' }
+    const other = { ...makeCard({ id: 2 }), column_id: 2 }
+    const second = { ...first, id: 3, key: 'TST-3', number: 3, position: 4096, title: 'Already approved', pending_acceptance: false, delivery_approved: true }
+    const result = { ...first, column_id: decision === 'return' ? 1 : 3, pending_acceptance: false, done: decision === 'approve', delivery_approved: decision === 'approve' }
+    let submitted = false
+    installFakeApi({
+      'GET /api/v1/boards/:id/snapshot': () => ({ body: makeSnapshot({ cards: [submitted ? result : first, other, second] }) }),
+      'GET /api/v1/cards/1': () => ({ body: submitted ? result : first }),
+      'GET /api/v1/cards/3': second,
+      'POST /api/v1/cards/1/delivery-review': () => {
+        submitted = true
+        return { body: result }
+      },
+      'GET /api/v1/boards/:id/activity': { events: [], has_more: false, latest: 0, actors: [] },
+    })
+    renderApp(<Routes><Route path="/b/:boardId" element={<BoardPage />} /></Routes>, { route: '/b/1?card=1' })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: decision === 'approve' ? en.delivery.reviewAction : en.delivery.return }))
+    const label = decision === 'approve' ? en.delivery.approve : en.delivery.return
+    const confirm = within(await screen.findByRole('dialog', { name: label }))
+    if (decision === 'return') await user.type(confirm.getByRole('textbox', { name: en.delivery.reason }), 'Fix tests')
+    await user.click(confirm.getByRole('button', { name: label }))
+    await screen.findByDisplayValue(second.title)
+    expect(screen.getByRole('button', { name: en.card.nextCard })).toBeDisabled()
+  })
+
   it('按同列位置切换相邻任务，首尾禁用，不跨列', async () => {
     installFakeEventSource()
     const previous = { ...baseDetail, id: 3, key: 'TST-3', position: 10, title: 'Previous task' }

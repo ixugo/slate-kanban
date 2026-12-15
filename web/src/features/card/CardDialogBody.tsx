@@ -41,6 +41,7 @@ interface CardDialogBodyProps {
   onDesc: (description: string) => void
   renderCardReference: CardReferenceRenderer
   patchBusy: boolean
+  onReviewed?: () => void
   onRelease: () => void
   releaseBusy: boolean
 }
@@ -68,7 +69,7 @@ function ClaimBanner({ card, engineers, lang, onRelease, busy }: { card: CardDet
 }
 
 /** 两栏布局主体 */
-export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSaveDependencies, onDesc, renderCardReference, patchBusy, onRelease, releaseBusy }: CardDialogBodyProps) {
+export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSaveDependencies, onDesc, renderCardReference, patchBusy, onReviewed, onRelease, releaseBusy }: CardDialogBodyProps) {
   const { t } = useTranslation()
   const readOnly = Boolean(card.archived_at)
   const source = chatSource(card.description)
@@ -87,7 +88,7 @@ export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSav
   const patch = (p: Record<string, unknown>) => onPatch(p as UpdateCardInput)
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+    <div className="flex min-h-0 flex-1 flex-col md:flex-row motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 motion-safe:duration-150 motion-safe:ease-out">
       <div className="min-w-0 space-y-5 px-5 py-5 sm:px-6 md:flex-1 md:overflow-y-auto">
         <ClaimBanner card={card} engineers={engineers} lang={lang} onRelease={onRelease} busy={releaseBusy} />
         {readOnly ? (
@@ -124,7 +125,7 @@ export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSav
           ? <ArchivedCardMeta card={card} engineers={engineers} lang={lang} renderCardReference={renderCardReference} />
           : <CardMeta card={card} depOptions={depOptions} engineers={engineers} onPatch={patch} onSaveDependencies={onSaveDependencies} renderCardReference={renderCardReference} />}
         {delivery ? <>
-          <CardDelivery card={card} columns={columns} events={events} renderCardReference={renderCardReference} onRaw={setFocusComment}/>
+          <CardDelivery onReviewed={onReviewed} card={card} columns={columns} events={events} renderCardReference={renderCardReference} onRaw={setFocusComment}/>
           <details className="rounded-2xl border p-3"><summary className="cursor-pointer text-ui font-medium">{t('delivery.fullDescription')}</summary><div className="mt-3">{originalDescription}</div></details>
         </> : <section>{originalDescription}</section>}
         {source && chatBridge && <Button asChild variant="outline" size="sm"><Link to={`/chat?session=${source.id}&host=${source.host}&board=${boardId}`}>{t('chat.source')}</Link></Button>}

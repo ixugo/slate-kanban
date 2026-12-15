@@ -14,7 +14,7 @@ import type { CardDetail, Column, BoardEvent } from '@/lib/api/types'
 import { compactDeliveryText,deliverySummary,isDeliveryReview,latestDeliveryDecision,type DeliveryField } from './deliveryModel'
 
 const icons={result:CheckCircle2Icon,evidence:FileCheckIcon,risks:TriangleAlertIcon,preview:ImageIcon}
-export function CardDelivery({card,columns,events,renderCardReference,onRaw}:{card:CardDetail;columns:readonly Column[];events:readonly BoardEvent[];renderCardReference:CardReferenceRenderer;onRaw?:(id:number)=>void}) {
+export function CardDelivery({card,columns,events,renderCardReference,onRaw,onReviewed}:{onReviewed?:()=>void;card:CardDetail;columns:readonly Column[];events:readonly BoardEvent[];renderCardReference:CardReferenceRenderer;onRaw?:(id:number)=>void}) {
   const {t}=useTranslation()
   const client=useQueryClient()
   const toastError=useErrorToast()
@@ -32,9 +32,12 @@ export function CardDelivery({card,columns,events,renderCardReference,onRaw}:{ca
   const pendingMerge=review&&merging&&decisionState==='approved_pending_merge'
   const mutate=useMutation({
     mutationFn:()=>request<CardDetail>('/cards/'+card.id+'/delivery-review',{method:'POST',body:{decision,reason,version:reviewVersion}}),
-    onSuccess:async updated=>{
+    // 退回可能先触发实时移列，保留提交时原列的下一张。
+    onMutate:()=>({advance:onReviewed}),
+    onSuccess:async (updated,_,context)=>{
       client.setQueryData(queryKeys.card(card.id),updated)
       setDecision(null)
+      context?.advance?.()
       await Promise.all([client.invalidateQueries({queryKey:queryKeys.boards}),client.invalidateQueries({queryKey:queryKeys.board(card.board_id)}),client.invalidateQueries({queryKey:queryKeys.card(card.id)})])
     },
     onError:toastError,
