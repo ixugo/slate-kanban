@@ -1,5 +1,6 @@
 // 原生桌面端预加载设置，浏览器按需加载。
 
+import { useDesktopApp } from './desktopApp'
 import { MenuIcon } from '@/app/MenuIcon'
 import { memo, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -13,16 +14,18 @@ export const AppSettingsButton = memo(function AppSettingsButton({ sidebar = fal
   onOpenChange?: (open: boolean) => void
 }) {
   const { t } = useTranslation()
+  // Wails owns the window but keeps its navigation and settings in React.
+  const desktop = useDesktopApp() || native
   // Use the resolved component for the first native click too. Rendering a
   // newly suspended dialog behind a null fallback can delay its first paint.
   const [dialog, setDialog] = useState<typeof import('./AppSettingsDialog')>()
   useEffect(() => {
-    if (!native) return
+    if (!desktop) return
     const id = window.setTimeout(() => {
       void import('./AppSettingsDialog').then(setDialog).catch(() => {})
     }, 30)
     return () => window.clearTimeout(id)
-  }, [native])
+  }, [desktop])
   const SettingsDialog = dialog?.default ?? AppSettingsDialog
   const trigger = useRef<HTMLButtonElement>(null)
   const [stacked, setStacked] = useState(false)
@@ -37,7 +40,7 @@ export const AppSettingsButton = memo(function AppSettingsButton({ sidebar = fal
       html.removeAttribute(attribute)
       // A system menu command can also arrive over a card editor. Let
       // Radix coordinate the focus scopes when stacking over another modal.
-      if (native && !document.querySelector('[data-slate-native-settings][data-state=open]')) {
+      if (desktop && !document.querySelector('[data-slate-native-settings][data-state=open]')) {
         setStacked(!!document.querySelector('[role=dialog][data-state=open], [role=alertdialog][data-state=open]'))
       }
       setTab(requestedTab)
@@ -46,7 +49,7 @@ export const AppSettingsButton = memo(function AppSettingsButton({ sidebar = fal
     observer.observe(html, { attributeFilter: [attribute] })
     openRequestedTab()
     return () => observer.disconnect()
-  }, [native])
+  }, [desktop])
 
   const open = tab !== null
   useEffect(() => { onOpenChange?.(open) }, [open, onOpenChange])
@@ -62,18 +65,19 @@ export const AppSettingsButton = memo(function AppSettingsButton({ sidebar = fal
         aria-label={t('nav.settings')}
         aria-haspopup="dialog"
         aria-expanded={tab !== null}
-        title={t('nav.settings')}
-        onClick={() => setTab('general')}
+        title={sidebar ? undefined : t('nav.settings')}
+        onClick={() => { setStacked(false); setTab('general') }}
       >
         <MenuIcon name="settings" />
         {sidebar && <span>{t('nav.settings')}</span>}
       </Button>}
-      {(open || (native && dialog && !stacked)) && (
+      {(open || (desktop && dialog && !stacked)) && (
         <Suspense fallback={null}>
           <SettingsDialog
             open={open}
             tab={tab ?? 'general'}
-            native={native && !stacked}
+            native={desktop && !stacked}
+            returnFocus={trigger}
             onTabChange={setTab}
             onClose={() => setTab(null)}
             onCloseAutoFocus={(event) => {

@@ -1,4 +1,4 @@
-import { createContext, useContext, memo, useEffectEvent, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { createContext, useContext, memo, useEffectEvent, useLayoutEffect, useRef, type RefObject, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '@/components/ui/button'
 import { XIcon, BookOpenIcon, InfoIcon, LayoutTemplateIcon, SlidersHorizontalIcon } from 'lucide-react'
@@ -18,6 +18,7 @@ interface Props {
   open?: boolean
   tab: string
   native?: boolean
+  returnFocus?: RefObject<HTMLButtonElement | null>
   onTabChange: (tab: string) => void
   onClose: () => void
   onCloseAutoFocus: (event: Event) => void
@@ -30,12 +31,12 @@ const controlClass = 'native-select h-9 w-full max-w-56 border border-input bg-f
 const dimensions = 'flex h-[min(34rem,88dvh)] w-[min(36rem,96vw)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none'
 const heading = 'shrink-0 border-b border-border px-4 py-4 pr-14 sm:px-6'
 
-export default function AppSettingsDialog({ open = true, tab, native, onTabChange, onClose, onCloseAutoFocus }: Props) {
+export default function AppSettingsDialog({ open = true, tab, native, returnFocus, onTabChange, onClose, onCloseAutoFocus }: Props) {
   const { t } = useTranslation()
   const controls = <OpenContext.Provider value={open}>
     <SettingsTabs tab={tab} onTabChange={onTabChange} />
   </OpenContext.Provider>
-  if (native) return <DesktopPanel open={open} onClose={onClose}>{controls}</DesktopPanel>
+  if (native) return <DesktopPanel returnFocus={returnFocus} open={open} onClose={onClose}>{controls}</DesktopPanel>
   return (
     <Dialog open onOpenChange={next => !next && onClose()}>
       <DialogContent aria-describedby={undefined} className={dimensions} onCloseAutoFocus={onCloseAutoFocus}>
@@ -50,7 +51,7 @@ export default function AppSettingsDialog({ open = true, tab, native, onTabChang
 
 // A single persistent sheet for the native settings shortcut. Keep secondary
 // Radix dialogs and notifications in the normal body portal stack.
-function DesktopPanel({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
+function DesktopPanel({ open, onClose, children, returnFocus }: Pick<Props, 'returnFocus'> & { open: boolean; onClose: () => void; children: ReactNode }) {
   const { t } = useTranslation()
   const panel = useRef<HTMLDivElement>(null)
   const close = useEffectEvent(onClose)
@@ -58,6 +59,7 @@ function DesktopPanel({ open, onClose, children }: { open: boolean; onClose: () 
     const node = panel.current
     if (!open || !node) return
     const main = document.getElementById('main')
+    const trigger = returnFocus?.current
     const shell = main?.closest<HTMLElement>('[data-slate-workspace]')
     if (shell) shell.inert = true
     const first = () => node.querySelector<HTMLElement>('[role=tab][aria-selected=true]')
@@ -93,16 +95,17 @@ function DesktopPanel({ open, onClose, children }: { open: boolean; onClose: () 
       // and don't override focus taken by a different modal.
       queueMicrotask(() => {
         if (main?.isConnected && (node.contains(document.activeElement) || document.activeElement === document.body)) {
-          main.focus({ preventScroll: true })
+          const target = trigger && !trigger.closest('[inert]') ? trigger : main
+          target.focus({ preventScroll: true })
         }
       })
     }
-  }, [open])
+  }, [open, returnFocus])
 
   return createPortal(
-    <div inert={!open} aria-hidden={!open} className={open ? undefined : 'pointer-events-none opacity-0'}>
+    <div inert={!open} aria-hidden={!open} className={`fixed inset-0 z-50 isolate will-change-opacity ${open ? '' : 'pointer-events-none opacity-0'}`}>
       <div data-slot="dialog-overlay" data-state={open ? 'open' : 'closed'}
-        className="fixed inset-0 z-50 bg-black/30 duration-300 ease-sheet data-open:animate-in data-open:fade-in-0" onClick={onClose} />
+        className="fixed inset-0 z-50 bg-black/30" onClick={onClose} />
       <div ref={panel} role="dialog" aria-modal="true" aria-label={t('nav.settings')}
         data-slate-native-settings="" data-state={open ? 'open' : 'closed'} data-slot="dialog-content"
         className={dimensions + ' fixed top-1/2 left-1/2 z-50 -translate-x-1/2 -translate-y-1/2 rounded-3xl material-panel text-ui/relaxed text-popover-foreground'}>

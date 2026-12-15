@@ -245,15 +245,14 @@ html:lang(ja) {
   }
 }
 
-/* A hybrid MyGo child WebView may report backdrop-filter support without
-   actually compositing the blur. Keep the original React settings panel
-   legible in that host; retain its corners, elevation and highlight. */
+/* Keep the desktop settings sheet opaque. Rebuilding a backdrop blur and
+   several large shadow masks on every Escape is expensive in WebKit. */
 [data-slate-native-settings] {
-  /* The backdrop already dims the workspace. Avoid blurring it again. */
   background-color: var(--popover);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  animation: none;
+  box-shadow: 0 0 0 1px var(--border), 0 8px 24px rgb(0 0 0 / 18%);
+  contain: layout paint;
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {

@@ -45,8 +45,13 @@ jobs:
       - name: Browser E2E (embedded production frontend)
         working-directory: web
         run: npm run e2e:all
-      - name: Verify MyGo native shell build and snapshot order
-        run: go test -tags slate_desktop,embed_web,slate_mygo,nomsgpack,purego,production ./desktop -run '^(TestNativeShellSnapshotSequence|TestDesktopBenchmarkOptInAndLocalOrigin)$' -count=1
+      - name: Verify Wails 3 desktop host
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          tags=slate_desktop,embed_web,nomsgpack,purego,production
+          go test -tags "$tags" ./desktop -run '^TestDesktopBenchmarkOptInAndLocalOrigin$' -count=1
+          go build -tags "$tags" -o "$RUNNER_TEMP/slate-desktop" ./cmd/desktop
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

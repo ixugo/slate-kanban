@@ -34,7 +34,7 @@ def git(*args):
     return subprocess.check_output(("git", *args), cwd=ROOT, text=True).strip()
 
 
-def build(target, binary, version, host="mygo"):
+def build(target, binary, version, host="wails"):
     goos, arch = target.split("_")
     env = os.environ | {"GOOS": goos, "GOARCH": arch, "CGO_ENABLED": "0"}
     ldflags = (
@@ -120,7 +120,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--upx", default="upx")
     parser.add_argument("--build-only", action="store_true")
-    parser.add_argument("--host", choices=("mygo", "wails"), default=os.environ.get("SLATE_DESKTOP_HOST", "mygo"))
+    parser.add_argument("--host", choices=("mygo", "wails"), default=os.environ.get("SLATE_DESKTOP_HOST", "wails"))
     args = parser.parse_args()
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:[-+.][0-9A-Za-z.-]+)?", args.version):
         parser.error("version must look like v1.2.3 or v1.2.3-rc.1")

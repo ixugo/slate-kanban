@@ -403,3 +403,36 @@ test('桌面侧栏切换复用设置，关闭二级弹窗后仍能用 Esc 返回
     await expect(page.locator('#main')).toBeFocused()
   }
 })
+
+test('Wails 3 反复打开设置并按 Esc，保留侧栏焦点且不累积面板或权限请求', async ({ page }) => {
+  let reads = 0
+  await page.route('**/api/v1/update*', route => route.fulfill({ json: { has_update: false } }))
+  await page.route('**/test/network', route => {
+    reads++
+    return route.fulfill({ json: reads % 2 === 0 })
+  })
+  await page.goto('/')
+  const button = page.locator('#app-sidebar').getByRole('button', { name: en.nav.settings, exact: true })
+  await expect(button).toBeVisible()
+  // The Wails webview can inject the desktop bridge after React's first render.
+  await page.evaluate(() => {
+    window.slateDesktopServer = { port: 7070, openPath: '', accessPath: '/test/network' }
+    window.dispatchEvent(new Event('slate-desktop-server'))
+  })
+  const sheet = page.locator('[data-slate-native-settings]')
+  await expect(sheet).toHaveCount(1)
+  const dialog = page.getByRole('dialog', { name: en.nav.settings })
+  for (let i = 1; i <= 30; i++) {
+    await button.click()
+    await expect(dialog).toBeVisible()
+    const toggle = dialog.getByRole('switch', { name: en.preferences.allowNetwork })
+    await expect(toggle).toBeEnabled()
+    await expect(toggle).toBeChecked({ checked: i % 2 === 0 })
+    await page.keyboard.press('Escape')
+    await expect(button).toBeFocused()
+    await expect(dialog).toHaveCount(0)
+    expect(reads).toBe(i)
+  }
+  await expect(sheet).toHaveCount(1)
+  await expect(page.locator('[data-slot=dialog-overlay]')).toHaveCount(1)
+})

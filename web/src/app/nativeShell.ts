@@ -1,5 +1,5 @@
 // MyGo's trusted host explicitly opts in at document start. Ordinary browsers and
-// the Wails comparison build keep the full React shell.
+// the Wails 3 desktop app keep the full React shell.
 export interface NativeShellAction { kind: string; value?: string }
 
 declare global {

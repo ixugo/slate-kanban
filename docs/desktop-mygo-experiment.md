@@ -2,7 +2,9 @@
 
 日期：2026-12-11。分支 `desktop-mygo`，实验基于 Slate v0.4.1（上游 7d9a8c4），锁定 MyGo v1.0.0-beta.11，Go 1.27.4 实测（最低 1.27.3）。实验仅替换原生桌面宿主，不替换 React 或 Go HTTP/MCP 服务，不迁移 SQLite、配置和附件；MyGo 使用独立 WebView 缓存目录，因此不会改动 Wails 的 WebView profile（网页 localStorage 不自动搬迁）。
 
-## 构建
+## 实验时的构建方式
+
+> 以下命令记录当时的默认值。自 v0.6.0 起，正式版本和默认构建均使用 Wails 3。复现实验请显式设置 `SLATE_DESKTOP_HOST=mygo`。
 
 - `make desktop/build`：默认 MyGo。
 - `SLATE_DESKTOP_HOST=wails make desktop/build`：原 Wails 宿主。两者输出目录相同，对比时先另存。

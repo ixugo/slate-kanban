@@ -3,6 +3,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { getConnectGuide } from '@/lib/api/endpoints'
 import { queryKeys } from '@/lib/queryKeys'
+import { useDesktopApp } from './desktopApp'
 import { isNativeShell } from './nativeShell'
 import { lazy, useEffect, useState, type ComponentType } from 'react'
 import { Route, Routes } from 'react-router-dom'
@@ -33,9 +34,9 @@ const AgentsPage = lazy(() => import('@/features/agents/AgentsPage'))
 /** 全部页面的路由 */
 export function AppRoutes() {
   const client = useQueryClient()
-  const native = isNativeShell()
+  const desktop = useDesktopApp() || isNativeShell()
   useEffect(() => {
-    if (!native) return
+    if (!desktop) return
     // Load the remaining local chunks one at a time. No board snapshots,
     // chat history or model catalogues are requested by the preload.
     const queue = [ReviewPage.preload, ChatPage.preload, BoardPage.preload, SchedulesPage.preload]
@@ -56,17 +57,17 @@ export function AppRoutes() {
     }
     let timer = window.setTimeout(warm, 100)
     return () => { stopped = true; window.clearTimeout(timer); window.clearTimeout(guide) }
-  }, [client, native])
+  }, [client, desktop])
   return (
     <Routes>
-      <Route element={<AppShell agents={native ? <AgentsPage /> : undefined} />}>
+      <Route element={<AppShell agents={desktop ? <AgentsPage /> : undefined} />}>
         <Route index element={<BoardListPage />} />
         <Route path="b/:boardId" element={<BoardPage />} />
         <Route path="b/:boardId/settings" element={<SettingsPage />} />
         <Route path="schedules" element={<SchedulesPage />} />
         <Route path="review" element={<ReviewPage />} />
         <Route path="chat" element={<ChatPage />} />
-        <Route path="agents" element={native ? <></> : <AgentsPage />} />
+        <Route path="agents" element={desktop ? <></> : <AgentsPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

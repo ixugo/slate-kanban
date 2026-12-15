@@ -83,6 +83,7 @@ jobs:
 
       - name: 构建桌面安装包
         env:
+          SLATE_DESKTOP_HOST: wails
           TARGET: ${{ matrix.target }}
         run: make "desktop/asset/$TARGET" TAG="$TAG"
 
