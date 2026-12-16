@@ -266,7 +266,7 @@ function CardDialogStack({ boardId, visibleIds, reviewOnly, rootId, closeAll, op
     <Dialog open onOpenChange={(open) => !open && closeCard(cardId)}>
       <DialogContent
         placement="right"
-        dim={false}
+        dim="subtle"
         ref={content}
         tabIndex={-1}
         showCloseButton={false}

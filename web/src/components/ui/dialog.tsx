@@ -34,14 +34,17 @@ function DialogOverlay({
   className,
   dim = true,
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Overlay> & { dim?: boolean }) {
+}: React.ComponentProps<typeof DialogPrimitive.Overlay> & { dim?: boolean | "subtle" }) {
   return (
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
-      data-undimmed={dim ? undefined : true}
+      // The native title bar uses its own full-strength dimming. Keep it
+      // unchanged when only the web content needs a light scrim.
+      data-undimmed={dim === true ? undefined : true}
       className={cn(
         "fixed inset-0 isolate z-50",
-        dim && "bg-black/30 duration-300 ease-sheet supports-backdrop-filter:backdrop-blur-[3px] data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        dim === "subtle" && "bg-[rgba(64,64,64,0.16)] dark:bg-[rgba(12,12,12,0.32)] duration-200 ease-sheet motion-safe:data-open:animate-in motion-safe:data-open:fade-in-0 motion-safe:data-closed:animate-out motion-safe:data-closed:fade-out-0",
+        dim === true && "bg-black/30 duration-300 ease-sheet supports-backdrop-filter:backdrop-blur-[3px] data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
         className
       )}
       {...props}
@@ -57,7 +60,7 @@ function DialogContent({
   dim = true,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
-  dim?: boolean
+  dim?: boolean | "subtle"
   showCloseButton?: boolean
   placement?: "center" | "right"
 }) {

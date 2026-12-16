@@ -37,7 +37,7 @@ function watchOverlays(notify: () => void) {
 function overlayDepth() {
   const open = document.querySelectorAll(`:is(${overlays})[data-state="open"]`)
   const shaded = Array.from(open).filter(node => !node.hasAttribute('data-undimmed')).length
-  // A transparent card backdrop still blocks native navigation.
+  // Card details block native navigation without dimming the native title bar.
   return shaded || (open.length ? 'card' : 0)
 }
 
