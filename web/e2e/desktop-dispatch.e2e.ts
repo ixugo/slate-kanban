@@ -195,6 +195,26 @@ test('schedule manual run verifies success and failure independently without cha
   expect((await actual())?.enabled).toBe(true)
 })
 
+test('native chat scrolls through all skills and edits the selected name inline', async ({ page }) => {
+  const skills = Array.from({length: 24}, (_, i) => ({name: 'review-' + i, description: 'Review code', source: 'agents'}))
+  await page.route('**/*?action=skills', route => route.fulfill({json: skills}))
+  await page.goto('/chat')
+  const input = page.getByRole('textbox', {name: en.chat.prompt})
+  await input.fill('Please /')
+  const menu = page.getByRole('listbox', {name: en.chat.localSkills})
+  await expect(menu.getByRole('option')).toHaveCount(skills.length)
+  for (let i = 0; i < 16; i++) await input.press('ArrowDown')
+  const active = menu.getByRole('option', {selected:true})
+  await expect(active).toContainText('review-16')
+  await expect(active).toBeInViewport({ratio: 0.99})
+  await input.press('Enter')
+  await expect(input).toHaveValue('Please /review-16 ')
+  await expect(page.getByText('/review-16', {exact:true})).toBeVisible()
+  await input.fill('Please /review-1')
+  await expect(menu.getByRole('option', {name:/review-16/})).toBeVisible()
+  await input.press('Escape')
+})
+
 test('native chat persists a conversation and resumes the same thread after reload',async({page})=>{
   await page.goto('/chat')
   const taskMode=page.getByRole('button',{name:en.chat.taskMode,exact:true})

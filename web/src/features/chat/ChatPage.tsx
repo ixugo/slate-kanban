@@ -260,7 +260,6 @@ function ChatWorkspace({bridge}:{bridge:string}) {
         {!history.isPending&&!entries.length&&<p className="p-3 text-xs text-muted-foreground">{t('chat.noHistory')}</p>}
         {history.hasNextPage&&<Button variant="ghost" className="w-full" onClick={()=>void history.fetchNextPage()} disabled={history.isFetchingNextPage}>{t('chat.more')}</Button>}
       </div>
-      <p className="text-xs text-muted-foreground">{t('chat.localPrivacy')}</p>
     </aside>
     <div className="flex min-w-0 flex-1 flex-col">
       <header onMouseDown={startWindowDrag} className="chat-header flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3">

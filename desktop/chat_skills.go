@@ -70,7 +70,7 @@ func localChatSkills(home string) []chatSkill {
 		if err != nil {
 			continue
 		}
-		visited := 0
+		directories := 0
 		add := func(path string) {
 			skill, ok := readChatSkill(path, filepath.Base(filepath.Dir(path)), source)
 			if !ok {
@@ -86,18 +86,19 @@ func localChatSkills(home string) []chatSkill {
 			if err != nil {
 				return nil
 			}
-			visited++
-			if visited > 4096 {
-				return fs.SkipAll
-			}
-			rel, err := filepath.Rel(root, path)
-			if err != nil {
+			if entry.IsDir() {
+				// Bundled examples and assets should not exhaust the discovery budget.
+				directories++
+				if directories > 4096 {
+					return fs.SkipAll
+				}
+				rel, err := filepath.Rel(root, path)
+				if err != nil || strings.Count(rel, string(filepath.Separator)) >= 8 {
+					return fs.SkipDir
+				}
 				return nil
 			}
-			if entry.IsDir() && strings.Count(rel, string(filepath.Separator)) >= 4 {
-				return fs.SkipDir
-			}
-			if entry.Name() == "SKILL.md" && !entry.IsDir() {
+			if entry.Name() == "SKILL.md" {
 				add(path)
 			} else if entry.Type()&fs.ModeSymlink != 0 {
 				// Skill managers commonly symlink a single installed skill.

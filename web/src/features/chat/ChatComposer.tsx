@@ -1,8 +1,9 @@
+import { modelLabel, skillParts } from './chatLabels'
 import { isPicture, maxFiles, maxFileBytes } from './chatAttachments'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useId, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Popover } from 'radix-ui'
-import { PaperclipIcon, FileIcon, ArrowUpIcon, ChevronDownIcon, FolderIcon, ListChecksIcon, SquareIcon, XIcon } from 'lucide-react'
+import { FileIcon, ArrowUpIcon, PlusIcon, FolderIcon, ListChecksIcon, SquareIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
@@ -12,6 +13,8 @@ import type { Board } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { chatSkills, type ChatHost, type ChatSkill, type ChatUsage, type DispatchModel, type DispatchProfile } from './chatApi'
 
+const levels = ['none', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'auto'] as const
+const compact = (n: number) => n >= 1000 ? Number((n / 1000).toFixed(1)) + 'k' : String(n)
 const field = 'h-9 w-full min-w-0 rounded-lg border bg-field px-2 text-ui outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 interface Props {
@@ -89,18 +92,50 @@ export function ChatComposer(p: Props) {
   const matches = (catalog.data ?? []).filter(skill =>
     !p.skills.some(selected => selected.name === skill.name) &&
     (skill.name + ' ' + (skill.description ?? '')).toLowerCase().includes(slash?.[1]?.toLowerCase() ?? ''),
-  ).slice(0, 8)
+  )
   const activeIndex = Math.min(active, Math.max(0, matches.length - 1))
+  const list = useRef<HTMLDivElement>(null)
+  const mirror = useRef<HTMLDivElement>(null)
+  const names = p.skills.map(skill => skill.name)
+  const parts = skillParts(p.prompt, names)
+  useLayoutEffect(() => {
+    const menu = list.current
+    const row = menu?.children[activeIndex]
+    if (!menu || !row) return
+    const bounds = menu.getBoundingClientRect()
+    const rect = row.getBoundingClientRect()
+    if (rect.bottom > bounds.bottom) menu.scrollTop += rect.bottom - bounds.bottom
+    else if (rect.top < bounds.top) menu.scrollTop -= bounds.top - rect.top
+  }, [showSkills, activeIndex, matches.length])
+
+  // Mirror the native control so IME composition, selection and undo stay native.
+  function alignMirror() {
+    const area = input.current
+    const layer = mirror.current
+    if (!area || !layer) return
+    layer.style.width = area.clientWidth + 'px'
+    layer.scrollTop = area.scrollTop
+  }
+  useLayoutEffect(() => {
+    if (!mirror.current || !input.current) return
+    alignMirror()
+    const resize = new ResizeObserver(alignMirror)
+    resize.observe(input.current)
+    return () => resize.disconnect()
+  }, [p.prompt, p.skills.length])
+
   function chooseSkill(skill: ChatSkill) {
     if (!slash || p.skills.length >= 4) return
     const start = caret - slash[1].length - 1
-    p.setPrompt(p.prompt.slice(0, start) + p.prompt.slice(caret))
+    const token = '/' + skill.name + ' '
+    const next = start + token.length
+    p.setPrompt(p.prompt.slice(0, start) + token + p.prompt.slice(caret))
     p.setSkills([...p.skills, skill])
-    setCaret(start)
+    setCaret(next)
     setSuppressed(true)
     requestAnimationFrame(() => {
       input.current?.focus()
-      input.current?.setSelectionRange(start, start)
+      input.current?.setSelectionRange(next, next)
     })
   }
 
@@ -108,16 +143,20 @@ export function ChatComposer(p: Props) {
   const remaining = p.usage?.limit && progress !== undefined
     ? t('chat.contextRemaining', {
         percent: 100 - Math.round(progress),
-        count: Math.max(0, p.usage.limit - p.usage.used).toLocaleString(),
+        used: Math.round(progress),
       })
     : undefined
+  function effortLabel(value: string) {
+    const level = levels.find(key => key === value)
+    return level ? t(`chat.effortLevels.${level}`) : value
+  }
   const projectName = p.boards.find(board => board.id === p.boardId)?.name ?? t('chat.general')
   const toolAvailable = p.tools.some(tool => tool.id === p.profile.host && tool.available)
   const usageLabel = p.usage
     ? (p.usage.limit ? t('chat.tokenBudget', { used: p.usage.used.toLocaleString(), limit: p.usage.limit.toLocaleString() }) : t('chat.tokensUsed', { used: p.usage.used.toLocaleString() }))
     : t('chat.tokensUnknown')
 
-  return <form className="relative rounded-[26px] border border-input bg-card px-3 py-2.5 shadow-card"
+  return <form className="relative rounded-[26px] border border-border/60 bg-card px-3 py-2.5 shadow-card dark:bg-[#303030]"
     onDragOver={event => event.preventDefault()}
     onDrop={event => { event.preventDefault(); attach(event.dataTransfer.files) }}
     onSubmit={event => { event.preventDefault(); p.send() }}>
@@ -127,24 +166,16 @@ export function ChatComposer(p: Props) {
       {catalog.isError && <p className="px-2.5 py-2 text-xs text-destructive">{t('chat.failed')}</p>}
       {catalog.isSuccess && !matches.length && <p className="px-2.5 py-2 text-xs text-muted-foreground">{t('chat.noSkills')}</p>}
       {p.skills.length >= 4 && <p className="px-2.5 py-2 text-xs text-muted-foreground">{t('chat.skillLimit')}</p>}
-      <div id={listId} role="listbox" aria-label={t('chat.localSkills')} className="max-h-56 overflow-auto">
+      <div ref={list} id={listId} role="listbox" aria-label={t('chat.localSkills')} className="max-h-[min(36dvh,20rem)] overflow-auto overscroll-contain">
         {p.skills.length < 4 && matches.map((skill, index) => <button key={skill.name} id={listId+'-'+index}
           type="button" role="option" aria-selected={index === activeIndex} onMouseDown={event => event.preventDefault()}
-          onMouseEnter={() => setActive(index)} onClick={() => chooseSkill(skill)}
-          className={cn('flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left', index === activeIndex && 'bg-secondary')}>
+          onMouseMove={() => setActive(index)} onClick={() => chooseSkill(skill)}
+          className={cn('flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left', index === activeIndex && 'bg-secondary text-blue-600 dark:text-blue-300')}>
           <span className="min-w-0"><span className="block truncate text-ui font-medium">{skill.name}</span>
             {skill.description && <span className="block truncate text-xs text-muted-foreground">{skill.description}</span>}</span>
           <span className="shrink-0 text-xs text-muted-foreground">~/.{skill.source}</span>
         </button>)}
       </div>
-    </div>}
-    {p.skills.length > 0 && <div className="flex flex-wrap gap-1 px-1 py-1">
-      {p.skills.map(skill => <button type="button" key={skill.name} disabled={p.busy}
-        onClick={() => p.setSkills(p.skills.filter(selected => selected.name !== skill.name))}
-        aria-label={t('chat.removeSkill', { name: skill.name })}
-        className="flex items-center gap-1.5 rounded-full bg-secondary px-2.5 py-1 text-xs">
-        /{skill.name}<XIcon className="size-3" aria-hidden />
-      </button>)}
     </div>}
     {overLimit && <p role="alert" className="px-2 py-1 text-xs text-destructive">{t('chat.fileLimit')}</p>}
     {p.files.length > 0 && <div className="mb-1 space-y-1 px-1">
@@ -160,7 +191,13 @@ export function ChatComposer(p: Props) {
         </div>)}</div>
       <p className="text-xs text-muted-foreground">{t('chat.fileHint')}</p>
     </div>}
-    <Textarea ref={input}
+    <div className="relative">
+      {names.length > 0 && <div ref={mirror} aria-hidden className="pointer-events-none absolute inset-0 z-10 overflow-hidden px-2 pt-1.5 pb-2 text-base whitespace-pre-wrap text-transparent [overflow-wrap:break-word] md:text-ui">
+        {parts.map((part, i) => i % 2
+          ? <span key={i} className="rounded bg-blue-500/10 text-blue-600 dark:text-blue-300">{part}</span>
+          : part)}{'\u200b'}
+      </div>}
+    <Textarea ref={input} onScroll={alignMirror}
       onPaste={event => {
         if (event.clipboardData.files.length) {
           event.preventDefault()
@@ -170,7 +207,18 @@ export function ChatComposer(p: Props) {
       placeholder={t('chat.prompt')} aria-label={t('chat.prompt')} value={p.prompt} disabled={p.busy}
       aria-controls={showSkills ? listId : undefined} aria-activedescendant={showSkills && matches.length && p.skills.length < 4 ? listId+'-'+activeIndex : undefined}
       onSelect={event => setCaret(event.currentTarget.selectionStart)}
-      onChange={event => { p.setPrompt(event.target.value); setCaret(event.target.selectionStart); setActive(0); setSuppressed(false) }}
+      onChange={event => {
+        const value = event.target.value
+        if (names.length) {
+          const tokens = skillParts(value, names).filter((_, i) => i % 2)
+          const selected = p.skills.filter(skill => tokens.includes('/' + skill.name))
+          if (selected.length !== names.length) p.setSkills(selected)
+        }
+        p.setPrompt(value)
+        setCaret(event.target.selectionStart)
+        setActive(0)
+        setSuppressed(false)
+      }}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return
         if (showSkills && event.key === 'Escape') {
@@ -191,13 +239,14 @@ export function ChatComposer(p: Props) {
           if (!showSkills) p.send()
         }
       }} />
+    </div>
     <div className="flex flex-wrap items-center gap-1.5">
       <input hidden type="file" multiple ref={picker} onChange={event => {
         if (event.target.files) attach(event.target.files)
         event.target.value = ''
       }}/>
       <Button type="button" size="icon-sm" variant="ghost" className="rounded-full" disabled={p.busy}
-        title={t('chat.attach')} aria-label={t('chat.attach')} onClick={() => picker.current?.click()}><PaperclipIcon/></Button>
+        title={t('chat.attach')} aria-label={t('chat.attach')} onClick={() => picker.current?.click()}><PlusIcon className="size-5"/></Button>
       <Button type="button" size="sm" variant={p.taskMode ? 'secondary' : 'ghost'} aria-pressed={p.taskMode}
         className={cn('rounded-full', p.taskMode && 'bg-blue-500/12 text-blue-700 hover:bg-blue-500/20 dark:text-blue-300')}
         disabled={p.busy} onClick={() => p.setTaskMode(!p.taskMode)}>
@@ -226,14 +275,16 @@ export function ChatComposer(p: Props) {
                   <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="2.4" opacity=".24" />
                   {p.usage && progress !== 0 && <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="2.4" pathLength="100"
                     strokeDasharray={progress === undefined ? '3 5' : `${progress} 100`} strokeLinecap="round"
-                    transform="rotate(-90 12 12)" className="text-blue-600 dark:text-blue-400" />}
+                    transform="rotate(-90 12 12)" className="text-foreground/80" />}
                 </svg>
               </span>
             </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={8} className="flex-col gap-1 rounded-xl px-3 py-2 text-center shadow-float">
+            <TooltipContent side="top" sideOffset={8} className="flex-col gap-1 rounded-2xl border border-white/10 bg-[#2f2f2f] px-4 py-2.5 text-center text-ui text-white shadow-float [&_svg]:hidden">
               <span className="opacity-75">{t('chat.contextWindow')}</span>
               {remaining && <strong className="font-medium tabular-nums">{remaining}</strong>}
-              <span className="tabular-nums">{usageLabel}</span>
+              <span className="tabular-nums">{p.usage?.limit
+                ? t('chat.contextBudget', { used: compact(p.usage.used), limit: compact(p.usage.limit) })
+                : usageLabel}</span>
             </TooltipContent>
           </Tooltip>
         </TooltipProvider>
@@ -244,8 +295,9 @@ export function ChatComposer(p: Props) {
           setModelOpen(open)
         }}>
           <Popover.Trigger asChild>
-            <Button type="button" size="sm" variant="ghost" className="max-w-44 rounded-full" disabled={p.busy} aria-label={t('chat.model')}>
-              <span className="truncate">{p.profile.model || t('chat.chooseModel')}</span><ChevronDownIcon className="size-3.5 opacity-70" aria-hidden />
+            <Button type="button" size="sm" variant="ghost" className="max-w-60 gap-1 rounded-full px-1.5 text-ui font-medium" disabled={p.busy} aria-label={t('chat.model')}>
+              <span className="truncate">{modelLabel(p.profile.model) || t('chat.chooseModel')}</span>
+              {p.profile.model && p.profile.effort && <span className="text-muted-foreground">{effortLabel(p.profile.effort)}</span>}
             </Button>
           </Popover.Trigger>
           <Popover.Portal>
@@ -273,7 +325,7 @@ export function ChatComposer(p: Props) {
               {p.models.length > 0 && <div className="max-h-36 overflow-y-auto rounded-lg border p-1">
                 {p.models.map(model => <button key={model.id} type="button" title={model.id}
                   aria-pressed={p.profile.model===model.id} className={cn('block w-full truncate rounded-md px-2 py-1.5 text-left text-ui hover:bg-secondary', p.profile.model===model.id && 'bg-secondary')}
-                  onClick={()=>commitProfile({...p.profile,model:model.id,effort:''})}>{model.id}</button>)}
+                  onClick={()=>commitProfile({...p.profile,model:model.id,effort:''})}>{modelLabel(model.id)}</button>)}
               </div>}
               {p.efforts.length > 0 && <div className="grid gap-1 text-xs font-medium">{t('chat.effort')}
                 <Select value={p.profile.effort || 'default'} disabled={!p.profile.model.trim()}
@@ -281,7 +333,7 @@ export function ChatComposer(p: Props) {
                   <SelectTrigger aria-label={t('chat.effort')} className="w-full rounded-xl"><SelectValue /></SelectTrigger>
                   <SelectContent position="popper" className="border bg-popover">
                     <SelectItem value="default">{t('chat.effortDefault')}</SelectItem>
-                    {p.efforts.map(effort => <SelectItem key={effort} value={effort}>{effort}</SelectItem>)}
+                    {p.efforts.map(effort => <SelectItem key={effort} value={effort}>{effortLabel(effort)}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>}

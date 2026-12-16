@@ -109,7 +109,7 @@ describe('Chat workspace',()=>{
     const modelButton = screen.getByRole('button', { name: en.chat.model })
     await waitFor(() => expect(modelButton).toHaveTextContent(profile.model))
     await userEvent.click(modelButton)
-    expect(screen.getByRole('combobox', { name: en.chat.effort })).toHaveTextContent('high')
+    expect(screen.getByRole('combobox', { name: en.chat.effort })).toHaveTextContent('High')
     await userEvent.keyboard('{Escape}')
     await selectOption(en.chat.historyTool, 'Pi')
     await userEvent.click(await screen.findByRole('button', { name: /Pi history/ }))
@@ -147,6 +147,14 @@ describe('Chat workspace',()=>{
     expect(api.calls.some(c=>c.query.get('action')==='sources')).toBe(false)
   })
 
+  it('formats the model and reasoning effort without rewriting the profile', async () => {
+    const api = setup('/chat', { host: 'codex', model: 'gpt-6.3-astra', effort: 'medium' })
+    const trigger = screen.getByRole('button', { name: en.chat.model })
+    await waitFor(() => expect(trigger).toHaveTextContent('GPT-6.3 Astra'))
+    expect(trigger).toHaveTextContent('Medium')
+    expect(api.count('PUT /chat-bridge')).toBe(0)
+  })
+
   it('activates task mode from a board link and sends the selected local skill',async()=>{
     const api=setup('/chat?board=1&task=1')
     await screen.findByRole('button',{name:/Discuss navigation/})
@@ -157,20 +165,21 @@ describe('Chat workspace',()=>{
     await userEvent.type(input,'/des')
     expect(await screen.findByRole('option',{name:/design-review/})).toBeInTheDocument()
     await userEvent.keyboard('{Enter}')
-    await screen.findByRole('button',{name:'Remove design-review'})
+    expect(input).toHaveValue('/design-review ')
+    expect(screen.getByText('/design-review', {selector:'span'})).toBeVisible()
     await userEvent.type(input,'Create a card for navigation')
     expect(screen.getByRole('button',{name:en.chat.send})).toBeDisabled()
     await setChatModel()
     await userEvent.click(screen.getByRole('button',{name:en.chat.send}))
     await waitFor(()=>expect(api.count('POST /chat-bridge')).toBe(1))
     expect(api.calls.find(c=>c.method==='POST'&&c.path==='/chat-bridge')?.body).toMatchObject({
-      task_board_id:1,skills:['design-review'],prompt:'Create a card for navigation',
+      task_board_id:1,skills:['design-review'],prompt:'/design-review Create a card for navigation',
     })
     expect(await screen.findByRole('link',{name:/SLATE-4.*Build navigation/})).toHaveAttribute('href','/b/1?card=4')
     expect(screen.getByRole('link',{name:/SLATE-5.*Export report/})).toHaveAttribute('href','/b/1?card=5')
     const ring = screen.getByRole('img',{name:'4,200 / 16,000 context tokens'})
     await userEvent.hover(ring)
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('74% remaining · 11,800 tokens')
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('26% used (74% remaining)')
   })
 
   it('does not expose the native chat interface in a regular browser',()=>{

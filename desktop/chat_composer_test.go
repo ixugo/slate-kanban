@@ -149,3 +149,17 @@ func TestChatTaskBatch(t *testing.T) {
 		t.Fatal("partial batch result", partial, err)
 	}
 }
+
+func TestChatSkillsNestedCatalog(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, ".agents", "skills", "team", "plugins", "design", "skills", "review")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("Review the design"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if skills := localChatSkills(root); len(skills) != 1 || skills[0].Name != "review" {
+		t.Fatalf("catalog = %+v", skills)
+	}
+}
