@@ -30,8 +30,10 @@ interface DispatchStatus {
   retry_at?: string
 }
 
+export interface SetupAction { step: number; profile?: DispatchProfile; enable?: boolean; board?: number }
+
 export interface DispatchState {
-  config: { profiles: Record<string, DispatchProfile>; enabled: boolean }
+  config: { setup?: { step: number; ids: number[]; board?: number }; profiles: Record<string, DispatchProfile>; enabled: boolean }
   hosts: DispatchHost[]
   status: Record<string, DispatchStatus>
   engineers: Engineer[]
@@ -66,7 +68,8 @@ export function useDispatchSettings(bridge?: string) {
     retry: false,
   })
   const save = useMutation({
-    mutationFn: (change: { enabled: boolean } | { id: number; profile: DispatchProfile }) =>
+    mutationFn: (change: SetupAction | { enabled: boolean } | { id: number; profile: DispatchProfile }) =>
+      'step' in change ? dispatchRequest<DispatchState>(bridge ?? '', { method: 'POST', body: JSON.stringify(change) }) :
       'id' in change
         ? dispatchRequest<DispatchState>(`${bridge}?engineer_id=${change.id}`, { method: 'PATCH', body: JSON.stringify(change.profile) })
         : dispatchRequest<DispatchState>(bridge ?? '', { method: 'PUT', body: JSON.stringify(change) }),
@@ -79,6 +82,7 @@ export function useDispatchSettings(bridge?: string) {
     state: query.data,
     error: query.isError,
     pending: save.isPending,
+    advance: (action: SetupAction) => save.mutateAsync(action),
     toggle: (enabled: boolean) => save.mutateAsync({ enabled }),
     saveProfile: (id: number, profile: DispatchProfile) => save.mutateAsync({ id, profile }),
   }

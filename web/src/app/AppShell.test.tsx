@@ -317,13 +317,13 @@ describe('AppShell', () => {
     expect(link).toHaveAttribute('href', '/agents')
   })
 
-  it('从看板页点 agent 进入带 project 且锁定看板', async () => {
+  it('从看板页点 agent 进入带 project 且可切换看板', async () => {
     setup('/b/1')
     const link = await screen.findByRole('link', { name: en.nav.agents })
     await userEvent.click(link)
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/agents?project=slate'))
     const select = await screen.findByRole('combobox', { name: en.agents.watch.board })
-    expect(select).toBeDisabled()
+    expect(select).toBeEnabled()
     await waitFor(() => expect(select).toHaveValue('1'))
   })
 

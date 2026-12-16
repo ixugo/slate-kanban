@@ -26,16 +26,20 @@ import { useDispatchSettings } from './useDispatchSettings'
 export default function AgentsPage() {
   const { t } = useTranslation()
   const { data, error, isPending, isError, refetch } = useConnectGuide()
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const project = parseAgentsProjectParam(params.get('project'))
-  const [selectedId, setSelectedId] = useState('')
   const [activeMethod, setMethod] = useState('prompt')
   const desktopBridge = useDesktopDispatch()
   const dispatch = useDispatchSettings(desktopBridge)
   const { data: boards, error: boardsError, isPending: boardsPending } = useBoards()
-  // URL 里的 project 能对应上看板就选中它并锁定下拉框；对应不上时不锁，仍可手动选。
-  const paramBoard = project === null ? undefined : boards?.find((b) => b.slug === project)
-  const board = paramBoard ?? boards?.find((b) => String(b.id) === selectedId)
+  const board = project === null ? undefined : boards?.find(b => b.slug === project)
+  function selectBoard(id: string) {
+    const selected = boards?.find(b => String(b.id) === id)
+    if (!selected) return
+    const next = new URLSearchParams(params)
+    next.set('project', selected.slug.toLowerCase())
+    setParams(next, { replace: true })
+  }
   useDocumentTitle(t('agents.title'))
 
   if (isPending) {
@@ -74,9 +78,8 @@ export default function AgentsPage() {
       boards={boards}
       error={boardsError}
       isPending={boardsPending}
-      locked={paramBoard !== undefined}
-      invalidProject={project !== null && boards !== undefined && paramBoard === undefined}
-      onSelect={setSelectedId}
+      invalidProject={project !== null && boards !== undefined && board === undefined}
+      onSelect={selectBoard}
     />
   )
 

@@ -38,6 +38,13 @@ func TestBrowserDesktopService(t *testing.T) {
 	}
 	defer closeConfig()
 	cfg.Server.HTTP.Host, cfg.Server.HTTP.Port = "127.0.0.1", port
+	// Most dispatch scenarios start from an already configured desktop.
+	onboarding := os.Getenv("SLATE_DESKTOP_E2E_SETUP") == "1"
+	if !onboarding {
+		if err := saveDispatchConfig(filepath.Join(cfg.Runtime.ConfigDir, "desktop-dispatch.json"), dispatchConfig{Profiles: map[int64]dispatchProfile{}}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	lang := newDesktopLanguage(cfg.Runtime.ConfigDir)
 	s, err := startService(cfg, app.BuildInfo{Version: "0.0.1"}, lang, nil)
 	if err != nil {
@@ -54,8 +61,18 @@ func TestBrowserDesktopService(t *testing.T) {
 	// Use exactly the bridge injection methods used by the native window;
 	// no test-only API routes are added to the product.
 	js := s.dispatch.script(s.url) + ";\n" + s.chat.script(s.url) + ";\n" + lang.script(s.url)
+	if onboarding {
+		js += ";\n" + s.connection.script(s.url)
+	}
 	if err := os.WriteFile(filepath.Join(root, "bridge.js"), []byte(js), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if onboarding {
+		fmt.Println("SLATE_BROWSER_READY")
+		if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+			t.Fatal(err)
+		}
+		return
 	}
 	// Seed an approved local JSON recipe through Core, so the browser test
 	// exercises the actual REST endpoints and persisted business validation.

@@ -25,6 +25,7 @@ function desktopRoute(load: () => Promise<{ default: ComponentType }>) {
 }
 
 const BoardPage = desktopRoute(() => import('@/features/board/BoardPage'))
+const GitGraphPage = lazy(() => import('@/features/git/GitGraphPage'))
 const SettingsPage = lazy(() => import('@/features/settings/SettingsPage'))
 const SchedulesPage = desktopRoute(() => import('@/features/schedules/SchedulesPage'))
 const ReviewPage = desktopRoute(() => import('@/features/review/ReviewPage'))
@@ -80,6 +81,7 @@ export function AppRoutes() {
       <Route element={<AppShell switchingTo={switching ? targetId : undefined} agents={desktop ? <AgentsPage /> : undefined} />}>
         <Route index element={<BoardListPage />} />
         <Route path="b/:boardId" element={<BoardPage />} />
+        <Route path="b/:boardId/git" element={<GitGraphPage />} />
         <Route path="b/:boardId/settings" element={<SettingsPage />} />
         <Route path="schedules" element={<SchedulesPage />} />
         <Route path="review" element={<ReviewPage />} />

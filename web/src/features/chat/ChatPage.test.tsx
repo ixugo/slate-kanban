@@ -53,6 +53,16 @@ async function setChatModel() {
 }
 
 describe('Chat workspace',()=>{
+  it('starts new chats in task mode and allows opting out', async () => {
+    setup('/chat')
+    const toggle = await screen.findByRole('button', { name: en.chat.taskMode })
+    expect(toggle).toHaveAttribute('aria-pressed','true')
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed','false')
+    await userEvent.click(screen.getByRole('button',{name:en.chat.new}))
+    expect(toggle).toHaveAttribute('aria-pressed','true')
+  })
+
   it('limits pasted files, allows attachment-only turns and preserves the draft after failure', async () => {
     const api = setup()
     await setChatModel()

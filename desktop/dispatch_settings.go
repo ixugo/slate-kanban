@@ -80,6 +80,7 @@ func loadDispatchConfig(file string) (dispatchConfig, error) {
 		return cfg, err
 	}
 	var stored struct {
+		Setup    *setupProgress            `json:"setup,omitempty"`
 		Profiles map[int64]dispatchProfile `json:"profiles"`
 		Enabled  bool                      `json:"enabled"`
 		BoardID  int64                     `json:"board_id"`
@@ -97,6 +98,7 @@ func loadDispatchConfig(file string) (dispatchConfig, error) {
 	if stored.Profiles != nil {
 		cfg.Profiles = stored.Profiles
 	}
+	cfg.Setup = stored.Setup
 	cfg.Enabled = stored.Enabled
 	return cfg, nil
 }
@@ -184,7 +186,7 @@ func (d *desktopDispatch) setProfile(ctx context.Context, id int64, profile disp
 // applyConfig 在控制锁内原子保存配置，再更新内存状态与调度循环。配置 map 发布后不再修改。
 func (d *desktopDispatch) applyConfig(cfg dispatchConfig) error {
 	d.mu.Lock()
-	same := cfg.Enabled == d.config.Enabled && maps.Equal(cfg.Profiles, d.config.Profiles) && d.failure == ""
+	same := cfg.Setup == d.config.Setup && cfg.Enabled == d.config.Enabled && maps.Equal(cfg.Profiles, d.config.Profiles) && d.failure == ""
 	d.mu.Unlock()
 	if same {
 		return nil
@@ -366,6 +368,13 @@ func (d *desktopDispatch) wrap(origin string, next http.Handler) http.Handler {
 				return
 			}
 			writeDispatchJSON(w, d.state(req.Context()))
+		case http.MethodPost:
+			var input setupAction
+			if json.UnmarshalRead(http.MaxBytesReader(w, req.Body, 4096), &input, json.RejectUnknownMembers(true)) != nil {
+				http.Error(w, "Invalid onboarding request", 400)
+				return
+			}
+			d.writeSettingsResult(w, req, d.advanceSetup(req.Context(), input))
 		case http.MethodPut:
 			var input struct {
 				Enabled *bool `json:"enabled"`

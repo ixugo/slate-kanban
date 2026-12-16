@@ -83,6 +83,7 @@ describe('CardTile 是指向任务的链接', () => {
         makeCard({ id: 3, column_id: 3, done: true, delivery_approved: true, title: 'Accepted delivery' }),
       ] }),
     })
+    await userEvent.click(await screen.findByRole('button', { name: en.filter.button }))
     const toggle = await screen.findByRole('button', { name: en.card.reviewOnly })
     expect(screen.queryByText('Awaiting acceptance')).toBeNull()
     await userEvent.click(toggle)
@@ -93,6 +94,27 @@ describe('CardTile 是指向任务的链接', () => {
     await userEvent.click(toggle)
     expect(screen.getByText('Alpha')).toBeVisible()
     expect(screen.queryByText('Awaiting acceptance')).toBeNull()
+  })
+
+  it('长按筛选仅显示待审核，再次长按清空且不弹出菜单', async () => {
+    renderBoard()
+    const button = await screen.findByRole('button', { name: en.filter.button })
+    vi.useFakeTimers()
+    try {
+      const hold = () => {
+        fireEvent.pointerDown(button, { button: 0, isPrimary: true })
+        act(() => vi.advanceTimersByTime(550))
+        fireEvent.pointerUp(button)
+        fireEvent.click(button, { detail: 1 })
+        expect(button).toHaveAttribute('aria-expanded', 'false')
+      }
+      hold()
+      expect(screen.queryByText('Alpha')).toBeNull()
+      hold()
+      expect(screen.getByText('Alpha')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('每张磁贴是 ?card= 链接：沿用地址里的其他参数，且不会被浏览器原生拖走', async () => {

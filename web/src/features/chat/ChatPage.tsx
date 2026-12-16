@@ -55,7 +55,9 @@ function ChatWorkspace({bridge}:{bridge:string}) {
     queryFn: ({ signal }) => chatProfile(bridge, signal),
     staleTime: Infinity,
   })
-  const [selection, setSelection] = useState<DispatchProfile>()
+  const { state } = useLocation()
+  const [selection, setSelection] = useState<DispatchProfile | undefined>(() => state?.starter)
+  const [showGuide, setShowGuide] = useState(Boolean(state?.starter))
   const preference = useMutation({
     scope: { id: bridge + '/profile' },
     mutationFn: (value: DispatchProfile) => saveChatProfile(bridge, value),
@@ -74,7 +76,7 @@ function ChatWorkspace({bridge}:{bridge:string}) {
   const [files,setFiles]=useState<File[]>([])
   const [skills,setSkills]=useState<ChatSkill[]>([])
   const [lastTurn,setLastTurn]=useState<{ id: string; recoveredEffort?: string; usage?: ChatUsage; tasks: ChatCreatedTask[] }>()
-  const taskMode=params.get('task')==='1'
+  const taskMode=params.get('task')!=='0'
   const draftKey=sessionId||'new'
   const sets=useDraftSets()
   const stored=sets[draftKey]
@@ -134,7 +136,7 @@ function ChatWorkspace({bridge}:{bridge:string}) {
   const entries=history.data?.pages.flatMap(p=>p.items).filter(row=>nativeHosts.has(row.host))??[]
   const resume=item?.resumable && item.host===profile.host && !transfer
   const canSend=!!tool?.available && !!profile.model.trim() && !busy && (!taskMode || !!board) && (!sessionId||resume||transfer)
-  const taskParam: Record<string,string> = taskMode ? {task:'1'} : {}
+  const taskParam: Record<string,string> = {task: taskMode ? '1' : '0'}
   const currentTurn=lastTurn?.id===sessionId ? lastTurn : undefined
   const usage=messages.data?.pages[0]?.usage
   const shownUsage=usage?.limit ? usage : currentTurn?.usage ?? usage
@@ -154,7 +156,7 @@ function ChatWorkspace({bridge}:{bridge:string}) {
   }
   function reset() {
     if(busy) return
-    setParams({...taskParam,...(boardId?{board:String(boardId)}:{})})
+    setParams({task:'1',...(boardId?{board:String(boardId)}:{})})
     setLive('');setOptimistic([]);setPrompt('');setProblem('');setTransfer(false);setHandoff('');setSkills([]);setFiles([])
     if (!profile.model.trim()) setSelection(undefined)
   }
@@ -303,13 +305,16 @@ function ChatWorkspace({bridge}:{bridge:string}) {
         {item&&!transfer&&(!item.resumable||(profile.host&&!resume))&&<div className="flex flex-wrap items-center gap-2 rounded-lg border p-2 text-xs text-muted-foreground"><span>{t('chat.readOnlyHistory')}</span>
           <Button size="sm" variant="outline" disabled={busy} onClick={()=>{setTransfer(true);setHandoff(prior.filter(m=>m.role!=='tool').map(m=>`${m.role}: ${m.text}`).join('\n\n').slice(-12000))}}>{t('chat.handoff')}</Button></div>}
         {transfer&&<label className="grid gap-1 text-xs">{t('chat.handoffHint')}<Textarea rows={3} value={handoff} onChange={e=>setHandoff(e.target.value)} maxLength={12000}/></label>}
+        {showGuide && taskMode && !sessionId && <div className="flex items-center gap-3 rounded-xl bg-muted p-3 text-sm">
+          <span className="flex-1">{t('setup.compose')}</span>
+          <Button size="sm" variant="ghost" onClick={() => setShowGuide(false)}>{t('setup.skip')}</Button>
+        </div>}
         <ChatComposer bridge={bridge} prompt={prompt} setPrompt={setPrompt} tools={nativeTools??[]} models={models.data??[]}
           files={files} setFiles={setFiles} profile={profile} setProfile={setProfile} efforts={efforts} skills={skills} setSkills={setSkills}
           boards={boards} boardId={boardId} setBoardId={setBoardId} taskMode={taskMode}
           setTaskMode={enabled=>setParams(prev=>{
             const next=new URLSearchParams(prev)
-            if(enabled) next.set('task','1')
-            else next.delete('task')
+            next.set('task', enabled ? '1' : '0')
             return next
           },{replace:true})}
           busy={busy} canSend={canSend} usage={shownUsage} send={()=>void send(prompt)} stop={()=>controller.current?.abort()}/>

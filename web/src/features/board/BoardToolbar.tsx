@@ -1,8 +1,10 @@
+import { GitGraphButton } from '@/features/git/GitGraphButton'
 // 看板页顶栏：名称、搜索与筛选、活动、归档、实时状态。
 
 import type { RefObject } from 'react'
-import { ClipboardCheckIcon, ActivityIcon, ArchiveIcon, EllipsisIcon, LayoutGridIcon, ListIcon, MessageSquarePlusIcon } from 'lucide-react'
+import { ActivityIcon, ArchiveIcon, EllipsisIcon, LayoutGridIcon, ListIcon, MessageSquarePlusIcon } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
+import { startWindowDrag } from '@/app/windowDrag'
 import { Link } from 'react-router-dom'
 import { useDesktopChat } from '@/lib/useDesktopChat'
 import { useTranslation } from '@/i18n/react'
@@ -65,11 +67,13 @@ export function BoardToolbar({
   const menuItemClass = 'flex cursor-default items-center gap-2 rounded-lg px-2.5 py-2 outline-none data-highlighted:bg-accent [&_svg]:size-4 [&_svg]:shrink-0'
   return (
     <form
-      className="flex shrink-0 flex-col gap-3 px-4 pt-4 pb-3 sm:flex-row sm:items-start sm:px-6"
+      onMouseDown={startWindowDrag}
+      className="board-toolbar flex shrink-0 flex-col sm:flex-wrap gap-3 px-4 pt-4 pb-3 sm:flex-row sm:items-start sm:px-6"
       onSubmit={(e) => e.preventDefault()}
     >
-      <div className="flex min-h-9 min-w-0 items-center gap-2.5">
-        <h1 className="truncate text-title font-semibold tracking-tight">{board.name}</h1>
+      <div className="flex min-h-9 min-w-0 max-w-full items-center gap-2.5">
+        <h1 className="max-w-[16rem] truncate text-title font-semibold tracking-tight">{board.name}</h1>
+        <GitGraphButton board={board} />
         {desktopChat && (
           <Button asChild variant="outline" size="icon" className="size-9 border-input bg-field">
             <Link to={`/chat?board=${board.id}&task=1`} aria-label={t('chat.boardShortcut')} title={t('chat.boardShortcut')}>
@@ -110,7 +114,7 @@ export function BoardToolbar({
           </button>
         </div>
       </div>
-      <div className="flex min-w-0 flex-1 items-start gap-3 sm:justify-end">
+      <div onMouseDown={startWindowDrag} className="flex min-w-0 flex-1 items-start gap-3 sm:min-w-[min(100%,25rem)] sm:justify-end">
         <SearchBox
           ref={searchRef}
           query={query}
@@ -122,17 +126,7 @@ export function BoardToolbar({
           active={searchActive}
           actions={(
             <>
-              {onToggleReviewOnly && (
-                <Button type="button" variant="outline" aria-pressed={reviewOnly}
-                  aria-label={t('card.reviewOnly')} title={t('card.reviewOnly')}
-                  className={cn('h-9 shrink-0 rounded-full border-input bg-field px-2.5',
-                    reviewOnly && 'border-amber-400/60 bg-amber-100 text-amber-900 hover:bg-amber-200 dark:bg-amber-400/15 dark:text-amber-300')}
-                  onClick={onToggleReviewOnly}>
-                  <ClipboardCheckIcon aria-hidden />
-                  <span className="hidden lg:inline">{t('card.reviewOnly')}</span>
-                </Button>
-              )}
-              <FilterPopover {...filter} />
+              <FilterPopover {...filter} reviewOnly={reviewOnly} onToggleReviewOnly={onToggleReviewOnly} />
               <DropdownMenu.Root modal={false}>
                 <DropdownMenu.Trigger asChild>
                   <Button type="button" variant="outline" size="icon" className="size-9 border-input bg-field" aria-label={t('common.more')}>

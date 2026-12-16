@@ -1,3 +1,4 @@
+import { GitGraphButton } from '@/features/git/GitGraphButton'
 // 所有页面共用的外框：窗口标题栏、项目导航和页面内容区。
 
 import { PageFallback } from './PageFallback'
@@ -72,6 +73,7 @@ export function AppShell({ agents, switchingTo }: { agents?: ReactElement; switc
   const boardMatch = useMatch('/b/:boardId/*')
   const boardId = parseId(boardMatch?.params.boardId)
   const selectedBoardId = switchingTo ?? boardId
+  const onGraph = useMatch('/b/:boardId/git') !== null
   const onBoardSettings = useMatch('/b/:boardId/settings') !== null
   const { data: boards, isPending } = useBoards(15000)
   const sets = useDraftSets()
@@ -84,7 +86,7 @@ export function AppShell({ agents, switchingTo }: { agents?: ReactElement; switc
   const toggleLabel = t(sidebarOpen ? 'nav.collapseSidebar' : 'nav.expandSidebar')
 
   return (
-    <div data-slate-workspace="" className="flex h-dvh flex-col">
+    <div data-slate-workspace="" data-board-page={!native && !!boardId && !onGraph && !onBoardSettings} className="flex h-dvh flex-col">
       <a
         href="#main"
         className="app-skip-link sr-only z-50 rounded-full bg-background px-4 py-2 text-ui shadow-float focus:not-sr-only focus:absolute focus:top-3 focus:left-3"
@@ -114,7 +116,7 @@ export function AppShell({ agents, switchingTo }: { agents?: ReactElement; switc
           data-collapsed={!sidebarOpen}
           inert={!sidebarOpen}
           aria-hidden={!sidebarOpen}
-          className="absolute inset-y-0 left-0 z-20 flex w-56 shrink-0 flex-col border-r bg-background px-3 pt-4 pb-3 shadow-lg sm:static sm:bg-muted/35 dark:bg-sidebar dark:sm:bg-sidebar sm:shadow-none"
+          className="absolute inset-y-0 left-0 z-20 flex w-56 shrink-0 flex-col bg-sidebar px-3 pt-4 pb-3 shadow-lg sm:static sm:shadow-none"
         >
           <nav className="flex min-h-0 flex-1 flex-col gap-2" aria-label={t('nav.navigation')}>
             <NavLink to={boardId ? `/chat?board=${boardId}` : '/chat'} className={({ isActive }) => cn(navItem, isActive && selected)}>
@@ -151,12 +153,13 @@ export function AppShell({ agents, switchingTo }: { agents?: ReactElement; switc
                     <Link
                       {...projectDrag(boards, board.id)}
                       to={`/b/${board.id}`}
-                      aria-current={board.id === selectedBoardId && !onBoardSettings ? 'page' : undefined}
+                      aria-current={board.id === selectedBoardId && !onGraph && !onBoardSettings ? 'page' : undefined}
                       className={cn(navItem, 'min-w-0 flex-1 font-normal', board.id === selectedBoardId ? 'font-medium' : 'text-muted-foreground')}
                     >
                       <MenuIcon name="folder" small />
                       <span className="truncate">{board.name}</span>
                     </Link>
+                    <GitGraphButton board={board} />
                     {board.id === selectedBoardId && (
                       <Button asChild variant="ghost" size="icon-sm" className="mr-1">
                         <Link

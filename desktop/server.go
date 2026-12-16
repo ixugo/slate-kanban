@@ -73,6 +73,7 @@ func startService(bc conf.Bootstrap, build app.BuildInfo, language *desktopLangu
 
 	log, closeLog := app.SetupLog(&bc)
 	build.Register()
+	fresh := language != nil && newDesktopDatabase(bc)
 	services, cleanup, err := app.WireApp(&bc, log)
 	if err != nil {
 		closeLog()
@@ -95,8 +96,25 @@ func startService(bc conf.Bootstrap, build app.BuildInfo, language *desktopLangu
 	var chat *chatBridge
 	if language != nil {
 		handler = language.wrap(origin, handler)
+		connection.graphPath = "/.slate-desktop/" + rand.Text() + "/git-graph"
+		handler = wrapGitGraph(origin, connection.graphPath, services.Kanban.GetBoard, handler)
 		handler = wrapCleanup(origin, localCleanup.path, runWorktreeCleanup(services.Kanban), handler)
 		dispatch = newDesktopDispatch(services.Kanban, bc.Runtime.ConfigDir, language.text)
+		if fresh {
+			ids, seedErr := services.Kanban.SeedDesktopRoster(closing)
+			if seedErr == nil && len(ids) == 6 {
+				cfg := dispatch.config
+				cfg.Setup = &setupProgress{Step: 1, IDs: ids}
+				seedErr = dispatch.applyConfig(cfg)
+			}
+			if seedErr != nil {
+				dispatch.close()
+				cancel()
+				cleanup()
+				closeLog()
+				return nil, errors.Join(seedErr, listener.Close())
+			}
+		}
 		handler = dispatch.wrap(origin, handler)
 		chat = newChatBridge(closing, bc.Runtime.ConfigDir, services.Kanban)
 		if err := services.DB.AutoMigrate(&desktopChatPreference{}); err != nil {

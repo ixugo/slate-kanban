@@ -4,16 +4,7 @@ import { Loader2Icon, PlusIcon, UserMinusIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from '@/i18n/react'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
@@ -63,35 +54,31 @@ export function TeamSection({ boardId, team }: Props) {
               engineer={e}
               profile={profiles?.[e.id]}
               actions={
-                <Button type="button" size="icon-sm" variant="ghost" aria-label={t('settings.team.unbind')} title={t('settings.team.unbind')} onClick={() => setUnbinding(e)}>
-                  <UserMinusIcon />
-                </Button>
+                <Popover open={unbinding?.id === e.id} onOpenChange={open => setUnbinding(open ? e : null)}>
+                  <PopoverTrigger asChild>
+                    <Button type="button" size="icon-sm" variant="ghost" disabled={unbind.isPending} aria-label={t('settings.team.unbind')} title={t('settings.team.unbind')}>
+                      <UserMinusIcon />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="end" sideOffset={6} role="alertdialog" aria-labelledby={`unbind-${e.id}`}>
+                    <p id={`unbind-${e.id}`} className="font-medium break-words">{t('settings.team.unbindTitle', { name: e.name })}</p>
+                    <p className="text-xs text-muted-foreground">{t('settings.team.unbindBody')}</p>
+                    <div className="flex justify-end gap-2">
+                      <Button type="button" size="sm" variant="ghost" onClick={() => setUnbinding(null)}>{t('common.cancel')}</Button>
+                      <Button type="button" size="sm" variant="destructive" disabled={unbind.isPending}
+                        onClick={() => unbind.mutate(e.id, { onSuccess: () => setUnbinding(null) })}>
+                        {unbind.isPending && <Loader2Icon className="animate-spin" />}
+                        {t('settings.team.unbind')}
+                      </Button>
+                    </div>
+                  </PopoverContent>
+                </Popover>
               }
             />
           ))}
         </ul>
       )}
       {recruiting && <RecruitDialog profiles={profiles} team={team} busy={recruit.isPending} onClose={() => setRecruiting(false)} onPick={(id) => recruit.mutate(id)} />}
-      <AlertDialog open={unbinding !== null} onOpenChange={(v) => !v && setUnbinding(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('settings.team.unbindTitle', { name: unbinding?.name ?? '' })}</AlertDialogTitle>
-            <AlertDialogDescription>{t('settings.team.unbindBody')}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(ev) => {
-                ev.preventDefault()
-                if (unbinding) unbind.mutate(unbinding.id, { onSuccess: () => setUnbinding(null) })
-              }}
-            >
-              {unbind.isPending && <Loader2Icon className="animate-spin" />}
-              {t('settings.team.unbind')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   )
 }

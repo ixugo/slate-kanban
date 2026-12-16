@@ -195,6 +195,10 @@ test('schedule manual run verifies success and failure independently without cha
 
 test('native chat persists a conversation and resumes the same thread after reload',async({page})=>{
   await page.goto('/chat')
+  const taskMode=page.getByRole('button',{name:en.chat.taskMode,exact:true})
+  await expect(taskMode).toHaveAttribute('aria-pressed','true')
+  await taskMode.click()
+  await expect(taskMode).toHaveAttribute('aria-pressed','false')
   const prompt=page.getByRole('textbox',{name:en.chat.prompt})
   const send=page.getByRole('button',{name:en.chat.send})
   async function selectChatModel() {

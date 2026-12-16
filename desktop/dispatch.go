@@ -26,6 +26,7 @@ const (
 
 // dispatchConfig 是桌面端的全局调度设置，工程师可以被多个看板招募。
 type dispatchConfig struct {
+	Setup    *setupProgress            `json:"setup,omitempty"`
 	Profiles map[int64]dispatchProfile `json:"profiles"`
 	Enabled  bool                      `json:"enabled"`
 }

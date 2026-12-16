@@ -4,7 +4,7 @@ import { useSyncExternalStore } from 'react'
 
 declare global {
   interface Window {
-    slateDesktopServer?: { port: number; openPath: string; accessPath?: string }
+    slateDesktopServer?: { port: number; openPath: string; accessPath?: string; graphPath?: string }
   }
 }
 

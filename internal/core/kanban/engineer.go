@@ -419,3 +419,28 @@ func (u *unit) checkEngineerID(ctx context.Context, boardID, id int64) error {
 	}
 	return nil
 }
+
+// SeedDesktopRoster provisions the global pool, independent of project template membership.
+func (c Core) SeedDesktopRoster(ctx context.Context) ([]int64, error) {
+	var ids []int64
+	err := c.run(ctx, 0, func(u *unit) error {
+		all, err := u.engineer.List(ctx)
+		if err != nil || len(all) != 0 {
+			return err
+		}
+		now := u.now()
+		for i, name := range []string{seedEngineerTexts[seedDev1].Name, seedEngineerTexts[seedDev2].Name, "Nova", "Vega", seedEngineerTexts[seedReview].Name, "Argus"} {
+			kind, prompt := EngineerDev, seedDevPrompt
+			if i >= 4 {
+				kind, prompt = EngineerReview, seedEngineerTexts[seedReview].Prompt
+			}
+			e := &Engineer{Name: name, Kind: kind, Prompt: prompt, Avatar: newAvatarSeed(), CreatedAt: now, UpdatedAt: now}
+			if err := u.engineer.Create(ctx, e); err != nil {
+				return err
+			}
+			ids = append(ids, e.ID)
+		}
+		return nil
+	})
+	return ids, err
+}

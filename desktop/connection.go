@@ -12,14 +12,15 @@ type desktopConnection struct {
 	port       int
 	openPath   string
 	accessPath string
+	graphPath  string
 }
 
 func (c desktopConnection) script(origin string) string {
 	return fmt.Sprintf(`(() => {
 		if (location.origin !== %q) return;
-		window.slateDesktopServer = { port: %d, openPath: %q, accessPath: %q };
+		window.slateDesktopServer = { port: %d, openPath: %q, accessPath: %q, graphPath: %q };
 		window.dispatchEvent(new Event('slate-desktop-server'));
-	})()`, origin, c.port, c.openPath, c.accessPath)
+	})()`, origin, c.port, c.openPath, c.accessPath, c.graphPath)
 }
 
 func (c desktopConnection) wrap(origin string, openURL func(context.Context, string) error, next http.Handler) http.Handler {

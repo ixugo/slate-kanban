@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { Switch } from '@/components/ui/switch'
 import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
 import { useDispatchSettings } from './useDispatchSettings'
@@ -11,6 +11,8 @@ export function DispatchAvailability({ available }: { available: boolean }) {
   const label = useDispatchLabels()
   return <Badge variant="outline" className={available ? 'border-green-500/40 text-green-600 dark:text-green-400' : 'text-muted-foreground'}>{available ? label.available : label.unavailable}</Badge>
 }
+
+const Onboarding = lazy(() => import('./Onboarding'))
 
 export function DispatchSidebar() {
   const { t } = useTranslation()
@@ -29,6 +31,7 @@ export function DispatchSidebar() {
     }
   }
   return <>
+    {state?.config.setup && <Suspense fallback={null}><Onboarding settings={settings} progress={state.config.setup} /></Suspense>}
     <label className="flex items-center justify-between gap-2 px-3 py-2 text-ui font-medium">
       {t('agents.methods.desktop')}
       <Switch size="sm" checked={state?.config.enabled ?? false} onCheckedChange={toggle}

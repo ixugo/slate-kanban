@@ -230,8 +230,10 @@ html:lang(ja) {
   }
 
   &:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
+    outline: none;
+    border-color: var(--ring);
+    box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 25%, transparent);
+    @media (forced-colors: active) { outline: 2px solid Highlight; }
   }
 
   &:disabled {
@@ -417,4 +419,22 @@ html:lang(ja) {
 }
 :root[data-slate-mac][data-slate-mygo] .window-titlebar > * {
   --app-region: no-drag;
+}
+
+/* Use the unused right-hand part of the macOS title bar for the board toolbar. */
+@media (min-width: 40rem) {
+  :root[data-slate-mac]:not([data-slate-mygo]) [data-board-page="true"] {
+    & .app-header {
+      width: 14rem;
+      border: 0;
+      background: var(--sidebar);
+    }
+    & .app-header[data-sidebar-open="false"] {
+      width: 9.5rem;
+      background: var(--background);
+    }
+    & #main { margin-top: -52px; }
+    & .board-toolbar { padding-block: 7px; }
+    & .app-header[data-sidebar-open="false"] + div .board-toolbar { padding-left: 10rem; }
+  }
 }

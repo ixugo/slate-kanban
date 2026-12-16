@@ -23,10 +23,11 @@ import { validateBoardForm, type BoardFormErrors } from './validation'
 
 interface FormProps {
   onDone: () => void
+  onCreated?: (id: number) => void
 }
 
 /** 对话框里的表单。单独成组件，是为了每次打开都是一份全新的状态 */
-function CreateBoardForm({ onDone }: FormProps) {
+export function CreateBoardForm({ onDone, onCreated }: FormProps) {
   const { t } = useTranslation()
   const { lang } = useLanguage()
   const navigate = useNavigate()
@@ -58,6 +59,7 @@ function CreateBoardForm({ onDone }: FormProps) {
       {
         // 侧边栏中的对话框在路由切换时不会卸载，因此主动关闭再跳转。
         onSuccess: (board) => {
+          if (onCreated) return onCreated(board.id)
           onDone()
           navigate(`/b/${board.id}`)
         },
@@ -151,7 +153,7 @@ function CreateBoardForm({ onDone }: FormProps) {
 
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onDone}>
-          {t('common.cancel')}
+          {onCreated ? t('setup.skip') : t('common.cancel')}
         </Button>
         <Button type="submit" disabled={create.isPending || projectPath.blocked}>
           {create.isPending && <Loader2Icon className="animate-spin" />}

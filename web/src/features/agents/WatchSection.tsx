@@ -1,4 +1,4 @@
-// 怎么持续监听：讲清长连接推送的原理，给一行守候提示词，按 URL 的 project 参数（锁定）或用户选择确定看板。
+// 怎么持续监听：讲清长连接推送的原理，给一行守候提示词，按 URL 的 project 参数或用户选择确定看板。
 
 import { useTranslation } from '@/i18n/react'
 import type { Board, ConnectGuide } from '@/lib/api/types'
@@ -12,15 +12,13 @@ interface WatchSectionProps {
   boards: Board[] | undefined
   error: Error | null
   isPending: boolean
-  /** URL 的 project 对上了看板：下拉框选中该看板并禁用。 */
-  locked: boolean
   /** URL 带了 project 但对应不上任何看板：给出提示，下拉框仍可手动选。 */
   invalidProject: boolean
   onSelect: (id: string) => void
 }
 
 /** 持续监听一节：确定看板后才生成守候提示词。 */
-export function WatchSection({ guide, board, boards, error, isPending, locked, invalidProject, onSelect }: WatchSectionProps) {
+export function WatchSection({ guide, board, boards, error, isPending, invalidProject, onSelect }: WatchSectionProps) {
   const { t } = useTranslation()
 
   return (
@@ -45,7 +43,7 @@ export function WatchSection({ guide, board, boards, error, isPending, locked, i
           {t('agents.watch.board')}
           <select
             value={board?.id ?? ''}
-            disabled={locked || boards.length === 0}
+            disabled={boards.length === 0}
             onChange={(e) => onSelect(e.target.value)}
             className="native-select h-9 min-w-0 border border-input bg-background ps-3 text-ui"
           >

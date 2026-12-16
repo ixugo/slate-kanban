@@ -560,3 +560,32 @@ func TestDevKindsShareStage(t *testing.T) {
 		t.Fatalf("三位研发都占满应该返回 ErrNoIdleEngineer，实际 %v", err)
 	}
 }
+
+func TestDesktopRoster(t *testing.T) {
+	env := newEnv(t)
+	ids, err := env.core.SeedDesktopRoster(t.Context())
+	if err != nil || len(ids) != 6 {
+		t.Fatal(ids, err)
+	}
+	again, err := env.core.SeedDesktopRoster(t.Context())
+	if err != nil || len(again) != 0 {
+		t.Fatal(again, err)
+	}
+	all, err := env.core.ListEngineers(t.Context())
+	if err != nil || len(all) != 6 {
+		t.Fatal(err)
+	}
+	kinds := map[string]int{}
+	for _, e := range all {
+		kinds[e.Kind]++
+	}
+	if kinds[kanban.EngineerDev] != 4 || kinds[kanban.EngineerReview] != 2 {
+		t.Fatal(kinds)
+	}
+	board := mustCreateBoard(t, env.core, kanban.CreateBoardInput{Name: "First", Template: kanban.TemplateDev})
+	for _, e := range board.Engineers {
+		if !slices.Contains(ids, e.ID) {
+			t.Fatal("duplicate engineer")
+		}
+	}
+}

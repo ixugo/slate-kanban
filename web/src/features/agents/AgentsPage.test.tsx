@@ -342,18 +342,18 @@ describe('AgentsPage', () => {
     expect(screen.queryByText(boundPrompt(1))).not.toBeInTheDocument()
   })
 
-  it.each(boards)('project=$slug 固定同名看板之一的各宿主命令', async ({ id, slug }) => {
+  it.each(boards)('project=$slug 预选看板后仍可切换各宿主命令', async ({ id, slug }) => {
     installAgentsApi({ 'GET /api/v1/connect': guide, 'GET /api/v1/boards': boards })
     renderApp(<AgentsPage />, { route: `/agents?project=${slug.toLowerCase()}` })
 
     const prompt = boundPrompt(id)
     expect(await screen.findByText(prompt)).toBeInTheDocument()
     const select = screen.getByRole('combobox', { name: en.agents.watch.board })
-    expect(select).toBeDisabled()
+    expect(select).toBeEnabled()
     expect(select).toHaveValue(String(id))
 
     await userEvent.click(screen.getByRole('tab', { name: manualTab }))
-    expect(screen.getByRole('combobox', { name: en.agents.watch.board })).toBeDisabled()
+    expect(screen.getByRole('combobox', { name: en.agents.watch.board })).toBeEnabled()
     expect(screen.getByText(`/loop 5m ${prompt}`)).toBeInTheDocument()
     expect(screen.getByText('cursor mcp --name=test')).toBeInTheDocument()
     expect(screen.getByText(eventWatchCommand('cursor').replace('<看板编号>', String(id)))).toBeInTheDocument()
@@ -362,6 +362,9 @@ describe('AgentsPage', () => {
     expect(screen.getByText(eventWatchCommand('claude', 'claude-code').replace('<看板编号>', String(id)))).toBeInTheDocument()
     await userEvent.click(screen.getByRole('tab', { name: 'Codex' }))
     expect(screen.getByText(eventWatchCommand('codex').replace('<看板编号>', String(id)))).toBeInTheDocument()
+    const other = boards.find(b => b.id !== id)!
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: en.agents.watch.board }), String(other.id))
+    expect(await screen.findByText(eventWatchCommand('codex').replace('<看板编号>', String(other.id)))).toBeInTheDocument()
   })
 
   it('project 为空串时当作未指定，仍可选择看板', async () => {
@@ -465,4 +468,41 @@ describe('AgentsPage', () => {
     await vi.waitFor(() => expect(api.count('PATCH /api/v1/engineers/:id')).toBe(1))
     expect(api.calls.find((c) => c.method === 'PATCH')?.body).toEqual({ name: 'Ada Lovelace', kind: 'dev', prompt: '写代码', avatar: 'a1' })
   })
+})
+
+it('requires a model on first launch, ignores outside clicks, and allows skipping dispatch and project setup', async () => {
+  const bridge = '/first-start'
+  vi.stubGlobal('slateDesktopDispatch', bridge)
+  const ids = [1,2,3,4,5,6]
+  let step = 1
+  const state = () => ({
+    config: { enabled: false, profiles: {}, setup: step <= 3 ? { step, ids } : undefined },
+    hosts: [{ id:'codex', name:'Codex', available:true, efforts:[] }],
+    status: {},
+    engineers: ids.map(id => ({ id, kind: id <= 4 ? 'dev' : 'review', name: 'Engineer ' + id })),
+  })
+  const calls: unknown[] = []
+  installAgentsApi({
+    ['GET ' + bridge]: (call: FakeCall) => ({ body: call.query.has('host') ? [] : state() }),
+    ['POST ' + bridge]: (call: FakeCall) => {
+      calls.push(call.body)
+      step++
+      return { body: state() }
+    },
+    'GET /api/v1/project-templates': [],
+  })
+  renderApp(<DispatchSidebar />)
+  const dialog = within(await screen.findByRole('dialog', { name: en.setup.soul }, {timeout: 4000}))
+  expect(dialog.queryByText(en.setup.skip)).toBeNull()
+  expect(dialog.getByText(en.setup.apply)).toBeDisabled()
+  await userEvent.keyboard('{Escape}')
+  await userEvent.click(document.querySelector('[data-slot="dialog-overlay"]')!)
+  expect(screen.getByRole('dialog')).toBeVisible()
+  await userEvent.selectOptions(dialog.getByRole('combobox', {name: 'Agent'}), 'codex')
+  await userEvent.type(dialog.getByLabelText('Model'), 'model-a')
+  await userEvent.click(dialog.getByText(en.setup.apply))
+  await userEvent.click(await dialog.findByText(en.setup.skip))
+  await dialog.findByText(en.setup.project)
+  await userEvent.click(dialog.getByText(en.setup.skip))
+  expect(calls).toEqual([{step:1,profile:{host:'codex',model:'model-a',effort:''}}, {step:2}, {step:3}])
 })
