@@ -122,6 +122,17 @@ export function ChatComposer(p: Props) {
     return () => resize.disconnect()
   }, [p.prompt, p.skills.length])
 
+  // Restore selection as soon as React commits the token. Waiting a frame
+  // can move the caret backwards after the next keystroke.
+  const skillCaret = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const next = skillCaret.current
+    if (next === null) return
+    skillCaret.current = null
+    input.current?.focus()
+    input.current?.setSelectionRange(next, next)
+  }, [p.prompt, p.skills.length])
+
   function chooseSkill(skill: ChatSkill) {
     if (!slash || p.skills.length >= 4) return
     const start = caret - slash[1].length - 1
@@ -131,10 +142,7 @@ export function ChatComposer(p: Props) {
     p.setSkills([...p.skills, skill])
     setCaret(next)
     setSuppressed(true)
-    requestAnimationFrame(() => {
-      input.current?.focus()
-      input.current?.setSelectionRange(next, next)
-    })
+    skillCaret.current = next
   }
 
   const progress = p.usage?.limit ? Math.min(100, p.usage.used / p.usage.limit * 100) : undefined
