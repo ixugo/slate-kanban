@@ -21,6 +21,14 @@ describe('delivery summary',()=>{
    expect(s.evidence).toBeUndefined()
    expect(s.risks).toBeUndefined()
  })
+ it('retains the technical solution across independent review but resets it on redelivery',()=>{
+   const first=comment(1,'<!-- slate-delivery:result -->\nFixed\n<!-- slate-delivery:solution -->\n**Root cause** stale closure')
+   const review=comment(2,'<!-- slate-delivery:evidence -->\nRegression passed')
+   expect(deliverySummary(detail([first,review]),[]).solution).toEqual({text:'**Root cause** stale closure',comment:first})
+   const next=comment(3,'## 实际结果\nNew result')
+   expect(deliverySummary(detail([first,review,next]),[]).solution).toBeUndefined()
+   expect(deliveryBlocks('## 解决方案\n使用版本号进行乐观并发控制')).toEqual({solution:'使用版本号进行乐观并发控制'})
+ })
  it('only enables review with a valid linked delivery target',()=>{
    const cols=[makeColumn({id:2,name:'Review',next_column_id:3}),makeColumn({id:3,name:'Delivered',is_done:true})]
    expect(isDeliveryReview(cols[0],cols)).toBe(true)

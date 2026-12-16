@@ -2015,6 +2015,7 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 			want: []string{
 				"Outcome must be ready or reported.", "posts your summary on the card as a comment",
 				"a shell command like date", "Return " + outcomeReported, "ready or reported result, items has one Markdown checkbox",
+				"<!-- slate-delivery:solution -->", "precise programming terminology", "root cause",
 				"for the desktop to commit", "Do not return " + outcomeReady, "proposal without implementation",
 			},
 			missing: []string{"Outcome must be plan."},
@@ -2022,15 +2023,21 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 		"planning": {
 			job: dispatchJob{engineer: engineer}, planning: true,
 			want:    []string{"Outcome must be plan.", "posts your summary on the card as a comment"},
-			missing: []string{"return reported"},
+			missing: []string{"return reported", "slate-delivery:", "precise programming terminology", "Markdown checkbox"},
+		},
+		"review planning": {
+			job: dispatchJob{engineer: engineer, review: true}, planning: true,
+			want:    []string{"Outcome must be plan.", "Leave items empty."},
+			missing: []string{"slate-delivery:", "precise programming terminology", "Markdown checkbox"},
 		},
 		"review": {
 			job: dispatchJob{engineer: engineer, review: true},
 			want: []string{
 				"Outcome must be passed, failed or waiting.", "no repository change", "posts your summary on the card as a comment",
 				"disposable checkout", "build and run tests", "rejects the review",
+				"slate-delivery:evidence", "slate-delivery:risks", "slate-delivery:preview",
 			},
-			missing: []string{"Outcome must be plan.", "return reported", "read-only"},
+			missing: []string{"Outcome must be plan.", "return reported", "read-only", "slate-delivery:solution", "slate-delivery:result", "precise programming terminology"},
 		},
 	} {
 		prompt := dispatchPrompt(tt.job, card, "[]", "", tt.planning, desktopTexts["en"].dispatchOutputLanguage)

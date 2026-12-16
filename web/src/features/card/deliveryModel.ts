@@ -10,17 +10,18 @@ export function needsReview(card: CardView, snapshot: Snapshot) {
   return !!(card.human_only || card.human_gate || snapshot.columns.some(c => c.id === card.column_id && c.human_gate))
 }
 
-export type DeliveryField = 'result' | 'evidence' | 'risks' | 'preview'
+export type DeliveryField = 'result' | 'solution' | 'evidence' | 'risks' | 'preview'
 export type DeliverySection = { text: string; comment: Comment }
 export type DeliverySummary = Partial<Record<DeliveryField, DeliverySection>> & { legacy?: Comment }
 
 const fields: Record<string, DeliveryField> = {
   '实际结果':'result','實際結果':'result','actual result':'result','results':'result','実際の結果':'result',
+  '解决方案':'solution','解決方案':'solution','solution':'solution','technical solution':'solution','解決策':'solution',
   '测试证据':'evidence','測試證據':'evidence','test evidence':'evidence','verification':'evidence','テスト証拠':'evidence',
   '剩余风险':'risks','剩餘風險':'risks','remaining risks':'risks','残存リスク':'risks',
   '截图或预览':'preview','截圖或預覽':'preview','screenshots or preview':'preview','スクリーンショット・プレビュー':'preview',
 }
-const machineSection = /^\s*<!--\s*slate-delivery:(result|evidence|risks|preview)\s*-->\s*$/i
+const machineSection = /^\s*<!--\s*slate-delivery:(result|solution|evidence|risks|preview)\s*-->\s*$/i
 const decisionPattern = /<!--\s*slate-delivery-review:(approved|returned|approved_pending_merge)\s*-->/
 const imageOrLink = /!\[[^\]]*\]\([^\n]+\)|\[[^\]]+\]\(https?:\/\/[^\n]+\)/gi
 
@@ -32,7 +33,7 @@ export function deliveryBlocks(body:string): Partial<Record<DeliveryField,string
   for (const line of body.split('\n')) {
     if (/^\s*(?:```|~~~)/.test(line)) fence = !fence
     if (!fence) {
-      const marker = line.match(machineSection)?.[1] as DeliveryField|undefined
+      const marker = line.match(machineSection)?.[1]?.toLowerCase() as DeliveryField|undefined
       const heading = line.match(/^\s*#{1,4}\s+(.+?)\s*[:：]?\s*$/)?.[1]?.trim().replace(/[:：]$/,'').toLowerCase()
       if (marker || heading) {
         const field = marker ?? fields[heading!]
@@ -74,7 +75,7 @@ export function deliverySummary(card:CardDetail, events:readonly BoardEvent[]):D
   for(const comment of comments) {
     const blocks=deliveryBlocks(comment.body)
     // A new explicit result starts a new delivery attempt; only later evidence belongs to it.
-    if(blocks.result) {delete result.evidence;delete result.risks;delete result.preview}
+    if(blocks.result) {delete result.solution;delete result.evidence;delete result.risks;delete result.preview}
     for(const field of Object.keys(blocks) as DeliveryField[]) result[field]={text:blocks[field]!,comment}
     const attachments=comment.body.match(imageOrLink)
     if(!blocks.preview&&attachments?.length&&!result.preview) result.preview={text:attachments.join('\n\n'),comment}

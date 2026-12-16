@@ -185,6 +185,7 @@ export const zhCN: Messages = {
     awaiting: "待审核",
     pendingMerge: "待合并",
     goal: "目标与验收标准",
+    solution: "解决方案",
     result: "实际结果",
     evidence: "测试证据",
     risks: "剩余风险",

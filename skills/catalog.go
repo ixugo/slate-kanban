@@ -81,6 +81,7 @@ func makeBuiltins() []Document {
 		"第四节", URI(DevelopmentName),
 		"完整提示词由 `get_board` 的 `watch_prompt` 返回", "守候按本 skill 和 `get_board` 的 `watch_prompt` 执行",
 	).Replace(watch)
+	delivery := "\n\n## 交付卡片与回放\n\n" + legacySection("## 交付卡片与回放", "")
 	dev := legacySection("## 四、派研发：一个任务一个子 agent、一个 worktree", "## 五、派审查")
 	review := legacySection("## 五、派审查：只验收，不改代码", "## 六、做不下去的时候")
 	review = strings.ReplaceAll(review, "第八节", "下文的合并流程")
@@ -106,7 +107,7 @@ func makeBuiltins() []Document {
 			Name:        DevelopmentName,
 			Description: "收到研发任务、准备派发、建独立 worktree、确定研发方案、续租、自测提交、交接或返工时加载。",
 			Body: "# 派发研发\n\n先按 `" + URI(CoreName) + "` 核对身份、路径和列规则。\n\n" +
-				"## 方案确认\n\n" + plan + "\n\n" + dev + "\n",
+				"## 方案确认\n\n" + plan + "\n\n" + dev + delivery + "\n",
 		},
 		{
 			Name:        ReviewName,
@@ -117,7 +118,7 @@ func makeBuiltins() []Document {
 		{
 			Name:        WritingName,
 			Description: "编写 Slate 卡片描述、评论与验收清单、查询任务列表语法和读取上传图片时加载。",
-			Body: "# 卡片写作" + CardWritingInstructions + "\n\n## 查询任务\n\n列表查询：" + search +
+			Body: "# 卡片写作" + CardWritingInstructions + delivery + "\n\n## 查询任务\n\n列表查询：" + search +
 				"\n\n## 图片\n\n" + legacySection("## 七、图片", "## 八、合并已审查的本地分支") + "\n",
 		},
 		{

@@ -185,6 +185,7 @@ export const ja: Messages = {
     awaiting: "レビュー待ち",
     pendingMerge: "マージ待ち",
     goal: "目標と受入基準",
+    solution: "解決策",
     result: "実際の結果",
     evidence: "テスト証拠",
     risks: "残存リスク",

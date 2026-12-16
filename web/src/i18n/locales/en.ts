@@ -188,6 +188,7 @@ export const en = {
     awaiting: "Awaiting review",
     pendingMerge: "Awaiting merge",
     goal: "Goal & acceptance criteria",
+    solution: "Technical solution",
     result: "Actual result",
     evidence: "Test evidence",
     risks: "Remaining risks",

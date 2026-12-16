@@ -84,7 +84,7 @@ if (stage === 'execution' && prompt.includes('Fixture recovery report')) {
 const receipt = stage === 'plan' ? {outcome:'plan',summary:'Fixture implementation plan',items:''}
   : stage === 'keywords' ? {outcome:'keywords',summary:'[]',items:''}
   : stage === 'related' ? {outcome:'related',summary:'[]',items:''}
-  : {outcome:'reported',summary:'<!-- slate-delivery:result -->\nFixture verified report\n<!-- slate-delivery:evidence -->\nFixture check passed',items:'- [x] Report'}
+  : {outcome:'reported',summary:'<!-- slate-delivery:result -->\nFixture verified report\n<!-- slate-delivery:solution -->\nValidated fixture JSON schema\n<!-- slate-delivery:evidence -->\nFixture check passed',items:'- [x] Report'}
 event({type:'item.completed',item:{id:'receipt',type:'agent_message',text:JSON.stringify(receipt)}})
 const target = args[args.indexOf('--output-last-message')+1]
 fs.writeFileSync(target,JSON.stringify(receipt))

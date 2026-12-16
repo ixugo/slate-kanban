@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation,useQueryClient } from '@tanstack/react-query'
-import { CheckCircle2Icon, ClipboardCheckIcon, FileCheckIcon, ImageIcon, TriangleAlertIcon, CornerUpLeftIcon } from 'lucide-react'
+import { CodeXmlIcon, CheckCircle2Icon, ClipboardCheckIcon, FileCheckIcon, ImageIcon, TriangleAlertIcon, CornerUpLeftIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { Badge } from '@/components/ui/badge'
@@ -14,7 +14,7 @@ import { useErrorToast } from '@/lib/useErrorToast'
 import type { CardDetail, Column, BoardEvent } from '@/lib/api/types'
 import { compactDeliveryText,deliverySummary,isDeliveryReview,latestDeliveryDecision,type DeliveryField } from './deliveryModel'
 
-const icons={result:CheckCircle2Icon,evidence:FileCheckIcon,risks:TriangleAlertIcon,preview:ImageIcon}
+const icons={result:CheckCircle2Icon,solution:CodeXmlIcon,evidence:FileCheckIcon,risks:TriangleAlertIcon,preview:ImageIcon}
 export function CardDelivery({card,columns,events,renderCardReference,onRaw,onReviewed}:{onReviewed?:()=>void;card:CardDetail;columns:readonly Column[];events:readonly BoardEvent[];renderCardReference:CardReferenceRenderer;onRaw?:(id:number)=>void}) {
   const {t}=useTranslation()
   const client=useQueryClient()
@@ -74,11 +74,13 @@ export function CardDelivery({card,columns,events,renderCardReference,onRaw,onRe
       <Markdown source={compactDeliveryText(card.description||card.title,1000)} renderCardReference={renderCardReference}/>
     </div>
     <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
-      {(['result','evidence','risks','preview'] as DeliveryField[]).map(field=>{
+      {(['result','solution','evidence','risks','preview'] as DeliveryField[]).map(field=>{
         const value=summary[field],Icon=icons[field]
-        return <div key={field} className="min-w-0 space-y-2 rounded-xl border bg-muted/20 p-3 [&_img]:max-h-36 [&_img]:object-contain">
+        if (field === 'solution' && !value) return null
+        const wide = summary.solution && (field === 'result' || field === 'solution' || field === 'preview')
+        return <div key={field} className={`${wide ? 'lg:col-span-2' : ''} min-w-0 space-y-2 rounded-xl border bg-muted/20 p-3 [&_img]:max-h-36 [&_img]:object-contain`}>
           <h4 className="flex items-center gap-1.5 text-ui font-semibold"><Icon className="size-4 text-muted-foreground"/>{t(`delivery.${field}`)}</h4>
-          {value?<><Markdown source={compactDeliveryText(value.text,field==='preview'?2200:900)}/>
+          {value?<><Markdown source={field==='solution'?value.text:compactDeliveryText(value.text,field==='preview'?2200:900)}/>
             {onRaw?<button type="button" className="text-xs text-muted-foreground hover:text-foreground hover:underline" onClick={()=>onRaw(value.comment.id)}>{t('delivery.reportedBy',{author:value.comment.author,id:value.comment.id})}</button>:
             <p className="text-xs text-muted-foreground">{t('delivery.reportedBy',{author:value.comment.author,id:value.comment.id})}</p>}</>
             :field==='result'&&summary.legacy?<><p className="text-xs text-muted-foreground">{t('delivery.legacy')}</p><Markdown source={compactDeliveryText(summary.legacy.body,400)} /></>:

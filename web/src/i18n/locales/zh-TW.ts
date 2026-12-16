@@ -185,6 +185,7 @@ export const zhTW: Messages = {
     awaiting: "待審核",
     pendingMerge: "待合併",
     goal: "目標與驗收標準",
+    solution: "解決方案",
     result: "實際結果",
     evidence: "測試證據",
     risks: "剩餘風險",
