@@ -53,11 +53,13 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  placement = "center",
   dim = true,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   dim?: boolean
   showCloseButton?: boolean
+  placement?: "center" | "right"
 }) {
   const { t } = useTranslation()
   return (
@@ -66,7 +68,10 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-3xl material-panel p-6 text-ui/relaxed text-popover-foreground duration-300 ease-spring outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed z-50 material-panel text-ui/relaxed text-popover-foreground outline-none",
+          placement === "right"
+            ? "inset-y-0 right-0 h-dvh duration-200 ease-sheet motion-safe:data-open:animate-in motion-safe:data-open:slide-in-from-right motion-safe:data-closed:animate-out motion-safe:data-closed:slide-out-to-right"
+            : "top-1/2 left-1/2 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-3xl p-6 duration-300 ease-spring sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className
         )}
         {...props}

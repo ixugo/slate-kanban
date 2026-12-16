@@ -30,6 +30,7 @@ export default function ReviewPage(){
   const bridge=useDesktopChat()
   const snapshots=useQueries({queries:(boards.data??[]).filter(b=>!boardFilter||boardFilter===b.id).map(b=>({queryKey:queryKeys.board(b.id),queryFn:({signal}:{signal:AbortSignal})=>getSnapshot(b.id,signal),refetchInterval:15000}))})
   const reviewRows=snapshots.flatMap(s=>s.data?s.data.cards.filter(c=>needsReview(c,s.data!)).map(card=>({card,board:s.data!})):[])
+    .sort((a,b)=>a.card.number-b.card.number)
   const drafts=(bridge?Object.entries(sets):[]).filter(([,set])=>pendingDraftCount(set)>0&&(!boardFilter||set.boardId===boardFilter))
   const metrics=useQuery({queryKey:['chat-metrics',bridge],queryFn:({signal})=>chatMetrics(bridge!,signal),enabled:!!bridge,refetchInterval:30000})
   const rows=(metrics.data??[]).filter(r=>!boardFilter||r.board_id===boardFilter)

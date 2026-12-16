@@ -79,6 +79,7 @@ describe('CardTile 是指向任务的链接', () => {
     renderBoard('/b/1', {
       'GET /api/v1/boards/:id/snapshot': makeSnapshot({ cards: [
         alpha,
+        makeCard({ id: 10, column_id: 3, position: 1, done: true, title: 'Awaiting later review' }),
         makeCard({ id: 2, column_id: 3, done: true, title: 'Awaiting acceptance' }),
         makeCard({ id: 3, column_id: 3, done: true, delivery_approved: true, title: 'Accepted delivery' }),
       ] }),
@@ -89,6 +90,9 @@ describe('CardTile 是指向任务的链接', () => {
     await userEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByText('Awaiting acceptance')).toBeVisible()
+    expect(screen.getAllByText(/^Awaiting /).map(node => node.textContent)).toEqual([
+      'Awaiting acceptance', 'Awaiting later review',
+    ])
     expect(screen.queryByText('Accepted delivery')).toBeNull()
     expect(screen.queryByText('Alpha')).toBeNull()
     await userEvent.click(toggle)

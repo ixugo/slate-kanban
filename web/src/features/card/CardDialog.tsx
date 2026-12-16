@@ -29,6 +29,7 @@ import { CardHeaderBar } from './CardHeaderBar'
 import { CardNumberReference } from './CardNumberReference'
 
 interface CardDialogProps {
+  reviewOnly?: boolean
   boardId: number
   visibleIds?: ReadonlySet<number> | null
 }
@@ -46,7 +47,7 @@ function keepDialogWhenInnerEscapes(e: KeyboardEvent) {
 }
 
 /** URL 只记录用户打开的根任务，切换根任务时清空引用层。 */
-export default function CardDialog({ boardId, visibleIds }: CardDialogProps) {
+export default function CardDialog({ boardId, visibleIds, reviewOnly }: CardDialogProps) {
   const [params, setParams] = useSearchParams()
   const rootId = parseId(params.get('card'))
   const closeAll = useCallback(() => {
@@ -66,10 +67,10 @@ export default function CardDialog({ boardId, visibleIds }: CardDialogProps) {
   }
 
   if (rootId === null) return null
-  return <CardDialogStack key={boardId} boardId={boardId} visibleIds={visibleIds} rootId={rootId} closeAll={closeAll} openFork={openFork} />
+  return <CardDialogStack reviewOnly={reviewOnly} key={boardId} boardId={boardId} visibleIds={visibleIds} rootId={rootId} closeAll={closeAll} openFork={openFork} />
 }
 
-function CardDialogStack({ boardId, visibleIds, rootId, closeAll, openFork }: CardDialogProps & { rootId: number; closeAll: () => void; openFork: (id: number, replace?: boolean) => void }) {
+function CardDialogStack({ boardId, visibleIds, reviewOnly, rootId, closeAll, openFork }: CardDialogProps & { rootId: number; closeAll: () => void; openFork: (id: number, replace?: boolean) => void }) {
   const { t } = useTranslation()
   const { lang } = useLanguage()
   const [references, setReferences] = useState<number[]>([])
@@ -89,7 +90,7 @@ function CardDialogStack({ boardId, visibleIds, rootId, closeAll, openFork }: Ca
   const { columns } = useBoardView(snapshot)
   const siblings = useMemo(() => (snapshot?.cards ?? [])
     .filter(c => c.column_id === card?.column_id && !c.archived_at && (!visibleIds || visibleIds.has(c.id)))
-    .sort(compareCards), [snapshot?.cards, card?.column_id, visibleIds])
+    .sort(reviewOnly ? (a, b) => a.number - b.number : compareCards), [snapshot?.cards, card?.column_id, visibleIds, reviewOnly])
   const index = siblings.findIndex(c => c.id === cardId)
   const previousId = index > 0 ? siblings[index - 1]?.id : undefined
   const nextId = index >= 0 ? siblings[index + 1]?.id : undefined
@@ -264,6 +265,7 @@ function CardDialogStack({ boardId, visibleIds, rootId, closeAll, openFork }: Ca
   return (
     <Dialog open onOpenChange={(open) => !open && closeCard(cardId)}>
       <DialogContent
+        placement="right"
         dim={false}
         ref={content}
         tabIndex={-1}
@@ -306,7 +308,7 @@ function CardDialogStack({ boardId, visibleIds, rootId, closeAll, openFork }: Ca
           event.preventDefault()
           if (button === 0 && !ctrlKey) closeAll()
         }}
-        className="flex top-[calc(50%-min(15px,5dvh))]! h-[90dvh] w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden bg-popover! p-0 backdrop-blur-none! sm:w-full sm:max-w-6xl"
+        className="flex w-full max-w-6xl flex-col gap-0 overflow-hidden border-l bg-popover! p-0 backdrop-blur-none! sm:w-[calc(100%-7rem)]"
       >
         <CardHeaderBar
           card={card}

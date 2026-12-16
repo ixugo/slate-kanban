@@ -264,8 +264,8 @@ test('Markdown 图片在任务内预览，关闭预览保留原任务', async ({
   const thumb=page.getByRole('button',{name:'Example'})
   await expect.poll(async () => {
     const box = await page.locator('[data-slot=dialog-content]').first().boundingBox()
-    return box && Math.round(box.y + box.height / 2)
-  }).toBe(page.viewportSize()!.height / 2 - 15)
+    return box && [Math.round(box.x + box.width), box.y, box.height]
+  }).toEqual([page.viewportSize()!.width, 0, page.viewportSize()!.height])
   const modal=page.getByRole('dialog',{name:'Example'})
   for (const method of ['escape','backdrop','close']) {
     await thumb.click()

@@ -81,6 +81,8 @@ export function BoardToolbar({
             </Link>
           </Button>
         )}
+      </div>
+      <div onMouseDown={startWindowDrag} className="flex min-w-0 flex-1 items-start gap-3 sm:min-w-[min(100%,29rem)] sm:justify-end">
         <div
           className="flex shrink-0 rounded-full border bg-muted/50 p-0.5"
           role="group"
@@ -113,8 +115,6 @@ export function BoardToolbar({
             <span className="sr-only">{t('board.viewList')}</span>
           </button>
         </div>
-      </div>
-      <div onMouseDown={startWindowDrag} className="flex min-w-0 flex-1 items-start gap-3 sm:min-w-[min(100%,25rem)] sm:justify-end">
         <SearchBox
           ref={searchRef}
           query={query}

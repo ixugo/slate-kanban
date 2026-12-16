@@ -93,7 +93,7 @@ export function BoardCanvas({
 }: BoardCanvasProps) {
   const collapse = useCollapsedColumns(boardId, columns, reviewOnly)
   const cards = useMemo(() => [...cardsById.values()], [cardsById])
-  const baseItems = useMemo(() => buildItems(columns, cards, visibleIds), [columns, cards, visibleIds])
+  const baseItems = useMemo(() => buildItems(columns, cards, visibleIds, reviewOnly), [columns, cards, visibleIds, reviewOnly])
   const [dragItems, setDragItems] = useState<Items | null>(null)
   const [settling, setSettling] = useState<Settling | null>(null)
   const [activeId, setActiveId] = useState<number | null>(null)

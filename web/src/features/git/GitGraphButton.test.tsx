@@ -34,6 +34,8 @@ it('pushes a graph route, renders full refs and returns to the previous page', a
   expect(screen.queryByRole('menuitem', { name: 'New branch' })).toBeNull()
   await userEvent.click(screen.getByRole('menuitem', { name: 'Copy branch name' }))
   expect(writeText).toHaveBeenCalledWith(branch)
+  expect(screen.queryByText('Copied')).toBeNull()
+  expect(screen.getByRole('heading')).not.toHaveTextContent('Git Graph')
   await userEvent.click(screen.getByText('abc123de'))
   expect(writeText).toHaveBeenCalledWith('abc123def')
   expect(screen.queryByRole('dialog')).toBeNull()

@@ -197,6 +197,7 @@ export default function BoardPage() {
         ) : (
           <Suspense fallback={null}>
             <ListView
+              reviewOnly={reviewOnly}
               columns={columns}
               cards={snapshot.cards}
               visibleIds={visibleIds}
@@ -213,7 +214,7 @@ export default function BoardPage() {
           </Suspense>
         )}
         <Suspense fallback={null}>
-          <CardDialog boardId={boardId} visibleIds={visibleIds} />
+          <CardDialog reviewOnly={reviewOnly} boardId={boardId} visibleIds={visibleIds} />
         </Suspense>
         {archive.loaded && (
           <Suspense fallback={null}>

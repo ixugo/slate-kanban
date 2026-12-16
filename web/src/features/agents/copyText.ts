@@ -20,8 +20,8 @@ export async function copyText(text: string, el?: HTMLElement | null): Promise<b
 }
 
 /** 复制并在失败时弹出说明 */
-export async function copyWithToast(text: string, el: HTMLElement | null, ok: string, fail: string): Promise<void> {
+export async function copyWithToast(text: string, el: HTMLElement | null, ok: string | null, fail: string): Promise<void> {
   const done = await copyText(text, el)
-  if (done) toast.success(ok)
-  else toast.error(fail)
+  if (!done) toast.error(fail)
+  else if (ok) toast.success(ok)
 }

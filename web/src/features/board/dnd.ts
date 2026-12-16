@@ -37,10 +37,10 @@ export function compareCards(a: CardView, b: CardView): number {
  * 按列整理任务 id 的顺序。visibleIds 为 null 表示全部可见，否则只保留里面的任务（搜索时用）。
  * 属于不存在的列的任务（数据不一致时才会出现）被忽略。复杂度 O(n log n)。
  */
-export function buildItems(columns: Column[], cards: CardView[], visibleIds: ReadonlySet<number> | null): Items {
+export function buildItems(columns: Column[], cards: CardView[], visibleIds: ReadonlySet<number> | null, reviewOnly = false): Items {
   const items: Items = {}
   for (const column of columns) items[column.id] = []
-  for (const card of [...cards].sort(compareCards)) {
+  for (const card of [...cards].sort(reviewOnly ? (a, b) => a.number - b.number : compareCards)) {
     if (visibleIds && !visibleIds.has(card.id)) continue
     items[card.column_id]?.push(card.id)
   }

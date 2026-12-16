@@ -34,6 +34,7 @@ const TAGS_VISIBLE = 3
 const PRIORITY_DOT = ['', 'bg-p-low', 'bg-p-mid', 'bg-p-high'] as const
 
 interface ListViewProps {
+  reviewOnly?: boolean
   columns: Column[]
   cards: CardView[]
   /** 非 null 时只展示其中的任务 id */
@@ -79,6 +80,7 @@ function SortHeader({
 
 /** 列表视图主组件 */
 export default function ListView({
+  reviewOnly,
   columns,
   cards,
   visibleIds,
@@ -93,7 +95,9 @@ export default function ListView({
   const { lang } = useLanguage()
   const { columnName: localizeName } = useTemplateText()
   const [params] = useSearchParams()
-  const [sort, setSort] = useState<SortState>(DEFAULT_SORT)
+  const normalSort = useState<SortState>(DEFAULT_SORT)
+  const reviewSort = useState<SortState>({ key: 'key', dir: 'asc' })
+  const [sort, setSort] = reviewOnly ? reviewSort : normalSort
 
   const visible = useMemo(() => {
     const base = visibleIds === null ? cards : cards.filter((c) => visibleIds.has(c.id))

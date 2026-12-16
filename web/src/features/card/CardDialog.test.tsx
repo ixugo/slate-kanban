@@ -149,8 +149,18 @@ describe('CardDialog', () => {
     fireEvent.keyDown(dialog, keys)
     const label = decision === 'approve' ? en.delivery.approve : en.delivery.return
     const confirm = within(await screen.findByRole('dialog', { name: label }))
-    if (decision === 'return') await user.type(confirm.getByRole('textbox', { name: en.delivery.reason }), 'Fix tests')
-    await user.click(confirm.getByRole('button', { name: label }))
+    const reason = confirm.getByRole('textbox', { name: en.delivery.reason })
+    if (decision === 'return') {
+      await user.type(reason, 'Fix tests')
+      fireEvent.keyDown(reason, { key: 'Enter', metaKey: true })
+      expect(submitted).toBe(false)
+      await user.click(confirm.getByRole('button', { name: label }))
+    } else {
+      fireEvent.keyDown(reason, { ...keys, repeat: true })
+      fireEvent.keyDown(reason, { ...keys, isComposing: true })
+      expect(submitted).toBe(false)
+      fireEvent.keyDown(reason, keys)
+    }
     await screen.findByDisplayValue(second.title)
     expect(screen.getByRole('button', { name: en.card.nextCard })).toBeDisabled()
   })

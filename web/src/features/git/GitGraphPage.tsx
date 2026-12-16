@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { ArrowLeftIcon, GitBranchIcon, RefreshCwIcon, TagIcon } from 'lucide-react'
+import { ChevronLeftIcon, GitBranchIcon, RefreshCwIcon, TagIcon } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { startWindowDrag } from '@/app/windowDrag'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
@@ -21,8 +21,8 @@ type Action = 'switch' | 'create' | 'rename' | 'delete'
 interface Change { action: Action; branch: string; commit: string; current: string }
 function useGraphCopy() {
   const { t } = useTranslation()
-  return (text: string, element: HTMLElement) => {
-    void copyWithToast(text, element, t('common.copied'), t('agents.copyFailed'))
+  return (text: string, element: HTMLElement, silent = false) => {
+    void copyWithToast(text, element, silent ? null : t('common.copied'), t('agents.copyFailed'))
   }
 }
 const headers = { 'X-Slate-Desktop': 'git-graph' }
@@ -81,11 +81,11 @@ export default function GitGraphPage() {
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header onMouseDown={startWindowDrag} className="graph-toolbar flex h-[52px] shrink-0 items-center gap-3 px-4">
-        <Button variant="ghost" size="icon-sm" aria-label={t('common.back')}
+        <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={t('common.back')}
           onClick={() => location.state?.fromSlate ? navigate(-1) : navigate('/b/' + boardId)}>
-          <ArrowLeftIcon />
+          <ChevronLeftIcon />
         </Button>
-        <h1 onMouseDown={startWindowDrag} className="min-w-0 flex-1 truncate text-lg font-semibold">Git Graph · {board?.name}</h1>
+        <h1 onMouseDown={startWindowDrag} className="min-w-0 flex-1 truncate text-lg font-semibold">{board?.name}</h1>
         <Button variant="ghost" size="icon-sm" aria-label={t('gitGraph.refresh')} disabled={query.isFetching || save.isPending}
           onClick={() => { setChange(undefined); save.reset(); void query.refetch() }}>
           <RefreshCwIcon className={query.isFetching ? 'animate-spin' : ''} />
@@ -207,7 +207,7 @@ function Graph({ data, prepare, busy }: {
                 onSelect={() => prepare('delete', target.label!, target.commit)}>{t('gitGraph.delete')}</ContextMenu.Item>
               <ContextMenu.Separator className="my-1 h-px bg-border" />
             </>}
-            <ContextMenu.Item className={menuItem} onSelect={() => copy(target.label!, target.element)}>
+            <ContextMenu.Item className={menuItem} onSelect={() => copy(target.label!, target.element, target.local || target.element.title.startsWith('refs/remotes/'))}>
               {target.local || target.element.title.startsWith('refs/remotes/') ? t('gitGraph.copyBranch') : t('common.copy')}
             </ContextMenu.Item>
           </> : <ContextMenu.Item className={menuItem} disabled={busy} onSelect={() => prepare('create', '', target.commit)}>

@@ -89,10 +89,16 @@ export function CardDelivery({card,columns,events,renderCardReference,onRaw,onRe
     </div>
     <p className="text-xs text-muted-foreground">{t('delivery.reportedHint')}</p>
     {decision&&<Dialog open onOpenChange={v=>{if(!v&&!mutate.isPending)setDecision(null)}}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md" onKeyDown={event => {
+        if (decision !== 'approve' || event.key !== 'Enter' || event.ctrlKey === event.metaKey ||
+            event.altKey || event.shiftKey || event.nativeEvent.isComposing || event.defaultPrevented) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (!event.repeat && !mutate.isPending) mutate.mutate()
+      }}>
         <DialogHeader><DialogTitle>{t(decision==='approve'?'delivery.approve':'delivery.return')}</DialogTitle><DialogDescription>{t(decision==='approve'?(merging?'delivery.mergeHint':'delivery.reviewHint'):'delivery.returnHint')}</DialogDescription></DialogHeader>
         <Textarea aria-label={t('delivery.reason')} placeholder={t('delivery.reason')} value={reason} onChange={e=>setReason(e.target.value)} maxLength={1000}/>
-        <DialogFooter><Button variant="outline" onClick={()=>setDecision(null)} disabled={mutate.isPending}>{t('common.cancel')}</Button><Button disabled={mutate.isPending||(decision==='return'&&!reason.trim())} onClick={()=>mutate.mutate()}>{t(decision==='approve'?'delivery.approve':'delivery.return')}</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={()=>setDecision(null)} disabled={mutate.isPending}>{t('common.cancel')}</Button><Button aria-keyshortcuts={decision === 'approve' ? 'Meta+Enter Control+Enter' : undefined} disabled={mutate.isPending||(decision==='return'&&!reason.trim())} onClick={()=>mutate.mutate()}>{t(decision==='approve'?'delivery.approve':'delivery.return')}</Button></DialogFooter>
       </DialogContent>
     </Dialog>}
   </section>

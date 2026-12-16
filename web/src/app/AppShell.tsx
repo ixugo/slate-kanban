@@ -68,6 +68,7 @@ export function AppShell({ agents, switchingTo }: { agents?: ReactElement; switc
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 640)
   const [creating, setCreating] = useState(false)
   const { search } = useLocation()
+  const onChat = useMatch('/chat') !== null
   const onAgents = useMatch('/agents') !== null
   const boardMatch = useMatch('/b/:boardId/*')
   const boardId = parseId(boardMatch?.params.boardId)
@@ -85,7 +86,7 @@ export function AppShell({ agents, switchingTo }: { agents?: ReactElement; switc
   const toggleLabel = t(sidebarOpen ? 'nav.collapseSidebar' : 'nav.expandSidebar')
 
   return (
-    <div data-slate-workspace="" data-board-page={!native && !!boardId && !onBoardSettings} className="flex h-dvh flex-col">
+    <div data-slate-workspace="" data-inline-titlebar={!native && (onChat || (!!boardId && !onBoardSettings))} className="flex h-dvh flex-col">
       <a
         href="#main"
         className="app-skip-link sr-only z-50 rounded-full bg-background px-4 py-2 text-ui shadow-float focus:not-sr-only focus:absolute focus:top-3 focus:left-3"
