@@ -123,7 +123,9 @@ func (c *chatHistoryRecord) add(role, text string) {
 	if role == "human" {
 		role = "user"
 	}
-	if role != "user" && role != "assistant" && role != "tool" || strings.TrimSpace(text) == "" {
+	if role == "thinking" {
+		text = ""
+	} else if role != "user" && role != "assistant" && role != "tool" && role != "progress" {
 		return
 	}
 	if role == "user" {
@@ -135,7 +137,7 @@ func (c *chatHistoryRecord) add(role, text string) {
 			text = prose
 		}
 	}
-	if strings.TrimSpace(text) == "" {
+	if role != "thinking" && strings.TrimSpace(text) == "" {
 		return
 	}
 	if c.Title == "" && role == "user" {
@@ -258,8 +260,14 @@ func readNativeChat(path, host string, reader io.Reader, updated time.Time, inde
 					codexUserTitle = clipChatText(strings.Join(strings.Fields(msg), " "), 100)
 				}
 			}
+			if !indexOnly && typ == "response_item" && stringValue(payload, "type") == "reasoning" {
+				role = "thinking"
+			}
 			if typ == "response_item" && stringValue(payload, "type") == "message" {
 				role, text = stringValue(payload, "role"), chatText(payload["content"])
+				if role == "assistant" && stringValue(payload, "phase") == "commentary" {
+					role = "progress"
+				}
 				if role == "user" && codexContextMessage(text) {
 					role, text = "", ""
 				}

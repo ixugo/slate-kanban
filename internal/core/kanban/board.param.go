@@ -40,6 +40,7 @@ const (
 
 // CreateBoardInput 是创建看板的入参。
 type CreateBoardInput struct {
+	CompactTeam       bool   `json:"compact_team,omitempty"` // 研发模板仅招募一名全栈和一名测试
 	Name              string `json:"name"`
 	Slug              string `json:"slug"` // 可选，不填就按名称生成
 	Description       string `json:"description"`

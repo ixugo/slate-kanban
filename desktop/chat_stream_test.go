@@ -70,3 +70,23 @@ func TestNativeToolHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestChatActivityOmitsPrivateReasoning(t *testing.T) {
+	var events []chatMessage
+	stream := chatStream{emit: func(s string) { t.Fatal(s) }, activity: func(m chatMessage) { events = append(events, m) }}
+	stream.Write([]byte(`{"type":"item.completed","item":{"type":"reasoning","text":"private"}}
+{"type":"item.completed","item":{"type":"agent_message","phase":"commentary","text":"Checking tests"}}
+{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"Script completed"}}
+`))
+	r, err := parseNativeChat("history.jsonl", "codex", strings.NewReader(`{"type":"response_item","payload":{"type":"reasoning","text":"private"}}
+{"type":"response_item","payload":{"type":"message","phase":"commentary","role":"assistant","content":[{"type":"output_text","text":"Checking tests"}]}}
+{"type":"response_item","payload":{"type":"function_call_output","output":"Script completed"}}`), time.Now())
+	if err != nil || len(events) != 3 || len(r.Messages) != 3 {
+		t.Fatal(err, events, r.Messages)
+	}
+	for i, want := range []chatMessage{{"thinking", ""}, {"progress", "Checking tests"}, {"tool", "Script completed"}} {
+		if events[i] != want || r.Messages[i] != want {
+			t.Fatal(i, events, r.Messages)
+		}
+	}
+}

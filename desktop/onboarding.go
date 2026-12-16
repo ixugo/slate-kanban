@@ -104,6 +104,8 @@ func (d *desktopDispatch) advanceSetup(ctx context.Context, input setupAction) e
 			return errors.New("unknown project")
 		}
 	case 4:
+		next.Step = 5
+	case 5:
 		cfg.Setup = nil
 	default:
 		return errors.New("invalid step")

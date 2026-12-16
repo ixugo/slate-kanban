@@ -33,8 +33,6 @@ interface Props {
   boards: Board[]
   boardId: number
   setBoardId: (id: number) => void
-  taskMode: boolean
-  setTaskMode: (enabled: boolean) => void
   busy: boolean
   canSend: boolean
   send: () => void
@@ -150,7 +148,7 @@ export function ChatComposer(p: Props) {
     const level = levels.find(key => key === value)
     return level ? t(`chat.effortLevels.${level}`) : value
   }
-  const projectName = p.boards.find(board => board.id === p.boardId)?.name ?? t('chat.general')
+  const projectName = p.boards.find(board => board.id === p.boardId)?.name ?? t('chat.selectProject')
   const toolAvailable = p.tools.some(tool => tool.id === p.profile.host && tool.available)
   const usageLabel = p.usage
     ? (p.usage.limit ? t('chat.tokenBudget', { used: p.usage.used.toLocaleString(), limit: p.usage.limit.toLocaleString() }) : t('chat.tokensUsed', { used: p.usage.used.toLocaleString() }))
@@ -247,19 +245,16 @@ export function ChatComposer(p: Props) {
       }}/>
       <Button type="button" size="icon-sm" variant="ghost" className="rounded-full" disabled={p.busy}
         title={t('chat.attach')} aria-label={t('chat.attach')} onClick={() => picker.current?.click()}><PlusIcon className="size-5"/></Button>
-      <Button type="button" size="sm" variant={p.taskMode ? 'secondary' : 'ghost'} aria-pressed={p.taskMode}
-        className={cn('rounded-full', p.taskMode && 'bg-blue-500/12 text-blue-700 hover:bg-blue-500/20 dark:text-blue-300')}
-        disabled={p.busy} onClick={() => p.setTaskMode(!p.taskMode)}>
-        <ListChecksIcon aria-hidden />{t('chat.taskMode')}
-      </Button>
-      <Select value={String(p.boardId)} disabled={p.busy} onValueChange={value => p.setBoardId(Number(value))}>
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/10 px-2.5 py-1.5 text-ui text-blue-700 dark:text-blue-300">
+        <ListChecksIcon className="size-4" aria-hidden />{t('chat.taskMode')}
+      </span>
+      <Select value={p.boardId ? String(p.boardId) : ''} disabled={p.busy} onValueChange={value => p.setBoardId(Number(value))}>
         <SelectTrigger size="sm" aria-label={t('chat.selectProject')}
           className="max-w-48 min-w-0 justify-start gap-1.5 rounded-full border-transparent bg-transparent px-2.5 py-0 font-medium hover:bg-secondary data-[state=open]:bg-secondary [&>svg:last-child]:size-3">
           <FolderIcon className="size-3.5 text-muted-foreground" aria-hidden />
-          <SelectValue><span className="truncate">{projectName}</span></SelectValue>
+          <SelectValue placeholder={t('chat.selectProject')}><span className="truncate">{projectName}</span></SelectValue>
         </SelectTrigger>
         <SelectContent position="popper" side="top" align="start" sideOffset={8} className="w-60 max-w-[calc(100vw-24px)] border bg-popover">
-          <SelectItem value="0">{t('chat.general')}</SelectItem>
           {p.boards.map(board => <SelectItem key={board.id} value={String(board.id)}>
             <span className="min-w-0 break-words">{board.name}</span>
           </SelectItem>)}
@@ -279,7 +274,7 @@ export function ChatComposer(p: Props) {
                 </svg>
               </span>
             </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={8} className="flex-col gap-1 rounded-2xl border border-white/10 bg-[#2f2f2f] px-4 py-2.5 text-center text-ui text-white shadow-float [&_svg]:hidden">
+            <TooltipContent showArrow={false} side="top" sideOffset={8} className="flex-col gap-1 rounded-2xl border border-white/10 bg-[#2f2f2f] px-4 py-2.5 text-center text-ui text-white shadow-float">
               <span className="opacity-75">{t('chat.contextWindow')}</span>
               {remaining && <strong className="font-medium tabular-nums">{remaining}</strong>}
               <span className="tabular-nums">{p.usage?.limit

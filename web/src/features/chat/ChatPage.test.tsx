@@ -1,3 +1,5 @@
+import { Navigate, Route, Routes } from 'react-router-dom'
+import { ChatActivity } from './ChatActivity'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -36,7 +38,11 @@ function setup(route='/chat?board=1', profile={host:'',model:'',effort:''}) {
       ...((call.body as {task_board_id?:number}).task_board_id ? {tasks:[{id:4,key:'SLATE-4',board_id:1,title:'Build navigation'},{id:5,key:'SLATE-5',board_id:1,title:'Export report'}]} : {}),
     }}),
   })
-  renderApp(<ChatPage/>,{route})
+  renderApp(<Routes>
+    <Route path="/start" element={<Navigate to="/chat?board=1" state={{starter:profile,newSession:true}}/>}/>
+    <Route path="/chat" element={<ChatPage/>}/>
+    <Route path="/b/1" element={<p>First project board</p>}/>
+  </Routes>,{route})
   return api
 }
 
@@ -53,14 +59,35 @@ async function setChatModel() {
 }
 
 describe('Chat workspace',()=>{
-  it('starts new chats in task mode and allows opting out', async () => {
-    setup('/chat')
-    const toggle = await screen.findByRole('button', { name: en.chat.taskMode })
-    expect(toggle).toHaveAttribute('aria-pressed','true')
-    await userEvent.click(toggle)
-    expect(toggle).toHaveAttribute('aria-pressed','false')
-    await userEvent.click(screen.getByRole('button',{name:en.chat.new}))
-    expect(toggle).toHaveAttribute('aria-pressed','true')
+  it('never sends without a project, even through a legacy task=0 URL', async () => {
+    const api=setup('/chat?task=0', {host:'codex',model:'model-test',effort:''})
+    const prompt = await screen.findByRole('textbox',{name:en.chat.prompt})
+    await userEvent.type(prompt,'Build a form{Enter}')
+    expect(screen.getByRole('button',{name:en.chat.send})).toBeDisabled()
+    expect(api.count('POST /chat-bridge')).toBe(0)
+    await selectOption(en.chat.selectProject,'Slate')
+    await userEvent.click(screen.getByRole('button',{name:en.chat.send}))
+    await waitFor(()=>expect(api.calls.find(c=>c.method==='POST')?.body).toMatchObject({task_board_id:1}))
+  })
+
+  it('returns to the first board only when onboarding creates a card', async () => {
+    setup('/start', {host:'codex',model:'model-test',effort:''})
+    await screen.findByText(en.setup.compose)
+    await userEvent.type(screen.getByRole('textbox',{name:en.chat.prompt}),'Build a form')
+    await userEvent.click(screen.getByRole('button',{name:en.chat.send}))
+    await screen.findByText('First project board')
+  })
+
+  it('collapses script metadata and preserves the raw result on demand',async()=>{
+    const raw='Script completed\nWall time 0.2 seconds\nOutput:\n{"exit_code":0,"output":"hello"}'
+    renderApp(<ChatActivity message={{role:'tool',text:raw}}/>)
+    const summary=screen.getByText(en.chat.script)
+    const details=summary.closest('details')!
+    expect(details.open).toBe(false)
+    expect(details).toHaveTextContent('0.2s · exit 0')
+    await userEvent.click(summary)
+    expect(details.open).toBe(true)
+    expect(details.querySelector('pre')?.textContent).toBe(raw)
   })
 
   it('limits pasted files, allows attachment-only turns and preserves the draft after failure', async () => {
@@ -159,7 +186,7 @@ describe('Chat workspace',()=>{
     const api=setup('/chat?board=1&task=1')
     await screen.findByRole('button',{name:/Discuss navigation/})
     await waitFor(() => expect(screen.getByRole('combobox',{name:en.chat.selectProject})).toHaveTextContent('Slate'))
-    expect(screen.getByRole('button',{name:en.chat.taskMode})).toHaveAttribute('aria-pressed','true')
+    expect(screen.getByText(en.chat.taskMode)).toBeVisible()
     expect(screen.queryByRole('button',{name:en.chat.generate})).not.toBeInTheDocument()
     const input=screen.getByRole('textbox',{name:en.chat.prompt})
     await userEvent.type(input,'/des')

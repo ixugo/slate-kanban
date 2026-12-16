@@ -3,7 +3,10 @@ import type { Messages } from './en'
 
 export const ja: Messages = {
   setup: {
-    compose: '下に要件を入力して送信すると、Agent がプロジェクトを確認し、チャットでタスクを作成します。',
+    recruit: 'フルスタックをもう一人採用',
+    grow: '開発プロジェクトはフルスタックとテスト担当が一人ずつです。もう一人選ぶと独立したタスクを並行処理できます。',
+    compose: '最初のタスクと受け入れ条件を入力してください。作成後は未着手に追加され、自動的にボードに戻ります。',
+    track: 'ここで進捗を確認できます。左下の Agent 割り当てを有効にすると、空いているエンジニアが対象のタスクを取得します。',
     soul: 'Agent に魂を吹き込む',
     team: 'ツールとモデルを選び、フルスタック4名とテスト2名に適用します。後から個別に変更できます。',
     apply: '6名に適用',
@@ -13,7 +16,7 @@ export const ja: Messages = {
     chat: 'チャットでタスクを作成',
     task: '下の ＋ でチャットを開きます。プロジェクトとタスクモードは選択済みです。要件を入力すると Agent が調査し、確認後にカードを作成します。次回はプロジェクト名の横の ＋ を使います。',
     skip: 'スキップ',
-    offline: 'ツールが見つかりません。モデル ID を入力し、インストール後に自動実行を有効にできます。',
+    offline: 'ツールが見つかりません。インストール先、実行権限と必要な Node.js を確認してください。自動で再検出します。',
   },
   gitGraph: {
     copyBranch: 'ブランチ名をコピー',
@@ -212,6 +215,10 @@ export const ja: Messages = {
     fullDescription: "完全な説明と編集",
   },
   chat: {
+    thinking: "思考中…",
+    thought: "思考",
+    script: "スクリプト実行完了",
+    toolOutput: "ツール出力",
     taskMode: "タスクカード",
     boardShortcut: "チャットでタスクカードを作成",
     taskProjectRequired: "プロジェクトを選択するとタスクカードを作成できます。",
@@ -241,7 +248,7 @@ export const ja: Messages = {
     title: "チャットワークスペース",
     desktopOnly: "Slate デスクトップでローカル履歴とインストール済みAgentを利用できます。",
     history: "会話履歴",
-    new: "新規チャット",
+    new: "新しいチャット",
     historyTool: "履歴の取得元",
     allTools: "すべてのAgent",
     searchHistory: "会話を検索",
@@ -250,13 +257,13 @@ export const ja: Messages = {
     earlier: "以前のメッセージを表示",
     general: "プロジェクトなし",
     sessionMissing: "この端末では会話を読み込めません。",
-    welcome: "何を作りたいですか？",
+    welcome: "どのようなタスクを作成しますか？",
     welcomeHint: "使い慣れた AI Agentで要件を話し合い、タスクを確認して作成します。",
     you: "あなた",
     readOnlyHistory: "選択したAgentでこの会話は再開できません。",
     handoff: "選択したAgentに引き継ぐ",
     handoffHint: "新規会話に渡すコンテキストを確認・編集",
-    prompt: "アイデアを入力…",
+    prompt: "タスクの内容を入力…",
     tool: "Agent",
     unavailable: "利用不可",
     model: "モデル",
@@ -1081,8 +1088,9 @@ export const ja: Messages = {
     methods: {
       title: '接続方法',
       number: '方法 {{number}}',
-      prompt: 'プロンプトで接続',
-      manual: '手動で設定',
+      prompt: 'MCP 接続',
+      manual: '手動コマンド',
+      dispatchHint: '有効にすると、Slate が対象のタスクを自動取得し、エンジニアに設定されたローカルツールで開発・レビュー・納品を行います。',
       desktop: 'Agent 割り当て',
     },
     cultivate: {

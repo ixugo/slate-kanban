@@ -219,12 +219,18 @@ test('native chat scrolls through all skills and edits the selected name inline'
   await input.press('Escape')
 })
 
-test('native chat persists a conversation and resumes the same thread after reload',async({page})=>{
-  await page.goto('/chat')
-  const taskMode=page.getByRole('button',{name:en.chat.taskMode,exact:true})
-  await expect(taskMode).toHaveAttribute('aria-pressed','true')
-  await taskMode.click()
-  await expect(taskMode).toHaveAttribute('aria-pressed','false')
+test('native chat persists a conversation and resumes the same thread after reload',async({page,request})=>{
+  const board=await json<{id:number}>(await request.post('/api/v1/boards',{data:{name:'Chat project',slug:'CHATPROJ',template:'dev',locale:'en'}}))
+  await page.goto('/chat?board='+board.id)
+  const grip=page.getByRole('separator',{name:en.chat.history})
+  const box=(await grip.boundingBox())!
+  await page.mouse.move(box.x+4,box.y+100)
+  await page.mouse.down()
+  await page.mouse.move(box.x+64,box.y+100,{steps:5})
+  await page.mouse.up()
+  await expect(grip).toHaveAttribute('aria-valuenow','300')
+  await page.reload()
+  await expect(grip).toHaveAttribute('aria-valuenow','300')
   const prompt=page.getByRole('textbox',{name:en.chat.prompt})
   const send=page.getByRole('button',{name:en.chat.send})
   async function selectChatModel() {
@@ -298,14 +304,34 @@ test('native chat persists a conversation and resumes the same thread after relo
   await expect(send).toBeEnabled()
   await send.click()
   await expect(page.locator('strong').filter({hasText:'正在读取项目文件'})).toBeVisible()
-  await expect(page.locator('code').filter({hasText:'native stdout 中文'})).toBeVisible()
+  const toolOutput = page.locator('details').filter({hasText:'native stdout 中文'})
+  await expect(toolOutput.locator('pre')).toBeHidden()
+  await toolOutput.locator('summary').click()
+  await expect(toolOutput.locator('pre')).toBeVisible()
   await expect(page.getByRole('button', {name: en.chat.stop,exact:true})).toBeVisible()
   writeFileSync(join(root, 'stream-read'), 'ok')
   await expect(page.getByText('Fixture continue conversation',{exact:true})).toBeVisible()
   await expect(page.getByText('Fixture native chat answer',{exact:true})).toHaveCount(2)
   expect(new URL(page.url()).searchParams.get('session')).toBe(session)
   await page.reload()
-  await expect(page.locator('code').filter({hasText:'native stdout 中文'})).toHaveCount(1)
+  await expect(toolOutput).toHaveCount(1)
+  await expect(toolOutput.locator('pre')).toBeHidden()
+})
+
+test('first project chat creates in To do and returns to the live board', async ({page,request})=>{
+  const board=await json<{id:number;columns:{id:number}[]}>(await request.post('/api/v1/boards',{data:{name:'First project',slug:'STARTCHAT',template:'dev',locale:'en'}}))
+  await page.addInitScript(()=>{
+    if (location.pathname === '/chat') history.replaceState({usr:{newSession:true,starter:{host:'codex',model:'fixture-model',effort:''}},key:'start',idx:0},'')
+  })
+  await page.goto('/chat?board='+board.id+'&task=1')
+  await expect(page.getByText(en.setup.compose)).toBeVisible()
+  await page.getByRole('textbox',{name:en.chat.prompt}).fill('Fixture first card')
+  await page.getByRole('button',{name:en.chat.send}).click()
+  await expect(page).toHaveURL(new RegExp('/b/'+board.id+'$'))
+  await expect(page.getByText(en.setup.track)).toBeVisible()
+  await expect(page.getByText('First guided task',{exact:true})).toBeVisible()
+  const snapshot=await json<{cards:{column_id:number}[]}>(await request.get('/api/v1/boards/'+board.id+'/snapshot'))
+  expect(snapshot.cards.map(card=>card.column_id)).toEqual([board.columns[1].id])
 })
 
 test('update timeout unblocks the real dialog and stops further restart probes',async({page})=>{

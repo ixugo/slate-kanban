@@ -116,7 +116,7 @@ func prepareChatCard(request chatTaskRequest, source string) (chatCardArguments,
 	return chatCardArguments{Title: request.Title, Description: description.String(), Risk: request.Risk}, nil
 }
 
-func createChatTasks(ctx context.Context, create chatCardCreator, boardID int64, source, nonce, payload string) ([]chatCreatedTask, error) {
+func createChatTasks(ctx context.Context, core dispatchCore, create chatCardCreator, boardID int64, source, nonce, payload string) ([]chatCreatedTask, error) {
 	requests, err := decodeChatTasks(payload)
 	if err != nil {
 		return nil, err
@@ -140,9 +140,19 @@ func createChatTasks(ctx context.Context, create chatCardCreator, boardID int64,
 			return nil, fmt.Errorf("task %d: %w", i+1, err)
 		}
 	}
+	// Resolve the live workflow after the model finishes. Create in To do
+	// atomically, so there is no inbox card to strand if a second write fails.
+	board, err := core.BoardSnapshot(ctx, boardID)
+	if err != nil {
+		return nil, err
+	}
+	flow, err := templateFlow(board.Columns)
+	if err != nil || flow.todo <= 0 {
+		return nil, errors.New("cannot identify the To do queue: select a development board with a valid workflow")
+	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "slate-chat-tasks", Version: "1"}, nil)
 	mcp.AddTool(server, &mcp.Tool{Name: "create_card", Description: "Create a task in the selected Slate project"}, func(ctx context.Context, _ *mcp.CallToolRequest, in chatCardArguments) (*mcp.CallToolResult, chatCreatedTask, error) {
-		card, err := create(ctx, kanban.Actor{Kind: kanban.ActorHuman, Name: "Slate Chat"}, boardID, kanban.CreateCardInput{Title: in.Title, Description: in.Description, Risk: in.Risk, WaitsOn: in.WaitsOn, Top: true})
+		card, err := create(ctx, kanban.Actor{Kind: kanban.ActorHuman, Name: "Slate Chat"}, boardID, kanban.CreateCardInput{ColumnID: flow.todo, Title: in.Title, Description: in.Description, Risk: in.Risk, WaitsOn: in.WaitsOn, Top: true})
 		if err != nil {
 			return nil, chatCreatedTask{}, err
 		}

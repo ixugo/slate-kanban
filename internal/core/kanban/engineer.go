@@ -378,12 +378,15 @@ func (u *unit) joinStarters(ctx context.Context, boardID int64, starters []Proje
 	return team, nil
 }
 
-// seedEngineers 按模板为新看板组建起步团队：研发模板 2 个全栈加 1 个测试，
+// seedEngineers 按模板为新看板组建起步团队：研发模板 1 或 2 个全栈加 1 个测试，
 // 简单模板只有 2 个全栈（没有审查列），empty 模板没有。
-func (u *unit) seedEngineers(ctx context.Context, boardID int64, template string) ([]*Engineer, error) {
+func (u *unit) seedEngineers(ctx context.Context, boardID int64, template string, compact bool) ([]*Engineer, error) {
 	texts := seedEngineerTexts
 	starters := make([]ProjectTemplateEngineer, 0, len(engineerSeeds[template]))
 	for _, seed := range engineerSeeds[template] {
+		if compact && template == TemplateDev && seed == seedDev2 {
+			continue
+		}
 		starters = append(starters, ProjectTemplateEngineer{Name: texts[seed].Name, Kind: engineerSeedKinds[seed], Prompt: texts[seed].Prompt})
 	}
 	return u.joinStarters(ctx, boardID, starters)

@@ -107,7 +107,7 @@ func (c Core) createBoardOnce(ctx context.Context, actor Actor, in CreateBoardIn
 				return err
 			}
 			b.Tags = tags
-			engineers, err = u.seedEngineers(ctx, b.ID, in.Template)
+			engineers, err = u.seedEngineers(ctx, b.ID, in.Template, in.CompactTeam)
 			if err != nil {
 				return err
 			}

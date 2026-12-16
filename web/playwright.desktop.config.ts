@@ -12,7 +12,7 @@ process.env.SLATE_DESKTOP_E2E_PORT ||= '18774'
 const baseURL = 'http://127.0.0.1:' + process.env.SLATE_DESKTOP_E2E_PORT
 export default defineConfig({
   testDir: './e2e',
-  testMatch: 'desktop-dispatch.e2e.ts',
+  testMatch: process.env.SLATE_DESKTOP_E2E_SETUP === '1' ? 'desktop-setup.e2e.ts' : 'desktop-dispatch.e2e.ts',
   workers: 1,
   fullyParallel: false,
   retries: 0,

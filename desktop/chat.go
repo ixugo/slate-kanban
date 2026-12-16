@@ -98,6 +98,7 @@ func chatPageOffset(r *http.Request) int {
 
 type chatTurn struct {
 	emit        func(string)
+	activity    func(chatMessage)
 	files       []chatAttachment
 	Profile     dispatchProfile `json:"profile"`
 	SourceID    string          `json:"source_id"`
@@ -332,7 +333,7 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		out = newDispatchOutput()
 		stderr := newDispatchOutput()
 		cmd.Stdout = out
-		live := chatStream{emit: input.emit, task: input.TaskBoardID != 0}
+		live := chatStream{emit: input.emit, activity: input.activity, task: input.TaskBoardID != 0}
 		if input.emit != nil {
 			cmd.Stdout = io.MultiWriter(out, &live)
 		}
@@ -390,7 +391,7 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		prose, payload := splitChatTaskReply(reply)
 		result.Reply = prose
 		if payload != "" {
-			result.Tasks, err = createChatTasks(ctx, b.createTask, input.TaskBoardID, input.Profile.Host+"/"+result.ID, taskNonce, payload)
+			result.Tasks, err = createChatTasks(ctx, b.core, b.createTask, input.TaskBoardID, input.Profile.Host+"/"+result.ID, taskNonce, payload)
 			if err != nil {
 				result.TaskError = err.Error()
 			}
@@ -519,6 +520,10 @@ func (b *chatBridge) wrap(origin string, next http.Handler) http.Handler {
 			}
 			if readChatTurn(w, r, &input, dir) != nil {
 				http.Error(w, "Invalid conversation request", 400)
+				return
+			}
+			if input.TaskBoardID <= 0 {
+				http.Error(w, "Select a project to create task cards.", http.StatusBadRequest)
 				return
 			}
 			if r.Header.Get("Accept") == "application/x-ndjson" {

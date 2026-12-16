@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from 'react'
 import { Switch } from '@/components/ui/switch'
 import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
-import { useDispatchSettings } from './useDispatchSettings'
+import { useDispatchSettings, type DispatchSettings } from './useDispatchSettings'
 import { Badge } from '@/components/ui/badge'
 import { useTranslation } from '@/i18n/react'
 import { dispatchErrorText, useDispatchLabels } from './dispatchLabels'
@@ -15,9 +15,16 @@ export function DispatchAvailability({ available }: { available: boolean }) {
 const Onboarding = lazy(() => import('./Onboarding'))
 
 export function DispatchSidebar() {
+  const settings = useDispatchSettings(useDesktopDispatch())
+  return <>
+    {settings.state?.config.setup && <Suspense fallback={null}><Onboarding settings={settings} progress={settings.state.config.setup} /></Suspense>}
+    <DispatchToggle settings={settings}/>
+  </>
+}
+
+export function DispatchToggle({settings}: {settings: DispatchSettings}) {
   const { t } = useTranslation()
   const label = useDispatchLabels()
-  const settings = useDispatchSettings(useDesktopDispatch())
   const { state, pending } = settings
   const [problem, setProblem] = useState('')
   if (!settings.bridge) return null
@@ -31,7 +38,6 @@ export function DispatchSidebar() {
     }
   }
   return <>
-    {state?.config.setup && <Suspense fallback={null}><Onboarding settings={settings} progress={state.config.setup} /></Suspense>}
     <label className="flex items-center justify-between gap-2 px-3 py-2 text-ui font-medium">
       {t('agents.methods.desktop')}
       <Switch size="sm" checked={state?.config.enabled ?? false} onCheckedChange={toggle}

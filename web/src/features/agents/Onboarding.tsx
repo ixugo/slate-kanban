@@ -1,3 +1,7 @@
+import { useQuery } from '@tanstack/react-query'
+import { getSnapshot } from '@/lib/api/endpoints'
+import { queryKeys } from '@/lib/queryKeys'
+import { useTeamMutations } from '@/features/engineers/useEngineers'
 import { useState } from 'react'
 import { MessageSquarePlusIcon, SparklesIcon } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
@@ -20,7 +24,14 @@ export default function Onboarding({ settings, progress }: {
   const [problem, setProblem] = useState('')
   const [created, setCreated] = useState<number>()
   const { step, board } = progress
-  const { state, bridge, pending } = settings
+  const { state, bridge } = settings
+  const team = useQuery({
+    queryKey: queryKeys.board(board ?? 0),
+    queryFn: ({signal}) => getSnapshot(board!, signal),
+    enabled: step === 4 && !!board,
+  })
+  const { recruit } = useTeamMutations(board ?? 0)
+  const pending = settings.pending || recruit.isPending
   if (!state || !bridge) return null
   const starter = state.config.profiles[progress.ids[0]]
   const host = state.hosts.find(h => h.id === profile.host)
@@ -29,13 +40,13 @@ export default function Onboarding({ settings, progress }: {
     setProblem('')
     try {
       await settings.advance({ step, ...action })
-      if (destination) navigate(destination, step === 4 ? { state: { newSession: true, starter } } : undefined)
+      if (destination) navigate(destination, step === 5 ? { state: { newSession: true, starter } } : undefined)
     } catch (error) {
       setProblem(dispatchErrorText(error, labels))
     }
   }
-  const titles = [t('setup.soul'), t('setup.enable'), t('boards.create.title'), t('setup.chat')]
-  const hints = [t('setup.team'), t('setup.auto'), t('setup.project'), t('setup.task')]
+  const titles = [t('setup.soul'), t('setup.enable'), t('boards.create.title'), t('setup.recruit'), t('setup.chat')]
+  const hints = [t('setup.team'), t('setup.auto'), t('setup.project'), t('setup.grow'), t('setup.task')]
   const enter = (id: number) => {
     setCreated(id)
     void advance({ board: id }, '/b/' + id)
@@ -46,9 +57,9 @@ export default function Onboarding({ settings, progress }: {
         onInteractOutside={event => event.preventDefault()} onEscapeKeyDown={event => event.preventDefault()}>
         <div className="flex items-center gap-3 text-sm font-medium text-muted-foreground">
           <SparklesIcon className="size-4" /> Slate
-          <div className="ml-auto flex gap-1" aria-hidden>{[1,2,3,4].map(i =>
+          <div className="ml-auto flex gap-1" aria-hidden>{[1,2,3,4,5].map(i =>
             <div key={i} className={'h-1 w-6 rounded-full ' + (i <= step ? 'bg-primary' : 'bg-muted')} />)}</div>
-          {step} / 4
+          {step} / 5
         </div>
         <div className="space-y-2">
           <DialogTitle>{titles[step-1]}</DialogTitle>
@@ -62,6 +73,18 @@ export default function Onboarding({ settings, progress }: {
         </>}
         {step === 2 && !available && <p className="text-xs text-muted-foreground">{labels.errorHost}</p>}
         {step === 3 && !created && <fieldset disabled={pending}><CreateBoardForm onDone={() => void advance()} onCreated={enter} /></fieldset>}
+        {step === 4 && <div className="space-y-3">
+          {team.isError && <Button variant="outline" onClick={() => void team.refetch()}>{t('common.retry')}</Button>}
+          {team.data && <>
+            <p className="text-sm">{team.data.engineers.map(e => e.name + ' · ' + (e.kind === 'review' ? t('settings.engineers.kindReview') : t('settings.engineers.kindDev'))).join('、')}</p>
+            {team.data.engineers.filter(e => e.kind === 'dev').length < 2 &&
+              state.engineers.filter(e => e.kind === 'dev' && progress.ids.includes(e.id) && !team.data.engineers.some(m => m.id === e.id)).map(e =>
+                <Button key={e.id} className="w-full" variant="outline" disabled={pending}
+                  onClick={() => recruit.mutate(e.id, {onSuccess: () => void advance()})}>
+                  + {e.name} · {t('settings.engineers.kindDev')}
+                </Button>)}
+          </>}
+        </div>}
         {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
         <div className="flex justify-end gap-2">
           {step > 1 && (step !== 3 || created) && <Button variant="ghost" disabled={pending} onClick={() => void advance()}>{t('setup.skip')}</Button>}
@@ -69,7 +92,7 @@ export default function Onboarding({ settings, progress }: {
             onClick={() => void advance({ profile })}>{t('setup.apply')}</Button>}
           {step === 2 && <Button disabled={pending || !available} onClick={() => void advance({ enable: true })}>{t('setup.enable')}</Button>}
           {step === 3 && created && <Button disabled={pending} onClick={() => enter(created)}>{t('common.retry')}</Button>}
-          {step === 4 && <Button disabled={pending} onClick={() => void advance({}, '/chat?board=' + board + '&task=1')}>
+          {step === 5 && <Button disabled={pending} onClick={() => void advance({}, '/chat?board=' + board + '&task=1')}>
             <MessageSquarePlusIcon />{t('setup.chat')}
           </Button>}
         </div>

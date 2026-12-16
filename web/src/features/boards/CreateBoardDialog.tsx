@@ -38,7 +38,7 @@ export function CreateBoardForm({ onDone, onCreated }: FormProps) {
   const [description, setDescription] = useState('')
   const projectPath = useProjectPath('', { required: isDesktopApp() })
   const [template, setTemplate] = useState('dev')
-  const templates = useQuery({ queryKey: ['project-templates'], queryFn: ({ signal }) => listProjectTemplates(signal) })
+  const templates = useQuery({ queryKey: ['project-templates'], enabled: !onCreated, queryFn: ({ signal }) => listProjectTemplates(signal) })
   const [errors, setErrors] = useState<BoardFormErrors>({})
 
   const submit = async (e: FormEvent) => {
@@ -53,7 +53,7 @@ export function CreateBoardForm({ onDone, onCreated }: FormProps) {
         description: description || undefined,
         project_path: projectPath.trimmed || undefined,
         ...(template === 'dev' || template === 'empty'
-          ? { template, locale: lang }
+          ? { template, locale: lang, ...(template === 'dev' && { compact_team: true }) }
           : { project_template_id: Number(template) }),
       },
       {
@@ -135,7 +135,7 @@ export function CreateBoardForm({ onDone, onCreated }: FormProps) {
         />
       </div>
 
-      <div className="space-y-1.5">
+      {!onCreated && <div className="space-y-1.5">
         <Label htmlFor="board-template">{t('boards.create.template')}</Label>
         <select
           id="board-template"
@@ -149,7 +149,7 @@ export function CreateBoardForm({ onDone, onCreated }: FormProps) {
             <option key={tpl.id} value={tpl.id}>{tpl.name}</option>
           ))}
         </select>
-      </div>
+      </div>}
 
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onDone}>

@@ -14,7 +14,7 @@ export interface ChatHistoryItem {
   task_key?:string
   task_phase?:string
 }
-export interface ChatMessage { role: 'user' | 'assistant' | 'tool'; text: string }
+export interface ChatMessage { role: 'user' | 'assistant' | 'tool' | 'thinking' | 'progress'; text: string }
 export interface ChatHistoryPage { items: ChatHistoryItem[]; more: boolean }
 export interface ChatUsage { used: number; limit?: number }
 export interface ChatSkill { name: string; description?: string; source: 'agents' | 'claude' | 'codex' }
@@ -31,7 +31,7 @@ export class ChatToolError extends Error {
   }
 }
 
-async function readTurnStream<T>(body: ReadableStream<Uint8Array>, output: (text: string) => void): Promise<T> {
+async function readTurnStream<T>(body: ReadableStream<Uint8Array>, output: (text: string, role?: ChatMessage['role']) => void): Promise<T> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
   let pending = ''
@@ -45,6 +45,7 @@ async function readTurnStream<T>(body: ReadableStream<Uint8Array>, output: (text
         if (!line) continue
         const entry = JSON.parse(line)
         if (typeof entry === 'string') output(entry)
+        else if (entry.role === 'tool' || entry.role === 'thinking' || entry.role === 'progress') output(entry.text, entry.role)
         else if (entry.detail) {
           if (entry.hint) throw new ChatToolError(entry.detail, entry.hint)
           throw new Error(entry.detail)
@@ -57,7 +58,7 @@ async function readTurnStream<T>(body: ReadableStream<Uint8Array>, output: (text
   }
 }
 
-async function request<T>(bridge: string, params: Record<string, string>, signal?: AbortSignal, body?: object, method = body ? 'POST' : 'GET', output?: (text: string) => void) {
+async function request<T>(bridge: string, params: Record<string, string>, signal?: AbortSignal, body?: object, method = body ? 'POST' : 'GET', output?: (text: string, role?: ChatMessage['role']) => void) {
   const url = new URL(bridge, window.location.origin)
   Object.entries(params).forEach(([k,v]) => url.searchParams.set(k,v))
   const response = await fetch(url, {
@@ -88,7 +89,7 @@ export const chatHistory = (bridge: string, host: string, search: string, offset
   request<ChatHistoryPage>(bridge, { action: 'history', host, search, offset: String(offset), directory, refresh:refresh?'1':'0' }, signal)
 export const chatMessages = (bridge: string, id: string, offset: number, signal?: AbortSignal) =>
   request<ChatMessagesPage>(bridge, { action: 'messages', id, offset: String(offset) }, signal)
-export const chatTurn = async (bridge: string, profile: DispatchProfile, source_id: string, directory: string, prompt: string, signal: AbortSignal, options?: { skills?: string[]; task_board_id?: number }, files: File[] = [], output?: (text: string) => void) => {
+export const chatTurn = async (bridge: string, profile: DispatchProfile, source_id: string, directory: string, prompt: string, signal: AbortSignal, options?: { skills?: string[]; task_board_id?: number }, files: File[] = [], output?: (text: string, role?: ChatMessage['role']) => void) => {
   const turn = {profile,source_id,directory,prompt,...options}
   const body = files.length ? attachmentBody(turn, files) : turn
   return request<ChatTurnResult>(bridge, {}, signal, body, 'POST', output)

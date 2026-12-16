@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// Each line is either verbatim display text or the final turn result/error.
+// Lines carry assistant text, typed activity or the final turn result/error.
 // Keep JSON protocol metadata, reasoning and echoed user input out of the UI.
 func (b *chatBridge) streamTurn(w http.ResponseWriter, r *http.Request, input chatTurn) {
 	ctx, cancel := context.WithCancel(r.Context())
@@ -17,11 +17,13 @@ func (b *chatBridge) streamTurn(w http.ResponseWriter, r *http.Request, input ch
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	enc := json.NewEncoder(w)
 	ctl := http.NewResponseController(w)
-	input.emit = func(text string) {
+	send := func(text any) {
 		if ctx.Err() == nil && (enc.Encode(text) != nil || ctl.Flush() != nil) {
 			cancel()
 		}
 	}
+	input.emit = func(text string) { send(text) }
+	input.activity = func(event chatMessage) { send(event) }
 	result, err := b.run(ctx, input)
 	if ctx.Err() != nil {
 		return
@@ -38,14 +40,15 @@ func (b *chatBridge) streamTurn(w http.ResponseWriter, r *http.Request, input ch
 }
 
 type chatStream struct {
-	emit    func(string)
-	pending []byte
-	discard bool
-	task    bool
-	held    string
-	hidden  bool
-	partial bool
-	wrote   bool
+	emit     func(string)
+	activity func(chatMessage)
+	pending  []byte
+	discard  bool
+	task     bool
+	held     string
+	hidden   bool
+	partial  bool
+	wrote    bool
 }
 
 func (s *chatStream) Write(p []byte) (int, error) {
@@ -120,21 +123,37 @@ func (s *chatStream) end(text string) {
 	s.partial = false
 }
 
+func (s *chatStream) showActivity(role, text string) {
+	if s.activity == nil {
+		s.text(text, false)
+		return
+	}
+	if !s.hidden && (text != "" || role == "thinking") {
+		s.activity(chatMessage{Role: role, Text: text})
+	}
+}
+
 func (s *chatStream) event(row map[string]any) {
 	item := mapValue(row, "item")
 	switch stringValue(row, "type") {
 	case "item.started":
 		if stringValue(item, "type") == "command_execution" {
-			s.text(stringValue(item, "command"), false)
+			s.showActivity("tool", stringValue(item, "command"))
 		}
 	case "item.completed":
 		switch stringValue(item, "type") {
+		case "reasoning":
+			s.showActivity("thinking", "")
 		case "agent_message":
-			s.text(stringValue(item, "text"), false)
+			if stringValue(item, "phase") == "commentary" {
+				s.showActivity("progress", stringValue(item, "text"))
+			} else {
+				s.text(stringValue(item, "text"), false)
+			}
 		case "command_execution":
-			s.text(stringValue(item, "aggregated_output"), false)
+			s.showActivity("tool", stringValue(item, "aggregated_output"))
 		case "mcp_tool_call":
-			s.text(chatText(mapValue(item, "result")["content"]), false)
+			s.showActivity("tool", chatText(mapValue(item, "result")["content"]))
 		}
 	case "stream_event": // Claude Code
 		delta := mapValue(mapValue(row, "event"), "delta")
@@ -147,14 +166,14 @@ func (s *chatStream) event(row map[string]any) {
 		for _, part := range listValue(mapValue(row, "message"), "content") {
 			block, _ := part.(map[string]any)
 			if stringValue(block, "type") == "tool_use" {
-				s.text(toolInputText(mapValue(block, "input")), false)
+				s.showActivity("tool", toolInputText(mapValue(block, "input")))
 			}
 		}
 	case "user":
 		for _, part := range listValue(mapValue(row, "message"), "content") {
 			block, _ := part.(map[string]any)
 			if stringValue(block, "type") == "tool_result" {
-				s.text(chatText(block["content"]), false)
+				s.showActivity("tool", chatText(block["content"]))
 			}
 		}
 	case "message_update": // Pi and Oh My Pi
@@ -168,9 +187,9 @@ func (s *chatStream) event(row map[string]any) {
 			s.end(chatText(msg["content"]))
 		}
 	case "tool_execution_start":
-		s.text(toolInputText(mapValue(row, "args")), false)
+		s.showActivity("tool", toolInputText(mapValue(row, "args")))
 	case "tool_execution_end":
-		s.text(chatText(mapValue(row, "result")["content"]), false)
+		s.showActivity("tool", chatText(mapValue(row, "result")["content"]))
 	}
 }
 

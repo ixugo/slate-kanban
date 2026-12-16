@@ -46,7 +46,7 @@ func TestOnboardingPersistsAndRejectsStaleChanges(t *testing.T) {
 			t.Fatal(id)
 		}
 	}
-	for _, a := range []setupAction{{Step: 2}, {Step: 3, Board: board.ID}, {Step: 4}} {
+	for _, a := range []setupAction{{Step: 2}, {Step: 3, Board: board.ID}, {Step: 4}, {Step: 5}} {
 		if err := d.advanceSetup(t.Context(), a); err != nil {
 			t.Fatal(err)
 		}

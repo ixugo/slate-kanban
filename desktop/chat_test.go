@@ -316,3 +316,19 @@ func TestRemovedWebChatSourcesAreNotReadOrDeleted(t *testing.T) {
 		t.Fatalf("existing user export should remain untouched: %v", err)
 	}
 }
+
+func TestChatRequiresBoardBeforeOpeningStream(t *testing.T) {
+	b := &chatBridge{path: "/private", ctx: t.Context()}
+	h := b.wrap("http://localhost", http.NotFoundHandler())
+	r := httptest.NewRequest("POST", "http://localhost/private", strings.NewReader(`{"prompt":"create a card","directory":"/tmp"}`))
+	r.RemoteAddr = "127.0.0.1:9999"
+	r.Header.Set("Origin", "http://localhost")
+	r.Header.Set("X-Slate-Desktop", "chat")
+	r.Header.Set("Accept", "application/x-ndjson")
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "Select a project") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}

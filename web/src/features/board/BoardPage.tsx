@@ -1,7 +1,7 @@
 // 看板页：工具栏、搜索与筛选、列画布、任务弹窗与实时同步。
 
 import { lazy, Suspense, useCallback, useMemo, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useLocation, useParams } from 'react-router-dom'
 import { useTranslation } from '@/i18n/react'
 import { ApiError } from '@/lib/api/client'
 import { Button } from '@/components/ui/button'
@@ -40,6 +40,8 @@ export default function BoardPage() {
   const { t } = useTranslation()
   const { boardId: rawId } = useParams()
   const boardId = parseId(rawId)
+  const { state } = useLocation()
+  const [dismissed, setDismissed] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
   const [gone, setGone] = useState(false)
   const [addColumnId, setAddColumnId] = useState<number | null>(null)
@@ -51,6 +53,7 @@ export default function BoardPage() {
 
   const { data: snapshot, error, isPending, refetch } = useBoardSnapshot(boardId)
   const { columns, cardsById } = useBoardView(snapshot)
+  const firstTask = !dismissed && state?.firstTask ? cardsById.get(state.firstTask) : undefined
   const { filters, setFilters, clear: clearFilters } = useBoardFilters(boardId)
   const filterTerms = useMemo(() => buildFilterTerms(filters), [filters])
   const filterCount = countFilters(filters)
@@ -173,6 +176,11 @@ export default function BoardPage() {
           onActivityOpen={() => setActivity({ open: true, loaded: true })}
           onArchiveOpen={() => setArchive({ open: true, loaded: true })}
         />
+        {firstTask && <div className="mx-4 mb-3 flex items-center gap-3 rounded-xl bg-muted px-4 py-2 text-ui" role="status">
+          <Link className="font-medium underline" to={'?card='+firstTask.id}>{firstTask.key}</Link>
+          <span className="flex-1">{t('setup.track')}</span>
+          <Button size="sm" variant="ghost" onClick={()=>setDismissed(true)}>{t('common.close')}</Button>
+        </div>}
         <ActiveFilters filters={filters} columns={columns} onChange={setFilters} />
         {viewMode === 'board' && dragDisabled && (
           <p className="border-b bg-muted/40 px-3 py-1 text-center text-[11px] text-muted-foreground">{t('board.dragDisabledFilters')}</p>

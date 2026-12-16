@@ -1,4 +1,4 @@
-// Agent 接入页：提示词和手动接入。
+// Agent 接入页：桌面调度、MCP 和手动命令。
 
 import { CopyIcon } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
@@ -13,6 +13,7 @@ import { describeError } from '@/lib/errors'
 import { useDocumentTitle } from '@/lib/useDocumentTitle'
 import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
 import { copyWithToast } from './copyText'
+import { DispatchToggle } from './DesktopDispatch'
 import { SnippetCard } from './SnippetCard'
 import { useConnectGuide } from './useConnectGuide'
 import { parseAgentsProjectParam } from '@/lib/agentsProject'
@@ -28,9 +29,10 @@ export default function AgentsPage() {
   const { data, error, isPending, isError, refetch } = useConnectGuide()
   const [params, setParams] = useSearchParams()
   const project = parseAgentsProjectParam(params.get('project'))
-  const [activeMethod, setMethod] = useState('prompt')
+  const [method, setMethod] = useState<string>()
   const desktopBridge = useDesktopDispatch()
   const dispatch = useDispatchSettings(desktopBridge)
+  const activeMethod = method === 'desktop' && !desktopBridge ? 'prompt' : method ?? (desktopBridge ? 'desktop' : 'prompt')
   const { data: boards, error: boardsError, isPending: boardsPending } = useBoards()
   const board = project === null ? undefined : boards?.find(b => b.slug === project)
   function selectBoard(id: string) {
@@ -68,6 +70,7 @@ export default function AgentsPage() {
 
   const prompt = t('agents.oneLiner', { url: data.install_url })
   const methods = [
+    ...(desktopBridge ? [{id:'desktop',label:t('agents.methods.desktop')}] : []),
     { id: 'prompt', label: t('agents.methods.prompt') },
     { id: 'manual', label: t('agents.methods.manual') },
   ]
@@ -115,6 +118,10 @@ export default function AgentsPage() {
             )
           })}
         </TabsList>
+        {desktopBridge && <TabsContent value="desktop" className="rounded-2xl bg-card p-5 shadow-card">
+          <DispatchToggle settings={dispatch}/>
+          <p className="px-3 text-ui text-muted-foreground">{t('agents.methods.dispatchHint')}</p>
+        </TabsContent>}
         <TabsContent value="prompt" className="space-y-4">
           <section className="space-y-2.5 rounded-2xl bg-card p-5 shadow-card">
             <h2 className="text-body font-semibold tracking-tight">{t('agents.promptTitle')}</h2>

@@ -47,10 +47,10 @@ func TestChatTaskCreatesInSelectedBoardThroughMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := createChatTasks(t.Context(), core.CreateCard, board.ID, "codex/session", "another-turn", string(raw)); err == nil {
+	if _, err := createChatTasks(t.Context(), core, core.CreateCard, board.ID, "codex/session", "another-turn", string(raw)); err == nil {
 		t.Fatal("accepted a request from another turn")
 	}
-	created, err := createChatTasks(t.Context(), core.CreateCard, board.ID, "codex/session", "current-turn", string(raw))
+	created, err := createChatTasks(t.Context(), core, core.CreateCard, board.ID, "codex/session", "current-turn", string(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestChatTaskCreatesInSelectedBoardThroughMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detail.BoardID != board.ID || detail.ColumnID != snapshot.Columns[0].ID || detail.ColumnID == flow.dev ||
+	if detail.BoardID != board.ID || detail.ColumnID != flow.todo || detail.ColumnID == flow.dev ||
 		!detail.HumanOnly || detail.Risk != "high" || !strings.Contains(detail.Description, "- [ ] Given a project") ||
 		!strings.Contains(detail.Description, "Slate chat: codex/session") || len(snapshot.Cards) != 1 {
 		t.Fatalf("unexpected persisted card: %+v", detail)
@@ -78,7 +78,7 @@ func TestChatUsageUsesHostTelemetry(t *testing.T) {
 
 func TestChatTaskBatch(t *testing.T) {
 	ctx := t.Context()
-	core, _, board, _ := newDispatchTestBoard(t)
+	core, _, board, flow := newDispatchTestBoard(t)
 	prompt, nonce := chatTaskContext(board.ID, board.Name, board.ProjectPath)
 	if !strings.Contains(prompt, "实际使用可用的只读工具") || !strings.Contains(prompt, "独立验收") || strings.Contains(prompt, "一次只创建一张") {
 		t.Fatal("missing task planning rules")
@@ -105,7 +105,7 @@ func TestChatTaskBatch(t *testing.T) {
 		{Turn: "old", Title: "Invalid turn", Description: "Invalid", Acceptance: []string{"Invalid"}, Risk: "low"},
 		third, // the second task cannot depend on itself
 	} {
-		if _, err := createChatTasks(ctx, core.CreateCard, board.ID, "codex/s", nonce, encode([]chatTaskRequest{first, bad})); err == nil {
+		if _, err := createChatTasks(ctx, core, core.CreateCard, board.ID, "codex/s", nonce, encode([]chatTaskRequest{first, bad})); err == nil {
 			t.Fatal("accepted invalid batch")
 		}
 	}
@@ -119,7 +119,7 @@ func TestChatTaskBatch(t *testing.T) {
 	if len(record.Messages) != 1 || record.Messages[0].Text != "Plan" {
 		t.Fatal("private payload leaked into history")
 	}
-	tasks, err := createChatTasks(ctx, core.CreateCard, board.ID, "codex/s", nonce, raw)
+	tasks, err := createChatTasks(ctx, core, core.CreateCard, board.ID, "codex/s", nonce, raw)
 	if err != nil || len(tasks) != 3 {
 		t.Fatal(tasks, err)
 	}
@@ -127,6 +127,9 @@ func TestChatTaskBatch(t *testing.T) {
 		card, err := core.GetCardDetail(ctx, task.ID)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if card.ColumnID != flow.todo {
+			t.Fatalf("card %s outside todo", card.Key)
 		}
 		var expected []int64
 		if i == 2 {
@@ -144,7 +147,7 @@ func TestChatTaskBatch(t *testing.T) {
 		}
 		return core.CreateCard(ctx, actor, id, in)
 	}
-	partial, err := createChatTasks(ctx, failSecond, board.ID, "codex/s", nonce, raw)
+	partial, err := createChatTasks(ctx, core, failSecond, board.ID, "codex/s", nonce, raw)
 	if err == nil || len(partial) != 1 || attempts != 2 {
 		t.Fatal("partial batch result", partial, err)
 	}

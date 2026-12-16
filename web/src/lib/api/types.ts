@@ -350,6 +350,7 @@ export interface ConnectGuide {
 export type BoardTemplate = 'dev' | 'simple' | 'empty'
 
 export interface CreateBoardInput {
+  compact_team?: boolean
   name: string
   slug?: string
   description?: string

@@ -316,7 +316,7 @@ describe('新建项目', () => {
     await userEvent.type(within(dialog).getByLabelText(en.boards.create.name), 'Solo')
     await userEvent.click(within(dialog).getByRole('button', { name: en.boards.create.submit }))
     await waitFor(() => expect(api.count('POST /api/v1/boards')).toBe(1))
-    expect(api.calls.find((c) => c.method === 'POST')?.body).toEqual({ name: 'Solo', template: 'dev', locale: 'en' })
+    expect(api.calls.find((c) => c.method === 'POST')?.body).toEqual({ name: 'Solo', template: 'dev', locale: 'en', compact_team: true })
   })
 
   it('服务端拒绝（编号前缀被占用）：提示原因，对话框保持打开，输入不丢', async () => {

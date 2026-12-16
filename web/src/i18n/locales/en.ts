@@ -6,7 +6,10 @@ type Widen<T> = { [K in keyof T]: T[K] extends string ? string : Widen<T[K]> }
 
 export const en = {
   setup: {
-    compose: 'Describe a feature below and send it. The Agent will inspect your project and create task cards through chat.',
+    recruit: 'Recruit another full-stack engineer',
+    grow: 'Development projects start with one full-stack engineer and one tester. Choose another full-stack engineer to run independent tasks in parallel.',
+    compose: 'Describe your first task and acceptance criteria. Once created, it goes to To do and you return to the board.',
+    track: 'Follow progress here. Enable Agent dispatch at the bottom left so available engineers can claim eligible to-do tasks.',
     soul: 'Bring your Agents to life',
     team: 'Choose a tool and model for four full-stack engineers and two testers. You can customize each on the Agent page.',
     apply: 'Apply to all 6 Agents',
@@ -16,7 +19,7 @@ export const en = {
     chat: 'Create a task in chat',
     task: 'Click + below to open chat with your project and task mode selected. Describe your goal so the Agent can inspect the project, clarify details and create cards. Use + beside the project title next time.',
     skip: 'Skip',
-    offline: 'Tool not detected. Enter a model ID now and enable dispatch after installing the tool.',
+    offline: 'Tool not detected. Check its installation path, execute permissions and Node.js if required. Slate checks again automatically.',
   },
   gitGraph: {
     copyBranch: 'Copy branch name',
@@ -215,6 +218,10 @@ export const en = {
     fullDescription: "Full description & edit",
   },
   chat: {
+    thinking: "Thinking…",
+    thought: "Thought process",
+    script: "Script completed",
+    toolOutput: "Tool output",
     taskMode: "Task card",
     boardShortcut: "Plan a task in chat",
     taskProjectRequired: "Choose a project to create task cards.",
@@ -253,13 +260,13 @@ export const en = {
     earlier: "Load earlier messages",
     general: "No project",
     sessionMissing: "This session is unavailable on this device.",
-    welcome: "What would you like to build?",
+    welcome: "What task would you like to create?",
     welcomeHint: "Discuss requirements with your own coding Agent, then review and create tasks.",
     you: "You",
     readOnlyHistory: "This history cannot be resumed with the selected Agent.",
     handoff: "Continue with selected Agent",
     handoffHint: "Review and edit context to send in a new session",
-    prompt: "Describe your idea…",
+    prompt: "Describe a task…",
     tool: "Agent",
     unavailable: "Unavailable",
     model: "Model",
@@ -1080,8 +1087,9 @@ export const en = {
     methods: {
       title: 'Connection methods',
       number: 'Method {{number}}',
-      prompt: 'Use a prompt',
-      manual: 'Set up manually',
+      prompt: 'MCP connection',
+      manual: 'Manual commands',
+      dispatchHint: 'Slate automatically claims eligible project tasks and runs the local tools configured for your engineers to implement, review and deliver them.',
       desktop: 'Agent dispatch',
     },
     cultivate: {

@@ -58,7 +58,29 @@ func lookupDesktopHost(id string) (string, error) {
 func desktopToolDirs() []string {
 	dirs := []string{"/opt/homebrew/bin", "/usr/local/bin"}
 	if home, err := os.UserHomeDir(); err == nil {
-		dirs = append(dirs, filepath.Join(home, ".local", "bin"), filepath.Join(home, ".npm-global", "bin"))
+		for _, sub := range []string{".local/bin", ".npm-global/bin", ".npm/bin", ".volta/bin", ".bun/bin", ".local/share/pnpm", "Library/pnpm", ".yarn/bin", ".asdf/shims", ".local/share/mise/shims", "AppData/Roaming/npm", "AppData/Local/pnpm"} {
+			dirs = append(dirs, filepath.Join(home, sub))
+		}
+		// Finder and desktop launchers do not run the user's shell init files.
+		// Discover versioned Node installs without sourcing shell scripts.
+		nvm := os.Getenv("NVM_DIR")
+		if !filepath.IsAbs(nvm) {
+			nvm = filepath.Join(home, ".nvm")
+		}
+		for _, root := range []string{filepath.Join(nvm, "versions/node"), filepath.Join(home, ".local/share/fnm/node-versions"), filepath.Join(home, "Library/Application Support/fnm/node-versions"), filepath.Join(home, ".local/share/mise/installs/node"), filepath.Join(home, ".asdf/installs/nodejs")} {
+			entries, _ := os.ReadDir(root)
+			slices.Reverse(entries)
+			for _, entry := range entries {
+				if !entry.IsDir() {
+					continue
+				}
+				dir := filepath.Join(root, entry.Name())
+				if filepath.Base(root) == "node-versions" {
+					dir = filepath.Join(dir, "installation")
+				}
+				dirs = append(dirs, filepath.Join(dir, "bin"))
+			}
+		}
 	}
 	return dirs
 }

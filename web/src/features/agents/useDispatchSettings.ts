@@ -1,6 +1,6 @@
 // 桌面私有桥接：全局启停、工程师本机执行配置和按需加载的模型目录。
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Engineer } from '@/lib/api/types'
 
 export interface DispatchProfile {
@@ -67,7 +67,9 @@ export function useDispatchSettings(bridge?: string) {
     refetchInterval: 4000,
     retry: false,
   })
+  const pending = useIsMutating({ mutationKey: key }) > 0
   const save = useMutation({
+    mutationKey: key,
     mutationFn: (change: SetupAction | { enabled: boolean } | { id: number; profile: DispatchProfile }) =>
       'step' in change ? dispatchRequest<DispatchState>(bridge ?? '', { method: 'POST', body: JSON.stringify(change) }) :
       'id' in change
@@ -81,7 +83,7 @@ export function useDispatchSettings(bridge?: string) {
     bridge,
     state: query.data,
     error: query.isError,
-    pending: save.isPending,
+    pending,
     advance: (action: SetupAction) => save.mutateAsync(action),
     toggle: (enabled: boolean) => save.mutateAsync({ enabled }),
     saveProfile: (id: number, profile: DispatchProfile) => save.mutateAsync({ id, profile }),

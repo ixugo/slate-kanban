@@ -13,12 +13,12 @@ const root = process.env.SLATE_DESKTOP_E2E_ROOT
 // The native chat CLI omits the dispatch receipt flag.
 if (!args.includes('--output-last-message')) {
   const id=args.includes('resume') ? args.at(-2) : randomUUID()
-  if (prompt === 'Fixture expired login') {
+  if (prompt.startsWith('Fixture expired login')) {
     console.error('WARNING: unrelated warning')
     console.log(JSON.stringify({type:'turn.failed',error:{message:'401 Unauthorized: expired credentials\n'}}))
     process.exit(1)
   }
-  if (prompt === 'Fixture continue conversation') {
+  if (prompt.startsWith('Fixture continue conversation')) {
     console.log(JSON.stringify({type:'item.completed', item:{type:'agent_message',text:'**正在读取项目文件**'}}))
     console.log(JSON.stringify({type:'item.completed', item:{type:'command_execution',aggregated_output:'`native stdout 中文`'}}))
     for (let i=0; i<200 && !fs.existsSync(path.join(root,'stream-read')); i++) {
@@ -40,13 +40,18 @@ if (!args.includes('--output-last-message')) {
   const dir=path.join(process.env.CODEX_HOME,'sessions')
   fs.mkdirSync(dir,{recursive:true})
   const history=path.join(dir,'rollout-'+id+'.jsonl')
-  const reply=prompt.includes('Based on our discussion, propose practical Slate task drafts')
+  let reply=prompt.includes('Based on our discussion, propose practical Slate task drafts')
     ? JSON.stringify([{title:'Fixture reviewed draft',description:'From local chat',acceptance:['Check result'],risk:'medium'}])
     : 'Fixture native chat answer'
+  if (prompt.startsWith('Fixture first card')) {
+    const turn = /"turn":"([^"]+)"/.exec(prompt)?.[1]
+    if (!turn) throw new Error('Missing task context')
+    reply = 'First task\n```slate-task\n'+JSON.stringify([{turn,title:'First guided task',description:'Verify onboarding',acceptance:['The task is queued'],risk:'low'}])+'\n```'
+  }
   const rows=[]
   if(!fs.existsSync(history)) rows.push({type:'session_meta',payload:{id,cwd:process.cwd()}})
   rows.push({type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text:prompt}]}})
-  if (prompt === 'Fixture continue conversation') {
+  if (prompt.startsWith('Fixture continue conversation')) {
     rows.push({type:'response_item',payload:{type:'function_call_output',output:'`native stdout 中文`'}})
   }
   rows.push({type:'response_item',payload:{type:'message',role:'assistant',content:[{type:'output_text',text:reply}]}})
