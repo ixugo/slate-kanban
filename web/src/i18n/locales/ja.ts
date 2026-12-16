@@ -16,6 +16,7 @@ export const ja: Messages = {
     offline: 'ツールが見つかりません。モデル ID を入力し、インストール後に自動実行を有効にできます。',
   },
   gitGraph: {
+    copyBranch: 'ブランチ名をコピー',
     branch: 'ブランチ名',
     switch: '切り替え',
     create: '新規ブランチ',

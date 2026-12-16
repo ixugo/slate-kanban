@@ -16,6 +16,7 @@ export const zhTW: Messages = {
     offline: '尚未偵測到此工具。可以先輸入模型 ID，安裝後再啟用排程。',
   },
   gitGraph: {
+    copyBranch: '複製分支名稱',
     branch: '分支名稱',
     switch: '切換分支',
     create: '建立分支',

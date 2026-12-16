@@ -1,4 +1,3 @@
-import { GitGraphButton } from '@/features/git/GitGraphButton'
 // 所有页面共用的外框：窗口标题栏、项目导航和页面内容区。
 
 import { PageFallback } from './PageFallback'
@@ -86,7 +85,7 @@ export function AppShell({ agents, switchingTo }: { agents?: ReactElement; switc
   const toggleLabel = t(sidebarOpen ? 'nav.collapseSidebar' : 'nav.expandSidebar')
 
   return (
-    <div data-slate-workspace="" data-board-page={!native && !!boardId && !onGraph && !onBoardSettings} className="flex h-dvh flex-col">
+    <div data-slate-workspace="" data-board-page={!native && !!boardId && !onBoardSettings} className="flex h-dvh flex-col">
       <a
         href="#main"
         className="app-skip-link sr-only z-50 rounded-full bg-background px-4 py-2 text-ui shadow-float focus:not-sr-only focus:absolute focus:top-3 focus:left-3"
@@ -159,7 +158,6 @@ export function AppShell({ agents, switchingTo }: { agents?: ReactElement; switc
                       <MenuIcon name="folder" small />
                       <span className="truncate">{board.name}</span>
                     </Link>
-                    <GitGraphButton board={board} />
                     {board.id === selectedBoardId && (
                       <Button asChild variant="ghost" size="icon-sm" className="mr-1">
                         <Link

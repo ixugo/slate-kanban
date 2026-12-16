@@ -435,6 +435,6 @@ html:lang(ja) {
     }
     & #main { margin-top: -52px; }
     & .board-toolbar { padding-block: 7px; }
-    & .app-header[data-sidebar-open="false"] + div .board-toolbar { padding-left: 10rem; }
+    & .app-header[data-sidebar-open="false"] + div :is(.board-toolbar, .graph-toolbar) { padding-left: 10rem; }
   }
 }

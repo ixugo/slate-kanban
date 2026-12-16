@@ -16,6 +16,7 @@ export const zhCN: Messages = {
     offline: '尚未检测到此工具。可以先输入模型 ID，安装工具后再启用调度。',
   },
   gitGraph: {
+    copyBranch: '复制分支名',
     branch: '分支名',
     switch: '切换分支',
     create: '新建分支',

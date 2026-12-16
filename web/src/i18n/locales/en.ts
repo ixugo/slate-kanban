@@ -19,6 +19,7 @@ export const en = {
     offline: 'Tool not detected. Enter a model ID now and enable dispatch after installing the tool.',
   },
   gitGraph: {
+    copyBranch: 'Copy branch name',
     branch: 'Branch name',
     switch: 'Switch branch',
     create: 'New branch',

@@ -29,6 +29,10 @@ it('pushes a graph route, renders full refs and returns to the previous page', a
   const writeText = vi.fn().mockResolvedValue(undefined)
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
   fireEvent.contextMenu(screen.getByText(branch, { selector: 'td span' }))
+  expect(writeText).not.toHaveBeenCalled()
+  expect(await screen.findByRole('menuitem', { name: 'Delete branch' })).toHaveAttribute('aria-disabled', 'true')
+  expect(screen.queryByRole('menuitem', { name: 'New branch' })).toBeNull()
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Copy branch name' }))
   expect(writeText).toHaveBeenCalledWith(branch)
   await userEvent.click(screen.getByText('abc123de'))
   expect(writeText).toHaveBeenCalledWith('abc123def')
@@ -38,4 +42,39 @@ it('pushes a graph route, renders full refs and returns to the previous page', a
   }))
   await userEvent.click(screen.getByRole('button', { name: 'Back' }))
   expect(await screen.findByRole('link')).toBeVisible()
+})
+
+it('switches only local branches on double click and creates from the targeted row', async () => {
+  vi.stubGlobal('slateDesktopServer', { graphPath: '/local/graph' })
+  const changes: unknown[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.includes('/boards')) return Response.json([])
+    if (init.body) {
+      changes.push(JSON.parse(String(init.body)))
+      return new Response(null, { status: 204 })
+    }
+    return Response.json({
+      current: 'main', branches: { main: 'a', feature: 'b' },
+      commits: [
+        { id: 'a', parents: ['b'], subject: 'Latest', author: 'Dev', timestamp: 2, refs: 'HEAD -> refs/heads/main' },
+        { id: 'b', parents: [], subject: 'Earlier', author: 'Dev', timestamp: 1, refs: 'refs/heads/feature, refs/remotes/origin/feature' },
+      ],
+    })
+  })
+  renderApp(<Routes><Route path="/b/:boardId/git" element={<GitGraphPage />} /></Routes>, {route:'/b/8/git'})
+  const feature = await screen.findByText('feature')
+  expect(screen.queryByRole('combobox')).toBeNull()
+  await userEvent.dblClick(screen.getByText('main'))
+  await userEvent.dblClick(screen.getByText('origin/feature'))
+  expect(changes).toHaveLength(0)
+  await userEvent.dblClick(feature)
+  expect(changes).toEqual([expect.objectContaining({ action:'switch', branch:'feature', commit:'b', current:'main' })])
+  fireEvent.contextMenu(screen.getByText('Earlier'))
+  await userEvent.click(await screen.findByRole('menuitem', {name:'New branch'}))
+  await userEvent.type(screen.getByRole('textbox'), 'new-topic')
+  await userEvent.click(screen.getByRole('button', {name:'Confirm'}))
+  expect(changes[1]).toMatchObject({ action:'create', commit:'b', name:'new-topic' })
+  fireEvent.contextMenu(feature)
+  expect(await screen.findByRole('menuitem', {name:'Rename'})).toBeVisible()
+  expect(screen.getByRole('menuitem', {name:'Delete branch'})).not.toHaveAttribute('aria-disabled')
 })
