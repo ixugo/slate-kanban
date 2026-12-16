@@ -103,7 +103,7 @@ func openGraph(ctx context.Context, dir string) (graphRepo, error) {
 }
 
 func (run graphRepo) history(limit int) ([]Commit, error) {
-	args := []string{"log", "--no-show-signature", "--no-color", "--topo-order", "--max-count=" + strconv.Itoa(limit), "--branches", "--remotes", "--tags", "--decorate=full", "-z", "--format=%H%x00%P%x00%D%x00%an%x00%at%x00%s"}
+	args := []string{"log", "--no-show-signature", "--no-color", "--date-order", "--max-count=" + strconv.Itoa(limit), "--branches", "--remotes", "--tags", "--decorate=full", "-z", "--format=%H%x00%P%x00%D%x00%an%x00%at%x00%s"}
 	if _, err := run("rev-parse", "--verify", "HEAD"); err == nil {
 		args = append(args, "HEAD")
 	}

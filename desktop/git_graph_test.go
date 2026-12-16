@@ -93,3 +93,32 @@ func TestGraphBranches(t *testing.T) {
 		t.Fatal("unexpected checkout")
 	}
 }
+
+func TestGitGraphDateOrderInterleavesBranches(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) string { return mergeTestGit(t, dir, args...) }
+	git("init", "-b", "main")
+	git("config", "user.email", "test@example.com")
+	git("config", "user.name", "Test")
+	commit := func(name, date string) {
+		t.Setenv("GIT_COMMITTER_DATE", "2026-01-01T"+date+":00Z")
+		git("commit", "--allow-empty", "-m", name)
+	}
+	commit("base", "10:00")
+	commit("main-1", "11:00")
+	git("switch", "-c", "side", "HEAD~1")
+	commit("side-1", "12:00")
+	git("switch", "main")
+	commit("main-2", "13:00")
+	history, err := gitgraph.Read(t.Context(), dir, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var subjects []string
+	for _, c := range history.Commits {
+		subjects = append(subjects, c.Subject)
+	}
+	if got := strings.Join(subjects, ","); got != "main-2,side-1,main-1,base" {
+		t.Fatal(got)
+	}
+}

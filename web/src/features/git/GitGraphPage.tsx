@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useBoards } from '@/features/boards/useBoards'
 import { useTranslation } from '@/i18n/react'
-import { layoutGraph, type Commit } from './graph'
+import { edgePath, laneX, layoutGraph, type Commit } from './graph'
 
 interface History {
   commits: Commit[]
@@ -114,7 +114,6 @@ export default function GitGraphPage() {
 
 const colors = ['#0085d9','#d9008f','#00d90a','#d98500','#a300d9','#ff0000','#00d9cc','#e138e8']
 const color = (lane: number) => colors[lane % colors.length]
-const x = (lane: number) => 18 + lane * 18
 
 type MenuTarget = { commit: string; element: HTMLElement; label?: string; local: boolean }
 const menuItem = 'cursor-default rounded-lg px-2.5 py-2 outline-none data-highlighted:bg-accent data-disabled:opacity-40'
@@ -157,21 +156,20 @@ function Graph({ data, prepare, busy }: {
               label: badge?.dataset.ref, local: badge?.dataset.local === 'true' })
           }}>
             {commits.map((commit, i) => {
-              const { lane, incoming, through, outgoing } = rows[i]
+              const { lane, above, below } = rows[i]
               const refs = commit.refs.split(', ').filter(Boolean)
               const head = refs.some(r => r === 'HEAD' || r.startsWith('HEAD -> '))
               const ink = color(lane)
               return <tr data-commit={commit.id} className="hover:bg-foreground/5 [&>td]:p-0" key={commit.id}>
-                <td className="relative">
-                  <svg className="absolute inset-0 size-full" viewBox={`0 0 ${width} 30`} preserveAspectRatio="none" fill="none" strokeWidth="2.25" aria-hidden>
-                    {through.map(n => <path key={n} d={`M${x(n)} 0v30`} stroke={color(n)} />)}
-                    {incoming && <path d={`M${x(lane)} 0v15`} stroke={ink} />}
-                    {outgoing.map(n => <path key={n} d={`M${x(lane)} 15C${x(lane)} 26 ${x(n)} 20 ${x(n)} 30`} stroke={through.includes(n) ? ink : color(n)} />)}
+                <td className="relative [--graph-bg:var(--background)] dark:[--graph-bg:#282c34]">
+                  <svg className="absolute inset-0 size-full overflow-hidden" viewBox={`0 0 ${width} 24`} preserveAspectRatio="none" fill="none" strokeWidth="1.8" aria-hidden>
+                    {above.map((edge, index) => <path key={'a'+index} d={edgePath(edge, true)} stroke={color(edge.color)} vectorEffect="non-scaling-stroke" />)}
+                    {below.map((edge, index) => <path key={'b'+index} d={edgePath(edge, false)} stroke={color(edge.color)} vectorEffect="non-scaling-stroke" />)}
                   </svg>
-                  <span className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2"
-                    style={{ left: x(lane) / width * 100 + '%', borderColor: ink, background: head ? 'var(--background)' : ink }} />
+                  <span className="absolute top-1/2 size-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full border-2"
+                    style={{ left: laneX(lane) / width * 100 + '%', borderColor: ink, background: head ? 'var(--graph-bg)' : ink }} />
                 </td>
-                <td><div className="flex min-h-[30px] flex-wrap items-center gap-1 px-1 py-1">
+                <td><div className="flex min-h-[24px] flex-wrap items-center gap-1 px-1 py-0.5">
                   {refs.map(ref => {
                     const tag = ref.startsWith('tag: ')
                     const Icon = tag ? TagIcon : GitBranchIcon
@@ -183,7 +181,7 @@ function Graph({ data, prepare, busy }: {
                       onDoubleClick={switchBranch} onKeyDown={e => { if (e.key === 'Enter') switchBranch() }}
                       className="inline-flex max-w-full select-none items-center rounded border border-foreground/25 bg-foreground/5 pr-1.5 text-left text-xs hover:bg-foreground/10"
                       style={ref.startsWith('HEAD') ? { borderColor: ink, fontWeight: 700 } : undefined}>
-                      <Icon className="mr-1 size-5 shrink-0 rounded-l p-0.5 text-[#20242a]" style={{ background: ink }} />
+                      <Icon className="mr-1 size-4 shrink-0 rounded-l p-0.5 text-[#20242a]" style={{ background: ink }} />
                       <span className="min-w-0 break-all">{label}</span>
                     </button>
                   })}

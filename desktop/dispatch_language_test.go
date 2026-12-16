@@ -66,7 +66,7 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 					"Use " + tt.language + ` for all human-facing text in "summary" and "items"`,
 					`Return only a final JSON object with string properties "outcome", "summary" and "items".`,
 					"Outcome must be " + outcomes[calls] + ".",
-					"Keep JSON field names, outcome values and Markdown checkbox syntax unchanged.",
+					"Keep JSON field names and outcome values unchanged.",
 				} {
 					if !strings.Contains(prompt, want) {
 						t.Errorf("host call %d lacks %q", calls+1, want)
