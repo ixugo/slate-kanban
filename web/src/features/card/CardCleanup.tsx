@@ -43,12 +43,8 @@ export function CardCleanup({ card }: { card: Pick<CardDetail, 'id' | 'done' | '
   const endpoint = useSyncExternalStore(subscribe, getEndpoint)
   const commits = card.merged_commits ?? []
   if ((!card.done && !card.pending_acceptance) || commits.length === 0) return null
-  return (
-    <section className="grid gap-2 rounded-2xl border border-border p-3 text-sm" aria-label={commits.join(', ')}>
-      <MergeCommits commits={commits} />
-      {endpoint && <LocalCleanup key={card.id} endpoint={endpoint} cardID={card.id} />}
-    </section>
-  )
+  if (!endpoint) return null
+  return <LocalCleanup key={card.id} endpoint={endpoint} cardID={card.id} commits={commits} />
 }
 
 function MergeCommits({ commits }: { commits: string[] }) {
@@ -61,7 +57,7 @@ function MergeCommits({ commits }: { commits: string[] }) {
   )
 }
 
-function LocalCleanup({ endpoint, cardID }: { endpoint: string; cardID: number }) {
+function LocalCleanup({ endpoint, cardID, commits }: { endpoint: string; cardID: number; commits: string[] }) {
   const { t } = useTranslation()
   const [status, setStatus] = useState<CleanupStatus>()
   const [preview, setPreview] = useState<CleanupStatus>()
@@ -106,11 +102,12 @@ function LocalCleanup({ endpoint, cardID }: { endpoint: string; cardID: number }
     }
   }
 
+  if (!error && (!status || status.status === 'cleaned' || status.status === 'unknown')) return null
   return (
-    <div className="grid gap-2" aria-live="polite">
-      <div>{t(`card.cleanup.${status?.status ?? (error ? 'blocked' : 'loading')}`)}</div>
+    <section className="grid gap-2 rounded-2xl border border-border p-3 text-sm" aria-label={commits.join(', ')} aria-live="polite">
+      <MergeCommits commits={commits} />
+      <div>{t(`card.cleanup.${status?.status ?? 'blocked'}`)}</div>
       {status?.reason && <p className="wrap-anywhere text-muted-foreground">{status.reason}</p>}
-      {status?.status === 'cleaned' && status.destination && <code className="wrap-anywhere text-xs">{status.destination}</code>}
       {error && <p role="alert" className="wrap-anywhere text-destructive">{error}</p>}
       {status && (status.status === 'blocked' || status.status === 'pending') && (
         <div className="flex flex-wrap gap-2">
@@ -141,6 +138,6 @@ function LocalCleanup({ endpoint, cardID }: { endpoint: string; cardID: number }
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </section>
   )
 }

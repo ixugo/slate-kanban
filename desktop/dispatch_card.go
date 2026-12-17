@@ -611,7 +611,21 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 	formal := expected != nil && !readOnly
 	failures := 0
 	var before string
+	var images *os.Root
+	var correctingImages bool
 	if formal {
+		staging, err := os.MkdirTemp("", "slate-screenshots-")
+		if err != nil {
+			return dispatchReply{}, false, err
+		}
+		defer os.RemoveAll(staging)
+		images, err = os.OpenRoot(staging)
+		if err != nil {
+			return dispatchReply{}, false, err
+		}
+		defer images.Close()
+		prompt += fmt.Sprintf("\nFor screenshots save up to 12 PNG/JPEG/GIF/WebP files (5 MiB each) directly in %q. Use ![caption](slate-upload:shot.png) with the actual simple filename. Desktop uploads them. Never return local image paths.", staging)
+
 		before, _ = gitOutput(ctx, dir, "rev-parse", "HEAD")
 	}
 	for attempt := 0; ; attempt++ {
@@ -638,6 +652,15 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		}
 		hostCtx, finish := d.transcripts.start(ctx, dispatchTranscriptKey{job.boardID, job.id}, phase, profile)
 		reply, err = d.host(hostCtx, profile, dir, prompt, readOnly, session)
+		if formal && err == nil {
+			if imageErr := d.uploadScreenshots(ctx, job, images, &reply); imageErr != nil {
+				err = fmt.Errorf("%w: %v", errUnconfirmedRun, imageErr)
+				if !correctingImages {
+					correctingImages = true
+					prompt += "\nRejected screenshot references. Correct only the screenshot files and references as described above, then return the complete final JSON again. Do not repeat completed work."
+				}
+			}
+		}
 		recordDispatchOutcome(hostCtx, reply.Outcome)
 		finish(err)
 		if formal && errors.Is(err, errUnconfirmedRun) && !errors.Is(err, errHostConnectivity) && !errors.Is(err, errHostNoSession) && ctx.Err() == nil && failures < dispatchUnconfirmedRetries {

@@ -172,7 +172,7 @@ Codex 的工作视图配置用 `tool_timeout_sec = 3660`（秒）。Claude Code 
 
 人会在描述和评论里贴截图，地址形如 `![](/api/v1/attachments/<32 位编号>)`：用 `get_image` 把图读出来看，编号可以直接填整个地址。
 
-自己要给任务配图（例如界面改动的截图）：先用 `upload_image` 上传，`path` 填本机图片文件的绝对路径（Slate 和你在同一台机器上才能用），拿不到文件时用 `data_base64`（整个请求不能超过 1 MiB，只适合很小的图片）；再把返回的 `markdown` 原样写进 `create_card`、`update_card` 的描述或 `comment_card` 的评论。只上传不引用，图片不会留在看板里。只收 PNG、JPEG、GIF、WebP，最大 5 MB。
+自己要给任务配图（例如界面改动的截图）：先用 `upload_image` 上传，`path` 填本机图片文件的绝对路径（Slate 和你在同一台机器上才能用），拿不到文件时用 `data_base64`（整个请求不能超过 1 MiB，只适合很小的图片）；再把返回的 `markdown` 原样写进 `create_card`、`update_card` 的描述或 `comment_card` 的评论或 `finish_card` 的总结。禁止改用本地路径或 file:// 链接；被拒时先上传，再替换并重试。只上传不引用，图片不会留在看板里。只收 PNG、JPEG、GIF、WebP，最大 5 MB。
 
 ## 八、合并已审查的本地分支
 

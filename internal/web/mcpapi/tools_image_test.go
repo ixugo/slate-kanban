@@ -120,3 +120,32 @@ func TestGetImageUnknownToken(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectLocalImageAndRetryWithUpload(t *testing.T) {
+	s := newStack(t)
+	b := s.seed(t, "SLATE")
+	c := s.card(t, b, b.doing, "截图验收")
+	sess := s.agent(t, "codex")
+	ok(t, sess, "claim_card", map[string]any{"card_id": c.ID})
+	const local = "<!-- slate-delivery:preview -->\n[未贴](file:///tmp/im-pc/return74/small-sample0.png) · [首贴](file:///tmp/im-pc/return74/small-sample1.png)"
+	for tool, args := range map[string]map[string]any{
+		"create_card":  {"board_id": b.ID, "column_id": b.todo, "title": "bad", "description": local},
+		"update_card":  {"card_id": c.ID, "description": local},
+		"comment_card": {"card_id": c.ID, "body": local},
+		"finish_card":  {"card_id": c.ID, "summary": local},
+	} {
+		out := call(t, sess, tool, args)
+		if !out.IsError || !strings.Contains(out.Text, "upload_image") {
+			t.Fatalf("%s did not request upload: %+v", tool, out)
+		}
+	}
+	card := ok(t, sess, "get_card", map[string]any{"card_id": c.ID}).Data
+	if card["claimed_by"] != "codex" || card["description"] != "描述：截图验收" || card["column_id"] != float64(b.doing) {
+		t.Fatalf("failed writes changed card: %+v", card)
+	}
+	up := ok(t, sess, "upload_image", map[string]any{"board_id": b.ID, "path": writeImage(t, "sample.png", pngBytes)}).Data
+	ok(t, sess, "finish_card", map[string]any{"card_id": c.ID, "summary": "<!-- slate-delivery:preview -->\n" + up["markdown"].(string)})
+	if res := callImage(t, sess, up["token"].(string)); res.IsError {
+		t.Fatal(res)
+	}
+}

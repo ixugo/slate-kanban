@@ -91,6 +91,11 @@ func (u *unit) createCard(ctx context.Context, actor Actor, boardID int64, in Cr
 // buildNewCard 校验入参、分配编号和位置并写入新任务，返回任务和它所在列的名称（事件里要用）。
 // 它被 CreateCard 放在事务里调用。
 func (u *unit) buildNewCard(ctx context.Context, actor Actor, boardID int64, in CreateCardInput) (*Card, string, error) {
+	if actor.IsAgent() {
+		if err := CheckLocalImages(in.Description); err != nil {
+			return nil, "", err
+		}
+	}
 	cols, err := u.column.ListByBoard(ctx, boardID)
 	if err != nil {
 		return nil, "", wrapDB("读取列", err)
@@ -355,6 +360,11 @@ func (u *unit) updateCard(ctx context.Context, actor Actor, card *Card, in Updat
 func (u *unit) finishCardUpdate(ctx context.Context, actor Actor, card *Card, changed []string, before *Card) error {
 	var descriptionChangeID int64
 	if slices.Contains(changed, CardFieldDescription) {
+		if actor.IsAgent() {
+			if err := CheckLocalImages(card.Description); err != nil {
+				return err
+			}
+		}
 		if err := u.syncImages(ctx, card.BoardID, before.Description, card.Description); err != nil {
 			return err
 		}

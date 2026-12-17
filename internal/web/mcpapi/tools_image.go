@@ -46,7 +46,7 @@ func (a API) registerImageTools(s *mcp.Server) {
 		name: "upload_image", kind: kindWrite,
 		desc: "上传一张图片，返回可以直接写进任务描述或评论的 markdown。只收 PNG、JPEG、GIF、WebP，最大 5 MB。" +
 			"优先用 path 传本机文件的绝对路径（Slate 和你在同一台机器上才可用）；拿不到文件时用 data_base64（只适合很小的图片，整个请求不能超过 1 MiB）。" +
-			"图片要等引用它的描述或评论保存之后才会留在看板里：上传后请把返回的 markdown 写进 create_card、update_card 或 comment_card，" +
+			"图片要等引用它的描述或评论保存之后才会留在看板里：上传后请把返回的 markdown 写进 create_card、update_card、comment_card 或 finish_card，禁止引用本地图片路径。" +
 			"没被引用的图片不会留在看板里。",
 	}, a.uploadImage)
 	a.registerGetImage(s)
