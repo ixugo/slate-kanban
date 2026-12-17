@@ -28,12 +28,16 @@ export function HireNickname({ team, busy, onSave }: {
     <div className="space-y-2 pt-2">
       <Label htmlFor={id}>{t('settings.team.nickname')}</Label>
       <div className="flex flex-wrap items-center gap-2">
-        <Input id={id} className="min-w-28 flex-1" autoFocus autoComplete="off" maxLength={ENGINEER_NAME_MAX}
-          placeholder={t('settings.team.nicknameHint')} value={draft} disabled={busy}
-          aria-invalid={duplicate} onChange={event => setDraft(event.target.value)} />
-        <Button type="button" variant="outline" onClick={randomize} disabled={busy}>
-          <DicesIcon />{t('settings.team.randomName')}
-        </Button>
+        <div className="relative min-w-28 flex-1">
+          <Input id={id} className="pe-10" autoFocus autoComplete="off" maxLength={ENGINEER_NAME_MAX}
+            placeholder={t('settings.team.nicknameHint')} value={draft} disabled={busy}
+            aria-invalid={duplicate} onChange={event => setDraft(event.target.value)} />
+          <Button type="button" variant="ghost" size="icon-sm" onClick={randomize} disabled={busy}
+            className="absolute end-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            aria-label={t('settings.team.randomName')} title={t('settings.team.randomName')}>
+            <DicesIcon />
+          </Button>
+        </div>
         <Button type="button" disabled={busy || !name || duplicate} onClick={() => onSave(name)}>
           {busy && <Loader2Icon className="animate-spin" />}{t('common.save')}
         </Button>
