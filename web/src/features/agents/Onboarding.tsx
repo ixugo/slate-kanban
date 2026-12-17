@@ -1,3 +1,4 @@
+import { HireNickname } from '@/features/engineers/HireNickname'
 import { useQuery } from '@tanstack/react-query'
 import { getSnapshot } from '@/lib/api/endpoints'
 import { queryKeys } from '@/lib/queryKeys'
@@ -78,11 +79,9 @@ export default function Onboarding({ settings, progress }: {
           {team.data && <>
             <p className="text-sm">{team.data.engineers.map(e => e.name + ' · ' + (e.kind === 'review' ? t('settings.engineers.kindReview') : t('settings.engineers.kindDev'))).join('、')}</p>
             {team.data.engineers.filter(e => e.kind === 'dev').length < 2 &&
-              state.engineers.filter(e => e.kind === 'dev' && progress.ids.includes(e.id) && !team.data.engineers.some(m => m.id === e.id)).map(e =>
-                <Button key={e.id} className="w-full" variant="outline" disabled={pending}
-                  onClick={() => recruit.mutate(e.id, {onSuccess: () => void advance()})}>
-                  + {e.name} · {t('settings.engineers.kindDev')}
-                </Button>)}
+              state.engineers.filter(e => e.kind === 'dev' && progress.ids.includes(e.id)).slice(0, 1).map(e =>
+                <HireNickname key={e.id} team={team.data!.engineers} busy={pending}
+                  onSave={nickname => recruit.mutate({ engineerId: e.id, nickname }, { onSuccess: () => void advance() })} />)}
           </>}
         </div>}
         {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}

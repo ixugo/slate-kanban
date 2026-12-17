@@ -91,7 +91,7 @@ func TestAgentDispatchesTodoOnlyBoard(t *testing.T) {
 	unclear := s.card(t, b, b.todo, "需要人确认的任务")
 	clear := s.card(t, b, b.todo, "需求明确的任务")
 	sess := s.agent(t, "claude")
-	dev, review := b.Engineers[0].ID, b.Engineers[2].ID
+	dev, review := b.Engineers[0].ID, b.Engineers[1].ID
 	next := func(columnID int64) map[string]any {
 		return ok(t, sess, "next_card", map[string]any{
 			"board_id": b.ID, "column_id": columnID, "engineer_id": dev,
@@ -466,16 +466,19 @@ func inputsOf(tags []*kanban.Tag) []kanban.TagInput {
 func TestEngineerSlots(t *testing.T) {
 	s := newStack(t)
 	b := s.seed(t, "SLATE")
+	if _, err := s.core.RecruitEngineer(t.Context(), humanActor, b.ID, b.Engineers[0].RoleID, "Alice"); err != nil {
+		t.Fatal(err)
+	}
 	one, two, three := s.card(t, b, b.doing, "甲"), s.card(t, b, b.doing, "乙"), s.card(t, b, b.doing, "丙")
 	sess := s.agent(t, "agent")
 
 	board := ok(t, sess, "get_board", map[string]any{"board_id": b.ID}).Data
 	engineers, _ := board["engineers"].([]any)
 	if len(engineers) != 3 {
-		t.Fatalf("get_board 应该带着 3 位起步工程师: %v", board["engineers"])
+		t.Fatalf("get_board 应该带着 3 位团队成员: %v", board["engineers"])
 	}
 	first, _ := engineers[0].(map[string]any)
-	review, _ := engineers[2].(map[string]any)
+	review, _ := engineers[1].(map[string]any)
 	if first["kind"] != "dev" || review["kind"] != "review" || first["prompt"] == "" {
 		t.Fatalf("工程师字段不对: %v", engineers)
 	}

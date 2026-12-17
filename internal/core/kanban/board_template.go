@@ -44,7 +44,6 @@ type engineerText struct {
 // 起步工程师在 seedEngineerTexts 里的下标。
 const (
 	seedDev1 = iota
-	seedDev2
 	seedReview
 	engineerSeedCount
 )
@@ -53,22 +52,14 @@ const (
 // 不随界面语言变化；之后都是看板自己的数据，可以随意改。
 var seedEngineerTexts = [engineerSeedCount]engineerText{
 	seedDev1:   {Name: "Atlas", Prompt: seedDevPrompt},
-	seedDev2:   {Name: "Orion", Prompt: seedDevPrompt},
 	seedReview: {Name: "Sentinel", Prompt: "你是测试工程师，只验收，不改代码。先只读了解任务并向调度者回传审查方案，等方案评论成功后再开始验收。对照任务原文逐条检查，运行测试、构建和静态检查，必要时实际运行功能；回传逐项验收结果和依据，页面验收时回传实际效果截图。给出通过或不通过的结论，不通过时写清哪里不对、怎么复现、怎么改。"},
 }
 
-// seedDevPrompt 是两位起步全栈工程师共用的角色提示词。
+// seedDevPrompt 是起步全栈工程师的角色提示词。
 const seedDevPrompt = "你是全栈工程师，前端、后端、数据库和测试都能做。先只读了解任务和相关代码，向调度者回传研发方案，等方案评论成功后再开工。改动只围绕任务本身，保持项目现有风格；做完自己跑测试和构建，确认通过再交付，总结里写清改了什么、怎么验证的。"
 
 // engineerSeedKinds 是各起步工程师的类型。
-var engineerSeedKinds = [engineerSeedCount]string{EngineerDev, EngineerDev, EngineerReview}
-
-// engineerSeeds 是各模板起步招募哪些工程师：研发模板 2 个全栈加 1 个测试，
-// 简单模板没有审查列，只有 2 个全栈，empty 没有。
-var engineerSeeds = map[string][]int{
-	TemplateDev:    {seedDev1, seedDev2, seedReview},
-	TemplateSimple: {seedDev1, seedDev2},
-}
+var engineerSeedKinds = [engineerSeedCount]string{EngineerDev, EngineerReview}
 
 // columnSpec 描述模板里的一列：用哪段文案、完成标记，以及完成后去哪一列。
 type columnSpec struct {

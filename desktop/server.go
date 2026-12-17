@@ -102,7 +102,7 @@ func startService(bc conf.Bootstrap, build app.BuildInfo, language *desktopLangu
 		dispatch = newDesktopDispatch(services.Kanban, bc.Runtime.ConfigDir, language.text)
 		if fresh {
 			ids, seedErr := services.Kanban.SeedDesktopRoster(closing)
-			if seedErr == nil && len(ids) == 6 {
+			if seedErr == nil && len(ids) == 2 {
 				cfg := dispatch.config
 				cfg.Setup = &setupProgress{Step: 1, IDs: ids}
 				seedErr = dispatch.applyConfig(cfg)

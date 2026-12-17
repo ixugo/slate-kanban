@@ -269,9 +269,11 @@ func TestDispatchCatalogSnapshotWorkerSkipsIllegalProfile(t *testing.T) {
 	}
 	schedule := &dispatchSchedule{workers: map[int64]dispatchWorker{}, active: map[int64]int64{}}
 	var workers sync.WaitGroup
-	if !run.refreshWorkers(ctx, schedule, &workers) {
-		t.Fatal("名册读取失败")
+	boards, err := core.ListBoards(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
+	run.refreshWorkers(ctx, schedule, &workers, boards)
 	if len(schedule.workers) != 0 {
 		t.Fatal("非法 profile 不应启动 worker")
 	}

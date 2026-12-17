@@ -77,7 +77,7 @@ func (c Core) ExportProjectTemplateFromBoard(ctx context.Context, actor Actor, b
 	}
 	engineers := make([]ProjectTemplateEngineer, len(detail.Engineers))
 	for i, e := range detail.Engineers {
-		engineers[i] = ProjectTemplateEngineer{Name: e.Name, Kind: e.Kind, Prompt: e.Prompt, Avatar: e.Avatar}
+		engineers[i] = ProjectTemplateEngineer{RoleName: e.RoleName, Name: e.Name, Kind: e.Kind, Prompt: e.Prompt, Avatar: e.Avatar}
 	}
 	return &ProjectTemplateFile{
 		Format: ProjectTemplateFormat, Version: ProjectTemplateVersion, Name: detail.Name,

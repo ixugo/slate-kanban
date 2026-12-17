@@ -15,7 +15,7 @@ func TestFinishReviewedMerge(t *testing.T) {
 	admin := s.human(t)
 	id := map[string]any{"card_id": c.ID}
 
-	ok(t, reviewer, "claim_card", map[string]any{"card_id": c.ID, "engineer_id": b.Engineers[2].ID})
+	ok(t, reviewer, "claim_card", map[string]any{"card_id": c.ID, "engineer_id": b.Engineers[1].ID})
 	updated := ok(t, reviewer, "update_card", map[string]any{"card_id": c.ID, "branch": "slate/" + strings.ToLower(c.Key) + "-reviewed"}).Data
 	input := map[string]any{
 		"card_id": c.ID, "summary": "审查通过", "version": updated["version"],

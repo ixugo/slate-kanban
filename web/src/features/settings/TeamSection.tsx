@@ -1,3 +1,4 @@
+import { HireNickname } from '@/features/engineers/HireNickname'
 // 设置页「团队」：项目的团队成员列表。工程师在接入 Agent 页培养，这里只能招募已有的工程师或解绑，不能修改。
 
 import { Loader2Icon, PlusIcon, UserMinusIcon } from 'lucide-react'
@@ -52,7 +53,8 @@ export function TeamSection({ boardId, team }: Props) {
             <EngineerCard
               key={e.id}
               engineer={e}
-              profile={profiles?.[e.id]}
+              details={e.role_name && <span className="text-xs text-muted-foreground">{e.role_name}</span>}
+              profile={profiles?.[e.role_id || e.id]}
               actions={
                 <Popover open={unbinding?.id === e.id} onOpenChange={open => setUnbinding(open ? e : null)}>
                   <PopoverTrigger asChild>
@@ -78,19 +80,19 @@ export function TeamSection({ boardId, team }: Props) {
           ))}
         </ul>
       )}
-      {recruiting && <RecruitDialog profiles={profiles} team={team} busy={recruit.isPending} onClose={() => setRecruiting(false)} onPick={(id) => recruit.mutate(id)} />}
+      {recruiting && <RecruitDialog profiles={profiles} team={team} busy={recruit.isPending} onClose={() => setRecruiting(false)} onPick={(engineerId, nickname, onSuccess) => recruit.mutate({ engineerId, nickname }, { onSuccess })} />}
     </div>
   )
 }
 
-/** 招募对话框：列出还没在团队里的工程师，点一位就招募 */
-function RecruitDialog({ profiles, team, busy, onClose, onPick }: { profiles?: Record<string, DispatchProfile>; team: Engineer[]; busy: boolean; onClose: () => void; onPick: (id: number) => void }) {
+/** 招募对话框：同一岗位可重复招募，每次保存新增一名成员 */
+function RecruitDialog({ profiles, team, busy, onClose, onPick }: { profiles?: Record<string, DispatchProfile>; team: Engineer[]; busy: boolean; onClose: () => void; onPick: (id: number, nickname: string, onSuccess: () => void) => void }) {
   const { t } = useTranslation()
   const { data, isPending } = useEngineers()
   const [kind, setKind] = useState<EngineerKind | 'all'>('all')
   const full = team.length >= ENGINEERS_PER_BOARD_MAX
-  const inTeam = new Set(team.map((e) => e.id))
-  const available = (data ?? []).filter((e) => !inTeam.has(e.id))
+  const [selected, setSelected] = useState<number>()
+  const available = data ?? []
   const candidates = available.filter(e => kind === 'all' || e.kind === kind)
 
   return (
@@ -102,7 +104,7 @@ function RecruitDialog({ profiles, team, busy, onClose, onPick }: { profiles?: R
         <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t('settings.engineers.kind')}>
           {(['all', ...ENGINEER_KINDS] as const).map(value => (
             <Button key={value} size="sm" variant={kind === value ? 'secondary' : 'ghost'}
-              className="rounded-full" aria-pressed={kind === value} onClick={() => setKind(value)}>
+              className="rounded-full" aria-pressed={kind === value} disabled={busy} onClick={() => { setKind(value); setSelected(undefined) }}>
               {value === 'all' ? t('settings.team.allKinds') : t(KIND_META[value].label)}
             </Button>
           ))}
@@ -122,10 +124,13 @@ function RecruitDialog({ profiles, team, busy, onClose, onPick }: { profiles?: R
               <EngineerCard
                 key={e.id}
                 engineer={e}
-                profile={profiles?.[e.id]}
+                profile={profiles?.[e.role_id || e.id]}
+                details={selected === e.id && <HireNickname team={team} busy={busy}
+                  onSave={nickname => onPick(e.id, nickname, () => setSelected(undefined))} />}
                 actions={
-                  <Button type="button" size="sm" disabled={busy} onClick={() => onPick(e.id)}>
-                    {t('settings.team.recruit')}
+                  <Button type="button" size="sm" variant={selected === e.id ? 'ghost' : 'default'} disabled={busy}
+                    onClick={() => setSelected(selected === e.id ? undefined : e.id)}>
+                    {selected === e.id ? t('common.cancel') : t('settings.team.recruit')}
                   </Button>
                 }
               />

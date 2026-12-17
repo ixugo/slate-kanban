@@ -31,6 +31,10 @@ func stageOf(kind string) string {
 // 项目通过团队（BoardEngineer）把已有的工程师招募进来，调度 agent 读到团队后，
 // 按名额数量派子 agent，并把角色提示词连同任务原文交给子 agent。
 type Engineer struct {
+	RoleName string `gorm:"->;-:migration" json:"role_name,omitempty"`
+	// ListByBoard projects board_team.id and nickname onto ID and Name.
+	// RoleID identifies the reusable engineers row and is not stored on it.
+	RoleID int64  `gorm:"->;-:migration" json:"role_id,omitempty"`
 	ID     int64  `gorm:"primaryKey" json:"id"`
 	Name   string `gorm:"column:name;size:30;notNull;default:'';comment:工程师名称" json:"name"`
 	Kind   string `gorm:"column:kind;size:16;notNull;default:'dev';comment:类型，dev 全栈，frontend 前端，backend 后端，ui UI，review 测试" json:"kind"`
@@ -51,8 +55,10 @@ func (*Engineer) TableName() string {
 // 同一位工程师可以同时在多个项目的团队里，在项目里只能被招募或解绑，不能修改。
 type BoardEngineer struct {
 	ID         int64     `gorm:"primaryKey" json:"-"`
-	BoardID    int64     `gorm:"column:board_id;notNull;uniqueIndex:idx_board_team_member,priority:1;comment:所属看板" json:"-"`
-	EngineerID int64     `gorm:"column:engineer_id;notNull;uniqueIndex:idx_board_team_member,priority:2;index:idx_board_team_engineer;comment:被招募的工程师" json:"-"`
+	BoardID    int64     `gorm:"column:board_id;notNull;index:idx_board_team_board;comment:所属看板" json:"-"`
+	EngineerID int64     `gorm:"column:engineer_id;notNull;index:idx_board_team_engineer;comment:岗位ID" json:"-"`
+	Nickname   string    `gorm:"column:nickname;size:30;notNull;default:''" json:"-"`
+	UpdatedAt  time.Time `gorm:"column:updated_at;notNull;default:'1970-01-01 00:00:00'" json:"-"`
 	Sort       int64     `gorm:"column:sort;notNull;default:0;comment:在团队里的顺序，越小越靠前" json:"-"`
 	CreatedAt  time.Time `gorm:"column:created_at;notNull;default:CURRENT_TIMESTAMP;comment:招募时间" json:"-"`
 }

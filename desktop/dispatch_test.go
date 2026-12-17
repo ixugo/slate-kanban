@@ -81,6 +81,16 @@ func newDispatchTestBoard(t *testing.T, opts ...kanban.Option) (kanban.Core, kan
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The dispatch suite also exercises a second developer.
+	extra, err := core.CultivateEngineer(ctx, human, kanban.EngineerInput{Name: "Orion", Kind: kanban.EngineerDev, Prompt: "Develop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	board.Engineers, err = core.RecruitEngineer(ctx, human, board.ID, extra.ID, "Orion")
+	if err != nil {
+		t.Fatal(err)
+	}
+	board.Engineers[1], board.Engineers[2] = board.Engineers[2], board.Engineers[1]
 	flow, err := templateFlow(board.Columns)
 	if err != nil {
 		t.Fatal(err)

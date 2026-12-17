@@ -32,7 +32,7 @@ async function saveDescription(page:Page, text:string, cardId:number) {
 }
 
 test('actual desktop bridge: one description save, bounded outage, readable terminal, recovery and review',async({page,request})=>{
-  const board=await json<{id:number; columns:{id:number;name:string}[]; engineers:{id:number;kind:string}[]}>(await request.post('/api/v1/boards',{data:{name:'Desktop browser E2E',slug:'E2EDESK',template:'dev',locale:'en',project_path:join(root,'project')}}))
+  const board=await json<{id:number; columns:{id:number;name:string}[]; engineers:{id:number;role_id:number;kind:string}[]}>(await request.post('/api/v1/boards',{data:{name:'Desktop browser E2E',slug:'E2EDESK',template:'dev',locale:'en',project_path:join(root,'project')}}))
   const dev=board.columns[2]!,review=board.columns[3]!
   const engineer=board.engineers.find(e=>e.kind==='dev')!
   expect(engineer).toBeTruthy()
@@ -48,7 +48,7 @@ test('actual desktop bridge: one description save, bounded outage, readable term
     const res=await fetch(bridge+suffix,{method,headers:{'Content-Type':'application/json','X-Slate-Desktop':'dispatch'},body:JSON.stringify(body)})
     return {status:res.status,body:await res.text()}
   },{bridge,method,suffix,body})
-  expect((await mutate('PATCH','?engineer_id='+engineer.id,{host:'codex',model:'fixture-model',effort:''})).status).toBe(200)
+  expect((await mutate('PATCH','?engineer_id='+engineer.role_id,{host:'codex',model:'fixture-model',effort:''})).status).toBe(200)
   expect((await mutate('PUT','',{enabled:true})).status).toBe(200)
   try {
     await expect.poll(async()=> (await detail()).comments.some(c=>c.body.includes('Dispatch has stopped')),{timeout:20000}).toBe(true)

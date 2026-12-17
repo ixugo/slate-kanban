@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/ixugo/goddd/pkg/orm"
-	"gorm.io/gorm/clause"
 
 	"slate-kanban/internal/core/kanban"
 )
@@ -54,10 +53,10 @@ func (d Engineer) List(ctx context.Context) ([]*kanban.Engineer, error) {
 func (d Engineer) ListByBoard(ctx context.Context, boardID int64) ([]*kanban.Engineer, error) {
 	items := make([]*kanban.Engineer, 0)
 	err := d.db.WithContext(ctx).
-		Select("engineers.*").
+		Select("board_team.id, engineers.name AS role_name, board_team.engineer_id AS role_id, board_team.nickname AS name, board_team.created_at, board_team.updated_at, engineers.kind, engineers.prompt, engineers.avatar, engineers.shelved").
 		Joins("JOIN board_team ON board_team.engineer_id = engineers.id").
 		Where("board_team.board_id = ?", boardID).
-		Order("engineers.shelved ASC, board_team.sort ASC, engineers.id ASC").
+		Order("engineers.shelved ASC, board_team.sort ASC, board_team.id ASC").
 		Find(&items).Error
 	if err != nil {
 		return nil, err
@@ -69,21 +68,21 @@ func (d Engineer) ListByBoard(ctx context.Context, boardID int64) ([]*kanban.Eng
 func (d Engineer) BoardIDsOf(ctx context.Context, engineerID int64) ([]int64, error) {
 	ids := make([]int64, 0)
 	err := d.db.WithContext(ctx).Model(&kanban.BoardEngineer{}).
-		Where("engineer_id = ?", engineerID).Order("board_id ASC").Pluck("board_id", &ids).Error
+		Distinct("board_id").Where("engineer_id = ?", engineerID).Order("board_id ASC").Pluck("board_id", &ids).Error
 	if err != nil {
 		return nil, err
 	}
 	return ids, nil
 }
 
-// Bind 把工程师加入看板团队。(board_id, engineer_id) 已存在时什么也不做，所以重复招募是安全的。
+// Bind 把工程师加入看板团队，每次生成独立的成员主键。
 func (d Engineer) Bind(ctx context.Context, model *kanban.BoardEngineer) error {
-	return d.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(model).Error
+	return d.db.WithContext(ctx).Create(model).Error
 }
 
 // Unbind 把工程师移出看板团队，返回他原来是否在团队里。
 func (d Engineer) Unbind(ctx context.Context, boardID, engineerID int64) (bool, error) {
-	res := d.db.WithContext(ctx).Where("board_id = ? AND engineer_id = ?", boardID, engineerID).Delete(&kanban.BoardEngineer{})
+	res := d.db.WithContext(ctx).Where("board_id = ? AND id = ?", boardID, engineerID).Delete(&kanban.BoardEngineer{})
 	return res.RowsAffected > 0, res.Error
 }
 

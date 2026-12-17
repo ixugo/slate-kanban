@@ -48,7 +48,7 @@ export function useTeamMutations(boardId: number) {
     void queryClient.invalidateQueries({ queryKey: queryKeys.boards })
   }
   const recruit = useMutation({
-    mutationFn: (engineerId: number) => recruitEngineer(boardId, engineerId),
+    mutationFn: ({ engineerId, nickname }: { engineerId: number; nickname: string }) => recruitEngineer(boardId, engineerId, nickname),
     onSuccess: (engineers) => {
       queryClient.setQueryData<Snapshot>(queryKeys.board(boardId), old => old && { ...old, engineers })
       refresh()

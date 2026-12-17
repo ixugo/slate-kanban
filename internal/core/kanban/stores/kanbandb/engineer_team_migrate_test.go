@@ -72,3 +72,42 @@ func TestAutoMigrateEngineerTeamsKeepsIDsAndBoards(t *testing.T) {
 		}
 	})
 }
+
+// An engineer could be bound to multiple projects before member IDs were used.
+func TestMigrateRoleReferencesPerProject(t *testing.T) {
+	kanbantest.ForEachRawBackend(t, func(t *testing.T, raw *gorm.DB) {
+		if err := raw.AutoMigrate(&kanban.Engineer{}, &kanban.Card{}); err != nil {
+			t.Fatal(err)
+		}
+		for _, sql := range []string{
+			"CREATE TABLE board_team (id integer primary key, board_id integer not null, engineer_id integer not null, sort integer not null default 0, created_at timestamp not null default CURRENT_TIMESTAMP)",
+			"CREATE UNIQUE INDEX idx_board_team_member ON board_team (board_id,engineer_id)",
+			"INSERT INTO engineers(id,name) VALUES (7,'Atlas')",
+			"INSERT INTO board_team(id,board_id,engineer_id) VALUES (31,1,7),(42,2,7)",
+		} {
+			if err := raw.Exec(sql).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, bid := range []int64{1, 2} {
+			if err := raw.Create(&kanban.Card{Key: []string{"", "A-1", "B-1"}[bid], BoardID: bid, EngineerID: 7, ClaimEngineerID: 7, Number: 1}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		store := kanbandb.NewDB(raw).AutoMigrate(true)
+		if err := store.Engineer().Bind(t.Context(), &kanban.BoardEngineer{BoardID: 1, EngineerID: 7, Nickname: "Ivy"}); err != nil {
+			t.Fatal(err)
+		}
+		store.AutoMigrate(true)
+		for bid, mid := range map[int64]int64{1: 31, 2: 42} {
+			var card kanban.Card
+			if err := raw.Where("board_id = ?", bid).First(&card).Error; err != nil || card.EngineerID != mid || card.ClaimEngineerID != mid {
+				t.Fatal(err, card.EngineerID, card.ClaimEngineerID)
+			}
+			var member kanban.BoardEngineer
+			if err := raw.First(&member, mid).Error; err != nil || member.Nickname != "Atlas" || member.UpdatedAt.IsZero() {
+				t.Fatal(err, member)
+			}
+		}
+	})
+}

@@ -331,8 +331,8 @@ export function updateEngineer(engineerId: number, input: UpdateEngineerInput): 
 }
 
 /** 把已有的工程师招募进项目团队，返回招募后的团队 */
-export function recruitEngineer(boardId: number, engineerId: number): Promise<Engineer[]> {
-  return request<Engineer[]>(`/boards/${boardId}/team`, { method: 'POST', body: { engineer_id: engineerId } })
+export function recruitEngineer(boardId: number, engineerId: number, nickname: string): Promise<Engineer[]> {
+  return request<Engineer[]>(`/boards/${boardId}/team`, { method: 'POST', body: { engineer_id: engineerId, nickname } })
 }
 
 /** 把工程师从项目团队解绑，返回解绑后的团队 */

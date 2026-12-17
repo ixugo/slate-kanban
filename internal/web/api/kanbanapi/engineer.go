@@ -32,7 +32,8 @@ type updateEngineerInput struct {
 // recruitEngineerInput 是招募的请求：路径里的看板编号加请求体里的工程师编号。
 type recruitEngineerInput struct {
 	boardPath
-	EngineerID int64 `json:"engineer_id"`
+	EngineerID int64  `json:"engineer_id"`
+	Nickname   string `json:"nickname"`
 }
 
 // unbindEngineerInput 是解绑的请求：路径里的看板编号和工程师编号。
@@ -58,7 +59,7 @@ func (a API) updateEngineer(ctx context.Context, actor kanban.Actor, in *updateE
 
 // recruitEngineer 把已有的工程师招募进项目团队，返回招募后的团队。
 func (a API) recruitEngineer(ctx context.Context, actor kanban.Actor, in *recruitEngineerInput) ([]*kanban.Engineer, error) {
-	return a.core.RecruitEngineer(ctx, actor, in.BoardID, in.EngineerID)
+	return a.core.RecruitEngineer(ctx, actor, in.BoardID, in.EngineerID, in.Nickname)
 }
 
 // unbindEngineer 把工程师从项目团队解绑，返回解绑后的团队；已经不在团队里也返回成功。

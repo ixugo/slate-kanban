@@ -41,6 +41,7 @@ type desktopDispatch struct {
 }
 
 type dispatchState struct {
+	Members   []engineerStatus         `json:"members,omitempty"`
 	Config    dispatchConfig           `json:"config"`
 	Hosts     []availableHost          `json:"hosts"`
 	Status    map[int64]engineerStatus `json:"status"`
@@ -239,7 +240,11 @@ func (d *desktopDispatch) start(cfg dispatchConfig) {
 		transcripts: &d.transcripts,
 		update: func(id int64, status engineerStatus) {
 			d.mu.Lock()
-			d.status[id] = status
+			if status.State == "idle" {
+				delete(d.status, id)
+			} else {
+				d.status[id] = status
+			}
 			d.mu.Unlock()
 		},
 	}
@@ -306,8 +311,17 @@ func (d *desktopDispatch) state(ctx context.Context) dispatchState {
 		return state
 	}
 	state.Engineers = engineers
+	for _, status := range statuses {
+		if status.RoleID != 0 && status.State != "idle" {
+			state.Members = append(state.Members, status)
+		}
+
+	}
 	for _, engineer := range engineers {
 		status := statuses[engineer.ID]
+		if status.RoleID != 0 {
+			status = engineerStatus{}
+		}
 		status.Available = state.Config.Profiles[engineer.ID].available(ctx, installed)
 		if status.State == "" {
 			status.State = "idle"

@@ -30,8 +30,11 @@ export function CultivateSection({ dispatch }: { dispatch?: DispatchSettings }) 
   function activity(id: number) {
     const status = state?.status[id]
     if (!state?.config.enabled || !status?.available) return null
-    const runtime = ({ working: label.working, unstable: label.unstable, blocked: label.blocked } as Record<string, string>)[status.state] ?? label.idle
-    return <p>{[runtime, status.card_key, status.retry_at && new Date(status.retry_at).toLocaleTimeString()].filter(Boolean).join(' · ')}</p>
+    const members = state.members?.filter(member => member.role_id === id)
+    return (members?.length ? members : [status]).map(member => {
+      const runtime = ({ working: label.working, unstable: label.unstable, blocked: label.blocked } as Record<string, string>)[member.state] ?? label.idle
+      return <p key={member.card_id ?? id}>{[member.nickname, runtime, member.card_key, member.retry_at && new Date(member.retry_at).toLocaleTimeString()].filter(Boolean).join(' · ')}</p>
+    })
   }
 
   // 工程师资料先保存到服务端，再按返回的 ID 写入本机配置；后一步失败时保留对话框与已创建 ID。

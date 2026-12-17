@@ -105,6 +105,12 @@ func normalizeTemplateEngineers(in []ProjectTemplateEngineer) ([]ProjectTemplate
 	out := make([]ProjectTemplateEngineer, 0, len(in))
 	names := make(map[string]bool, len(in))
 	for _, e := range in {
+		e.RoleName = strings.TrimSpace(e.RoleName)
+		if e.RoleName != "" {
+			if err := checkLine("岗位名称", e.RoleName, 1, maxEngineerNameLen); err != nil {
+				return nil, err
+			}
+		}
 		e.Name = strings.TrimSpace(e.Name)
 		e.Prompt = strings.TrimSpace(e.Prompt)
 		e.Avatar = strings.TrimSpace(e.Avatar)

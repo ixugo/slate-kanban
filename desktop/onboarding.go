@@ -49,7 +49,7 @@ func (d *desktopDispatch) advanceSetup(ctx context.Context, input setupAction) e
 	switch input.Step {
 	case 1:
 		p := input.Profile
-		if p.Host == "" || p.Model == "" || !p.valid(ctx) || len(next.IDs) != 6 || len(cfg.Profiles) != 0 {
+		if p.Host == "" || p.Model == "" || !p.valid(ctx) || (len(next.IDs) != 2 && len(next.IDs) != 6) || len(cfg.Profiles) != 0 {
 			return &dispatchSettingsError{"profile", "invalid setup profile"}
 		}
 		roster, err := d.core.ListEngineers(ctx)
@@ -64,7 +64,7 @@ func (d *desktopDispatch) advanceSetup(ctx context.Context, input setupAction) e
 				}
 			}
 		}
-		if len(cfg.Profiles) != 6 {
+		if len(cfg.Profiles) != len(next.IDs) {
 			return errors.New("starter roster changed")
 		}
 		next.Step = 2

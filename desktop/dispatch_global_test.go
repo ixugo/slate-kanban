@@ -25,7 +25,7 @@ func TestDesktopDispatchUsesAllEngineerBoards(t *testing.T) {
 		t.Fatal(err)
 	}
 	card, err := core.CreateCard(ctx, human, other.ID, kanban.CreateCardInput{
-		Title: "Report from second project", ColumnID: flow.todo, EngineerID: board.Engineers[0].ID,
+		Title: "Report from second project", ColumnID: flow.todo, EngineerID: other.Engineers[0].ID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func testInstalledHosts() map[string]bool {
 	return map[string]bool{"codex": true, "claude": true, "pi": true, "on-my-pi": true}
 }
 
-// TestGlobalDispatchKeepsOneWorkerPerEngineer 验证跨看板优先级、单工程师并发上限，以及运行中只调整被修改的工程师。
+// TestGlobalDispatchKeepsOneWorkerPerEngineer 验证同岗位跨项目并行、单成员并发上限，以及运行中只调整被修改的工程师。
 func TestGlobalDispatchKeepsOneWorkerPerEngineer(t *testing.T) {
 	core, human, board, flow := newDispatchTestBoard(t)
 	ctx := t.Context()
@@ -90,8 +90,9 @@ func TestGlobalDispatchKeepsOneWorkerPerEngineer(t *testing.T) {
 		return card
 	}
 	low := create(board.ID, flow.dev, dev, "Low priority report", 1)
-	high := create(other.ID, otherFlow.todo, dev, "High priority report", 3)
-	missing := create(other.ID, otherFlow.dev, second, "Other engineer report", 2)
+	high := create(board.ID, flow.todo, dev, "High priority report", 3)
+	parallel := create(other.ID, otherFlow.todo, other.Engineers[0].ID, "Parallel report", 2)
+	missing := create(board.ID, flow.dev, second, "Other engineer report", 2)
 
 	config := dispatchConfig{Profiles: map[int64]dispatchProfile{
 		dev:    {Host: "codex", Model: "model-a", Effort: "high"},
@@ -156,16 +157,18 @@ func TestGlobalDispatchKeepsOneWorkerPerEngineer(t *testing.T) {
 			t.Fatalf("card %d unexpectedly claimed: %+v (%v)", id, card, err)
 		}
 	}
-	first := await()
-	if first.profile != config.Profiles[dev] || !strings.Contains(first.prompt, high.Title) {
-		t.Fatalf("expected globally higher-priority task with selected model, got %+v", first.profile)
+	a, b := await(), await()
+	if a.profile != config.Profiles[dev] || b.profile != config.Profiles[dev] || !(strings.Contains(a.prompt, high.Title) && strings.Contains(b.prompt, parallel.Title) || strings.Contains(b.prompt, high.Title) && strings.Contains(a.prompt, parallel.Title)) {
+		t.Fatal("expected two independent project workers using the same role and taking their highest priority tasks")
 	}
-	if id := <-started; id != dev {
-		t.Fatalf("unavailable engineer started: %d", id)
+	seen := map[int64]bool{<-started: true}
+	seen[<-started] = true
+	if !seen[dev] || !seen[other.Engineers[0].ID] {
+		t.Fatal(seen)
 	}
 	select {
 	case id := <-started:
-		t.Fatalf("only one eligible worker should start, got another %d", id)
+		t.Fatal("unexpected worker", id)
 	default:
 	}
 	checkIdleCard(low.ID)

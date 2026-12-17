@@ -72,10 +72,11 @@ type ProjectTemplateTag struct {
 
 // ProjectTemplateEngineer 是模板里的一位工程师。
 type ProjectTemplateEngineer struct {
-	Name   string `json:"name"`
-	Kind   string `json:"kind"`
-	Prompt string `json:"prompt"`
-	Avatar string `json:"avatar,omitempty"`
+	RoleName string `json:"role_name,omitempty"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	Prompt   string `json:"prompt"`
+	Avatar   string `json:"avatar,omitempty"`
 }
 
 // ProjectTemplateColumn 是模板里的一列；next_column 是列在下标上的引用，-1 表示没有下一列。

@@ -22,6 +22,8 @@ export interface DispatchModel {
 }
 
 interface DispatchStatus {
+  role_id?: number
+  nickname?: string
   available: boolean
   state: string
   card_id?: number
@@ -40,6 +42,7 @@ export interface VerificationPolicy {
 }
 
 export interface DispatchState {
+  members?: DispatchStatus[]
   config: { verification?: Record<number, VerificationPolicy>; setup?: { step: number; ids: number[]; board?: number }; profiles: Record<string, DispatchProfile>; enabled: boolean }
   hosts: DispatchHost[]
   status: Record<string, DispatchStatus>

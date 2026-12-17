@@ -18,6 +18,8 @@ export type EngineerKind = 'dev' | 'frontend' | 'backend' | 'ui' | 'review'
 
 /** 一位工程师：在团队里每位是一个并发名额，prompt 是调度 agent 派子 agent 时用的角色提示词 */
 export interface Engineer {
+  role_id?: number
+  role_name?: string
   id: number
   name: string
   kind: EngineerKind

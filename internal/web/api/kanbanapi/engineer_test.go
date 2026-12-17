@@ -40,8 +40,9 @@ func TestEngineerTeamAPI(t *testing.T) {
 		t.Fatalf("雪藏的应排在列表最后: %+v", list)
 	}
 
-	team := decode[[]engineerView](t, s.human(t, http.MethodPost, "/boards/"+id(b.ID)+"/team", map[string]any{"engineer_id": made.ID}))
-	if len(team) == 0 || team[len(team)-1].ID != made.ID {
+	wantFail(t, "花名必填", s.human(t, http.MethodPost, "/boards/"+id(b.ID)+"/team", map[string]any{"engineer_id": made.ID}), 400, "ErrInvalidInput")
+	team := decode[[]engineerView](t, s.human(t, http.MethodPost, "/boards/"+id(b.ID)+"/team", map[string]any{"engineer_id": made.ID, "nickname": "Milo"}))
+	if len(team) == 0 || team[len(team)-1].Name != "Milo" {
 		t.Fatalf("招募后团队里应该有他: %+v", team)
 	}
 	wantFail(t, "招募不存在的人", s.human(t, http.MethodPost, "/boards/"+id(b.ID)+"/team", map[string]any{"engineer_id": 9999}),
@@ -53,11 +54,11 @@ func TestEngineerTeamAPI(t *testing.T) {
 		t.Fatalf("看板详情里的 engineers 应该是团队: %+v", detail.Engineers)
 	}
 
-	left := decode[[]engineerView](t, s.human(t, http.MethodDelete, "/boards/"+id(b.ID)+"/team/"+id(made.ID), nil))
+	left := decode[[]engineerView](t, s.human(t, http.MethodDelete, "/boards/"+id(b.ID)+"/team/"+id(team[len(team)-1].ID), nil))
 	if len(left) != len(team)-1 {
 		t.Fatalf("解绑后团队应少一人: %+v", left)
 	}
-	if again := s.human(t, http.MethodDelete, "/boards/"+id(b.ID)+"/team/"+id(made.ID), nil); again.Code != http.StatusOK {
+	if again := s.human(t, http.MethodDelete, "/boards/"+id(b.ID)+"/team/"+id(team[len(team)-1].ID), nil); again.Code != http.StatusOK {
 		t.Fatalf("重复解绑应该成功: %d", again.Code)
 	}
 	if del := s.human(t, http.MethodDelete, "/engineers/"+id(made.ID), nil); del.Code != http.StatusNotFound {

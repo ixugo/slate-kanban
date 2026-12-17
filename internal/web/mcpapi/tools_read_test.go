@@ -65,8 +65,8 @@ func TestGetBoard(t *testing.T) {
 	if !strings.Contains(prompt, "唯一的调度 agent") || !strings.Contains(prompt, "worktree") {
 		t.Errorf("watch_prompt 应该写明调度 agent 分工和 worktree: %q", prompt)
 	}
-	// 并发名额由服务端按名册数好写进提示词：研发模板的起步名册是两位全栈加一位测试
-	if !strings.Contains(prompt, "最多同时做 2 个研发任务、同时审 1 个审查任务") || !strings.Contains(prompt, "一个任务新开一个子 agent") {
+	// 并发名额由服务端按名册数好写进提示词：研发模板的起步名册是一位全栈加一位测试
+	if !strings.Contains(prompt, "最多同时做 1 个研发任务、同时审 1 个审查任务") || !strings.Contains(prompt, "一个任务新开一个子 agent") {
 		t.Errorf("watch_prompt 应该按名册写明并发名额，并要求一个任务一个新子 agent: %q", prompt)
 	}
 	if !strings.Contains(prompt, "先只读拟定方案") || !strings.Contains(prompt, "comment_card") ||
@@ -365,7 +365,7 @@ func TestCompactBoardReads(t *testing.T) {
 	if _, exists := board["watch_prompt"]; exists {
 		t.Errorf("普通详情不应返回 watch_prompt")
 	}
-	if len(items(t, board, "columns")) != 5 || len(items(t, board, "engineers")) != 3 {
+	if len(items(t, board, "columns")) != 5 || len(items(t, board, "engineers")) != 2 {
 		t.Errorf("普通详情仍须包含列与名册: %v", board)
 	}
 	full := ok(t, sess, "get_board", map[string]any{"board_id": b.ID, "include_watch_prompt": true}).Data

@@ -111,6 +111,8 @@ type dispatchCore interface {
 }
 
 type engineerStatus struct {
+	RoleID    int64     `json:"role_id,omitzero"`
+	Nickname  string    `json:"nickname,omitempty"`
 	Available bool      `json:"available"`
 	State     string    `json:"state"`
 	CardID    int64     `json:"card_id,omitzero"`
@@ -359,19 +361,17 @@ func (s *dispatchSchedule) applyBoardChanges(changes dispatchCardChanges) {
 	}
 }
 
-// refresh 先刷新工程师，再读取相关看板快照与新增事件；单个项目不可用不会阻塞其他项目。
+// refresh 按项目成员刷新工程师，再读取相关看板快照与新增事件；单个项目不可用不会阻塞其他项目。
 func (d *dispatchRun) refresh(ctx context.Context, schedule *dispatchSchedule, workers *sync.WaitGroup) {
 	// 调用方持有 schedule.mu。
 	previous := schedule.snapshots
 	schedule.boards = nil
 	schedule.snapshots = make(map[int64]*kanban.Snapshot)
-	if !d.refreshWorkers(ctx, schedule, workers) {
-		return
-	}
 	boards, err := d.core.ListBoards(ctx)
 	if err != nil {
 		return
 	}
+	d.refreshWorkers(ctx, schedule, workers, boards)
 	seen := make(map[int64]bool)
 	for _, board := range boards {
 		seen[board.ID] = true
@@ -492,24 +492,28 @@ func fillDispatchBlocks(snapshot *kanban.Snapshot, blocked map[int64]*dispatchBl
 	}
 }
 
-// refreshWorkers 根据全局名册和本机配置增减 worker，配置改变时等待旧 worker 退出再启动替代者。
-func (d *dispatchRun) refreshWorkers(ctx context.Context, schedule *dispatchSchedule, workers *sync.WaitGroup) bool {
+// refreshWorkers 根据各项目成员和本机配置增减 worker，配置改变时等待旧 worker 退出再启动替代者。
+func (d *dispatchRun) refreshWorkers(ctx context.Context, schedule *dispatchSchedule, workers *sync.WaitGroup, boards []*kanban.Board) {
 	availability := d.installed
 	if availability == nil {
 		availability = desktopHostAvailability
 	}
 	installed := availability()
-	engineers, err := d.core.ListEngineers(ctx)
 	desired := make(map[int64]*kanban.Engineer)
-	for _, engineer := range engineers {
-		if d.config.Profiles[engineer.ID].available(ctx, installed) {
-			desired[engineer.ID] = engineer
+	profiles := make(map[int64]dispatchProfile)
+	for _, board := range boards {
+		for _, e := range board.Engineers {
+			profile := d.config.Profiles[cmp.Or(e.RoleID, e.ID)]
+			if profile.available(ctx, installed) {
+				desired[e.ID] = e
+				profiles[e.ID] = profile
+			}
 		}
 	}
 	for id, worker := range schedule.workers {
 		e := desired[id]
-		profile := d.config.Profiles[id]
-		rosterChanged := err == nil && (e == nil || worker.review != (e.Kind == kanban.EngineerReview))
+		profile := profiles[id]
+		rosterChanged := e == nil || worker.review != (e.Kind == kanban.EngineerReview)
 		if rosterChanged || worker.profile != profile || !profile.available(ctx, installed) {
 			worker.cancel()
 			<-worker.done
@@ -518,20 +522,11 @@ func (d *dispatchRun) refreshWorkers(ctx context.Context, schedule *dispatchSche
 			d.update(id, engineerStatus{State: "idle"})
 		}
 	}
-	if err != nil {
-		return false
-	}
-	for _, engineer := range engineers {
-		id := engineer.ID
-		if desired[id] == nil {
-			continue
+	for id, engineer := range desired {
+		if _, ok := schedule.workers[id]; !ok {
+			schedule.workers[id] = d.startWorker(ctx, workers, *engineer, profiles[id])
 		}
-		if _, ok := schedule.workers[id]; ok {
-			continue
-		}
-		schedule.workers[id] = d.startWorker(ctx, workers, *engineer, d.config.Profiles[id])
 	}
-	return true
 }
 
 // startWorker 只启动对应工程师的一个领取协程，等待结束后才允许替换配置。
@@ -689,7 +684,7 @@ func (d *dispatchRun) worker(ctx context.Context, workCh chan<- dispatchWorkRequ
 		if ctx.Err() != nil {
 			return
 		}
-		d.update(job.engineer.ID, engineerStatus{State: "working", CardID: job.id, BoardID: job.boardID, CardKey: job.cardKey})
+		d.update(job.engineer.ID, job.status("working"))
 		var block *dispatchBlock
 		err := d.handle(ctx, job, &block)
 		result := dispatchCompletion{job: job, block: block, cancelled: ctx.Done()}
@@ -708,7 +703,7 @@ func (d *dispatchRun) worker(ctx context.Context, workCh chan<- dispatchWorkRequ
 
 // status 保留运行中的任务所属看板和任务编号，供全局调度页面展示。
 func (j dispatchJob) status(state string) engineerStatus {
-	return engineerStatus{State: state, CardID: j.id, BoardID: j.boardID, CardKey: j.cardKey}
+	return engineerStatus{RoleID: j.engineer.RoleID, Nickname: j.engineer.Name, State: state, CardID: j.id, BoardID: j.boardID, CardKey: j.cardKey}
 }
 
 // blockedStatus 生成故障后的工程师状态；已排自动放行的故障带上下次重试时间，页面在状态后显示它。

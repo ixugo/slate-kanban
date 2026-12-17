@@ -10,7 +10,7 @@ const copy = {
     errorHost: '请先为至少一位工程师选择本机已安装的 Agent 和模型。',
     errorProfile: '请检查模型 ID 和所选 Agent 支持的 effort。',
     errorSave: '无法写入桌面调度设置。请检查 Slate 配置目录的写入权限。',
-    configure: '在培养工程师中选择 Agent、模型和 effort。',
+    configure: '在定向岗位培养中选择 Agent、模型和 effort。',
     tech: '研发', review: '审查',
   },
   'zh-TW': {

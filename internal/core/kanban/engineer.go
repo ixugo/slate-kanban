@@ -27,7 +27,7 @@ type EngineerStorer interface {
 	ListByBoard(context.Context, int64) ([]*Engineer, error)
 	// BoardIDsOf 返回工程师所在团队的看板主键，按主键升序。
 	BoardIDsOf(context.Context, int64) ([]int64, error)
-	// Bind 把工程师加入看板团队，已经在团队里时什么也不做。
+	// Bind 按岗位和花名创建新成员。
 	Bind(context.Context, *BoardEngineer) error
 	// Unbind 把工程师移出看板团队，返回他原来是否在团队里。
 	Unbind(ctx context.Context, boardID, engineerID int64) (bool, error)
@@ -234,32 +234,32 @@ func (u *unit) notifyTeams(ctx context.Context, actor Actor, engineerID int64) e
 	return nil
 }
 
-// RecruitEngineer 把一位已经培养好的工程师招募进项目团队，只有人能操作，返回招募后的团队。
-// 已经在团队里时什么也不做；团队满员或者有同名成员时拒绝。
-func (c Core) RecruitEngineer(ctx context.Context, actor Actor, boardID, engineerID int64) ([]*Engineer, error) {
+// RecruitEngineer creates an independent project slot for an existing role.
+func (c Core) RecruitEngineer(ctx context.Context, actor Actor, boardID, roleID int64, nickname string) ([]*Engineer, error) {
 	if err := requireHuman(actor); err != nil {
 		return nil, err
 	}
 	var team []*Engineer
 	err := c.run(ctx, boardID, func(u *unit) error {
-		e, err := u.engineer.GetByID(ctx, engineerID)
-		if err != nil {
-			return mapNotFound(err, ErrEngineerNotFound, "读取工程师")
+		if _, err := u.engineer.GetByID(ctx, roleID); err != nil {
+			return mapNotFound(err, ErrEngineerNotFound, "读取岗位")
 		}
-		if team, err = u.engineer.ListByBoard(ctx, boardID); err != nil {
+		nickname = strings.TrimSpace(nickname)
+		if err := checkLine("花名", nickname, 1, maxEngineerNameLen); err != nil {
+			return err
+		}
+		current, err := u.engineer.ListByBoard(ctx, boardID)
+		if err != nil {
 			return wrapDB("读取团队", err)
 		}
-		if slices.ContainsFunc(team, func(m *Engineer) bool { return m.ID == e.ID }) {
-			return nil
-		}
-		if len(team) >= maxBoardEngineers {
+		if len(current) >= maxBoardEngineers {
 			return invalidf("一个项目的团队最多 %d 位工程师", maxBoardEngineers)
 		}
-		if slices.ContainsFunc(team, func(m *Engineer) bool { return sameEngineerName(m.Name, e.Name) }) {
-			return invalidf("团队里已经有叫 %s 的工程师", e.Name)
+		if slices.ContainsFunc(current, func(m *Engineer) bool { return sameEngineerName(m.Name, nickname) }) {
+			return invalidf("团队里已经有叫 %s 的工程师", nickname)
 		}
-		if err := u.engineer.Bind(ctx, &BoardEngineer{BoardID: boardID, EngineerID: e.ID, Sort: int64(len(team) + 1), CreatedAt: u.now()}); err != nil {
-			return wrapDB("招募工程师", err)
+		if err := u.bindMember(ctx, boardID, roleID, nickname, len(current)); err != nil {
+			return err
 		}
 		team, err = u.finishTeamChange(ctx, actor, boardID)
 		return err
@@ -268,6 +268,14 @@ func (c Core) RecruitEngineer(ctx context.Context, actor Actor, boardID, enginee
 		return nil, err
 	}
 	return team, nil
+}
+
+func (u *unit) bindMember(ctx context.Context, boardID, roleID int64, nickname string, index int) error {
+	now := u.now()
+	if err := u.engineer.Bind(ctx, &BoardEngineer{BoardID: boardID, EngineerID: roleID, Nickname: nickname, Sort: int64(index + 1), CreatedAt: now, UpdatedAt: now}); err != nil {
+		return wrapDB("招募团队成员", err)
+	}
+	return nil
 }
 
 // UnbindEngineer 把工程师从项目团队解绑，只有人能操作，返回解绑后的团队。
@@ -353,9 +361,13 @@ func (u *unit) joinStarters(ctx context.Context, boardID int64, starters []Proje
 		return nil, wrapDB("读取工程师", err)
 	}
 	now := u.now()
-	team := make([]*Engineer, 0, len(starters))
+
 	for i, s := range starters {
-		at := slices.IndexFunc(all, func(e *Engineer) bool { return sameEngineerName(e.Name, s.Name) })
+		roleName := s.RoleName
+		if roleName == "" {
+			roleName = s.Name
+		}
+		at := slices.IndexFunc(all, func(e *Engineer) bool { return sameEngineerName(e.Name, roleName) })
 		var e *Engineer
 		if at >= 0 {
 			e = all[at]
@@ -364,32 +376,56 @@ func (u *unit) joinStarters(ctx context.Context, boardID int64, starters []Proje
 			if avatar == "" {
 				avatar = newAvatarSeed()
 			}
-			e = &Engineer{Name: s.Name, Kind: s.Kind, Prompt: s.Prompt, Avatar: avatar, CreatedAt: now, UpdatedAt: now}
+			e = &Engineer{Name: roleName, Kind: s.Kind, Prompt: s.Prompt, Avatar: avatar, CreatedAt: now, UpdatedAt: now}
 			if err := u.engineer.Create(ctx, e); err != nil {
 				return nil, wrapDB("培养起步的工程师", err)
 			}
 			all = append(all, e)
 		}
-		if err := u.engineer.Bind(ctx, &BoardEngineer{BoardID: boardID, EngineerID: e.ID, Sort: int64(i + 1), CreatedAt: now}); err != nil {
-			return nil, wrapDB("招募起步的工程师", err)
+		if err := u.bindMember(ctx, boardID, e.ID, s.Name, i); err != nil {
+			return nil, err
 		}
-		team = append(team, e)
 	}
-	return team, nil
+	return u.engineer.ListByBoard(ctx, boardID)
 }
 
-// seedEngineers 按模板为新看板组建起步团队：研发模板 1 或 2 个全栈加 1 个测试，
-// 简单模板只有 2 个全栈（没有审查列），empty 模板没有。
-func (u *unit) seedEngineers(ctx context.Context, boardID int64, template string, compact bool) ([]*Engineer, error) {
-	texts := seedEngineerTexts
-	starters := make([]ProjectTemplateEngineer, 0, len(engineerSeeds[template]))
-	for _, seed := range engineerSeeds[template] {
-		if compact && template == TemplateDev && seed == seedDev2 {
-			continue
-		}
-		starters = append(starters, ProjectTemplateEngineer{Name: texts[seed].Name, Kind: engineerSeedKinds[seed], Prompt: texts[seed].Prompt})
+// Built-in templates share roles, but each project owns its two worker slots.
+func (u *unit) seedEngineers(ctx context.Context, boardID int64) ([]*Engineer, error) {
+	roles, err := u.engineer.List(ctx)
+	if err != nil {
+		return nil, wrapDB("读取岗位", err)
 	}
-	return u.joinStarters(ctx, boardID, starters)
+	for seed, name := range []string{"Tom", "Jerry"} {
+		kind := engineerSeedKinds[seed]
+		text := seedEngineerTexts[seed]
+		var role *Engineer
+		for _, r := range roles {
+			if r.Kind != kind {
+				continue
+			}
+			if role == nil {
+				role = r
+			}
+			if sameEngineerName(r.Name, text.Name) {
+				role = r
+				break
+			}
+		}
+		if role == nil {
+			now := u.now()
+			role = &Engineer{Name: text.Name, Kind: kind, Prompt: text.Prompt, Avatar: newAvatarSeed(), CreatedAt: now, UpdatedAt: now}
+			for n := 2; checkNameFree(roles, role.Name, 0) != nil; n++ {
+				role.Name = text.Name + " " + strconv.Itoa(n)
+			}
+			if err := u.engineer.Create(ctx, role); err != nil {
+				return nil, wrapDB("创建起步岗位", err)
+			}
+		}
+		if err := u.bindMember(ctx, boardID, role.ID, name, seed); err != nil {
+			return nil, err
+		}
+	}
+	return u.engineer.ListByBoard(ctx, boardID)
 }
 
 // loadEngineers 把看板的团队读出来放到 b.Engineers 上。
@@ -432,11 +468,8 @@ func (c Core) SeedDesktopRoster(ctx context.Context) ([]int64, error) {
 			return err
 		}
 		now := u.now()
-		for i, name := range []string{seedEngineerTexts[seedDev1].Name, seedEngineerTexts[seedDev2].Name, "Nova", "Vega", seedEngineerTexts[seedReview].Name, "Argus"} {
-			kind, prompt := EngineerDev, seedDevPrompt
-			if i >= 4 {
-				kind, prompt = EngineerReview, seedEngineerTexts[seedReview].Prompt
-			}
+		for seed, text := range seedEngineerTexts {
+			name, kind, prompt := text.Name, engineerSeedKinds[seed], text.Prompt
 			e := &Engineer{Name: name, Kind: kind, Prompt: prompt, Avatar: newAvatarSeed(), CreatedAt: now, UpdatedAt: now}
 			if err := u.engineer.Create(ctx, e); err != nil {
 				return err
