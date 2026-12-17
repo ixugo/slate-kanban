@@ -82,7 +82,7 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 					}
 					return dispatchReply{Outcome: "ready", Summary: tt.summary, Items: items}, nil
 				}
-				return dispatchReply{Outcome: "passed", Summary: tt.review}, nil
+				return dispatchReply{Outcome: "passed", Items: "Regression N/A: text fixture only", Summary: tt.review}, nil
 			}
 			job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 			if err := run.handle(ctx, job, nil); err != nil {

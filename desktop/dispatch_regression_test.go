@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -44,58 +45,71 @@ func TestRegressionEvidenceUsesCommittedTree(t *testing.T) {
 		{"Regression file: new test.ts\nRegression file: missing.fixture", false},
 		{"Regression N/A: docs only", true},
 		{"Regression N/A:", false},
+		{"Regression N/A: docs only\nRegression file: new test.ts", false},
+		{"Regression reuse: existing_test.go\nRegression files: missing", false},
 		{"tests passed", false},
 	} {
-		summary := "<!-- slate-delivery:evidence -->\n" + tt.line + "\n<!-- slate-delivery:risks -->\nRegression file: new test.ts"
-		if err := verifyRegressionFiles(t.Context(), dir, base, head, summary); (err == nil) != tt.valid {
+		if err := verifyRegressionFiles(t.Context(), dir, base, head, tt.line); (err == nil) != tt.valid {
 			t.Errorf("%q: %v", tt.line, err)
 		}
 	}
-	if err := verifyRegressionFiles(t.Context(), dir, base, head, "legacy report"); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(chatTaskSkill, "关联回归") {
-		t.Fatal("missing regression guidance for chat")
+	if strings.Contains(chatTaskSkill, "关联回归") {
+		t.Fatal("review rules leaked into chat")
 	}
 }
 
-func TestRegressionHandoffRequiresCommittedTest(t *testing.T) {
-	for _, include := range []bool{false, true} {
-		core, human, board, flow := setupMergeTest(t)
-		card, err := core.CreateCard(t.Context(), human, board.ID, kanban.CreateCardInput{Title: "Regression fixture", ColumnID: flow.dev})
-		if err != nil {
-			t.Fatal(err)
-		}
-		host := func(_ context.Context, _ dispatchProfile, dir, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
-			if strings.Contains(prompt, "Outcome must be keywords.") {
-				return dispatchReply{Outcome: "keywords", Summary: "[]"}, nil
+func TestRegressionReviewBeforeIntegration(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("requires sh")
+	}
+	for _, tc := range []struct {
+		name, value, items string
+		pass               bool
+	}{
+		{"broken old behavior", "broken", "Regression reuse: verify.sh", false},
+		{"missing evidence", "stable", "", false},
+		{"missing fixture", "stable", "Regression file: missing.sh", false},
+		{"verified", "stable", "Regression reuse: verify.sh", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			core, human, board, flow := setupMergeTest(t)
+			mergeTestCommit(t, board.ProjectPath, "verify.sh", `grep -qx stable shared.cfg`)
+			base := mergeTestCommit(t, board.ProjectPath, "shared.cfg", "stable\n")
+			old := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Preferences", Description: "shared.cfg", ColumnID: flow.done})
+			if _, err := core.AddComment(t.Context(), human, old.ID, "验收记录 verify.sh 保留旧值"); err != nil {
+				t.Fatal(err)
 			}
-			if strings.Contains(prompt, "Outcome must be plan.") {
-				return dispatchReply{Outcome: "plan", Summary: "Check shared behavior"}, nil
-			}
-			if err := os.WriteFile(filepath.Join(dir, "feature.py"), []byte("x=1"), 0600); err != nil {
-				return dispatchReply{}, err
-			}
-			if include {
-				if err := os.WriteFile(filepath.Join(dir, "test_feature.py"), []byte("import feature\nassert feature.x==1"), 0600); err != nil {
-					return dispatchReply{}, err
+			card, source := newMergeTestCard(t, core, human, board, flow)
+			mergeTestCommit(t, source, "shared.cfg", tc.value+"\nnew-setting\n")
+			ran := false
+			host := func(ctx context.Context, _ dispatchProfile, dir, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
+				if strings.Contains(prompt, "Outcome must be plan.") {
+					return dispatchReply{Outcome: "plan", Summary: "Inspect changes"}, nil
 				}
+				if !strings.Contains(prompt, old.Key) || !strings.Contains(prompt, "验收记录 verify.sh") {
+					t.Fatal("missing related acceptance evidence")
+				}
+				cmd := exec.CommandContext(ctx, "sh", "verify.sh")
+				cmd.Dir = dir
+				ran = true
+				if err := cmd.Run(); err != nil {
+					return dispatchReply{Outcome: "failed", Summary: "verify.sh failed: stable missing"}, nil
+				}
+				return dispatchReply{Outcome: "passed", Summary: "verify.sh passed: stable preserved", Items: tc.items}, nil
 			}
-			return dispatchReply{Outcome: "ready", Items: "- [x] Implementation", Summary: "<!-- slate-delivery:evidence -->\nRegression file: test_feature.py"}, nil
-		}
-		run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
-		job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
-		runErr := run.handle(t.Context(), job, nil)
-		got, err := core.GetCardDetail(t.Context(), card.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if include {
-			if runErr != nil || got.ColumnID != flow.review {
-				t.Fatal(runErr, got.ColumnID)
+			run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
+			job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
+			if err := run.handle(t.Context(), job, nil); err != nil {
+				t.Fatal(err)
 			}
-		} else if runErr == nil || got.ColumnID != flow.dev || !strings.Contains(lastDesktopComment(got), "test_feature.py") {
-			t.Fatal(runErr, got.ColumnID, lastDesktopComment(got))
-		}
+			got, err := core.GetCardDetail(t.Context(), card.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			head := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
+			if !ran || got.PendingAcceptance != tc.pass || (head != base) != tc.pass || (!tc.pass && got.ColumnID != flow.dev) {
+				t.Fatal(got.ColumnID, head, lastDesktopComment(got))
+			}
+		})
 	}
 }

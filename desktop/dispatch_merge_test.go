@@ -239,7 +239,7 @@ func TestDesktopDispatchConflictIsResolvedByRebaseAndMerged(t *testing.T) {
 			_, err := gitOutput(ctx, dir, "rebase", "-X", "theirs", mainTip)
 			return dispatchReply{Outcome: "ready", Summary: "Rebased", Items: "- [x] resolved"}, err
 		}
-		return dispatchReply{Outcome: "passed", Summary: "Evidence"}, nil
+		return dispatchReply{Outcome: "passed", Items: "Regression N/A: text fixture only", Summary: "Evidence"}, nil
 	}
 	run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
 	review := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}

@@ -289,7 +289,7 @@ func TestDesktopDispatchDevelopmentPlanReuse(t *testing.T) {
 				planCalls.Add(1)
 				return dispatchReply{Outcome: "plan", Summary: "Review plan"}, nil
 			}
-			return dispatchReply{Outcome: "passed", Summary: "Reviewed"}, nil
+			return dispatchReply{Outcome: "passed", Items: "Regression N/A: text fixture only", Summary: "Reviewed"}, nil
 		}
 		job.profile = testDispatchProfile("pi")
 		job.flow = flow

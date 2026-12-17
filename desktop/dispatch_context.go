@@ -311,7 +311,9 @@ func historyBatches(candidates []historyCandidate) ([][]historyCandidate, error)
 // evidence needs the read-only semantic filter and its source verification.
 var historyWord = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_]{4,}|[\p{Han}]{3,}`)
 
-func localHistory(card *kanban.CardDetail, cards []*kanban.ExportCard) (string, bool) {
+var reviewEvidence = regexp.MustCompile(`(?i)验收|回归|退回|测试|复现|断言|slate-delivery:evidence|regression|acceptance|\btests?\b|reproduc|reject`)
+
+func localHistory(card *kanban.CardDetail, cards []*kanban.ExportCard, paths []string, review bool) (string, bool) {
 	words := historyWord.FindAllString(card.Title+" "+card.Description, -1)
 	for _, c := range card.Comments {
 		if c.AuthorKind == string(kanban.ActorHuman) {
@@ -321,7 +323,7 @@ func localHistory(card *kanban.CardDetail, cards []*kanban.ExportCard) (string, 
 	for i, w := range words {
 		words[i] = strings.TrimPrefix(w, "和")
 	}
-	candidates := recallHistory(card, cards, words)
+	candidates := recallHistory(card, cards, append(words, paths...))
 	// Direct links include the entire evidence. For fuzzy matches send only
 	// matching sources, with their original IDs, without inventing findings.
 	for i := range candidates {
@@ -330,6 +332,9 @@ func localHistory(card *kanban.CardDetail, cards []*kanban.ExportCard) (string, 
 			continue
 		}
 		matches := func(text string) bool {
+			if review && reviewEvidence.MatchString(text) {
+				return true
+			}
 			return slices.ContainsFunc(c.Matches, func(term string) bool {
 				return strings.Contains(strings.ToLower(text), strings.TrimPrefix(term, "keyword: "))
 			})
@@ -354,7 +359,15 @@ func (d *dispatchRun) retrieveHistory(ctx context.Context, job dispatchJob, card
 	if !slices.ContainsFunc(board.Cards, func(other *kanban.ExportCard) bool { return other.BoardID == card.BoardID && other.ID != card.ID }) {
 		return "[]", nil
 	}
-	if local, ok := localHistory(card, board.Cards); ok {
+	// Supplement textual recall with the actual touched paths. If the diff
+	// is unavailable, keep the normal dependency, reference and keyword search.
+	var paths []string
+	if job.review && card.BaseSHA != "" && card.Branch != "" {
+		if names, err := gitOutput(ctx, job.project, "diff", "--no-renames", "--name-only", "-z", card.BaseSHA, "refs/heads/"+card.Branch, "--"); err == nil {
+			paths = strings.Split(strings.TrimSuffix(names, "\x00"), "\x00")
+		}
+	}
+	if local, ok := localHistory(card, board.Cards, paths, job.review); ok {
 		return local, nil
 	}
 	current, err := json.Marshal(historyCardOf(card.CardView, card.Comments))
@@ -369,7 +382,7 @@ func (d *dispatchRun) retrieveHistory(ctx context.Context, job dispatchJob, card
 	if err != nil {
 		return "", err
 	}
-	batches, err := historyBatches(recallHistory(card, board.Cards, words))
+	batches, err := historyBatches(recallHistory(card, board.Cards, append(words, paths...)))
 	if err != nil {
 		return "", err
 	}
@@ -379,7 +392,11 @@ func (d *dispatchRun) retrieveHistory(ctx context.Context, job dispatchJob, card
 		if err != nil {
 			return "", err
 		}
-		reply, _, err := d.hostWithBackoff(ctx, job, job.project, historyFilterPrompt(current, data), true, dispatchSession{}, card, "context")
+		prompt := historyFilterPrompt(current, data)
+		if job.review {
+			prompt += "\nRetain relevant acceptance criteria, prior failures and test evidence even when recorded in separate comments."
+		}
+		reply, _, err := d.hostWithBackoff(ctx, job, job.project, prompt, true, dispatchSession{}, card, "context")
 		if err != nil {
 			return "", err
 		}

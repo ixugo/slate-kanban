@@ -138,7 +138,7 @@ func TestDesktopDispatchRunsDevelopmentThenReview(t *testing.T) {
 			if readOnly {
 				t.Error("formal review host cannot build or test in its disposable checkout")
 			}
-			return dispatchReply{Outcome: "passed", Summary: "Review evidence"}, nil
+			return dispatchReply{Outcome: "passed", Items: "Regression N/A: text fixture only", Summary: "Review evidence"}, nil
 		}
 		if err := os.WriteFile(filepath.Join(dir, "feature.txt"), []byte("implementation"), 0o600); err != nil {
 			return dispatchReply{}, err
@@ -551,7 +551,7 @@ func reviewReworkHostLegacy(outcome string, _ chan struct{}) dispatchHost {
 			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
 		}
 		if profile.Host == "pi" {
-			return dispatchReply{Outcome: outcome, Summary: "Review evidence"}, nil
+			return dispatchReply{Outcome: outcome, Items: "Regression N/A: text fixture only", Summary: "Review evidence"}, nil
 		}
 		<-ctx.Done()
 		return dispatchReply{}, ctx.Err()
@@ -1672,7 +1672,7 @@ func newReviewHost(outcomes ...string) (dispatchHost, *atomic.Int32) {
 			return dispatchReply{Outcome: "plan", Summary: "Review plan"}, nil
 		}
 		n := int(formal.Add(1))
-		return dispatchReply{Outcome: outcomes[min(n, len(outcomes))-1], Summary: "Evidence"}, nil
+		return dispatchReply{Outcome: outcomes[min(n, len(outcomes))-1], Items: "Regression N/A: text fixture only", Summary: "Evidence"}, nil
 	}
 	return host, &formal
 }
@@ -1821,7 +1821,7 @@ func TestDesktopDispatchRenewsLeaseWhileProjectAccessIsBlocked(t *testing.T) {
 			}
 			return dispatchReply{Outcome: "plan", Summary: "Review plan"}, nil
 		}
-		return dispatchReply{Outcome: "passed", Summary: "Evidence"}, nil
+		return dispatchReply{Outcome: "passed", Items: "Regression N/A: text fixture only", Summary: "Evidence"}, nil
 	}
 	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(ctx, job, nil); err != nil {
@@ -1885,7 +1885,7 @@ func TestDesktopDispatchReviewRejectsChangedCheckout(t *testing.T) {
 					return dispatchReply{Outcome: "plan", Summary: "Review plan"}, nil
 				}
 				change(t, dir)
-				return dispatchReply{Outcome: "passed", Summary: "Evidence"}, nil
+				return dispatchReply{Outcome: "passed", Items: "Regression N/A: text fixture only", Summary: "Evidence"}, nil
 			}
 			job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 			if err := run.handle(ctx, job, nil); err == nil {
@@ -2016,14 +2016,14 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 				"Outcome must be ready or reported.", "posts your summary on the card as a comment",
 				"a shell command like date", "Return " + outcomeReported, "ready or reported result, items has one Markdown checkbox",
 				"<!-- slate-delivery:solution -->", "precise programming terminology", "root cause",
-				"Regression file:", "Regression reuse:", "for the desktop to commit", "Do not return " + outcomeReady, "proposal without implementation",
+				"for the desktop to commit", "Do not return " + outcomeReady, "proposal without implementation",
 			},
-			missing: []string{"Outcome must be plan."},
+			missing: []string{"Outcome must be plan.", "Regression file:", "related regressions"},
 		},
 		"planning": {
 			job: dispatchJob{engineer: engineer}, planning: true,
-			want:    []string{"shared state and callers", "coverage gap", "Outcome must be plan.", "posts your summary on the card as a comment"},
-			missing: []string{"return reported", "slate-delivery:", "precise programming terminology", "Markdown checkbox"},
+			want:    []string{"Outcome must be plan.", "posts your summary on the card as a comment"},
+			missing: []string{"Regression file:", "related regressions", "return reported", "slate-delivery:", "precise programming terminology", "Markdown checkbox"},
 		},
 		"review planning": {
 			job: dispatchJob{engineer: engineer, review: true}, planning: true,
@@ -2034,7 +2034,7 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 			job: dispatchJob{engineer: engineer, review: true},
 			want: []string{
 				"Outcome must be passed, failed or waiting.", "no repository change", "posts your summary on the card as a comment",
-				"rerun related regressions", "disposable checkout", "build and run tests", "rejects the review",
+				"rerun all related regressions", "Regression reuse:", "Regression file:", "disposable checkout", "build and run tests", "rejects the review",
 				"slate-delivery:evidence", "slate-delivery:risks", "slate-delivery:preview",
 			},
 			missing: []string{"Outcome must be plan.", "return reported", "read-only", "slate-delivery:solution", "slate-delivery:result", "precise programming terminology"},

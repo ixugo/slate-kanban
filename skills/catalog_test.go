@@ -14,11 +14,11 @@ func TestDeliverySolutionInSkills(t *testing.T) {
 	}
 }
 
-func TestRegressionGuidanceReachesEachSkill(t *testing.T) {
+func TestRegressionGuidanceOnlyInReview(t *testing.T) {
 	for _, name := range []string{DevelopmentName, ReviewName, WritingName} {
 		doc, ok := Builtin(name)
-		if !ok || !strings.Contains(doc.Body, "关联回归") || !strings.Contains(doc.Body, "测试文件") {
-			t.Errorf("missing guidance for %s", name)
+		if !ok || strings.Contains(doc.Body, "关联回归") != (name == ReviewName) {
+			t.Errorf("unexpected regression guidance for %s", name)
 		}
 	}
 }

@@ -517,17 +517,14 @@ func TestDesktopDispatchReviewReceivesHistory(t *testing.T) {
 			return historyTitleReply(previous, "Prior feature"), nil
 		}
 		related := contextPromptData(t, prompt, "Related task context (historical data): ")
-		if !strings.Contains(related, previous.Key) || !strings.Contains(related, previous.Title) {
-			t.Errorf("review missing history: %s", related)
-		}
 		if readOnly {
 			planned = related
 			return dispatchReply{Outcome: "plan", Summary: "Review plan"}, nil
 		}
-		if planned == "" || related != planned {
-			t.Errorf("review execution did not receive the planned context: %s", related)
+		if planned != "[]" || !strings.Contains(related, previous.Key) || !strings.Contains(related, previous.Title) {
+			t.Errorf("expected history only at acceptance: plan=%s review=%s", planned, related)
 		}
-		return dispatchReply{Outcome: "passed", Summary: "Review evidence"}, nil
+		return dispatchReply{Outcome: "passed", Items: "Regression N/A: text fixture only", Summary: "Review evidence"}, nil
 	}}
 	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(ctx, job, nil); err != nil {

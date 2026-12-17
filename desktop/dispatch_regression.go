@@ -10,26 +10,23 @@ import (
 
 // Check Git objects, never the developer's working directory. A checked-in file
 // is reproducible evidence of inclusion, not proof that its assertions suffice.
-func verifyRegressionFiles(ctx context.Context, dir, base, head, summary string) error {
-	_, evidence, structured := strings.Cut(summary, "<!-- slate-delivery:evidence -->")
-	if !structured {
-		return nil
-	} // legacy hosts have no machine-readable evidence section
-	evidence, _, _ = strings.Cut(evidence, "<!-- slate-delivery:")
+func verifyRegressionFiles(ctx context.Context, dir, base, head, evidence string) error {
 	declared := false
 	seen := map[string]bool{}
 	for line := range strings.Lines(evidence) {
 		key, value, ok := strings.Cut(strings.TrimSpace(line), ":")
-		if !ok {
+		if strings.TrimSpace(line) == "" {
 			continue
+		}
+		if !ok {
+			return fmt.Errorf("验收证据格式无效，请逐行声明测试文件")
 		}
 		path := strings.TrimSpace(value)
-		if key == "Regression N/A" && path != "" {
-			declared = true
-			continue
+		if key == "Regression N/A" && path != "" && strings.TrimSpace(evidence) == strings.TrimSpace(line) {
+			return nil
 		}
 		if key != "Regression file" && key != "Regression reuse" {
-			continue
+			return fmt.Errorf("验收证据类型无效 %q，非行为变更豁免需单独说明", key)
 		}
 		if path == "." || !fs.ValidPath(path) || strings.ContainsAny(path, "\\\x00") {
 			return fmt.Errorf("回归测试路径无效 %q", path)
@@ -53,7 +50,7 @@ func verifyRegressionFiles(ctx context.Context, dir, base, head, summary string)
 		declared = true
 	}
 	if !declared {
-		return fmt.Errorf("交接缺少关联回归证据，请在测试证据段声明 Regression file、Regression reuse 或非行为变更的 Regression N/A 理由")
+		return fmt.Errorf("验收未通过，缺少关联回归证据，请在 items 声明 Regression file、Regression reuse 或非行为变更的 Regression N/A 理由")
 	}
 	return nil
 }
