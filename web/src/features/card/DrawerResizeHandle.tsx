@@ -20,7 +20,7 @@ function save(width: number) {
 export function DrawerResizeHandle() {
   const { t } = useTranslation()
   const handle = useRef<HTMLDivElement>(null)
-  const start = useRef<{ x: number; width: number; id: number } | null>(null)
+  const start = useRef<{ x: number; width: number; id: number; target?: number } | null>(null)
   useLayoutEffect(() => {
     const edge = handle.current!
     const drawer = edge.parentElement!
@@ -67,13 +67,15 @@ export function DrawerResizeHandle() {
     onPointerMove={event => {
       const drag = start.current
       if (drag?.id !== event.pointerId) return
-      resize(event.currentTarget.parentElement!, clamp(drag.width + drag.x - event.clientX))
+      drag.target = clamp(drag.width + drag.x - event.clientX)
+      resize(event.currentTarget.parentElement!, drag.target)
     }}
     onLostPointerCapture={event => {
-      if (start.current?.id !== event.pointerId) return
+      const drag = start.current
+      if (drag?.id !== event.pointerId) return
       start.current = null
-      const drawer = event.currentTarget.parentElement!
-      if (drawer.hasAttribute('data-resized')) save(drawer.offsetWidth)
+      // 松手时布局可能还在过渡，保存拖动目标值，避免记住中间帧。
+      if (drag.target !== undefined) save(drag.target)
     }}
   />
 }

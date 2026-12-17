@@ -451,6 +451,7 @@ test('task drawer remembers resizing and delegates title gestures to Wails', asy
   await page.mouse.move(1440-680+5,400,{steps:12})
   await page.mouse.up()
   await expect(drawer).toHaveCSS('width','680px')
+  expect(await page.evaluate(() => localStorage.getItem('slate.card.drawerWidth'))).toBe('680')
   await page.reload()
   await expect(drawer).toHaveCSS('width','680px')
   await expect(drawer.locator('aside').first()).toHaveCSS('border-left-width','0px')
