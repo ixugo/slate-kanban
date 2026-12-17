@@ -84,8 +84,29 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 		if err := u.checkReviewedMerge(ctx, actor, card, from, to, in); err != nil {
 			return err
 		}
-		card.MergedCommits = in.MergedCommits
-		card.PendingAcceptance = true
+		if in.VerificationRepairColumn != 0 {
+			if ext == "" || len(in.MergedCommits) == 0 {
+				return invalidf("修正迭代缺少合并回执")
+			}
+			_, repair, err := u.finishTarget(ctx, card, in.VerificationRepairColumn)
+			if err != nil {
+				return err
+			}
+			if repair.IsDone || repair.HumanGate || repair.NextColumnID != from.ID || repair.ID == from.ID {
+				return invalidf("无效的修正列")
+			}
+			if err := u.checkHumanTransition(ctx, actor, card, from, repair); err != nil {
+				return err
+			}
+			to = repair
+			target := card.TargetBranch
+			card.startCorrection()
+			card.TargetBranch = target
+			card.DeliveryApproved = false
+		} else {
+			card.MergedCommits = in.MergedCommits
+			card.PendingAcceptance = true
+		}
 	} else if to.IsDone && !in.Acceptance && !from.IsDone {
 		if card.dedicatedDevelopment() {
 			return invalidf("请先完成技术审查并交付")

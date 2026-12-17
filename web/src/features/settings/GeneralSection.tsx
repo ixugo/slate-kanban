@@ -12,6 +12,8 @@ import { useProjectPath } from '@/features/boards/useProjectPath'
 import { LazyEditor, type LiveEditorDraft } from '@/features/editor/LazyEditor'
 import type { Board } from '@/lib/api/types'
 import { BOARD_DESC_MAX, BOARD_NAME_MAX } from '@/lib/limits'
+import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
+import { VerificationSettings } from './VerificationSettings'
 import { DeleteBoardDialog } from './DeleteBoardDialog'
 import { useSettingsMutations } from './useSettingsMutations'
 import { validateGeneralForm, type GeneralFormErrors } from './validation'
@@ -24,6 +26,7 @@ interface Props {
 export function GeneralSection({ board }: Props) {
   const { t } = useTranslation()
   const { updateBoard } = useSettingsMutations(board.id)
+  const bridge = useDesktopDispatch()
   const [riskPolicy,setRiskPolicy]=useState(board.review_risk??"high")
   const [name, setName] = useState(board.name)
   const [description, setDescription] = useState<LiveEditorDraft>({ value: board.description })
@@ -99,6 +102,7 @@ export function GeneralSection({ board }: Props) {
           {t('common.save')}
         </Button>
       </form>
+      {bridge && <VerificationSettings key={board.id} bridge={bridge} board={board} />}
       <section className="mt-8 max-w-xl space-y-3 rounded-2xl bg-destructive/10 p-5">
         <p className="text-ui text-muted-foreground">{t('settings.general.dangerBody')}</p>
         <Button type="button" variant="destructive" onClick={() => setDeleteOpen(true)}>

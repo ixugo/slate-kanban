@@ -2,6 +2,17 @@
 import type { Messages } from './en'
 
 export const zhTW: Messages = {
+  verification: {
+    title: '合併後驗證',
+    path: '腳本路徑',
+    auto: '按需驗證',
+    always: '每次合併',
+    timeout: '逾時（秒）',
+    hint: '僅在本機執行已提交的可信腳本。按需模式在基線變動、衝突修正或驗證返工後執行，純文件變更通常略過。留空停用，不會呼叫 AI 尋找測試指令。',
+    saved: '設定已儲存',
+    error: '請檢查專案目錄和腳本相對路徑。',
+    changed: '專案路徑已變更，請確認後重新儲存。',
+  },
   setup: {
     recruit: '再招募一名全端工程師',
     grow: '研發專案預設有一名全端和一名測試。選擇下方一名全端加入，可平行處理獨立任務。',

@@ -50,13 +50,17 @@ function keepDialogWhenInnerEscapes(e: KeyboardEvent) {
 export default function CardDialog({ boardId, visibleIds, reviewOnly }: CardDialogProps) {
   const [params, setParams] = useSearchParams()
   const rootId = parseId(params.get('card'))
+  // URL 立即清除，保留当前任务直到 Radix 播完退出动画并释放焦点。
+  const [exiting, setExiting] = useState<{ boardId: number; id: number } | null>(null)
   const closeAll = useCallback(() => {
+    if (rootId === null) return
+    setExiting({ boardId, id: rootId })
     setParams((prev) => {
       const next = new URLSearchParams(prev)
       next.delete('card')
       return next
     })
-  }, [setParams])
+  }, [boardId, rootId, setParams])
 
   const openFork = (id: number, replace = false) => {
     setParams((prev) => {
@@ -66,11 +70,34 @@ export default function CardDialog({ boardId, visibleIds, reviewOnly }: CardDial
     }, { replace })
   }
 
-  if (rootId === null) return null
-  return <CardDialogStack reviewOnly={reviewOnly} key={boardId} boardId={boardId} visibleIds={visibleIds} rootId={rootId} closeAll={closeAll} openFork={openFork} />
+  const displayedId = rootId ?? (exiting?.boardId === boardId ? exiting.id : null)
+  if (displayedId === null) return null
+  return (
+    <CardDialogStack
+      key={boardId}
+      boardId={boardId}
+      visibleIds={visibleIds}
+      reviewOnly={reviewOnly}
+      rootId={displayedId}
+      open={rootId !== null}
+      onExited={() => setExiting(null)}
+      closeAll={closeAll}
+      openFork={openFork}
+    />
+  )
 }
 
-function CardDialogStack({ boardId, visibleIds, reviewOnly, rootId, closeAll, openFork }: CardDialogProps & { rootId: number; closeAll: () => void; openFork: (id: number, replace?: boolean) => void }) {
+interface CardDialogStackProps extends CardDialogProps {
+  open: boolean
+  onExited: () => void
+  rootId: number
+  closeAll: () => void
+  openFork: (id: number, replace?: boolean) => void
+}
+
+function CardDialogStack({
+  open, onExited, boardId, visibleIds, reviewOnly, rootId, closeAll, openFork,
+}: CardDialogStackProps) {
   const { t } = useTranslation()
   const { lang } = useLanguage()
   const [references, setReferences] = useState<number[]>([])
@@ -255,7 +282,7 @@ function CardDialogStack({ boardId, visibleIds, reviewOnly, rootId, closeAll, op
   const next = goTo(1)
   const advanceAfterReview = () => {
     // A late response must not reopen a closed dialog or replace a different card.
-    if (!next || !content.current || layer.current.cardId !== cardId || layer.current.depth !== references.length) return
+    if (!next || content.current?.dataset.state !== 'open' || layer.current.cardId !== cardId || layer.current.depth !== references.length) return
     const targetId = siblings[index + 1]?.id
     const latest = queryClient.getQueryData<Snapshot>(queryKeys.board(boardId))
     if (latest && !latest.cards.some(c => c.id === targetId && c.column_id === card?.column_id && !c.archived_at)) return
@@ -263,19 +290,20 @@ function CardDialogStack({ boardId, visibleIds, reviewOnly, rootId, closeAll, op
   }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && closeCard(cardId)}>
+    <Dialog open={open} onOpenChange={(value) => open && !value && closeCard(cardId)}>
       <DialogContent
         placement="right"
         dim="subtle"
         ref={content}
         tabIndex={-1}
         showCloseButton={false}
+        onCloseAutoFocus={onExited}
         onOpenAutoFocus={event => {
           event.preventDefault()
           content.current?.focus({ preventScroll: true })
         }}
         onKeyDown={event => {
-          if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey) return
+          if (!open || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey) return
           const reviewKey = event.key === 'Enter' && (event.ctrlKey !== event.metaKey)
           if (!reviewKey && (event.ctrlKey || event.metaKey || event.shiftKey || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight'))) return
           if (!card || card.archived_at || actionBusy || move.isPending) return

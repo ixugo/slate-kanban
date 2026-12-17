@@ -8,6 +8,7 @@ import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
 import type { CardDetail } from '@/lib/api/types'
 
 const phaseKeys = {
+  verification: 'verification.title',
   keywords: 'card.terminal.keywords',
   context: 'card.terminal.context',
   plan: 'card.terminal.plan',

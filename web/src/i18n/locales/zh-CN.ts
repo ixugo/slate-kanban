@@ -2,6 +2,17 @@
 import type { Messages } from './en'
 
 export const zhCN: Messages = {
+  verification: {
+    title: '合并后验证',
+    path: '脚本路径',
+    auto: '按需验证',
+    always: '每次合并',
+    timeout: '超时（秒）',
+    hint: '仅在本机执行已提交的可信脚本。按需模式在基线变化、冲突修复或验证返工后运行，纯文档变更通常跳过。留空关闭，不会调用 AI 寻找测试命令。',
+    saved: '配置已保存',
+    error: '请检查项目目录和相对脚本路径。',
+    changed: '项目路径已变化，请确认后重新保存。',
+  },
   setup: {
     recruit: '再招募一名全栈工程师',
     grow: '研发项目默认有一名全栈和一名测试。选择下方任意一名全栈加入团队，就能并行处理独立任务。',

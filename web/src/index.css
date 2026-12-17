@@ -320,7 +320,18 @@ html:lang(ja) {
   * {
     @apply border-border outline-ring/50;
     scrollbar-width: thin;
-    scrollbar-color: color-mix(in oklch, var(--foreground) 28%, transparent) transparent;
+    scrollbar-color: color-mix(in oklch, var(--foreground) 20%, transparent) transparent;
+  }
+  /* Chromium measures 10px for thin with classic scrollbars. Keep thin as the Firefox fallback. */
+  @supports selector(::-webkit-scrollbar) {
+    * { scrollbar-width: auto; scrollbar-color: auto; }
+    *::-webkit-scrollbar { width: 9px; height: 9px; }
+    *::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent; }
+    *::-webkit-scrollbar-thumb {
+      background: color-mix(in oklch, var(--foreground) 20%, transparent);
+      border-radius: 999px;
+    }
+    *::-webkit-scrollbar-thumb:hover { background: color-mix(in oklch, var(--foreground) 33%, transparent); }
   }
   html {
     @apply font-sans antialiased;

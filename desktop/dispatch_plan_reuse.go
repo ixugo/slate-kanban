@@ -79,6 +79,9 @@ func findReusableDevelopmentPlan(card *kanban.CardDetail, job dispatchJob) (stri
 	started := job.startedMarker()
 	startedIdx := -1
 	for i, comment := range ordered {
+		if commentMarker(comment) == verificationFailed {
+			startedIdx = -1
+		}
 		if commentMarker(comment) == started {
 			startedIdx = i
 		}

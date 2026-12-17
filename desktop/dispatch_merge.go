@@ -138,6 +138,9 @@ func (d *dispatchRun) completeReviewPassed(ctx context.Context, job dispatchJob,
 		return d.recordDispatchFailure(ctx, job, err, text, baseline)
 	}
 	if !merge {
+		if needsRepairCheck(card, false) {
+			return d.recordMergeFailure(ctx, job, errors.New("上一次合并后验证失败，修正迭代需要提交修复后再验证"), text)
+		}
 		// Finish clears our lease before reading the result. A heartbeat in
 		// that gap would cancel the read after a successful handoff.
 		stopRenew()
@@ -223,22 +226,58 @@ func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, ap
 	if err != nil {
 		return d.recordMergeFailure(ctx, job, err, text)
 	}
-	var receipt struct {
-		MergedCommits []string `json:"merged_commits"`
-	}
-	if err := json.Unmarshal(output, &receipt); err != nil || len(receipt.MergedCommits) == 0 {
+	var receipt integrationReceipt
+	if err := json.Unmarshal(output, &receipt); err != nil || len(receipt.MergedCommits) == 0 || len(receipt.Head) < 40 || len(receipt.Before) < 40 {
 		return d.recordMergeFailure(ctx, job, errors.New("integration returned no merged commits"), text)
+	}
+	verification, repair, err := d.verifyIntegration(ctx, job, card, receipt, head)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, errDispatchPlanSuperseded) {
+			return err
+		}
+		if _, checkErr := d.checkJob(ctx, job); checkErr != nil {
+			return checkErr
+		}
+		body := text.dispatchMerged + "\n\n合并后验证中断，暂停交付。请检查脚本设置，修复后重启调度。\n\n" + err.Error()
+		_, writeErr := d.core.AddCommentWithExt(ctx, job.actor(), job.id, body, markerExt(mergeBlocked))
+		return errors.Join(err, writeErr)
 	}
 	// Once Git integration succeeds, finish recording its receipt even if the
 	// dispatcher was stopped. Cancellation after the transaction must not prevent
 	// the detail read or cleanup of the already merged worktree.
 	finalize, stopFinalize := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer stopFinalize()
-	merged, err := d.core.FinishCardWithExt(finalize, job.actor(), job.id, kanban.FinishCardInput{
-		HumanDigest: kanban.HumanDigest(card.Comments), Summary: text.dispatchMerged, MergedCommits: receipt.MergedCommits, Version: &card.Version,
-	}, markerExt(completedReview))
+	input := kanban.FinishCardInput{
+		HumanDigest: kanban.HumanDigest(card.Comments), Summary: text.dispatchMerged + "\n\n" + verification, MergedCommits: receipt.MergedCommits, Version: &card.Version,
+	}
+	marker := completedReview
+	if repair {
+		if job.flow.dev <= 0 {
+			return errors.New("missing repair column")
+		}
+		input.VerificationRepairColumn = job.flow.dev
+		input.Summary += fmt.Sprintf("\n\n`%s` @ %s → `%s`", card.Branch, card.BaseSHA, card.TargetBranch)
+		marker = verificationFailed
+	}
+	merged, err := d.core.FinishCardWithExt(finalize, job.actor(), job.id, input, markerExt(marker))
 	if err != nil {
 		return err
+	}
+	if repair {
+		// Keep the original branch. Only free an unchanged, clean checkout.
+		if dir, e := dispatchExistingWorktree(finalize, job.project, card.Key, card.Branch); e == nil {
+			tip, e := gitOutput(finalize, dir, "rev-parse", "HEAD")
+			status, se := gitOutput(finalize, dir, "status", "--porcelain", "--ignored", "--untracked-files=all")
+			if e == nil && tip == head && se == nil && status == "" {
+				if _, e = gitOutput(finalize, job.project, "worktree", "remove", "--", dir); e != nil {
+					slog.Warn("repair checkout retained", "error", e)
+				}
+			}
+		}
+		return nil
 	}
 	d.cleanupMerged(finalize, job, merged)
 	return nil

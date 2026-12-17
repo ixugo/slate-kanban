@@ -80,11 +80,12 @@ func loadDispatchConfig(file string) (dispatchConfig, error) {
 		return cfg, err
 	}
 	var stored struct {
-		Setup    *setupProgress            `json:"setup,omitempty"`
-		Profiles map[int64]dispatchProfile `json:"profiles"`
-		Enabled  bool                      `json:"enabled"`
-		BoardID  int64                     `json:"board_id"`
-		Hosts    map[int64]string          `json:"hosts"`
+		Verification map[int64]verificationPolicy `json:"verification,omitempty"`
+		Setup        *setupProgress               `json:"setup,omitempty"`
+		Profiles     map[int64]dispatchProfile    `json:"profiles"`
+		Enabled      bool                         `json:"enabled"`
+		BoardID      int64                        `json:"board_id"`
+		Hosts        map[int64]string             `json:"hosts"`
 	}
 	if err := json.Unmarshal(raw, &stored, json.RejectUnknownMembers(true)); err != nil {
 		return cfg, err
@@ -98,6 +99,7 @@ func loadDispatchConfig(file string) (dispatchConfig, error) {
 	if stored.Profiles != nil {
 		cfg.Profiles = stored.Profiles
 	}
+	cfg.Verification = stored.Verification
 	cfg.Setup = stored.Setup
 	cfg.Enabled = stored.Enabled
 	return cfg, nil
@@ -186,7 +188,7 @@ func (d *desktopDispatch) setProfile(ctx context.Context, id int64, profile disp
 // applyConfig 在控制锁内原子保存配置，再更新内存状态与调度循环。配置 map 发布后不再修改。
 func (d *desktopDispatch) applyConfig(cfg dispatchConfig) error {
 	d.mu.Lock()
-	same := cfg.Setup == d.config.Setup && cfg.Enabled == d.config.Enabled && maps.Equal(cfg.Profiles, d.config.Profiles) && d.failure == ""
+	same := maps.Equal(cfg.Verification, d.config.Verification) && cfg.Setup == d.config.Setup && cfg.Enabled == d.config.Enabled && maps.Equal(cfg.Profiles, d.config.Profiles) && d.failure == ""
 	d.mu.Unlock()
 	if same {
 		return nil
@@ -231,7 +233,8 @@ func (d *desktopDispatch) start(cfg dispatchConfig) {
 	d.cancel, d.done = cancel, done
 	d.settings = make(chan dispatchSettingsUpdate)
 	run := &dispatchRun{
-		core: d.core, config: cfg, host: d.host, text: d.text, settings: d.settings,
+		verification: func(id int64) verificationPolicy { d.mu.Lock(); defer d.mu.Unlock(); return d.config.Verification[id] },
+		core:         d.core, config: cfg, host: d.host, text: d.text, settings: d.settings,
 		sessions:    filepath.Join(filepath.Dir(d.file), "desktop-dispatch-sessions"),
 		transcripts: &d.transcripts,
 		update: func(id int64, status engineerStatus) {
@@ -385,6 +388,16 @@ func (d *desktopDispatch) wrap(origin string, next http.Handler) http.Handler {
 			}
 			d.writeSettingsResult(w, req, d.toggle(req.Context(), *input.Enabled))
 		case http.MethodPatch:
+			if req.URL.Query().Has("verification") {
+				id, err := strconv.ParseInt(req.URL.Query().Get("verification"), 10, 64)
+				var policy verificationPolicy
+				if err != nil || id <= 0 || json.UnmarshalRead(http.MaxBytesReader(w, req.Body, 4096), &policy, json.RejectUnknownMembers(true)) != nil {
+					http.Error(w, "Invalid project verification", 400)
+					return
+				}
+				d.writeSettingsResult(w, req, d.setVerification(req.Context(), id, policy))
+				return
+			}
 			id, err := strconv.ParseInt(req.URL.Query().Get("engineer_id"), 10, 64)
 			var profile dispatchProfile
 			if err != nil || id <= 0 || json.UnmarshalRead(http.MaxBytesReader(w, req.Body, 32<<10), &profile, json.RejectUnknownMembers(true)) != nil {

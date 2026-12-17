@@ -85,6 +85,9 @@ func (d *dispatchRun) pinDevelopmentBase(ctx context.Context, job dispatchJob, c
 		return fmt.Errorf("existing task workspace needs attention: %s", dir)
 	}
 	var sources []string
+	if c.Iteration > 0 && c.TargetBranch != "" {
+		sources = append(sources, "slate-base: "+c.TargetBranch)
+	}
 	for i := len(c.Comments) - 1; i >= 0; i-- {
 		if c.Comments[i].AuthorKind == string(kanban.ActorHuman) {
 			sources = append(sources, c.Comments[i].Body)

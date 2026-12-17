@@ -5,6 +5,17 @@
 type Widen<T> = { [K in keyof T]: T[K] extends string ? string : Widen<T[K]> }
 
 export const en = {
+  verification: {
+    title: 'Post-merge verification',
+    path: 'Script path',
+    auto: 'As needed',
+    always: 'Every merge',
+    timeout: 'Timeout (seconds)',
+    hint: 'Only run trusted committed scripts locally. As needed runs after baseline changes, conflict resolution or failed checks, usually skipping docs-only changes. Leave blank to disable. AI never looks for test commands.',
+    saved: 'Settings saved',
+    error: 'Check the project directory and relative script path.',
+    changed: 'Project path changed. Confirm and save again.',
+  },
   setup: {
     recruit: 'Recruit another full-stack engineer',
     grow: 'Development projects start with one full-stack engineer and one tester. Choose another full-stack engineer to run independent tasks in parallel.',

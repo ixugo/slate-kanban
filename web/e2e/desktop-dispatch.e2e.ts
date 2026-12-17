@@ -367,3 +367,60 @@ test('update timeout unblocks the real dialog and stops further restart probes',
   await page.keyboard.press('Escape')
   await expect(update).toHaveCount(0)
 })
+
+test('task drawer slides back faster on close button, backdrop and Escape', async ({page, request}) => {
+  const board = await json<{id:number}>(await request.post('/api/v1/boards', {data:{name:'Drawer motion',slug:'DRAWER',template:'dev',locale:'en'}}))
+  const card = await json<{id:number}>(await request.post('/api/v1/boards/'+board.id+'/cards', {data:{title:'Drawer motion test'}}))
+  await page.setViewportSize({width:1440,height:900})
+  await page.emulateMedia({reducedMotion:'no-preference'})
+  for (const via of ['button','backdrop','escape']) {
+    await page.goto('/b/'+board.id+'?card='+card.id)
+    const drawer = page.locator('[data-slot="dialog-content"]').first()
+    await expect(drawer).toHaveCSS('animation-duration','0.2s')
+    await drawer.evaluate(async el => {
+      await Promise.all(el.getAnimations().map(animation => animation.finished))
+      el.addEventListener('animationend', event => {
+        if (event.target !== el || el.getAttribute('data-state') !== 'closed') return
+        const animation = event as AnimationEvent
+        document.body.dataset.drawerExit = JSON.stringify({
+          duration: animation.elapsedTime,
+          right: el.getBoundingClientRect().left >= innerWidth - 1,
+        })
+      })
+    })
+    if (via === 'button') await drawer.getByRole('button',{name:en.common.close,exact:true}).click()
+    else if (via === 'escape') await page.keyboard.press('Escape')
+    else await page.locator('[data-slot="dialog-overlay"]').click({position:{x:20,y:250}})
+    await expect(drawer).toHaveCount(0)
+    await expect(page.locator('body')).toHaveAttribute('data-drawer-exit',JSON.stringify({duration:0.15,right:true}))
+    await expect(page.locator('[data-slot="dialog-overlay"]')).toHaveCount(0)
+  }
+})
+
+test('desktop project verification settings survive reload and can be cleared', async ({page,request}) => {
+  const board = await json<{id:number}>(await request.post('/api/v1/boards', {data:{
+    name:'Verification',slug:'VERIFY',project_path:join(root,'project'),template:'dev',locale:'en',
+  }}))
+  await page.goto('/b/'+board.id+'/settings')
+  const form = page.locator('form').filter({hasText:en.verification.title})
+  const script = form.getByLabel(en.verification.path)
+  const save = form.getByRole('button',{name:en.common.save})
+  await script.fill('../other.sh')
+  await save.click()
+  await expect(form.getByRole('alert')).toBeVisible()
+  await script.fill('scripts/verify.sh')
+  await form.getByRole('combobox').selectOption('always')
+  await form.getByRole('spinbutton').fill('90')
+  await save.click()
+  await expect(form.getByRole('status')).toBeVisible()
+  await page.reload()
+  await expect(script).toHaveValue('scripts/verify.sh')
+  await expect(form.getByRole('combobox')).toHaveValue('always')
+  await expect(form.getByRole('spinbutton')).toHaveValue('90')
+  await script.fill('')
+  await save.click()
+  await expect(form.getByRole('status')).toBeVisible()
+  await page.reload()
+  await expect(script).toBeEnabled()
+  await expect(script).toHaveValue('')
+})

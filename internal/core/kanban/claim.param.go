@@ -21,13 +21,14 @@ type NextCardInput struct {
 // FinishCardInput 是完成交接的入参。Summary 是必填的工作总结，会作为评论写在任务下；
 // Branch 和 URL 为空表示不改；ColumnID 为 0 表示移到当前列设置的下一列。
 type FinishCardInput struct {
-	NoCode      bool   `json:"-"`
-	Acceptance  bool   `json:"-"`
-	HumanDigest string `json:"-"`
-	Summary     string `json:"summary"`
-	Branch      string `json:"branch"`
-	URL         string `json:"url"`
-	ColumnID    int64  `json:"column_id"`
+	VerificationRepairColumn int64  `json:"-"` // 本机合并后验证失败，直接开启修正迭代
+	NoCode                   bool   `json:"-"`
+	Acceptance               bool   `json:"-"`
+	HumanDigest              string `json:"-"`
+	Summary                  string `json:"summary"`
+	Branch                   string `json:"branch"`
+	URL                      string `json:"url"`
+	ColumnID                 int64  `json:"column_id"`
 	// BeforeID、AfterID 指定任务在目标列里放到哪项任务的前面或后面，最多填一个。
 	BeforeID int64 `json:"before_id"`
 	AfterID  int64 `json:"after_id"`
