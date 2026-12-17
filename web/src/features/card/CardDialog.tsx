@@ -25,6 +25,7 @@ import { useCardUpdate } from './useCardUpdate'
 import { clearClaim } from './cardPatch'
 import { useLanguage } from '@/i18n/useLanguage'
 import { CardDialogBody } from './CardDialogBody'
+import { DrawerResizeHandle } from './DrawerResizeHandle'
 import { CardHeaderBar } from './CardHeaderBar'
 import { CardNumberReference } from './CardNumberReference'
 
@@ -336,8 +337,9 @@ function CardDialogStack({
           event.preventDefault()
           if (button === 0 && !ctrlKey) closeAll()
         }}
-        className="flex w-full max-w-6xl flex-col gap-0 overflow-hidden border-l bg-popover! p-0 backdrop-blur-none! sm:w-[calc(100%-7rem)]"
+        className="@container flex w-full max-w-6xl flex-col gap-0 overflow-hidden border-l bg-popover! p-0 backdrop-blur-none! sm:w-[calc(100%-7rem)] sm:data-resized:w-(--drawer-width) sm:data-resized:max-w-full"
       >
+        <DrawerResizeHandle />
         <CardHeaderBar
           card={card}
           columns={columns}

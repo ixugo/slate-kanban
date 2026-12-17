@@ -1,3 +1,4 @@
+import { windowTitlebar } from '@/app/windowDrag'
 // 任务弹窗顶部：所在列、任务编号和更多操作。
 
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from 'lucide-react'
@@ -30,7 +31,7 @@ export function CardHeaderBar({ card, columns, position, onPrevious, onNext, onC
   const { columnName } = useTemplateText()
 
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 py-3 pr-4 pl-4 sm:gap-3 sm:pl-6">
+    <div {...windowTitlebar} className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 py-3 pr-4 pl-4 sm:gap-3 sm:pl-6">
       {card?.archived_at && (
         <span className="shrink-0 rounded-full bg-secondary px-2 py-1 text-xs text-muted-foreground">{t('card.archive.readOnly')}</span>
       )}

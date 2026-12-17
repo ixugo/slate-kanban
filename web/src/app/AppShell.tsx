@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils'
 import { DispatchSidebar } from '@/features/agents/DesktopDispatch'
 import { CheckUpdatesButton } from '@/features/update/CheckUpdatesButton'
 import { AppSettingsButton } from './AppSettingsButton'
-import { startWindowDrag } from './windowDrag'
+import { windowTitlebar } from './windowDrag'
 import { isNativeShell } from './nativeShell'
 const NativeShellBridge = lazy(() => import('./NativeShellBridge').then(m => ({ default: m.NativeShellBridge })))
 
@@ -96,7 +96,7 @@ export function AppShell({ agents, switchingTo }: { agents?: ReactElement; switc
       <header
         className={cn('window-titlebar app-header z-30 flex h-12 shrink-0 items-center gap-2 border-b dark:border-b-0 bg-background px-3', native && 'hidden')}
         data-sidebar-open={sidebarOpen}
-        onMouseDown={startWindowDrag}
+        {...windowTitlebar}
       >
         <Button
           variant="ghost"

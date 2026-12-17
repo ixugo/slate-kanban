@@ -201,7 +201,7 @@ export default function LiveEditor({ value, valueSource, onChange, max, placehol
       <div
         role="toolbar"
         aria-label={t('editor.toolbar')}
-        className="flex items-center gap-0.5 overflow-x-auto border-b border-border px-1.5 py-1 [scrollbar-width:none]"
+        className="flex items-center gap-0.5 overflow-x-auto border-b border-border px-1.5 py-1"
         // 点工具栏不能让编辑区失去焦点，否则选区就丢了
         onMouseDown={(e) => e.preventDefault()}
       >

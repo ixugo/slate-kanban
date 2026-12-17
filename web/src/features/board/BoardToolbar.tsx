@@ -4,7 +4,7 @@ import { GitGraphButton } from '@/features/git/GitGraphButton'
 import type { RefObject } from 'react'
 import { ActivityIcon, ArchiveIcon, EllipsisIcon, LayoutGridIcon, ListIcon, MessageSquarePlusIcon } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
-import { startWindowDrag } from '@/app/windowDrag'
+import { windowTitlebar } from '@/app/windowDrag'
 import { Link } from 'react-router-dom'
 import { useDesktopChat } from '@/lib/useDesktopChat'
 import { useTranslation } from '@/i18n/react'
@@ -67,7 +67,7 @@ export function BoardToolbar({
   const menuItemClass = 'flex cursor-default items-center gap-2 rounded-lg px-2.5 py-2 outline-none data-highlighted:bg-accent [&_svg]:size-4 [&_svg]:shrink-0'
   return (
     <form
-      onMouseDown={startWindowDrag}
+      {...windowTitlebar}
       className="board-toolbar flex shrink-0 flex-col sm:flex-wrap gap-3 px-4 pt-4 pb-3 sm:flex-row sm:items-start sm:px-6"
       onSubmit={(e) => e.preventDefault()}
     >
@@ -75,14 +75,14 @@ export function BoardToolbar({
         <h1 className="max-w-[16rem] truncate text-title font-semibold tracking-tight">{board.name}</h1>
         <GitGraphButton board={board} />
         {desktopChat && (
-          <Button asChild variant="outline" size="icon" className="size-9 border-input bg-field">
+          <Button asChild variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground">
             <Link to={`/chat?board=${board.id}&task=1`} aria-label={t('chat.boardShortcut')} title={t('chat.boardShortcut')}>
               <MessageSquarePlusIcon aria-hidden />
             </Link>
           </Button>
         )}
       </div>
-      <div onMouseDown={startWindowDrag} className="flex min-w-0 flex-1 items-start gap-3 sm:min-w-[min(100%,29rem)] sm:justify-end">
+      <div className="flex min-w-0 flex-1 items-start gap-3 sm:min-w-[min(100%,29rem)] sm:justify-end">
         <div
           className="flex shrink-0 rounded-full border bg-muted/50 p-0.5"
           role="group"

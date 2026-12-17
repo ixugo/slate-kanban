@@ -6,11 +6,24 @@ declare global {
   }
 }
 
-/** 从 macOS 桌面顶栏自身的空白按住左键后移动，才发起原生窗口拖动。 */
-export function startWindowDrag(event: MouseEvent<HTMLElement>) {
-  if (event.button !== 0 || event.target !== event.currentTarget || !document.documentElement.hasAttribute('data-slate-mac')) return
-  // 桌面端加载独立 HTTP 服务的页面，Wails 注入了消息桥，但没有加载完整的前端拖动脚本。
-  const bridge = window._wails
+function titlebarBridge(event: MouseEvent<HTMLElement>) {
+  const target = event.target
+  if (event.button !== 0 || event.defaultPrevented || !document.documentElement.hasAttribute('data-slate-mac')) return
+  // 排除通过 Portal 冒泡的事件及顶栏内的交互控件。
+  if (!(target instanceof Element) || !event.currentTarget.contains(target)) return
+  if (target.closest('button, a, input, textarea, select, label, [contenteditable], [role="button"], [role="combobox"], [role="separator"]')) return
+  return window._wails
+}
+
+export const windowTitlebar = {
+  onMouseDown: startWindowDrag,
+  onDoubleClick(event: MouseEvent<HTMLElement>) {
+    titlebarBridge(event)?.invoke?.('wails:drag:doubleclick')
+  },
+}
+
+function startWindowDrag(event: MouseEvent<HTMLElement>) {
+  const bridge = titlebarBridge(event)
   if (!bridge?.invoke) return
   event.preventDefault()
 

@@ -1,7 +1,7 @@
 import { CopyIcon, SquarePenIcon, RefreshCwIcon, SearchIcon, ListChecksIcon, ArrowUpRightIcon } from 'lucide-react'
 import { useDeferredValue, useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { startWindowDrag } from '@/app/windowDrag'
+import { windowTitlebar } from '@/app/windowDrag'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -274,7 +274,7 @@ function ChatWorkspace({bridge}:{bridge:string}) {
       </div>
     </HistoryPane>
     <div className="flex min-w-0 flex-1 flex-col">
-      <header onMouseDown={startWindowDrag} className="chat-header flex shrink-0 items-center justify-between gap-3 px-5 py-3">
+      <header {...windowTitlebar} className="chat-header flex shrink-0 items-center justify-between gap-3 px-5 py-3">
         <div className="min-w-0"><h2 className="truncate text-body font-semibold">{item?.title??t('chat.new')}</h2>
           <p className="truncate text-xs text-muted-foreground">{item?.directory||board?.name||t('chat.general')}</p></div>
       </header>

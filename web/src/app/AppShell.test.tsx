@@ -145,6 +145,9 @@ describe('AppShell', () => {
       const header = await screen.findByRole('banner')
       const main = screen.getByRole('main')
 
+      fireEvent.doubleClick(header)
+      expect(invoke.mock.calls).toEqual([['wails:drag:doubleclick']])
+      invoke.mockClear()
       // 一次普通点击不拖动，按住并移动才将手势交给原生窗口。
       fireEvent.mouseDown(header, { button: 0, buttons: 1 })
       fireEvent.mouseUp(header, { button: 0, buttons: 0 })
@@ -183,6 +186,8 @@ describe('AppShell', () => {
       const header = await screen.findByRole('banner')
       const nav = within(await screen.findByRole('navigation'))
       const select = within(header).getByRole('button', { name: en.nav.collapseSidebar })
+      fireEvent.doubleClick(select)
+      expect(invoke).not.toHaveBeenCalled()
       fireEvent.mouseDown(select, { button: 0, buttons: 1 })
       fireEvent.mouseMove(header, { buttons: 1 })
       fireEvent.mouseUp(header, { button: 0 })

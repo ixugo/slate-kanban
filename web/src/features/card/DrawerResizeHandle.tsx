@@ -1,0 +1,79 @@
+import { useLayoutEffect, useRef } from 'react'
+import { useTranslation } from '@/i18n/react'
+
+const storageKey = 'slate.card.drawerWidth'
+const minimum = 480
+
+// 调整时只更新抽屉布局，不让编辑器和评论列表逐帧重新渲染。
+function resize(drawer: HTMLElement, width: number) {
+  drawer.toggleAttribute('data-resized', width > 0)
+  drawer.style.setProperty('--drawer-width', width + 'px')
+}
+
+function save(width: number) {
+  try {
+    if (width) localStorage.setItem(storageKey, String(width))
+    else localStorage.removeItem(storageKey)
+  } catch { /* 禁用存储时仍可调整当前抽屉。 */ }
+}
+
+export function DrawerResizeHandle() {
+  const { t } = useTranslation()
+  const handle = useRef<HTMLDivElement>(null)
+  const start = useRef<{ x: number; width: number; id: number } | null>(null)
+  useLayoutEffect(() => {
+    const edge = handle.current!
+    const drawer = edge.parentElement!
+    try {
+      const saved = Number(localStorage.getItem(storageKey))
+      if (Number.isFinite(saved) && saved >= minimum) resize(drawer, saved)
+    } catch { /* 使用默认宽度。 */ }
+    const measure = () => {
+      edge.setAttribute('aria-valuenow', String(drawer.offsetWidth))
+      edge.setAttribute('aria-valuemax', String(window.innerWidth))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(drawer)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [])
+
+  const clamp = (width: number) => Math.min(window.innerWidth, Math.max(minimum, Math.round(width)))
+  return <div ref={handle} role="separator" tabIndex={0} aria-label={t('card.title')}
+    aria-orientation="vertical" aria-valuemin={minimum}
+    className="absolute inset-y-0 left-0 z-20 hidden w-2 cursor-col-resize touch-none select-none hover:border-l-2 hover:border-ring focus-visible:border-l-2 focus-visible:border-ring active:border-l-2 active:border-ring sm:block"
+    onDoubleClick={event => {
+      resize(event.currentTarget.parentElement!, 0)
+      save(0)
+    }}
+    onKeyDown={event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      event.preventDefault()
+      const drawer = event.currentTarget.parentElement!
+      const width = clamp(drawer.offsetWidth + (event.key === 'ArrowLeft' ? 16 : -16))
+      resize(drawer, width)
+      save(width)
+    }}
+    onPointerDown={event => {
+      if (event.button !== 0 || !event.isPrimary) return
+      event.preventDefault()
+      event.currentTarget.setPointerCapture(event.pointerId)
+      start.current = { x: event.clientX, width: event.currentTarget.parentElement!.offsetWidth, id: event.pointerId }
+    }}
+    onPointerMove={event => {
+      const drag = start.current
+      if (drag?.id !== event.pointerId) return
+      resize(event.currentTarget.parentElement!, clamp(drag.width + drag.x - event.clientX))
+    }}
+    onLostPointerCapture={event => {
+      if (start.current?.id !== event.pointerId) return
+      start.current = null
+      const drawer = event.currentTarget.parentElement!
+      if (drawer.hasAttribute('data-resized')) save(drawer.offsetWidth)
+    }}
+  />
+}

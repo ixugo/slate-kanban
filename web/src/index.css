@@ -325,7 +325,7 @@ html:lang(ja) {
   /* Chromium measures 10px for thin with classic scrollbars. Keep thin as the Firefox fallback. */
   @supports selector(::-webkit-scrollbar) {
     * { scrollbar-width: auto; scrollbar-color: auto; }
-    *::-webkit-scrollbar { width: 9px; height: 9px; }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
     *::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent; }
     *::-webkit-scrollbar-thumb {
       background: color-mix(in oklch, var(--foreground) 20%, transparent);

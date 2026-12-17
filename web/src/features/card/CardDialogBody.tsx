@@ -88,8 +88,8 @@ export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSav
   const patch = (p: Record<string, unknown>) => onPatch(p as UpdateCardInput)
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col md:flex-row motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 motion-safe:duration-150 motion-safe:ease-out">
-      <div className="min-w-0 space-y-5 px-5 py-5 sm:px-6 md:flex-1 md:overflow-y-auto">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto @[48rem]:flex-row @[48rem]:overflow-hidden motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 motion-safe:duration-150 motion-safe:ease-out">
+      <div className="min-w-0 space-y-5 px-5 py-5 sm:px-6 @[48rem]:flex-1 @[48rem]:overflow-y-auto">
         <ClaimBanner card={card} engineers={engineers} lang={lang} onRelease={onRelease} busy={releaseBusy} />
         {readOnly ? (
           <h2 className="text-2xl leading-8 font-semibold break-words">{card.title}</h2>
@@ -134,7 +134,7 @@ export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSav
         {!delivery&&<CardEvidence key="task-evidence" card={card}/>}
         <CardTimeMeta card={card} lang={lang} />
       </div>
-      <aside className="min-w-0 border-t border-border/60 bg-secondary/50 px-5 py-5 md:w-[21rem] lg:w-[24rem] md:shrink-0 md:overflow-y-auto md:border-t-0 md:border-l">
+      <aside className="min-w-0 border-t border-border/60 bg-secondary/50 px-5 py-5 @[48rem]:w-[21rem] @[64rem]:w-[24rem] @[48rem]:shrink-0 @[48rem]:overflow-y-auto @[48rem]:border-t-0 @[48rem]:border-l">
         <CardTimeline cardId={card.id} boardId={boardId} comments={card.comments} engineers={engineers} renderCardReference={renderCardReference} readOnly={readOnly} focusComment={focusComment}/>
       </aside>
     </div>
