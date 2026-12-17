@@ -309,6 +309,13 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 			}
 			return d.recordDevelopmentUndelivered(ctx, job, text, &failureBaseline)
 		}
+		base := latest.BaseSHA
+		if base == "" {
+			base = ancestor
+		}
+		if err := verifyRegressionFiles(ctx, workDir, base, head, summary); err != nil {
+			return d.recordDispatchPreparationFailure(ctx, job, err, err.Error(), &failureBaseline)
+		}
 		summary += "\n\n" + fmt.Sprintf(text.dispatchCommit, head[:6])
 	}
 	if final.Items != "" {
@@ -684,7 +691,7 @@ func dispatchPrompt(job dispatchJob, card *kanban.CardDetail, related, plan stri
 		task = "Independently review this branch in a separate, disposable checkout. You may build and run tests there, but do not edit files in it, create commits, merge or push. Keep build and test output outside the checkout and delete anything your checks leave inside it: the desktop inspects the checkout afterwards and rejects the review if anything changed. Run the checks the card needs and report evidence. Mark required checks you cannot run as unverified and return waiting. When the development handoff says no repository change was needed, check the requested result on the card instead of in the code."
 	}
 	if planning {
-		task = "Only read the project and draft a short plan. Do not edit files or start implementation. Resolve open design choices yourself using the card and project conventions. Document concrete decisions and assumptions in the plan."
+		task = "Only read the project and draft a short plan. Do not edit files or start implementation. Resolve open design choices yourself using the card and project conventions. Document concrete decisions and assumptions in the plan. Consult docs/regression.md if present. Trace shared state and callers to adjacent business flows. Map each at-risk invariant to an existing test and its actual assertion or a coverage gap. Include a non-default starting state and the relevant alternate entry or recovery path."
 	}
 	outcomes := outcomeReady + " or " + outcomeReported
 	summaryInstructions := developmentSummaryInstructions
@@ -716,14 +723,14 @@ Describe observable changes.
 <!-- slate-delivery:solution -->
 Always use precise programming terminology for the problem and implemented solution, regardless of the reader's technical background. Explain the trigger and root cause or design constraint. Cite actual file paths and symbols, trace the relevant control flow, state transitions or data flow before and after, and explain why the fix works and relevant trade-offs. Label unconfirmed hypotheses. For work without code changes describe the actual method and rationale. Do not substitute screenshots, plans or file lists for this explanation.
 <!-- slate-delivery:evidence -->
-Report real tests, assertions and outcomes covering the mechanism.
+Report related regressions: shared behavior, affected flows, prior coverage/gaps, actual commands, assertions and results. Add a durable test for new behavior or missed cases in this worktree alongside the fix. Reproduce bugs before and after where possible. Include fixtures and replay scripts, never rely on temporary files. For ready, list each new/changed test asset on a standalone line "Regression file: repo/relative/path" (literal path, no Markdown), or "Regression reuse: repo/relative/path" for existing coverage and explain the exact assertion separately. Only for non-behavior changes use "Regression N/A: reason". Record what future changes should rerun these tests.
 <!-- slate-delivery:risks -->
 State remaining risks and unverified cases or explicitly state none identified.
 <!-- slate-delivery:preview -->
 Include actual screenshot or preview links if available (otherwise state not provided).
 Keep each section concise and omit tool calls or long logs. For a ready or reported result, items has one Markdown checkbox per delivered task item. Preserve Markdown checkbox syntax. Otherwise items is empty.`
 
-const reviewSummaryInstructions = `Report actual findings in summary under standalone markers <!-- slate-delivery:evidence --> and <!-- slate-delivery:risks -->. Use <!-- slate-delivery:preview --> only for new evidence links. Do not repeat an old result as a new delivery. Omit tool calls and long logs. Leave items empty.`
+const reviewSummaryInstructions = `Independently map shared callers to affected user flows. Inspect committed tests and fixtures in the reviewed diff; rerun related regressions from this clean checkout with non-default data and alternate actions. Fail missing coverage, unjustified exemptions, temporary-only tests or new regressions. Use waiting for required checks blocked by environment. Report actual findings in summary under standalone markers <!-- slate-delivery:evidence --> and <!-- slate-delivery:risks -->. Use <!-- slate-delivery:preview --> only for new evidence links. Do not repeat an old result as a new delivery. Omit tool calls and long logs. Leave items empty.`
 
 func dispatchExistingWorktree(ctx context.Context, project, key, branch string) (string, error) {
 	if branch == "" {
