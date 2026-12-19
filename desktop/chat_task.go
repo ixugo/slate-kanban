@@ -21,13 +21,17 @@ var chatTaskSkill string
 const chatContextMarker = "\n\n<!-- slate-chat-context-v1 -->\n"
 const chatTaskFence = "\n```slate-task\n"
 
+// 聊天建卡与看板的依赖总数上限保持一致，避免前几张写入后才报错。
+const maxChatDependencies = 20
+
 type chatTaskRequest struct {
-	Turn        string   `json:"turn"`
-	Title       string   `json:"title"`
-	Description string   `json:"description"`
-	Acceptance  []string `json:"acceptance"`
-	Risk        string   `json:"risk"`
-	After       []int    `json:"after"`
+	Turn         string   `json:"turn"`
+	Title        string   `json:"title"`
+	Description  string   `json:"description"`
+	Acceptance   []string `json:"acceptance"`
+	Risk         string   `json:"risk"`
+	After        []int    `json:"after"`
+	ExistingKeys []string `json:"existing_keys"`
 }
 
 type chatCreatedTask struct {
@@ -37,14 +41,15 @@ type chatCreatedTask struct {
 	BoardID int64  `json:"board_id"`
 }
 
+// chatTaskContext 说明两类依赖，避免模型把看板编号当成本批序号。
 func chatTaskContext(boardID int64, project, dir string) (string, string) {
 	nonce := rand.Text()
-	example, _ := json.Marshal([]chatTaskRequest{{Turn: nonce, Title: "…", Description: "…", Acceptance: []string{"…"}, Risk: "medium", After: []int{}}})
+	example, _ := json.Marshal([]chatTaskRequest{{Turn: nonce, Title: "…", Description: "…", Acceptance: []string{"…"}, Risk: "medium", After: []int{}, ExistingKeys: []string{}}})
 	location := "工作目录就是目标项目根目录，请实际读取相关项目文件。"
 	if dir == "" {
 		location = "此看板未绑定项目目录。当前聊天工作区不能作为项目源码依据。"
 	}
-	return fmt.Sprintf("\n\n%s\n\n目标项目：%q（ID %d）。%s Slate 只会为这个项目调用 MCP create_card。建卡时在答复末尾仅输出一个如下格式的独立代码块。JSON 数组中每项是一张卡，先放前置卡。单批上限 20 张，按实际需要精简。每项保留相同的 turn 值，risk 取 low、medium 或 high。after 只填本批中必须先完成的卡片序号，从 1 开始，只能引用前面的卡，不能填看板 ID。无依赖填 []，例如第 3 张依赖第 1 和第 2 张则填 [1,2]。MCP 返回结果前不要宣称任务已创建。\n```slate-task\n%s\n```", chatTaskSkill, project, boardID, location, example), nonce
+	return fmt.Sprintf("\n\n%s\n\n目标项目：%q（ID %d）。%s Slate 只会为这个项目调用 MCP create_card。建卡时在答复末尾仅输出一个如下格式的独立代码块。JSON 数组中每项是一张卡，先放前置卡。单批上限 20 张，按实际需要精简。每项保留相同的 turn 值，risk 取 low、medium 或 high。after 只填本批中必须先完成的卡片序号，从 1 开始，只能引用前面的卡，不能填看板 ID。existing_keys 只填本项目已核实的完整任务编号，两种依赖合计最多 20 项。无依赖填 []，例如第 3 张依赖第 1 和第 2 张则填 [1,2]。MCP 返回结果前不要宣称任务已创建。\n```slate-task\n%s\n```", chatTaskSkill, project, boardID, location, example), nonce
 }
 
 func splitChatTaskReply(reply string) (string, string) {
@@ -116,6 +121,31 @@ func prepareChatCard(request chatTaskRequest, source string) (chatCardArguments,
 	return chatCardArguments{Title: request.Title, Description: description.String(), Risk: request.Risk}, nil
 }
 
+// resolveChatDependencies 一次索引本板快照，按完整编号查真实 ID，不接受其他项目或猜测的数字。
+// 时间复杂度 O(看板卡数 + 本批依赖数)，无需逐张查询。
+func resolveChatDependencies(snapshot *kanban.Snapshot, requests []chatTaskRequest, cards []chatCardArguments) error {
+	ids := make(map[string]int64, len(snapshot.Cards))
+	for _, c := range snapshot.Cards {
+		ids[c.Key] = c.ID
+	}
+	for i, req := range requests {
+		if len(req.ExistingKeys) > maxChatDependencies-len(req.After) {
+			return fmt.Errorf("task %d: at most %d dependencies", i+1, maxChatDependencies)
+		}
+		seen := map[int64]bool{}
+		for _, key := range req.ExistingKeys {
+			id := ids[key]
+			if id <= 0 || seen[id] {
+				return fmt.Errorf("task %d: expected unique existing card keys on this board", i+1)
+			}
+			seen[id] = true
+			cards[i].WaitsOn = append(cards[i].WaitsOn, id)
+		}
+	}
+	return nil
+}
+
+// createChatTasks 先核对整批请求，再依次创建，确保本批引用能取到前置卡的真实 ID。
 func createChatTasks(ctx context.Context, core dispatchCore, create chatCardCreator, boardID int64, source, nonce, payload string) ([]chatCreatedTask, error) {
 	requests, err := decodeChatTasks(payload)
 	if err != nil {
@@ -144,6 +174,9 @@ func createChatTasks(ctx context.Context, core dispatchCore, create chatCardCrea
 	// atomically, so there is no inbox card to strand if a second write fails.
 	board, err := core.BoardSnapshot(ctx, boardID)
 	if err != nil {
+		return nil, err
+	}
+	if err := resolveChatDependencies(board, requests, cards); err != nil {
 		return nil, err
 	}
 	flow, err := templateFlow(board.Columns)

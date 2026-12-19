@@ -166,3 +166,51 @@ func TestChatSkillsNestedCatalog(t *testing.T) {
 		t.Fatalf("catalog = %+v", skills)
 	}
 }
+
+// TestChatExistingDependencies 验证跨批次的依赖能挡住提前领取，且整批校验先于写入。
+func TestChatExistingDependencies(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := newDispatchTestBoard(t)
+	prompt, _ := chatTaskContext(board.ID, board.Name, board.ProjectPath)
+	if !strings.Contains(prompt, `"existing_keys":[]`) || !strings.Contains(prompt, "先请人确认完整编号") {
+		t.Fatal("缺少已存在任务的依赖约束")
+	}
+	old, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "已有任务", ColumnID: flow.todo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 用原始协议同时覆盖旧格式和新字段，避免结构体序列化掩盖字段缺失。
+	const first = `{"turn":"now","title":"新前置","description":"准备","risk":"low","acceptance":["可使用"]}`
+	const second = `{"turn":"now","title":"收口","description":"检查","risk":"medium","acceptance":["可交付"],"after":[1],"existing_keys":`
+	payload := func(keys string) string { return "[" + first + "," + second + keys + "}]" }
+	key := `"` + old.Key + `"`
+	for _, bad := range []string{`["OTHER-1"]`, `[""]`, `[0]`, `["` + board.Slug + `-0"]`, `["` + board.Slug + `-9999"]`, "[" + key + "," + key + "]", "[" + strings.Repeat(key+",", 19) + key + "]"} {
+		if _, err := createChatTasks(ctx, core, core.CreateCard, board.ID, "codex/s", "now", payload(bad)); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	snap, err := core.BoardSnapshot(ctx, board.ID)
+	if err != nil || len(snap.Cards) != 1 {
+		t.Fatal("invalid request wrote a card", err)
+	}
+	tasks, err := createChatTasks(ctx, core, core.CreateCard, board.ID, "codex/s", "now", payload("["+key+"]"))
+	if err != nil || len(tasks) != 2 {
+		t.Fatal(tasks, err)
+	}
+	card, err := core.GetCardDetail(ctx, tasks[1].ID)
+	if err != nil || !slices.Equal(card.WaitsOn, []int64{old.ID, tasks[0].ID}) {
+		t.Fatal(card, err)
+	}
+	agent := kanban.Actor{Kind: kanban.ActorAgent, Name: "test"}
+	for _, id := range []int64{tasks[0].ID, old.ID} {
+		if _, err := core.ClaimCard(ctx, agent, card.ID, kanban.ClaimCardInput{}); !errors.Is(err, kanban.ErrCardWaiting) {
+			t.Fatal("claim should wait", err)
+		}
+		if _, err := core.MoveCard(ctx, human, id, kanban.MoveCardInput{ColumnID: flow.done}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := core.ClaimCard(ctx, agent, card.ID, kanban.ClaimCardInput{}); err != nil {
+		t.Fatal(err)
+	}
+}
