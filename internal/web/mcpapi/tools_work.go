@@ -24,6 +24,7 @@ type nextCardOut struct {
 
 // nextCardIn 是 next_card 的入参。
 type nextCardIn struct {
+	FreshOnly bool `json:"fresh_only,omitempty" jsonschema:"新派发传 true，跳过包括同名会话在内的所有有效领取"`
 	contextCursor
 	ColumnID     int64 `json:"column_id" jsonschema:"必填，先读取 get_board 各列的 instruction，再选择应由你处理的列编号"`
 	BoardID      int64 `json:"board_id" jsonschema:"看板编号，来自 list_boards"`
@@ -33,6 +34,7 @@ type nextCardIn struct {
 
 // claimCardIn 是 claim_card 的入参。
 type claimCardIn struct {
+	FreshOnly bool `json:"fresh_only,omitempty" jsonschema:"新派发传 true，跳过包括同名会话在内的所有有效领取，不能与 renew_only 同用"`
 	RenewOnly bool `json:"renew_only,omitempty" jsonschema:"仅续有效租约，需原工程师"`
 	contextCursor
 	CardID       int64 `json:"card_id" jsonschema:"任务编号，是数字 id，不是 SLATE-12 这样的 key"`
@@ -202,11 +204,11 @@ func (a API) registerSharedWork(s *mcp.Server) {
 func (a API) registerAgentWork(s *mcp.Server) {
 	register(s, spec{
 		name: "next_card", kind: kindWrite,
-		desc: "检查前置依赖全部完成再派发。按列顺序领取首张可做任务，优先返回自己已持有的；card 为 null 表示本列无任务。返回详情、评论及列指令。",
+		desc: "检查前置依赖全部完成再派发。按列顺序领取首张可做任务，新派发传 fresh_only=true，默认优先返回自己已持有的；card 为 null 表示本列无任务。返回详情、评论及列指令。",
 	}, a.nextCard)
 	register(s, spec{
 		name: "claim_card", kind: kindWrite,
-		desc: "领取指定任务或续租，返回详情、评论及列指令。核实依赖均已完成再派发。renew_soon 时立即带原 engineer_id 和 renew_only=true 续租，失败即停。",
+		desc: "新派发传 fresh_only=true。领取指定任务或续租，返回详情、评论及列指令。核实依赖均已完成再派发。renew_soon 时立即带原 engineer_id 和 renew_only=true 续租，失败即停。",
 	}, a.claimCard)
 	register(s, spec{
 		name: "create_card", kind: kindWrite,
@@ -237,7 +239,7 @@ func (a API) registerAdminCards(s *mcp.Server) {
 
 // nextCard 为 agent 领取下一个该做的任务，没有时返回 card 为 null。
 func (a API) nextCard(ctx context.Context, actor kanban.Actor, in nextCardIn) (any, error) {
-	card, err := a.core.NextCard(ctx, actor, in.BoardID, kanban.NextCardInput{ColumnID: in.ColumnID, LeaseMinutes: in.LeaseMinutes, EngineerID: in.EngineerID})
+	card, err := a.core.NextCard(ctx, actor, in.BoardID, kanban.NextCardInput{FreshOnly: in.FreshOnly, ColumnID: in.ColumnID, LeaseMinutes: in.LeaseMinutes, EngineerID: in.EngineerID})
 	if err != nil {
 		return nil, err
 	}
@@ -255,7 +257,7 @@ func (a API) nextCard(ctx context.Context, actor kanban.Actor, in nextCardIn) (a
 
 // claimCard 领取指定的任务，返回任务全文和「任务不清楚先反馈」的提示。
 func (a API) claimCard(ctx context.Context, actor kanban.Actor, in claimCardIn) (any, error) {
-	detail, err := a.core.ClaimCard(ctx, actor, in.CardID, kanban.ClaimCardInput{RenewOnly: in.RenewOnly, LeaseMinutes: in.LeaseMinutes, EngineerID: in.EngineerID})
+	detail, err := a.core.ClaimCard(ctx, actor, in.CardID, kanban.ClaimCardInput{FreshOnly: in.FreshOnly, RenewOnly: in.RenewOnly, LeaseMinutes: in.LeaseMinutes, EngineerID: in.EngineerID})
 	if err != nil {
 		return nil, err
 	}

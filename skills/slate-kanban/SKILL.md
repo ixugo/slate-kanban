@@ -59,12 +59,12 @@ description: 接入 Slate 看板替人干活的工作流程：确认看板和项
 循环：
   1. 研发空闲 = 空闲的研发类工程师（按任务内容选专长合适的）；审查空闲 = 空闲的测试工程师；两类分开数
   2. 研发空闲大于 0，一次领满：
-     - 只有 1 位空闲：card = next_card(board_id, column_id=按列提示词选择的研发执行列, engineer_id=他)，card 为 null 表示当前列没有可领的
+     - 只有 1 位空闲：card = next_card(board_id, column_id=按列提示词选择的研发执行列, engineer_id=他, fresh_only=true)，card 为 null 表示当前列没有可领的
      - 多位空闲：对 list_cards(board_id, query='col:"<领取列名>" is:free -is:waiting -is:human', limit=空闲人数)
-       的结果，给每个任务配一位空闲的研发工程师（任务有 engineer_id 就用他），逐个 claim_card(card_id, engineer_id)
+       的结果，给每个任务配一位空闲的研发工程师（任务有 engineer_id 就用他），逐个 claim_card(card_id, engineer_id, fresh_only=true)
      研发还有空位就必须主动检查「待办」，包括「进行中」为空时。按下面的「待办」流程补到满员或没有可领任务为止
   3. 审查空闲大于 0：对 list_cards(board_id, query='col:"<实际审查列名>" is:free -is:human', limit=空闲人数)
-     的结果，每个配一位空闲的测试，逐个 claim_card(card_id, engineer_id)，按第五节派审查子 agent
+     的结果，每个配一位空闲的测试，逐个 claim_card(card_id, engineer_id, fresh_only=true)，按第五节派审查子 agent
      遇到 ErrEngineerBusy、ErrNoIdleEngineer 说明名额满了，这个任务留着排队，不要重试
   4. 这一轮领到的所有任务：研发任务各自建好 worktree，然后在同一次回复里把所有子 agent 一起派出
      （研发按第四节，角色提示词以这位工程师的 prompt 为底稿；审查按第五节），一个任务一个新的子 agent
@@ -77,7 +77,8 @@ description: 接入 Slate 看板替人干活的工作流程：确认看板和项
 
 - 「待办」的任务：有空闲研发名额时用 `next_card` 领取并读完描述、评论和依赖。清楚的任务用 `move_card` 移到「进行中」，传 version、keep_claim_for_engineer_id 与 context_cursor 保持原租约，直接使用移列结果中的差量再派发。不清楚的任务先评论再移到「收件箱」。研发名额满员时留在「待办」排队。
 - `list_cards` 每次最多返回 30 个（默认 10 个），并发上限一般不超过 5，用 `limit` 取够空闲名额就行，不要一次要很多。
-- 重启之后，先找回自己还持有的任务：`list_cards(board_id, query="claimed:<你的名称>")`（名称来自 `whoami`），任务上的 `claim_engineer_id` 就是承担它的工程师，接着用这一位做。`next_card` 必须传入按列提示词选择的 `column_id`，它只在这一列内优先给你已经持有的任务。审查领取须按提示词显式指定测试工程师的 `engineer_id`；未指定时默认分配研发工程师，不从列推断角色。
+- 新派发（含待办、研发和审查）调用 `claim_card`、`next_card` 必须传 `fresh_only=true`，同名同工程师也跳过有效租约。遇到已领取错误不能改用续租抢占。
+- 重启之后，先找回自己还持有的任务：`list_cards(board_id, query="claimed:<你的名称>")`（名称来自 `whoami`），任务上的 `claim_engineer_id` 就是承担它的工程师，先核实原会话和执行者都已停止，再由原工程师以 `renew_only=true` 恢复有效租约，不同时传 fresh_only。仅名称相同不足以证明归属，不能确认时跳过。`next_card` 必须传入按列提示词选择的 `column_id`，它只在这一列内选取空闲任务。审查领取须按提示词显式指定测试工程师的 `engineer_id`；未指定时默认分配研发工程师，不从列推断角色。
 - 你离线期间发生的更新，上线后第一次 `wait_for_updates` 或 `pull_updates` 就会补给你，不用自己记时间。处理完这一批，才把返回的 `cursor` 当作下一次的 `since`。
 - 收到人的 `board.updated` 且 `payload.fields` 包含 `description`，或更新已截断（`truncated`）时，重新调用 `get_board`，以最新 `watch_prompt` 末尾的 AGENTS.md 项目说明为准。说明已清空时，停止应用旧内容。
 - 你自己和你的子 agent 做的操作（包括审查子 agent 把任务放回进行中）不会作为事件推给你，要靠子 agent 返回的结果知道。事件里有 `type` 和 `card_id`。涉及你正在做的任务时：

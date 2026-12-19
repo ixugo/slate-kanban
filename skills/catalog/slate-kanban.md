@@ -11,7 +11,7 @@
 
 ## 领取和调度
 
-同会话首次加载完整规则，后续复用。初次 get_board 和领取传 delta=true，后续按对象传 context_cursor。字段覆盖、comments_added 追加、reset 时替换。压缩或游标失效后全量重建。续租只用 renew_only=true，写入核对 version 和用户 human_digest。
+同会话首次加载完整规则，后续复用。初次 get_board 和领取传 delta=true，后续按对象传 context_cursor。字段覆盖、comments_added 追加、reset 时替换。压缩或游标失效后全量重建。新派发时 next_card 和 claim_card 必须传 fresh_only=true，跳过同名有效租约。核实原执行者已停止才能恢复，按原工程师续租只用 renew_only=true，写入核对 version 和用户 human_digest。
 
 - 先用 `list_cards(query="claimed:<whoami 的名称>")` 恢复自己持有的任务，按 `claim_engineer_id` 继续。
 - 研发（dev/frontend/backend/ui）和审查（review）的名额分别计算，名册缺一类按一个；用户明确指定并发优先，同时受宿主可用子 agent 数限制。一次领满空闲名额、同时派发，一任务一个新子 agent，只有同一任务返工或补充评论才复用。

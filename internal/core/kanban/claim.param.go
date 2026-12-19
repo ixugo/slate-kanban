@@ -2,7 +2,9 @@ package kanban
 
 // ClaimCardInput 是领取任务的入参。LeaseMinutes 是租约时长（分钟），0 表示用默认值。
 type ClaimCardInput struct {
-	LeaseMinutes int `json:"lease_minutes"`
+	// FreshOnly 供新派发排除有效租约，防止同名会话重复开工。
+	FreshOnly    bool `json:"-" form:"-"`
+	LeaseMinutes int  `json:"lease_minutes"`
 	// EngineerID 是由哪位工程师承担这次领取，0 表示由服务端挑：任务绑定了就用绑定的，否则随机挑一位空闲的。
 	EngineerID int64 `json:"engineer_id"`
 	// DesktopDispatch 由桌面调度设置，只领取空闲任务，并在事件中保存工程师名称。
@@ -13,6 +15,8 @@ type ClaimCardInput struct {
 
 // NextCardInput 是取下一张卡的入参，租约时长的含义同 ClaimCardInput。
 type NextCardInput struct {
+	// FreshOnly 供新派发排除有效租约，防止同名会话重复开工。
+	FreshOnly    bool  `json:"-" form:"-"`
 	ColumnID     int64 `json:"column_id"` // 必填；agent 阅读列提示词后选择处理的列。
 	LeaseMinutes int   `json:"lease_minutes"`
 	EngineerID   int64 `json:"engineer_id"`
