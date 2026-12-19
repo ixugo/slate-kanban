@@ -69,13 +69,18 @@ func approvalProof(c *kanban.CardDetail, base, head string) string {
 	raw, _ := json.Marshal([]any{c.Title, c.Description, c.Tags, c.ColumnInstruction, c.Dependencies, kanban.HumanDigest(c.Comments), c.Branch, c.TargetBranch, c.BaseSHA, c.Iteration, base, head})
 	return cardDescriptionHash(string(raw))
 }
+
+// validApproval 只解码审批标记和凭证，让同一评论中的测试记录等其他类型不影响合并。
 func validApproval(c *kanban.CardDetail, id int64, base, head string) bool {
 	for _, comment := range c.Comments {
 		if comment.ID != id {
 			continue
 		}
-		var fields map[string]string
-		return json.Unmarshal([]byte(comment.Ext), &fields) == nil && fields[markerExtKey] == reviewApproved && fields["proof"] == approvalProof(c, base, head)
+		var fields struct {
+			Marker string `json:"desktop_marker,case:strict"`
+			Proof  string `json:"proof,case:strict"`
+		}
+		return json.Unmarshal([]byte(comment.Ext), &fields) == nil && fields.Marker == reviewApproved && fields.Proof == approvalProof(c, base, head)
 	}
 	return false
 }

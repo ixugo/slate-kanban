@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -169,8 +170,16 @@ func (c *mergeFinishFailure) FinishCardWithExt(ctx context.Context, actor kanban
 func TestDesktopDispatchReviewResumesPublishedReceipt(t *testing.T) {
 	core, human, board, flow := setupMergeTest(t)
 	card, source := newMergeTestCard(t, core, human, board, flow)
-	mergeTestCommit(t, source, "feature.txt", "approved\n")
-	host, calls := newReviewHost("passed")
+	head := mergeTestCommit(t, source, "feature.txt", "approved\n")
+	original, calls := newReviewHost("passed")
+	// 审批同时带检查点，确保真实合并与重启续办均不会误判扩展字段。
+	host := func(ctx context.Context, profile dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error) {
+		reply, err := original(ctx, profile, dir, prompt, readOnly, session)
+		if reply.Outcome == "passed" {
+			reply.Summary += "\nSlate test: run1 " + head + " arm test package 100 110 passed 0 normal log1"
+		}
+		return reply, err
+	}
 	run := dispatchRun{core: &mergeFinishFailure{dispatchCore: core, fail: true}, host: host, sessions: t.TempDir()}
 	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(t.Context(), job, nil); err == nil {
@@ -183,6 +192,10 @@ func TestDesktopDispatchReviewResumesPublishedReceipt(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(board.ProjectPath, "feature.txt")); err != nil {
 		t.Fatal("Git integration did not reach main before failed handoff", err)
+	}
+	report, err := core.CardTestRuns(t.Context(), card.ID)
+	if err != nil || len(report.Runs) != 1 || report.Runs[0].Revision != head {
+		t.Fatal(report, err)
 	}
 	restarted := dispatchRun{core: core, host: host, sessions: run.sessions}
 	if err := restarted.handle(t.Context(), job, nil); err != nil {
@@ -414,5 +427,24 @@ func TestDispatchRequiresCompleteDependencyDetails(t *testing.T) {
 	card.Dependencies[0].Done = true
 	if !job.matches(card) {
 		t.Fatal("finished dependency")
+	}
+}
+
+// TestApprovalWithTestRuns 验证检查点不干扰审批，同时拒绝篡改字段、错误类型和大小写混淆。
+func TestApprovalWithTestRuns(t *testing.T) {
+	c := &kanban.CardDetail{CardView: &kanban.CardView{Card: &kanban.Card{}}}
+	x := &kanban.Comment{ID: 1, AuthorKind: "agent"}
+	c.Comments = []*kanban.Comment{x}
+	proof := approvalProof(c, "base", "head")
+	x.Ext = fmt.Sprintf(`{%q:%q,"proof":%q,"test_runs":["run1"]}`, markerExtKey, reviewApproved, proof)
+	if !validApproval(c, 1, "base", "head") {
+		t.Fatal("检查点干扰审批")
+	}
+	valid := x.Ext
+	for _, pair := range [][2]string{{proof, "forged"}, {markerExtKey, "Desktop_Marker"}, {"proof", "Proof"}, {reviewApproved, "invalid"}, {fmt.Sprintf("%q", proof), "[]"}, {fmt.Sprintf("%q", reviewApproved), "true"}} {
+		x.Ext = strings.Replace(valid, pair[0], pair[1], 1)
+		if validApproval(c, 1, "base", "head") {
+			t.Fatal(pair)
+		}
 	}
 }
