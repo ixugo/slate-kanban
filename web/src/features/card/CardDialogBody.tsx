@@ -5,6 +5,8 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { chatSource } from '@/features/chat/chatDrafts'
+import { useDispatchSettings } from '@/features/agents/useDispatchSettings'
+import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
 import { useDesktopChat } from '@/lib/useDesktopChat'
 import { useTranslation } from '@/i18n/react'
 import type { CardDetail, Engineer, UpdateCardInput } from '@/lib/api/types'
@@ -49,17 +51,21 @@ interface CardDialogBodyProps {
 /** 被 agent 领取时的横幅：谁在做、租约到什么时候，人可以释放 */
 function ClaimBanner({ card, engineers, lang, onRelease, busy }: { card: CardDetail; engineers: Engineer[]; lang: string; onRelease: () => void; busy: boolean }) {
   const { t } = useTranslation()
+  const bridge = useDesktopDispatch()
+  const dispatch = useDispatchSettings(card.claim_active ? bridge : undefined).state
   if (!card.claim_active || !card.claimed_by) return null
   const engineer = engineers.find((e) => e.id === card.claim_engineer_id)
+  const active = dispatch?.members?.find(m => m.board_id === card.board_id && m.card_id === card.id && m.state === 'working')
+  const host = active?.role_id ? dispatch?.config.profiles?.[active.role_id]?.host : undefined
+  const name = [...new Set([host || agentDisplayName(card.claimed_by, engineers), engineer?.name])].filter(Boolean).join(' ')
   // 保留每种语言自己的日期位置，只为时间插入单独的字体节点。
-  const [beforeTime, afterTime] = t('card.claim.banner', { name: agentDisplayName(card.claimed_by, engineers) }).split(/\{\{\s*time\s*\}\}/)
+  const [beforeTime, afterTime] = t('card.claim.banner', { name }).split(/\{\{\s*time\s*\}\}/)
   return (
     <div className="flex flex-col gap-2.5 rounded-2xl bg-agent/10 px-4 py-3 text-ui sm:flex-row sm:items-center sm:justify-between">
       <span>
         {beforeTime}
         <span className="font-mono">{formatDateTime(card.claim_expires_at, lang)}</span>
         {afterTime}
-        {engineer && ` · ${t('card.claim.engineer', { name: engineer.name })}`}
       </span>
       <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={onRelease}>
         {t('card.claim.release')}

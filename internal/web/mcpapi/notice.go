@@ -8,13 +8,14 @@ const unclearTaskNotice = "按已授权范围执行。缺权限时 comment_card 
 
 // cardDetailOut 是返回任务全文的工具（get_card、claim_card）的输出：任务字段保持原样平铺，再多一个 agent_notice。
 type cardDetailOut struct {
+	leaseInfo
 	*kanban.CardDetail
 	Notice string `json:"agent_notice"`
 }
 
 // withNotice 给任务全文加上"任务不清楚先反馈"的提示。
 func withNotice(detail *kanban.CardDetail) cardDetailOut {
-	return cardDetailOut{CardDetail: detail, Notice: unclearTaskNotice}
+	return cardDetailOut{leaseInfo: leaseAt(detail.ClaimExpiresAt), CardDetail: detail, Notice: unclearTaskNotice}
 }
 
 // MarshalJSON agent 读任务不需要未读角标，去掉 REST 专有的 unread_count。

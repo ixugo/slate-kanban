@@ -1,0 +1,38 @@
+package mcpapi
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"slate-kanban/internal/core/kanban"
+)
+
+type MergeRequest struct {
+	CardID   int64  `json:"card_id"`
+	Version  int64  `json:"version"`
+	Approval int64  `json:"approval" jsonschema:"最新审查通过评论 ID"`
+	Base     string `json:"base" jsonschema:"已审范围起点完整 SHA"`
+	Head     string `json:"reviewed_head" jsonschema:"已审分支完整 SHA"`
+}
+
+type LocalTools struct {
+	Merge    func(context.Context, kanban.Actor, MergeRequest) (any, error)
+	Terminal func(context.Context, kanban.Actor, int64) (any, error)
+}
+
+type localKey struct{}
+
+// WithLocalTools is mounted only behind the desktop loopback gate.
+func WithLocalTools(next http.Handler, local LocalTools) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), localKey{}, local)))
+	})
+}
+
+func (local LocalTools) register(s *mcp.Server) {
+	register(s, spec{name: "merge_card", kind: kindDestroy, desc: "在登记的主工作区变基并快进已审分支。需持有审查任务和最新审批，返回 merged_commits 供 finish_card。"}, local.Merge)
+	register(s, spec{name: "get_card_terminal", kind: kindRead, desc: "读取进行中任务的当前终端输出快照。"}, func(ctx context.Context, actor kanban.Actor, in cardIn) (any, error) {
+		return local.Terminal(ctx, actor, in.CardID)
+	})
+}

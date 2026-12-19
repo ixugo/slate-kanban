@@ -630,6 +630,7 @@ export const en = {
     shades: { dark: 'dark', medium: 'medium', light: 'light' },
   },
   filter: {
+    holdClear: 'Hold to clear',
     button: 'Filter',
     title: 'Filter tasks',
     clearAll: 'Clear all',
@@ -694,6 +695,8 @@ export const en = {
     submit: 'Save / send',
   },
   card: {
+    archiveToast: 'Task archived',
+    deleteToast: 'Task deleted',
     reviewOnly: 'Pending review only',
     previousCard: 'Previous card',
     nextCard: 'Next card',
@@ -858,7 +861,6 @@ export const en = {
       recruitTitle: 'Recruit an engineer',
       recruitEmpty: 'No engineers left to recruit. Cultivate new ones on the Connect agents page first.',
       empty: 'The team has no members yet. Click Recruit to pick an engineer.',
-      full: 'A project can have at most 20 members.',
       unbind: 'Unbind',
       unbindTitle: 'Remove "{{name}}" from the team?',
       unbindBody: 'Bindings to this engineer on tasks in this project are cleared. The engineer is not affected.',

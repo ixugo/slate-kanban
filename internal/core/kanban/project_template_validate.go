@@ -99,9 +99,6 @@ func normalizeTemplateTags(in []ProjectTemplateTag) ([]ProjectTemplateTag, error
 
 // normalizeTemplateEngineers 整理并校验模板里的工程师；名称区分大小写判重。
 func normalizeTemplateEngineers(in []ProjectTemplateEngineer) ([]ProjectTemplateEngineer, error) {
-	if len(in) > maxBoardEngineers {
-		return nil, invalidf("模板最多 %d 位工程师", maxBoardEngineers)
-	}
 	out := make([]ProjectTemplateEngineer, 0, len(in))
 	names := make(map[string]bool, len(in))
 	for _, e := range in {

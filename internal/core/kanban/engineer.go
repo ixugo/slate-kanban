@@ -36,8 +36,6 @@ type EngineerStorer interface {
 }
 
 const (
-	// maxBoardEngineers 一个项目的团队最多几位工程师，也就是最多几个并发名额。
-	maxBoardEngineers = 20
 	// maxEngineers 一共最多培养几位工程师，防止名册无限增长。
 	maxEngineers = 200
 	// maxEngineerNameLen 工程师名称的最大字符数，和数据库列长度一致。
@@ -251,9 +249,6 @@ func (c Core) RecruitEngineer(ctx context.Context, actor Actor, boardID, roleID 
 		current, err := u.engineer.ListByBoard(ctx, boardID)
 		if err != nil {
 			return wrapDB("读取团队", err)
-		}
-		if len(current) >= maxBoardEngineers {
-			return invalidf("一个项目的团队最多 %d 位工程师", maxBoardEngineers)
 		}
 		if slices.ContainsFunc(current, func(m *Engineer) bool { return sameEngineerName(m.Name, nickname) }) {
 			return invalidf("团队里已经有叫 %s 的工程师", nickname)

@@ -18,15 +18,17 @@ const (
 // 一个看板几十个任务全带上也会撑爆 agent 的上下文），也没有要靠整个看板才能算出来的派生状态。
 // 写入类工具的结果用它。
 type cardBrief struct {
-	ID        int64    `json:"id"`
-	Key       string   `json:"key"`
-	Title     string   `json:"title"`
-	ColumnID  int64    `json:"column_id"`
-	Priority  int      `json:"priority"`
-	Tags      []string `json:"tags"`
-	TagIDs    []int64  `json:"tag_ids"`
-	HumanOnly bool     `json:"human_only"`
-	ClaimedBy string   `json:"claimed_by"`
+	leaseInfo
+	ClaimExpiresAt *time.Time `json:"claim_expires_at,omitempty"`
+	ID             int64      `json:"id"`
+	Key            string     `json:"key"`
+	Title          string     `json:"title"`
+	ColumnID       int64      `json:"column_id"`
+	Priority       int        `json:"priority"`
+	Tags           []string   `json:"tags"`
+	TagIDs         []int64    `json:"tag_ids"`
+	HumanOnly      bool       `json:"human_only"`
+	ClaimedBy      string     `json:"claimed_by"`
 	// EngineerID 是任务绑定或分配的研发工程师，ClaimEngineerID 是现在领取它的工程师，0 时不出现。
 	EngineerID        int64      `json:"engineer_id,omitempty"`
 	ClaimEngineerID   int64      `json:"claim_engineer_id,omitempty"`
@@ -56,7 +58,7 @@ type cardSummary struct {
 // briefOf 取出一个任务的简要字段。tags 是任务上带文字的标签的文字（由调用方算好传入），
 // tag_ids 是全部标签的主键（含没有文字的）。标签和依赖保证是数组而不是 null，agent 不用到处判空。
 func briefOf(c *kanban.Card, tags []string) cardBrief {
-	b := cardBrief{
+	b := cardBrief{leaseInfo: leaseAt(c.ClaimExpiresAt), ClaimExpiresAt: c.ClaimExpiresAt,
 		ID: c.ID, Key: c.Key, Title: c.Title, ColumnID: c.ColumnID, Priority: c.Priority,
 		Tags: tags, TagIDs: c.TagIDs, HumanOnly: c.HumanOnly, ClaimedBy: c.ClaimedBy, WaitsOn: c.WaitsOn,
 		EngineerID: c.EngineerID, ClaimEngineerID: c.ClaimEngineerID,

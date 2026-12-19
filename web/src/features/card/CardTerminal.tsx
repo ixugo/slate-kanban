@@ -37,7 +37,7 @@ interface Transcript {
   diagnostics?: string
 }
 
-export function CardTerminal({ card }: { card: CardDetail }) {
+export function CardTerminal({ card }: { card: Pick<CardDetail, 'id' | 'board_id' | 'key'> }) {
   const { t } = useTranslation()
   const bridge = useDesktopDispatch()
   const [open, setOpen] = useState(false)

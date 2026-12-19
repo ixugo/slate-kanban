@@ -79,7 +79,7 @@ export default function GitGraphPage() {
   const error = reason === 'dirty' || reason === 'invalid' || reason === 'stale' || reason === 'unmerged' ? reason : 'failed'
   const needsName = change?.action === 'create' || change?.action === 'rename'
   return (
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background dark:bg-[#282c34]">
       <header {...windowTitlebar} className="graph-toolbar flex h-[52px] shrink-0 items-center gap-3 px-4">
         <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={t('common.back')}
           onClick={() => location.state?.fromSlate ? navigate(-1) : navigate('/b/' + boardId)}>
@@ -141,7 +141,7 @@ function Graph({ data, prepare, busy }: {
           <col className="w-[clamp(56px,11cqw,150px)]" />
           <col className="w-20" />
         </colgroup>
-        <thead className="sticky top-0 z-10 bg-muted dark:bg-[#282c34]">
+        <thead className="sticky top-0 z-10 bg-background dark:bg-[#282c34]">
           <tr className="text-center [&>th]:border-r [&>th]:border-b [&>th]:px-1 [&>th]:py-2 dark:[&>th]:border-white/15">
             <th>{t('gitGraph.graph')}</th><th>{t('gitGraph.description')}</th><th>{t('gitGraph.date')}</th><th>{t('gitGraph.author')}</th><th>Commit</th>
           </tr>

@@ -84,7 +84,7 @@ type MoveCardInput struct {
 }
 
 // asPatch 把创建入参转成"所有字段都出现"的修改入参，创建和修改因此共用同一套校验和赋值。
-// agent 创建任务时规划类字段（优先级、HumanOnly、依赖和三个时间）不会进入修改入参，
+// agent 创建任务时规划类字段（优先级、HumanOnly 和三个时间）不会进入修改入参，
 // 调用方要先用 planningSet 拒绝 agent 填了它们的请求。
 func (in CreateCardInput) asPatch(agent bool) UpdateCardInput {
 	patch := UpdateCardInput{
@@ -97,16 +97,17 @@ func (in CreateCardInput) asPatch(agent bool) UpdateCardInput {
 		patch.TagIDs = &in.TagIDs
 	}
 	if !agent {
-		patch.Priority, patch.HumanOnly, patch.WaitsOn = &in.Priority, &in.HumanOnly, &in.WaitsOn
+		patch.Priority, patch.HumanOnly = &in.Priority, &in.HumanOnly
 		patch.EngineerID = &in.EngineerID
 		patch.DueAt, patch.StartedAt, patch.FinishedAt = &in.DueAt, &in.StartedAt, &in.FinishedAt
 	}
+	patch.WaitsOn = &in.WaitsOn
 	return patch
 }
 
 // planningSet 判断创建入参里有没有填规划类字段。
 func (in CreateCardInput) planningSet() bool {
-	return in.Risk != "" || in.Priority != 0 || in.HumanOnly || in.EngineerID != 0 || len(in.WaitsOn) > 0 ||
+	return in.Risk != "" || in.Priority != 0 || in.HumanOnly || in.EngineerID != 0 ||
 		in.DueAt != "" || in.StartedAt != "" || in.FinishedAt != ""
 }
 

@@ -2,7 +2,7 @@ import { CopyIcon, SquarePenIcon, RefreshCwIcon, SearchIcon, ListChecksIcon, Arr
 import { useDeferredValue, useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { windowTitlebar } from '@/app/windowDrag'
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { createSearchParams, Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -27,7 +27,7 @@ const nativeHosts = new Set(['codex', 'claude', 'pi', 'on-my-pi'])
 const emptyProfile: DispatchProfile = { host: '', model: '', effort: '' }
 const allHistoryTools = 'all'
 
-export default function ChatPage() {
+export default function ChatPage({quickBoard,onOpenTask}:{quickBoard?:number;onOpenTask?:()=>void}) {
   const location=useLocation()
   // Keep this key through subsequent URL updates, including the first streamed reply.
   const [workspace,setWorkspace]=useState(location.key)
@@ -37,13 +37,18 @@ export default function ChatPage() {
   return !bridge ? <div className="m-auto max-w-md space-y-3 p-6 text-center">
     <h1 className="text-title font-semibold">{t('chat.title')}</h1>
     <p className="text-ui text-muted-foreground">{t('chat.desktopOnly')}</p>
-  </div> : <ChatWorkspace key={workspace} bridge={bridge}/>
+  </div> : <ChatWorkspace key={workspace} bridge={bridge} quickBoard={quickBoard} onOpenTask={onOpenTask}/>
 }
-function ChatWorkspace({bridge}:{bridge:string}) {
+function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?:number;onOpenTask?:()=>void}) {
   const {t}=useTranslation()
   const {lang}=useLanguage()
   const client=useQueryClient()
-  const [params,setParams]=useSearchParams()
+  const [routeParams,setRouteParams]=useSearchParams()
+  const [localParams,setLocalParams]=useState(()=>new URLSearchParams({board:String(quickBoard),task:'1'}))
+  const params=quickBoard ? localParams : routeParams
+  const setParams: typeof setRouteParams=quickBoard ? value=>{
+    setLocalParams(prev=>createSearchParams(typeof value==="function"?value(prev):value))
+  } : setRouteParams
   const sessionId=params.get('session')??''
   const requestedHost=params.get('host')
   const initialHost=requestedHost && nativeHosts.has(requestedHost) ? requestedHost : 'codex'
@@ -126,6 +131,7 @@ function ChatWorkspace({bridge}:{bridge:string}) {
   const model=models.data?.find(m=>m.id===profile.model)
   const efforts=model?.efforts??tool?.efforts??[]
   const history=useInfiniteQuery({
+    enabled:!quickBoard,
     queryKey:['chat-history',bridge,hostFilter,deferredSearch,projectHistory?board?.project_path:''],
     queryFn:({signal,pageParam})=>chatHistory(bridge,hostFilter,deferredSearch,pageParam,signal,projectHistory?board?.project_path:''),
     initialPageParam:0,getNextPageParam:(last,pages)=>last.more?pages.length*50:undefined,refetchInterval:30000,refetchIntervalInBackground:true,
@@ -244,7 +250,7 @@ function ChatWorkspace({bridge}:{bridge:string}) {
   const displayMessages=[...prior,...optimistic.slice(overlap)]
   const empty=!sessionId&&!displayMessages.length
   return <div className="relative flex min-h-0 flex-1 overflow-hidden">
-    <HistoryPane>
+    {!quickBoard && <HistoryPane>
       <div className="flex items-center gap-1">
         <Select value={hostFilter || allHistoryTools} onValueChange={value=>setHostFilter(value===allHistoryTools?'':value)}>
           <SelectTrigger size="sm" aria-label={t('chat.historyTool')} className="min-w-0 w-auto border-transparent bg-transparent px-2 text-body font-semibold shadow-none hover:bg-secondary">
@@ -272,7 +278,7 @@ function ChatWorkspace({bridge}:{bridge:string}) {
         {!history.isPending&&!entries.length&&<p className="p-3 text-xs text-muted-foreground">{t('chat.noHistory')}</p>}
         {history.hasNextPage&&<Button variant="ghost" className="w-full" onClick={()=>void history.fetchNextPage()} disabled={history.isFetchingNextPage}>{t('chat.more')}</Button>}
       </div>
-    </HistoryPane>
+    </HistoryPane>}
     <div className="flex min-w-0 flex-1 flex-col">
       <header {...windowTitlebar} className="chat-header flex shrink-0 items-center justify-between gap-3 px-5 py-3">
         <div className="min-w-0"><h2 className="truncate text-body font-semibold">{item?.title??t('chat.new')}</h2>
@@ -288,7 +294,7 @@ function ChatWorkspace({bridge}:{bridge:string}) {
           {messages.isError&&sessionId&&!optimistic.length&&<p role="alert" className="text-ui text-destructive">{t('chat.sessionMissing')}</p>}
           {!live.length&&displayMessages.length===0&&(!sessionId||!messages.isPending)&&<div className="space-y-2 text-center"><h2 className="text-display font-semibold tracking-tight">{t('chat.welcome')}</h2></div>}
           {displayMessages.map((msg,i)=><ChatActivity key={i} message={msg}/>)}
-          {currentTurn?.tasks.map(task => <Link key={task.id} to={`/b/${task.board_id}?card=${task.id}`}
+          {currentTurn?.tasks.map(task => <Link onClick={onOpenTask} key={task.id} to={`/b/${task.board_id}?card=${task.id}`}
             className="flex items-center gap-3 rounded-2xl border bg-card p-3 text-ui hover:bg-secondary">
             <ListChecksIcon className="size-4 text-blue-600" aria-hidden />
             <span className="min-w-0 flex-1"><span className="block text-xs text-muted-foreground">{t('chat.taskCreated')} · {task.key}</span>
@@ -321,7 +327,7 @@ function ChatWorkspace({bridge}:{bridge:string}) {
         </div>}
         <ChatComposer bridge={bridge} prompt={prompt} setPrompt={setPrompt} tools={nativeTools??[]} models={models.data??[]}
           files={files} setFiles={setFiles} profile={profile} setProfile={setProfile} efforts={efforts} skills={skills} setSkills={setSkills}
-          boards={boards} boardId={boardId} setBoardId={setBoardId}
+          boards={quickBoard ? boards.filter(b=>b.id===quickBoard) : boards} boardId={boardId} setBoardId={setBoardId}
           busy={busy} canSend={canSend} usage={shownUsage} send={()=>void send(prompt)} stop={()=>controller.current?.abort()}/>
         {!board&&<p className="text-center text-xs text-muted-foreground">{t('chat.taskProjectRequired')}</p>}
       </div>

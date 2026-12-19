@@ -88,3 +88,11 @@ Go 驱动 Git 与内置 integrate.py 进行隔离集成。锁内核验原目标�
 5. 执行、验收、交付状态分开记录；本版交付为 Slate 内报告持久化与展示，未提供自动对外发送或外部收件回执。报告及证据仅由人类 REST 查看；Agent 的 `get_schedule_run` 要求持有原修复卡，仅返回脱敏证据，不返回报告全文。MCP 调用者身份沿用 Slate 既有接入/口令机制。脚本标准错误不直接存入日志，以免泄露秘密；记录退出码、错误类型、尝试时间和验收证据。Linux/macOS 取消时终止脚本进程组；其他系统由 CommandContext 终止主进程。界面可以从运行跳到修复任务卡，或从卡片回到运行详情。
 
 人工强制释放任务后，从释放时刻开始暂停自动领取至少 5 分钟。冷却截止时间与任务一起持久化，重启不会重置；任务换列或人工调整领取资格（仅人工、工程师、依赖）后按新状态判断。普通 Agent 主动释放不触发该冷却，明确指定任务的手动领取仍可进行。
+
+### 本机 MCP 与合并恢复
+
+桌面端本机 Agent 会话提供 `get_card_terminal(card_id)`，只返回本人持有任务的运行中终端快照。审查持有者用 `merge_card(card_id, version, approval, base, reviewed_head)` 提交审批评论 ID 及完整 SHA。项目路径来自看板，分支来自任务。发布前复核持有者、版本、依赖、审查列、审批和目标。成功后用回执调用 `finish_card`。服务端和远程访问不提供这两个本机工具。
+
+隔离变基成功后，主工作区有不重叠改动时，脚本用 `git stash push -u` 暂存，快进后按对象 ID 执行 `git stash apply --index`，确认恢复成功且栈顶仍为该对象才移除。当修改路径相交、Git 操作未结束或目标变化时暂停。恢复中断后检查 `git status`、`git stash list` 和 Git 公共目录下 `slate-integrations` 对应回执的 `pending_stash`。先核实原分支和已恢复内容，避免重复应用。人工确认恢复完整后备份回执并移除该字段，再重试。不要清空 stash。
+
+MCP 的领取、续租及持有者评论结果提供 `lease_remaining_seconds`。剩余有效期不超过 5 分钟时 `renew_soon` 为真。使用原工程师 ID 调用 `claim_card` 并传 `renew_only=true`，失败时停止操作。

@@ -627,6 +627,7 @@ export const zhCN: Messages = {
     shades: { dark: '深', medium: '中', light: '浅' },
   },
   filter: {
+    holdClear: '长按清空',
     button: '筛选',
     title: '筛选任务',
     clearAll: '清除全部',
@@ -691,6 +692,8 @@ export const zhCN: Messages = {
     submit: '保存 / 发送',
   },
   card: {
+    archiveToast: '任务已归档',
+    deleteToast: '任务已删除',
     reviewOnly: '仅待审核',
     previousCard: '上一张任务卡',
     nextCard: '下一张任务卡',
@@ -855,7 +858,6 @@ export const zhCN: Messages = {
       recruitTitle: '招募工程师',
       recruitEmpty: '没有可以招募的工程师了，请先到「接入 Agent」页培养。',
       empty: '团队还没有成员，点「招募」选择工程师。',
-      full: '一个项目最多 20 位成员。',
       unbind: '解绑',
       unbindTitle: '把「{{name}}」移出团队？',
       unbindBody: '他在这个项目里的任务绑定会一并清除，工程师本人不受影响。',

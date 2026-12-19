@@ -88,6 +88,7 @@ function ToastItem({ item, onClose }: { item: ToastRecord; onClose: (id: string 
           <p className="whitespace-pre-wrap text-sm text-muted-foreground">{item.description}</p>
         ) : null}
       </div>
+      {item.action && <button type="button" className="text-sm font-semibold text-primary hover:underline" onClick={item.action.run}>{item.action.label}</button>}
       <button
         type="button"
         className="shrink-0 rounded-full p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"

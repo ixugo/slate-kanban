@@ -105,6 +105,7 @@ export function FilterPopover({ filters, onChange, columns, tags, claimers, revi
       <PopoverTrigger asChild>
         <button
           type="button"
+          title={count ? t('filter.holdClear') : undefined}
           onPointerDown={event => {
             cancel()
             held.current = false

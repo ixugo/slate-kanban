@@ -627,6 +627,7 @@ export const ja: Messages = {
     shades: { dark: '濃', medium: '中', light: '淡' },
   },
   filter: {
+    holdClear: '長押しで解除',
     button: '絞り込み',
     title: 'タスクを絞り込む',
     clearAll: 'すべて解除',
@@ -691,6 +692,8 @@ export const ja: Messages = {
     submit: '保存 / 送信',
   },
   card: {
+    archiveToast: 'タスクをアーカイブしました',
+    deleteToast: 'タスクを削除しました',
     reviewOnly: '承認待ちのみ',
     previousCard: '前のカード',
     nextCard: '次のカード',
@@ -856,7 +859,6 @@ export const ja: Messages = {
       recruitTitle: 'エンジニアを採用',
       recruitEmpty: '採用できるエンジニアがいません。先に「Agent の接続」ページで育成してください。',
       empty: 'チームにはまだメンバーがいません。「採用」からエンジニアを選んでください。',
-      full: '1 つのプロジェクトのメンバーは最大 20 人です。',
       unbind: '解除',
       unbindTitle: '「{{name}}」をチームから外しますか？',
       unbindBody: 'このプロジェクトのタスクに設定された担当は解除されます。エンジニア本人は影響を受けません。',

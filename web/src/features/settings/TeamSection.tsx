@@ -2,7 +2,7 @@ import { HireNickname } from '@/features/engineers/HireNickname'
 // 设置页「团队」：项目的团队成员列表。工程师在接入 Agent 页培养，这里只能招募已有的工程师或解绑，不能修改。
 
 import { Loader2Icon, PlusIcon, UserMinusIcon } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from '@/i18n/react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -14,7 +14,6 @@ import { EngineerCard } from '@/features/engineers/EngineerCard'
 import { useEngineers, useTeamMutations } from '@/features/engineers/useEngineers'
 import { ENGINEER_KINDS, KIND_META } from './engineerKinds'
 import type { Engineer, EngineerKind } from '@/lib/api/types'
-import { ENGINEERS_PER_BOARD_MAX } from '@/lib/limits'
 import { EngineerAvatar } from './EngineerAvatar'
 
 interface Props {
@@ -31,13 +30,12 @@ export function TeamSection({ boardId, team }: Props) {
   const { recruit, unbind } = useTeamMutations(boardId)
   const [recruiting, setRecruiting] = useState(false)
   const [unbinding, setUnbinding] = useState<Engineer | null>(null)
-  const full = team.length >= ENGINEERS_PER_BOARD_MAX
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-ui text-muted-foreground">{t('settings.team.subtitle')}</p>
-        <Button size="sm" disabled={full} title={full ? t('settings.team.full') : undefined} onClick={() => setRecruiting(true)}>
+        <Button size="sm" onClick={() => setRecruiting(true)}>
           <PlusIcon />
           {t('settings.team.recruit')}
         </Button>
@@ -48,8 +46,12 @@ export function TeamSection({ boardId, team }: Props) {
           <p className="text-ui text-muted-foreground">{t('settings.team.empty')}</p>
         </div>
       ) : (
-        <ul className="grid gap-3 sm:grid-cols-2">
-          {team.map((e) => (
+        ENGINEER_KINDS.map(kind => {
+          const members = team.filter(member => member.kind === kind)
+          return members.length ? <section key={kind}>
+          <h3 className="mb-2 text-sm font-medium">{t(KIND_META[kind].label)} · {members.length}</h3>
+          <ul className="grid gap-2">
+          {members.map((e) => (
             <EngineerCard
               key={e.id}
               engineer={e}
@@ -78,7 +80,8 @@ export function TeamSection({ boardId, team }: Props) {
               }
             />
           ))}
-        </ul>
+        </ul></section> : null
+        })
       )}
       {recruiting && <RecruitDialog profiles={profiles} team={team} busy={recruit.isPending} onClose={() => setRecruiting(false)} onPick={(engineerId, nickname, onSuccess) => recruit.mutate({ engineerId, nickname }, { onSuccess })} />}
     </div>
@@ -90,7 +93,6 @@ function RecruitDialog({ profiles, team, busy, onClose, onPick }: { profiles?: R
   const { t } = useTranslation()
   const { data, isPending } = useEngineers()
   const [kind, setKind] = useState<EngineerKind | 'all'>('all')
-  const full = team.length >= ENGINEERS_PER_BOARD_MAX
   const [selected, setSelected] = useState<number>()
   const available = data ?? []
   const candidates = available.filter(e => kind === 'all' || e.kind === kind)
@@ -108,10 +110,8 @@ function RecruitDialog({ profiles, team, busy, onClose, onPick }: { profiles?: R
               {value === 'all' ? t('settings.team.allKinds') : t(KIND_META[value].label)}
             </Button>
           ))}
-          <span className="ms-auto px-1 text-xs tabular-nums text-muted-foreground">{team.length} / {ENGINEERS_PER_BOARD_MAX}</span>
         </div>
-        {full ? <p role="status" className="py-4 text-ui">{t('settings.team.full')}</p>
-        : isPending ? <Loader2Icon className="mx-auto animate-spin" />
+        {isPending ? <Loader2Icon className="mx-auto animate-spin" />
         : !candidates.length && available.length ? (
           <p className="py-4 text-ui text-muted-foreground">{t('settings.team.noKindMatch')}</p>
         ) : candidates.length === 0 ? (
@@ -131,6 +131,7 @@ function RecruitDialog({ profiles, team, busy, onClose, onPick }: { profiles?: R
                   <Button type="button" size="sm" variant={selected === e.id ? 'ghost' : 'default'} disabled={busy}
                     onClick={() => setSelected(selected === e.id ? undefined : e.id)}>
                     {selected === e.id ? t('common.cancel') : t('settings.team.recruit')}
+                    <HireCount count={team.filter(m => m.kind === e.kind).length} />
                   </Button>
                 }
               />
@@ -140,4 +141,17 @@ function RecruitDialog({ profiles, team, busy, onClose, onPick }: { profiles?: R
       </DialogContent>
     </Dialog>
   )
+}
+
+function HireCount({ count }: { count: number }) {
+  const [previous, setPrevious] = useState(count)
+  useEffect(() => {
+    const timer = setTimeout(() => setPrevious(count), 300)
+    return () => clearTimeout(timer)
+  }, [count])
+  return <span aria-hidden className="h-5 overflow-hidden tabular-nums leading-5">
+    <span key={count} className={count > previous ? 'block hire-count' : 'block'}>
+      {count > previous && <span className="block">{previous}</span>}{count}
+    </span>
+  </span>
 }

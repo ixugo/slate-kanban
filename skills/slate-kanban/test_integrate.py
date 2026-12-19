@@ -615,13 +615,31 @@ if any(arg.startswith('--disambiguate=') for arg in args):
         self.assertEqual(self.apply(head), receipt)
         self.assertEqual(self.git(self.project, "rev-parse", "HEAD"), receipt["head"])
 
+    def test_restores_index_unstaged_untracked_and_prior_stash(self):
+        head = self.commit(self.source, "feature", "reviewed")
+        self.write_card(head)
+        shared = self.project / "shared"
+        shared.write_text("prior")
+        self.git(self.project, "stash", "push")
+        prior = self.git(self.project, "rev-parse", "refs/stash")
+        shared.write_text("staged")
+        self.git(self.project, "add", "shared")
+        shared.write_text("working")
+        (self.project / "note").write_text("unsaved")
+        self.apply(head)
+        self.assertEqual(self.git(self.project, "show", ":shared"), "staged")
+        self.assertEqual(shared.read_text(), "working")
+        self.assertEqual((self.project / "note").read_text(), "unsaved")
+        self.assertEqual(self.git(self.project, "rev-parse", "refs/stash"), prior)
+        self.assertTrue((self.project / "feature").exists())
+
     def test_preserves_main_and_task_snapshots_on_dirty_worktree_or_conflict(self):
         head = self.commit(self.source, "shared", "reviewed replacement")
         before = self.commit(self.project, "shared", "main replacement")
         self.write_card(head)
         note = self.project / "unsaved"
         note.write_text("keep this", encoding="utf-8")
-        self.assertIn("worktree has changes", self.apply(head, succeeds=False))
+        self.assertIn("rebase conflict", self.apply(head, succeeds=False))
         self.assertEqual(note.read_text(encoding="utf-8"), "keep this")
         note.unlink()
 

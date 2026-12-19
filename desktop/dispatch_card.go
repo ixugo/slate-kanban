@@ -487,6 +487,19 @@ func (j dispatchJob) matches(card *kanban.CardDetail) bool {
 	if j.review {
 		eligible = card.ColumnID == j.flow.review
 	}
+	if len(card.WaitsOn) > 0 {
+		done := make(map[int64]bool, len(card.Dependencies))
+		for _, dep := range card.Dependencies {
+			if dep != nil {
+				done[dep.ID] = dep.Done && !dep.Missing
+			}
+		}
+		for _, id := range card.WaitsOn {
+			if !done[id] {
+				return false
+			}
+		}
+	}
 	return eligible && !card.PendingAcceptance && !card.HumanOnly && !card.HumanGate && !card.Waiting && !card.Done && card.ArchivedAt == nil
 }
 

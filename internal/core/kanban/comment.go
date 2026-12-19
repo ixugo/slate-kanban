@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/ixugo/goddd/pkg/orm"
 )
@@ -40,7 +41,8 @@ type CommentStorer interface {
 // CommentWriteResult 是写评论事务提交后的评论正文与活动事件序号（无活动事件时为 0）。
 type CommentWriteResult struct {
 	*Comment
-	EventSeq int64
+	EventSeq     int64
+	LeaseExpires *time.Time
 }
 
 // AddComment 在任务下写一条评论。人和 agent 都可以写，agent 不必持有这个任务，
@@ -80,6 +82,9 @@ func (c Core) AddCommentWithExt(ctx context.Context, actor Actor, cardID int64, 
 		// 仅有效持有者可以顺延租约。
 		if err := u.saveRenewedLease(ctx, actor, card); err != nil {
 			return err
+		}
+		if actor.Kind == ActorAgent && card.ClaimedBy == actor.Name && claimActive(card, u.now()) {
+			result.LeaseExpires = card.ClaimExpiresAt
 		}
 		result.Comment, result.EventSeq, err = u.addComment(ctx, actor, card, body, ext)
 		return err

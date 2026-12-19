@@ -1,3 +1,4 @@
+import { usePendingRemoval } from '../card/deferRemoval'
 // 看板页：工具栏、搜索与筛选、列画布、任务弹窗与实时同步。
 
 import { lazy, Suspense, useCallback, useMemo, useRef, useState } from 'react'
@@ -51,7 +52,9 @@ export default function BoardPage() {
   const [activity, setActivity] = useState({ open: false, loaded: false })
   const { mode: viewMode, setMode: setViewMode } = useBoardViewMode(boardId ?? 0)
 
-  const { data: snapshot, error, isPending, refetch } = useBoardSnapshot(boardId)
+  const { data: raw, error, isPending, refetch } = useBoardSnapshot(boardId)
+  const pendingRemoval = usePendingRemoval()
+  const snapshot = useMemo(() => !raw || !pendingRemoval.size ? raw : {...raw, cards:raw.cards.filter(c=>!pendingRemoval.has(c.id))}, [raw,pendingRemoval])
   const { columns, cardsById } = useBoardView(snapshot)
   const firstTask = !dismissed && state?.firstTask ? cardsById.get(state.firstTask) : undefined
   const { filters, setFilters, clear: clearFilters } = useBoardFilters(boardId)

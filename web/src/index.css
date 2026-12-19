@@ -451,3 +451,20 @@ html:lang(ja) {
     & .app-header[data-sidebar-open="false"] + div :is(.board-toolbar, .graph-toolbar) { padding-left: 10rem; }
   }
 }
+
+@media (min-width: 40rem) {
+  :root.dark[data-slate-mac] [data-inline-titlebar="true"]:has(.graph-toolbar) .app-header[data-sidebar-open="false"] { background: #282c34; }
+}
+.hire-count { transform: translateY(-50%); }
+@media (prefers-reduced-motion: no-preference) {
+  .hire-count { animation: hire-roll 280ms ease-out both; }
+  @keyframes hire-roll { from { transform: translateY(0); } to { transform: translateY(-50%); } }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .quick-chat[data-state="open"] { animation: quick-chat-open 240ms cubic-bezier(.2,.8,.2,1); }
+  @keyframes quick-chat-open {
+    from { transform: translate(var(--from-x),var(--from-y)) scale(.045); opacity: .35; }
+    to { transform: none; opacity: 1; }
+  }
+}

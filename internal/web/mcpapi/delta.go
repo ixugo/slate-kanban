@@ -158,6 +158,7 @@ func (a API) cardResult(actor kanban.Actor, in contextCursor, c *kanban.CardDeta
 	}
 	out, err := a.difference(actor, fmt.Sprintf("card:%d:%d", c.BoardID, c.ID), in.Cursor, c, []string{"id", "key", "version", "column_id", "claim_active", "claimed_by", "claim_expires_at", "claim_engineer_id", "done", "pending_acceptance"}, c.Comments)
 	if err == nil {
+		addLease(out.(map[string]any), c.ClaimExpiresAt)
 		out.(map[string]any)["human_digest"] = kanban.HumanDigest(c.Comments)
 	}
 	return out, err

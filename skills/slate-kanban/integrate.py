@@ -208,7 +208,8 @@ def apply(args, project, state, receipt_path, task_path, branch_ref):
     receipt = json.loads(receipt_path.read_text(encoding="utf-8")) if receipt_path.exists() else None
     approval_line = card_evidence(args, project, {"done": False, "claim_active": True},
                                   args.base, args.reviewed_head, receipt)
-    require_clean(project)
+    require_idle_git(project)
+    require_visible_index_entries(project)
     target_ref = git(project, "symbolic-ref", "-q", "HEAD")
     card = json.loads(args.card_json.read_text(encoding="utf-8"))
     if not card.get("target_branch") or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", card.get("base_sha", "")):
@@ -229,6 +230,8 @@ def apply(args, project, state, receipt_path, task_path, branch_ref):
                  "approval": args.approval, "card_id": args.card_id, "key": args.key, "target_ref": target_ref}
 
     if receipt is not None:
+        if receipt.get("pending_stash"):
+            raise IntegrationError(f"inspect and restore local stash {receipt['pending_stash']} before retrying")
         if any(receipt.get(k) != v for k, v in requested.items()):
             raise IntegrationError("saved integration belongs to different review evidence")
         if is_ancestor(project, receipt["head"], before):
@@ -246,8 +249,58 @@ def apply(args, project, state, receipt_path, task_path, branch_ref):
         receipt = stage(project, state, {**requested, "approval_line": approval_line},
                         before, receipt_path)
 
-    publish(project, state, receipt, branch_ref, args.check_publication)
+    with preserve_local_work(project, receipt, receipt_path):
+        publish(project, state, receipt, branch_ref, args.check_publication)
     return receipt
+
+
+@contextlib.contextmanager
+def preserve_local_work(project, receipt, path):
+    require_idle_git(project)
+    require_visible_index_entries(project)
+    before, head = receipt["before"], receipt["head"]
+    if (git(project, "symbolic-ref", "-q", "HEAD") != receipt["target_ref"]
+            or git(project, "rev-parse", "HEAD") != before):
+        raise IntegrationError("main branch changed during staging")
+    status = git(project, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
+    if not status:
+        yield
+        return
+    # Refuse path collisions before touching the user's index, including staged
+    # edits subsequently undone only in the working tree.
+    local = set()
+    for args in (("diff", "--name-only", "--no-renames", "-z"),
+                 ("diff", "--cached", "--name-only", "--no-renames", "-z"),
+                 ("ls-files", "--others", "--exclude-standard", "-z")):
+        local.update(filter(None, git(project, *args).split("\0")))
+    changed = git(project, "diff", "--name-only", "--no-renames", "-z", before, head).split("\0")
+    for name in local:
+        key = name.casefold() + "/"
+        if any(key.startswith(item.casefold() + "/") or (item.casefold() + "/").startswith(key)
+               for item in changed if item):
+            raise IntegrationError(f"worktree has changes overlapping integration: {name}")
+    marker = "Slate-" + os.urandom(12).hex()
+    git(project, "stash", "push", "-u", "-m", marker)
+    oid = git(project, "rev-parse", "refs/stash")
+    if not git(project, "log", "-1", "--format=%s", oid).endswith(marker):
+        raise IntegrationError(f"stash changed concurrently, inspect {marker}")
+    try:
+        receipt["pending_stash"] = oid
+        write_receipt(path, receipt)
+        yield
+    finally:
+        if (git(project, "symbolic-ref", "-q", "HEAD", check=False) != receipt["target_ref"]
+                or git(project, "rev-parse", "HEAD") not in (before, head)):
+            raise IntegrationError(f"branch changed, restore stash {oid} manually")
+        try:
+            require_clean(project)
+            git(project, "stash", "apply", "--index", oid)
+        except IntegrationError as error:
+            raise IntegrationError(f"local changes retained in stash {oid}, inspect before retry: {error}") from error
+        del receipt["pending_stash"]
+        write_receipt(path, receipt)
+        if git(project, "rev-parse", "refs/stash", check=False) == oid:
+            git(project, "stash", "drop", "stash@{0}")
 
 
 def publish(project, state, receipt, branch_ref, check_publication=False):

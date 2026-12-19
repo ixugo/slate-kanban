@@ -180,8 +180,8 @@ func TestCreateCardColumnRules(t *testing.T) {
 	}
 }
 
-// TestCreateCardByAgent 验证 agent 创建任务：只能填标题、描述、标签、分支、链接；
-// 不指定列时进第一列；不能放进开启 agent 领取的列；填规划类字段被拒绝。
+// TestCreateCardByAgent 验证 agent 创建任务：可填前置依赖、标题、描述、标签、分支、链接；
+// 不指定列时进第一列；可显式选择待办列；填规划类字段被拒绝。
 func TestCreateCardByAgent(t *testing.T) {
 	ctx := context.Background()
 	e := newCardEnv(t)
@@ -193,13 +193,12 @@ func TestCreateCardByAgent(t *testing.T) {
 	if ev := e.lastEvent(t); ev.ActorKind != "agent" || ev.Actor != "claude" {
 		t.Fatalf("事件应该记录 agent 为操作者: %+v", ev)
 	}
-	if got, err := e.core.CreateCard(ctx, testAgent, e.board.ID, kanban.CreateCardInput{Title: "x", ColumnID: e.col(colDoing)}); err != nil || got.ColumnID != e.col(colDoing) {
+	if got, err := e.core.CreateCard(ctx, testAgent, e.board.ID, kanban.CreateCardInput{Title: "x", ColumnID: e.col(colDoing), WaitsOn: []int64{c.ID}}); err != nil || got.ColumnID != e.col(colDoing) || len(got.WaitsOn) != 1 || got.WaitsOn[0] != c.ID {
 		t.Fatalf("agent 放进领活列也应该允许，由列提示词约定: %+v %v", got, err)
 	}
 	for _, in := range []kanban.CreateCardInput{
 		{Title: "x", Priority: 2},
 		{Title: "x", HumanOnly: true},
-		{Title: "x", WaitsOn: []int64{c.ID}},
 		{Title: "x", DueAt: "2026-01-01T00:00:00Z"},
 		{Title: "x", FinishedAt: "2026-01-01T00:00:00Z"},
 	} {

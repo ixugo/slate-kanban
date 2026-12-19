@@ -221,3 +221,26 @@ func (s *stack) do(t *testing.T, r raw) (int, http.Header, string) {
 }
 
 const initializeBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"raw","version":"0"}}}`
+
+func TestDesktopLocalToolVisibility(t *testing.T) {
+	s := newStack(t)
+	srv := httptest.NewServer(mcpapi.WithLocalTools(s.api.Handler(), mcpapi.LocalTools{
+		Terminal: func(_ context.Context, a kanban.Actor, id int64) (any, error) {
+			return map[string]any{"actor": a.Name, "card_id": id}, nil
+		},
+		Merge: func(_ context.Context, a kanban.Actor, in mcpapi.MergeRequest) (any, error) {
+			return map[string]any{"id": in.CardID}, nil
+		},
+	}))
+	t.Cleanup(srv.Close)
+	s.URL = srv.URL
+	agent := s.agent(t, "codex")
+	names := toolNames(t, agent)
+	if !names["merge_card"] || !names["get_card_terminal"] || toolNames(t, s.human(t))["merge_card"] {
+		t.Fatal(names)
+	}
+	got := ok(t, agent, "get_card_terminal", map[string]any{"card_id": 42}).Data
+	if got["actor"] != "codex" || got["card_id"] != float64(42) {
+		t.Fatal(got)
+	}
+}

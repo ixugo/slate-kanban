@@ -36,7 +36,6 @@ const MAPPING: [keyof typeof limits, string][] = [
   ['COLUMNS_PER_BOARD_MAX', 'maxColumnsPerBoard'],
   ['ENGINEER_NAME_MAX', 'maxEngineerNameLen'],
   ['ENGINEER_PROMPT_MAX', 'maxEngineerPromptLen'],
-  ['ENGINEERS_PER_BOARD_MAX', 'maxBoardEngineers'],
   ['CARD_TITLE_MAX', 'maxCardTitleLen'],
   ['CARD_DESC_MAX', 'maxCardDescLen'],
   ['CARD_TAGS_MAX', 'maxCardTags'],

@@ -43,7 +43,7 @@ type dispatchTranscriptView struct {
 }
 
 // dispatchTranscripts keeps a rolling history in the desktop process only.
-// The private desktop bridge is its sole reader.
+// The desktop UI and local MCP holder can read the active run.
 type dispatchTranscripts struct {
 	mu          sync.Mutex
 	listeners   map[chan struct{}]transcriptSubscription

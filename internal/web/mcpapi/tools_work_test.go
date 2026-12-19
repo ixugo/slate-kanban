@@ -368,7 +368,7 @@ func TestViewsHaveDifferentInputs(t *testing.T) {
 	for _, tool := range []string{"create_card", "update_card"} {
 		agentProps, humanProps := inputProps(t, agent, tool), inputProps(t, human, tool)
 		for _, field := range planning {
-			if agentProps[field] || !humanProps[field] {
+			if agentProps[field] != (field == "waits_on" && tool == "create_card") || !humanProps[field] {
 				t.Errorf("%s 的 %s：agent 有=%v（应该没有），人有=%v（应该有）", tool, field, agentProps[field], humanProps[field])
 			}
 		}
@@ -524,5 +524,22 @@ func TestCommentCardResponseHasNoInternalFields(t *testing.T) {
 		if _, exists := got[internal]; exists {
 			t.Errorf("响应不应包含内部字段 %s: %v", internal, got)
 		}
+	}
+}
+
+func TestAgentDependencyAndRenewal(t *testing.T) {
+	s := newStack(t)
+	b := s.seed(t, "SLATE")
+	dep := s.card(t, b, b.doing, "dependency")
+	a := s.agent(t, "codex")
+	c := ok(t, a, "create_card", map[string]any{"board_id": b.ID, "column_id": b.doing, "title": "blocked", "waits_on": []int64{dep.ID}}).Data
+	fails(t, call(t, a, "claim_card", map[string]any{"card_id": c["id"]}), "ErrCardWaiting")
+	held := ok(t, a, "claim_card", map[string]any{"card_id": dep.ID, "lease_minutes": 1}).Data
+	if held["renew_soon"] != true {
+		t.Fatal(held)
+	}
+	renewed := ok(t, a, "claim_card", map[string]any{"card_id": dep.ID, "renew_only": true, "engineer_id": held["claim_engineer_id"], "delta": true}).Data
+	if n, _ := renewed["lease_remaining_seconds"].(float64); n < 1700 {
+		t.Fatal(renewed)
 	}
 }

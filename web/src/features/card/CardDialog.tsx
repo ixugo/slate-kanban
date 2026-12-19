@@ -1,3 +1,4 @@
+import { deferRemoval } from './deferRemoval'
 // 任务详情弹窗：由 ?card= 打开根任务，描述和评论的引用可在同一个弹窗里逐层打开。
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -227,20 +228,6 @@ function CardDialogStack({
     },
   })
 
-  const archive = useMutation({
-    mutationFn: archiveCard,
-    onSuccess: (updated) => {
-      queryClient.setQueryData<CardDetail>(queryKeys.card(updated.id), (old) => old && {
-        ...old,
-        ...updated,
-        claim_active: false,
-      })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.card(updated.id) })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.board(boardId) })
-    },
-    onError: toastError,
-  })
-
   const fork = useMutation({
     mutationFn: forkCard,
     onSuccess: (created) => {
@@ -250,26 +237,19 @@ function CardDialogStack({
     onError: toastError,
   })
 
-  // 删除：弹窗先关、磁贴先消失，失败再把磁贴放回来（弹窗不再弹出，只提示原因）
-  const remove = useMutation({
-    mutationFn: deleteCard,
-    onMutate: async (id) => {
-      closeCard(id)
-      return {
-        snapshot: await applyOptimistic<Snapshot>(queryClient, queryKeys.board(boardId), (old) => ({
-          ...old,
-          cards: old.cards.filter((c) => c.id !== id),
-        })),
+  const dismissTask = (archive: boolean) => {
+    closeAll()
+    deferRemoval(cardId, archive ? t('card.archiveToast') : t('card.deleteToast'), t('editor.undo'), async () => {
+      try {
+        await (archive ? archiveCard(cardId) : deleteCard(cardId))
+      } catch (error) {
+        toastError(error)
+      } finally {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.card(cardId) })
+        await queryClient.invalidateQueries({ queryKey: queryKeys.board(boardId) })
       }
-    },
-    onError: (err, _id, context) => {
-      rollbackOptimistic(queryClient, queryKeys.board(boardId), context?.snapshot)
-      toastError(err)
-    },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.board(boardId) })
-    },
-  })
+    })
+  }
 
   // 只有服务端明确说任务不存在（404）才提示"已经没有这个任务"；
   // 断网、服务器出错时如实说明原因，不能让人误以为任务被删了。
@@ -278,7 +258,7 @@ function CardDialogStack({
   const showNotFound = loaded && (gone || (error === null && !card))
   const loadError = loaded && !card && error !== null && !gone ? describeError(error, t).message : ''
 
-  const actionBusy = archive.isPending || fork.isPending || remove.isPending
+  const actionBusy = fork.isPending
   const previous = goTo(-1)
   const next = goTo(1)
   const advanceAfterReview = () => {
@@ -347,8 +327,8 @@ function CardDialogStack({
           onPrevious={previous}
           onNext={next}
           onColumn={onColumn}
-          onDelete={() => remove.mutate(cardId)}
-          onArchive={() => archive.mutate(cardId)}
+          onDelete={() => dismissTask(false)}
+          onArchive={() => dismissTask(true)}
           onFork={() => fork.mutate(cardId)}
           actionBusy={actionBusy}
         />

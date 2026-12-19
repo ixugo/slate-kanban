@@ -19,7 +19,6 @@ export const COLUMNS_PER_BOARD_MAX = 30
 /** 工程师名称、角色提示词的最大长度，以及一块看板最多几位工程师 */
 export const ENGINEER_NAME_MAX = 30
 export const ENGINEER_PROMPT_MAX = 2000
-export const ENGINEERS_PER_BOARD_MAX = 20
 
 /** 任务标题、描述的最大长度 */
 export const CARD_TITLE_MAX = 200

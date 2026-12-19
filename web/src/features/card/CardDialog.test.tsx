@@ -298,7 +298,7 @@ describe('CardDialog', () => {
     ])
   })
 
-  it('首次点击归档即发送请求，并在当前详情显示归档状态', async () => {
+  it('归档立即关闭详情，撤销不发送请求', async () => {
     const api = openBoardWithCard(baseDetail)
     const archiveRoute = 'POST /api/v1/cards/:id/archive'
     const archived = { ...baseDetail, archived_at: '2026-11-23T03:00:00Z', claim_active: false }
@@ -312,11 +312,11 @@ describe('CardDialog', () => {
     await user.click(more)
     await user.click(within(dialog).getByRole('button', { name: en.card.archive.action }))
 
-    await waitFor(() => expect(api.count(archiveRoute)).toBe(1))
-    expect(await within(dialog).findByText(en.card.archive.readOnly)).toBeInTheDocument()
-    expect(within(dialog).queryByRole('button', { name: en.card.archive.action })).toBeNull()
-    expect(more).toHaveFocus()
-    expect(within(dialog).getByRole('button', { name: en.common.delete })).toHaveAttribute('data-variant', 'destructive')
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(screen.getByText(en.card.archiveToast)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: en.editor.undo }))
+    expect(screen.queryByText(en.card.archiveToast)).toBeNull()
+    expect(api.count(archiveRoute)).toBe(0)
     api.expectNoUnmatched()
   })
 

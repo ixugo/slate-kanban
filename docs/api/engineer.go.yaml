@@ -137,7 +137,7 @@ paths:
       tags:
         - admin/工程师
       summary: 招募工程师进团队
-      description: 把一位已经培养好的工程师招募进项目团队，返回招募后的团队。已经在团队里时什么也不做；团队最多 20 位，团队里不能有同名成员。
+      description: 把一位已经培养好的工程师招募进项目团队，返回招募后的团队。同一个岗位可以多次招募，团队里不能有同名成员。
       operationId: recruitEngineer
       parameters:
         - name: board_id

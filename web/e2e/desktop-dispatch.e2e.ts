@@ -465,3 +465,16 @@ test('task drawer remembers resizing and delegates title gestures to Wails', asy
   await expect(drawer).toHaveCSS('width',original+'px')
   expect(await drawer.evaluate(el=>getComputedStyle(el,'::-webkit-scrollbar').width)).toBe('6px')
 })
+
+test('quick chat opens above its board and keeps the current route', async ({page,request}) => {
+  const board=await json<{id:number}>(await request.post('/api/v1/boards',{data:{name:'Quick project',slug:'QUICKCHAT',template:'dev',locale:'en'}}))
+  await page.goto('/b/'+board.id)
+  await page.getByRole('button',{name:en.chat.boardShortcut}).click()
+  const dialog=page.getByRole('dialog',{name:en.chat.boardShortcut})
+  await expect(dialog.getByRole('textbox',{name:en.chat.prompt})).toBeVisible()
+  await expect(dialog.getByText('Quick project').first()).toBeVisible()
+  await expect(page).toHaveURL(new RegExp('/b/'+board.id+'$'))
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('heading',{name:'Quick project'})).toBeVisible()
+})

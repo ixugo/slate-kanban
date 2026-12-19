@@ -287,8 +287,8 @@ func TestRecruitEngineerInvalid(t *testing.T) {
 		}
 	}
 	extra, _ := e.core.CultivateEngineer(ctx, testActor, kanban.EngineerInput{Name: "第二十一位", Kind: kanban.EngineerDev, Prompt: "x"})
-	if _, err := e.core.RecruitEngineer(ctx, testActor, e.board.ID, extra.ID, extra.Name); !errors.Is(err, kanban.ErrInvalidInput) {
-		t.Errorf("团队满员应该返回 ErrInvalidInput，实际 %v", err)
+	if team, err := e.core.RecruitEngineer(ctx, testActor, e.board.ID, extra.ID, extra.Name); err != nil || len(team) != 21 {
+		t.Errorf("应允许第 21 位成员，实际 %v", err)
 	}
 }
 

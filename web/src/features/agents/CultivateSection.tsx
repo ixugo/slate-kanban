@@ -1,5 +1,6 @@
 // 接入 Agent 页的「培养工程师」：工程师独立于项目，在这里培养、修改和雪藏，没有删除。
 
+import { CardTerminal } from '@/features/card/CardTerminal'
 import { ArchiveIcon, ArchiveRestoreIcon, PencilIcon, PlusIcon } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from '@/i18n/react'
@@ -33,7 +34,9 @@ export function CultivateSection({ dispatch }: { dispatch?: DispatchSettings }) 
     const members = state.members?.filter(member => member.role_id === id)
     return (members?.length ? members : [status]).map(member => {
       const runtime = ({ working: label.working, unstable: label.unstable, blocked: label.blocked } as Record<string, string>)[member.state] ?? label.idle
-      return <p key={member.card_id ?? id}>{[member.nickname, runtime, member.card_key, member.retry_at && new Date(member.retry_at).toLocaleTimeString()].filter(Boolean).join(' · ')}</p>
+      return <div className="flex items-center gap-2" key={member.card_id ?? member.nickname ?? id}>{[member.nickname, runtime, member.card_key, member.retry_at && new Date(member.retry_at).toLocaleTimeString()].filter(Boolean).join(' · ')}
+        {member.state === 'working' && !!member.card_id && !!member.board_id && <CardTerminal card={{id:member.card_id,board_id:member.board_id,key:member.card_key ?? String(member.card_id)}} />}
+      </div>
     })
   }
 

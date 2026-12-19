@@ -3,6 +3,7 @@
 import { defaultDuration, dismissToast, pushToast, type ToastVariant } from './toast-store'
 
 export interface ToastOptions {
+  action?: { label: string; run: () => void }
   description?: string
   duration?: number
   id?: string | number
@@ -15,6 +16,7 @@ function variantToast(variant: ToastVariant): ToastFn {
   return (title, opts) =>
     pushToast({
       title,
+      action: opts?.action,
       description: opts?.description,
       duration: opts?.duration ?? defaultDuration(variant),
       id: opts?.id,

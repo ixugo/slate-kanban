@@ -156,5 +156,9 @@ func (a API) serverFor(r *http.Request) *mcp.Server {
 	if r.Header.Get(headerViewRole) == "manager" {
 		return a.newServer(viewAdmin)
 	}
-	return a.newServer(viewAgent)
+	s := a.newServer(viewAgent)
+	if local, ok := r.Context().Value(localKey{}).(LocalTools); ok {
+		local.register(s)
+	}
+	return s
 }

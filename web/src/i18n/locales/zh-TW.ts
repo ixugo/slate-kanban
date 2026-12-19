@@ -627,6 +627,7 @@ export const zhTW: Messages = {
     shades: { dark: '深', medium: '中', light: '淺' },
   },
   filter: {
+    holdClear: '長按清空',
     button: '篩選',
     title: '篩選任務',
     clearAll: '清除全部',
@@ -691,6 +692,8 @@ export const zhTW: Messages = {
     submit: '儲存 / 送出',
   },
   card: {
+    archiveToast: '任務已封存',
+    deleteToast: '任務已刪除',
     reviewOnly: '僅待審核',
     previousCard: '上一張任務卡',
     nextCard: '下一張任務卡',
@@ -856,7 +859,6 @@ export const zhTW: Messages = {
       recruitTitle: '招募工程師',
       recruitEmpty: '沒有可以招募的工程師了，請先到「接入 Agent」頁培養。',
       empty: '團隊還沒有成員，點「招募」選擇工程師。',
-      full: '一個專案最多 20 位成員。',
       unbind: '解除綁定',
       unbindTitle: '把「{{name}}」移出團隊？',
       unbindBody: '他在這個專案裡的任務綁定會一併清除，工程師本人不受影響。',

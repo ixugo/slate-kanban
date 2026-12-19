@@ -7,6 +7,7 @@ export type ToastVariant = 'default' | 'success' | 'error' | 'info' | 'warning'
 export interface ToastRecord {
   id: string | number
   title: string
+  action?: { label: string; run: () => void }
   description?: string
   variant: ToastVariant
   duration: number
@@ -44,6 +45,7 @@ export function defaultDuration(variant: ToastVariant): number {
 
 export interface ToastInput {
   title: string
+  action?: { label: string; run: () => void }
   description?: string
   variant?: ToastVariant
   duration?: number
@@ -58,6 +60,7 @@ export function pushToast(input: ToastInput): string | number {
   const next: ToastRecord = {
     id,
     title: input.title,
+    action: input.action,
     description: input.description,
     variant,
     duration,

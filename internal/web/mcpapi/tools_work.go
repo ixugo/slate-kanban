@@ -3,6 +3,7 @@ package mcpapi
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -16,6 +17,7 @@ type okOut struct {
 
 // nextCardOut 是 next_card 的输出。没有可做的任务时 card 是 null，不是错误，此时没有 agent_notice。
 type nextCardOut struct {
+	leaseInfo
 	Card   *kanban.CardDetail `json:"card"`
 	Notice string             `json:"agent_notice,omitempty"`
 }
@@ -63,6 +65,7 @@ type commentCardIn struct {
 
 // createCardIn 是创建任务的入参，agent 视图只有这些字段。
 type createCardIn struct {
+	WaitsOn     []int64  `json:"waits_on,omitempty" jsonschema:"依赖的任务编号（数字 id）；依赖没完成之前这个任务处于等待状态"`
 	BoardID     int64    `json:"board_id" jsonschema:"看板编号，来自 list_boards"`
 	Title       string   `json:"title" jsonschema:"标题，1 到 200 字，单行"`
 	Description string   `json:"description,omitempty" jsonschema:"详细描述，最多 20000 字；写清要做什么和验收标准"`
@@ -76,13 +79,12 @@ type createCardIn struct {
 // createCardAdminIn 是管理视图的创建任务入参：在 agent 的字段之外还有规划类字段，这些只有人能写。
 type createCardAdminIn struct {
 	createCardIn
-	Priority   int     `json:"priority,omitempty" jsonschema:"优先级：0 未设置，1 低，2 中，3 高"`
-	HumanOnly  bool    `json:"human_only,omitempty" jsonschema:"为 true 表示只能由人处理，agent 不会领取"`
-	EngineerID int64   `json:"engineer_id,omitempty" jsonschema:"绑定一位研发类工程师（全栈、前端、后端、UI，来自 get_board 的 engineers），领取时由他承担；不填表示领取时随机分配"`
-	WaitsOn    []int64 `json:"waits_on,omitempty" jsonschema:"依赖的任务编号（数字 id）；依赖没完成之前这个任务处于等待状态"`
-	DueAt      string  `json:"due_at,omitempty" jsonschema:"到期时间，RFC3339 格式，例如 2026-12-01T18:00:00+08:00"`
-	StartedAt  string  `json:"started_at,omitempty" jsonschema:"开始时间，RFC3339 格式；通常由自动化规则写入"`
-	FinishedAt string  `json:"finished_at,omitempty" jsonschema:"完成时间，RFC3339 格式；通常由自动化规则写入"`
+	Priority   int    `json:"priority,omitempty" jsonschema:"优先级：0 未设置，1 低，2 中，3 高"`
+	HumanOnly  bool   `json:"human_only,omitempty" jsonschema:"为 true 表示只能由人处理，agent 不会领取"`
+	EngineerID int64  `json:"engineer_id,omitempty" jsonschema:"绑定一位研发类工程师（全栈、前端、后端、UI，来自 get_board 的 engineers），领取时由他承担；不填表示领取时随机分配"`
+	DueAt      string `json:"due_at,omitempty" jsonschema:"到期时间，RFC3339 格式，例如 2026-12-01T18:00:00+08:00"`
+	StartedAt  string `json:"started_at,omitempty" jsonschema:"开始时间，RFC3339 格式；通常由自动化规则写入"`
+	FinishedAt string `json:"finished_at,omitempty" jsonschema:"完成时间，RFC3339 格式；通常由自动化规则写入"`
 }
 
 // updateCardIn 是修改任务的入参，agent 视图只有这些字段。指针字段为 null 或不填都表示不改。
@@ -133,7 +135,7 @@ type setProjectPathIn struct {
 // input 把 agent 视图的创建入参换成 Core 的入参。规划类字段保持零值，也就是"没有填"。
 func (in createCardIn) input() kanban.CreateCardInput {
 	return kanban.CreateCardInput{
-		Title: in.Title, Description: in.Description, ColumnID: in.ColumnID,
+		WaitsOn: in.WaitsOn, Title: in.Title, Description: in.Description, ColumnID: in.ColumnID,
 		Tags: in.Tags, TagIDs: in.TagIDs, Branch: in.Branch, URL: in.URL,
 	}
 }
@@ -141,7 +143,7 @@ func (in createCardIn) input() kanban.CreateCardInput {
 // input 把管理视图的创建入参换成 Core 的入参，带上规划类字段。
 func (in createCardAdminIn) input() kanban.CreateCardInput {
 	out := in.createCardIn.input()
-	out.Priority, out.HumanOnly, out.WaitsOn = in.Priority, in.HumanOnly, in.WaitsOn
+	out.Priority, out.HumanOnly = in.Priority, in.HumanOnly
 	out.DueAt, out.StartedAt, out.FinishedAt = in.DueAt, in.StartedAt, in.FinishedAt
 	out.EngineerID = in.EngineerID
 	return out
@@ -200,15 +202,15 @@ func (a API) registerSharedWork(s *mcp.Server) {
 func (a API) registerAgentWork(s *mcp.Server) {
 	register(s, spec{
 		name: "next_card", kind: kindWrite,
-		desc: "按列顺序领取首张可做任务，优先返回自己已持有的；card 为 null 表示本列无任务。返回详情、评论及列指令。",
+		desc: "检查前置依赖全部完成再派发。按列顺序领取首张可做任务，优先返回自己已持有的；card 为 null 表示本列无任务。返回详情、评论及列指令。",
 	}, a.nextCard)
 	register(s, spec{
 		name: "claim_card", kind: kindWrite,
-		desc: "领取指定任务或续租，返回详情、评论及列指令。需满足依赖、工程师绑定和空闲名额。",
+		desc: "领取指定任务或续租，返回详情、评论及列指令。核实依赖均已完成再派发。renew_soon 时立即带原 engineer_id 和 renew_only=true 续租，失败即停。",
 	}, a.claimCard)
 	register(s, spec{
 		name: "create_card", kind: kindWrite,
-		desc: "创建任务；column_id 缺省放入第一列。优先级、依赖与时间由人管理。",
+		desc: "创建任务前检查前置依赖，有则填写 waits_on 数字 ID。column_id 缺省放入第一列。",
 	}, a.createCard)
 	register(s, spec{
 		name: "update_card", kind: kindWrite,
@@ -224,7 +226,7 @@ func (a API) registerAgentWork(s *mcp.Server) {
 func (a API) registerAdminCards(s *mcp.Server) {
 	register(s, spec{
 		name: "create_card", kind: kindWrite,
-		desc: "创建任务。可以直接设置优先级、仅人处理、依赖、到期时间等规划类字段；column_id 不填放进第一列。",
+		desc: "创建任务前检查前置依赖，有则填写 waits_on。可以直接设置优先级、仅人处理、依赖、到期时间等规划类字段；column_id 不填放进第一列。",
 	}, a.createCardAdmin)
 	register(s, spec{
 		name: "update_card", kind: kindWrite,
@@ -245,6 +247,7 @@ func (a API) nextCard(ctx context.Context, actor kanban.Actor, in nextCardIn) (a
 	}
 	out := nextCardOut{Card: card}
 	if card != nil {
+		out.leaseInfo = leaseAt(card.ClaimExpiresAt)
 		out.Notice = unclearTaskNotice
 	}
 	return out, nil
@@ -288,9 +291,15 @@ func (a API) commentCard(ctx context.Context, actor kanban.Actor, in commentCard
 		return nil, err
 	}
 	if in.Compact {
-		return map[string]any{"id": written.Comment.ID, "card_id": in.CardID, "seq": written.EventSeq}, nil
+		out := map[string]any{"id": written.Comment.ID, "card_id": in.CardID, "seq": written.EventSeq}
+		addLease(out, written.LeaseExpires)
+		return out, nil
 	}
-	return written.Comment, nil
+	return struct {
+		*kanban.Comment
+		leaseInfo
+		Expires *time.Time `json:"claim_expires_at,omitempty"`
+	}{written.Comment, leaseAt(written.LeaseExpires), written.LeaseExpires}, nil
 }
 
 // createCard 以 agent 的字段创建任务。
@@ -358,6 +367,7 @@ func (a API) moveCard(ctx context.Context, actor kanban.Actor, in moveCardIn) (a
 
 func writeResult(c *kanban.Card) map[string]any {
 	out := map[string]any{"id": c.ID, "key": c.Key, "version": c.Version, "column_id": c.ColumnID, "claimed_by": c.ClaimedBy, "claim_expires_at": c.ClaimExpiresAt, "claim_engineer_id": c.ClaimEngineerID}
+	addLease(out, c.ClaimExpiresAt)
 	if c.PendingAcceptance {
 		out["pending_acceptance"] = true
 		out["merged_commits"] = c.MergedCommits

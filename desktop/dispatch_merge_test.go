@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"slate-kanban/internal/core/kanban"
+	"slate-kanban/internal/web/mcpapi"
 )
 
 func mergeTestGit(t *testing.T, dir string, args ...string) string {
@@ -122,7 +123,7 @@ func TestDesktopDispatchReviewRetainsDirtyMainAndResumes(t *testing.T) {
 	card, source := newMergeTestCard(t, core, human, board, flow)
 	mergeTestCommit(t, source, "feature.txt", "approved\n")
 	before := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
-	dirty := filepath.Join(board.ProjectPath, "local.txt")
+	dirty := filepath.Join(board.ProjectPath, "feature.txt")
 	if err := os.WriteFile(dirty, []byte("local work"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +288,7 @@ func TestDesktopDispatchReviewReviewsAgainWhenBranchMovedAfterApproval(t *testin
 	core, human, board, flow := setupMergeTest(t)
 	card, source := newMergeTestCard(t, core, human, board, flow)
 	mergeTestCommit(t, source, "feature.txt", "approved\n")
-	dirty := filepath.Join(board.ProjectPath, "local.txt")
+	dirty := filepath.Join(board.ProjectPath, "feature.txt")
 	if err := os.WriteFile(dirty, []byte("local work"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -345,5 +346,68 @@ func TestDesktopDispatchMergeReceiptSurvivesStop(t *testing.T) {
 	}
 	if _, err := os.Stat(source); !os.IsNotExist(err) {
 		t.Fatalf("merged worktree was not cleaned: %v", err)
+	}
+}
+
+func TestLocalMCPReviewedMerge(t *testing.T) {
+	core, human, b, flow := setupMergeTest(t)
+	card, source := newMergeTestCard(t, core, human, b, flow)
+	head := mergeTestCommit(t, source, "feature", "new")
+	actor := kanban.Actor{Kind: kanban.ActorAgent, Name: "tester"}
+	held, err := core.ClaimCard(t.Context(), actor, card.ID, kanban.ClaimCardInput{EngineerID: b.Engineers[2].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := core.AddComment(t.Context(), actor, card.ID, approvalLine(card.BaseSHA, head))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := mcpapi.MergeRequest{CardID: card.ID, Version: held.Version, Approval: proof.ID, Base: card.BaseSHA, Head: head}
+	logs := &dispatchTranscripts{}
+	tools := localAgentTools(core, logs)
+	run, stop := logs.start(t.Context(), dispatchTranscriptKey{b.ID, card.ID}, "review", testDispatchProfile("pi"))
+	run.Value(dispatchTranscriptContextKey{}).(*dispatchTranscript).Write([]byte("live output"))
+	if _, err := tools.Terminal(t.Context(), kanban.Actor{Kind: kanban.ActorAgent, Name: "another"}, card.ID); err == nil {
+		t.Fatal("unrelated account read terminal")
+	}
+	if snap, err := tools.Terminal(t.Context(), actor, card.ID); err != nil || snap.(map[string]any)["text"] != "live output" {
+		t.Fatal(snap, err)
+	}
+	stop(nil)
+	if _, err := tools.Terminal(t.Context(), actor, card.ID); err == nil {
+		t.Fatal("returned finished terminal")
+	}
+	if _, err = tools.Merge(t.Context(), human, in); err == nil {
+		t.Fatal("non-holder merged")
+	}
+	dirty := filepath.Join(b.ProjectPath, "unsaved")
+	if err = os.WriteFile(dirty, []byte("local"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := tools.Merge(t.Context(), actor, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.(integrationReceipt).MergedCommits) != 1 || mergeTestGit(t, b.ProjectPath, "show", "HEAD:feature") != "new" {
+		t.Fatal(result)
+	}
+	if data, err := os.ReadFile(dirty); err != nil || string(data) != "local" {
+		t.Fatal(err, string(data))
+	}
+}
+
+func TestDispatchRequiresCompleteDependencyDetails(t *testing.T) {
+	job := dispatchJob{flow: dispatchFlow{todo: 1}}
+	card := &kanban.CardDetail{CardView: &kanban.CardView{Card: &kanban.Card{ColumnID: 1, WaitsOn: []int64{2}}}}
+	if job.matches(card) {
+		t.Fatal("missing dependency")
+	}
+	card.Dependencies = []*kanban.CardRef{{ID: 2}}
+	if job.matches(card) {
+		t.Fatal("unfinished dependency")
+	}
+	card.Dependencies[0].Done = true
+	if !job.matches(card) {
+		t.Fatal("finished dependency")
 	}
 }
