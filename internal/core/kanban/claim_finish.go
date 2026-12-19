@@ -68,13 +68,20 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 	if card.PendingAcceptance && !in.Acceptance {
 		return invalidf("请在交付中通过或退回")
 	}
-	if in.HumanDigest != "" {
+	checkReplies := actor.IsAgent() && !to.IsDone && from.ID != to.ID && !in.NoCode && len(in.MergedCommits) == 0
+	if in.HumanDigest != "" || checkReplies {
 		comments, err := u.comment.ListByCard(ctx, card.ID)
 		if err != nil {
 			return err
 		}
-		if HumanDigest(comments) != in.HumanDigest {
+		if in.HumanDigest != "" && HumanDigest(comments) != in.HumanDigest {
 			return ErrCardVersionConflict
+		}
+		if checkReplies {
+			ext, err = checkRework(comments, summary, ext)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	if in.NoCode && (len(in.MergedCommits) != 0 || card.Branch != "" && ext == "") {

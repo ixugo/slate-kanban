@@ -85,6 +85,10 @@ func (c Core) AddCommentWithExt(ctx context.Context, actor Actor, cardID int64, 
 		}
 		if actor.Kind == ActorAgent && card.ClaimedBy == actor.Name && claimActive(card, u.now()) {
 			result.LeaseExpires = card.ClaimExpiresAt
+			ext, err = u.markReviewBlockers(ctx, card, body, ext)
+			if err != nil {
+				return err
+			}
 		}
 		result.Comment, result.EventSeq, err = u.addComment(ctx, actor, card, body, ext)
 		return err
