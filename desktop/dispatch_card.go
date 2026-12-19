@@ -226,11 +226,13 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	if tip := rebaseTarget(card); tip != "" {
 		ancestor = tip
 	}
+	prompt := dispatchPrompt(job, card, related, plan.Summary, false, text.dispatchOutputLanguage)
 	phase := "development"
 	if job.review {
+		prompt += reviewPreflight(ctx, job.project, card, before)
 		phase = "review"
 	}
-	final, started, err := d.hostWithBackoff(ctx, job, workDir, dispatchPrompt(job, card, related, plan.Summary, false, text.dispatchOutputLanguage), false, session, card, phase)
+	final, started, err := d.hostWithBackoff(ctx, job, workDir, prompt, false, session, card, phase)
 	if err != nil {
 		if !started {
 			return err

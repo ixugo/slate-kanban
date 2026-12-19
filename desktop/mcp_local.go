@@ -13,6 +13,21 @@ import (
 
 func localAgentTools(core kanban.Core, logs *dispatchTranscripts) mcpapi.LocalTools {
 	return mcpapi.LocalTools{
+		// 仅允许有效持有者读取登记仓库，客户端不能指定磁盘路径。
+		Preflight: func(ctx context.Context, actor kanban.Actor, id int64) (any, error) {
+			c, err := core.GetCardDetail(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if !actor.IsAgent() || !c.ClaimActive || c.ClaimedBy != actor.Name {
+				return nil, kanban.ErrNotHolder
+			}
+			b, err := core.GetBoard(ctx, c.BoardID)
+			if err != nil {
+				return nil, err
+			}
+			return preflightCard(ctx, b.ProjectPath, c)
+		},
 		Terminal: func(ctx context.Context, actor kanban.Actor, id int64) (any, error) {
 			c, err := core.GetCardDetail(ctx, id)
 			if err != nil {

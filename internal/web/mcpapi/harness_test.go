@@ -225,6 +225,9 @@ const initializeBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{
 func TestDesktopLocalToolVisibility(t *testing.T) {
 	s := newStack(t)
 	srv := httptest.NewServer(mcpapi.WithLocalTools(s.api.Handler(), mcpapi.LocalTools{
+		Preflight: func(_ context.Context, a kanban.Actor, id int64) (any, error) {
+			return map[string]any{"actor": a.Name, "card_id": id}, nil
+		},
 		Terminal: func(_ context.Context, a kanban.Actor, id int64) (any, error) {
 			return map[string]any{"actor": a.Name, "card_id": id}, nil
 		},
@@ -237,6 +240,9 @@ func TestDesktopLocalToolVisibility(t *testing.T) {
 	agent := s.agent(t, "codex")
 	names := toolNames(t, agent)
 	if !names["merge_card"] || !names["get_card_terminal"] || toolNames(t, s.human(t))["merge_card"] {
+		t.Fatal(names)
+	}
+	if !names["preflight_card"] || toolNames(t, s.human(t))["preflight_card"] || ok(t, agent, "preflight_card", map[string]any{"card_id": 42}).Data["actor"] != "codex" {
 		t.Fatal(names)
 	}
 	got := ok(t, agent, "get_card_terminal", map[string]any{"card_id": 42}).Data

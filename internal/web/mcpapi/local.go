@@ -17,8 +17,9 @@ type MergeRequest struct {
 }
 
 type LocalTools struct {
-	Merge    func(context.Context, kanban.Actor, MergeRequest) (any, error)
-	Terminal func(context.Context, kanban.Actor, int64) (any, error)
+	Preflight func(context.Context, kanban.Actor, int64) (any, error)
+	Merge     func(context.Context, kanban.Actor, MergeRequest) (any, error)
+	Terminal  func(context.Context, kanban.Actor, int64) (any, error)
 }
 
 type localKey struct{}
@@ -30,7 +31,13 @@ func WithLocalTools(next http.Handler, local LocalTools) http.Handler {
 	})
 }
 
+// register 只给桌面本地工作会话开放仓库和终端能力。
 func (local LocalTools) register(s *mcp.Server) {
+	if local.Preflight != nil {
+		register(s, spec{name: "preflight_card", kind: kindRead, desc: "只读检查持有任务的目标、分叉点和共改文件，不代表批准合入。"}, func(ctx context.Context, actor kanban.Actor, in cardIn) (any, error) {
+			return local.Preflight(ctx, actor, in.CardID)
+		})
+	}
 	register(s, spec{name: "merge_card", kind: kindDestroy, desc: "在登记的主工作区变基并快进已审分支。需持有审查任务和最新审批，同仓库排队合并，自动暂存并恢复本地改动。返回 merged_commits 供 finish_card，共改路径见可选 shared_paths。"}, local.Merge)
 	register(s, spec{name: "get_card_terminal", kind: kindRead, desc: "读取进行中任务的当前终端输出快照。"}, func(ctx context.Context, actor kanban.Actor, in cardIn) (any, error) {
 		return local.Terminal(ctx, actor, in.CardID)

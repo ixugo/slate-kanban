@@ -37,12 +37,16 @@ func approvalLine(base, head string) string {
 	return approvalLinePrefix + base[:6] + ".." + head[:6]
 }
 
+// ownedTaskBranch 让预检和正式合并使用相同的任务分支归属规则。
+func ownedTaskBranch(key, branch string) bool {
+	return regexp.MustCompile(`^slate/` + regexp.QuoteMeta(strings.ToLower(key)) + `-[a-z0-9][a-z0-9-]*$`).MatchString(branch)
+}
+
 // reviewedMergeBase 判断审查通过的分支是否需要由桌面端合并，需要时返回审查范围的起点。
 // 只有专属分支才合并。审查范围使用原目标和任务头的共同祖先。
 // 分支没有领先的提交（例如只回复评论的任务，或已经合入）时不需要合并，返回 false。
 func reviewedMergeBase(ctx context.Context, project, key, branch, head, target string) (string, bool, error) {
-	pattern := regexp.MustCompile(`^slate/` + regexp.QuoteMeta(strings.ToLower(key)) + `-[a-z0-9][a-z0-9-]*$`)
-	if !pattern.MatchString(branch) {
+	if !ownedTaskBranch(key, branch) {
 		if target != "" {
 			return "", false, errors.New("task branch is not owned by this card")
 		}
