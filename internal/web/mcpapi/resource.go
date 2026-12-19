@@ -93,6 +93,18 @@ func (a API) registerResources(s *mcp.Server) {
 		Description: "调度 agent 按 Slate 技能在本机将已审改动压成一条提交，再 rebase 到原目标最新 HEAD，仅快进合入（--ff-only），并在看板确认后清理。",
 		MIMEType:    "text/x-python", URI: skills.IntegrateURI,
 	}, a.readIntegrateScript)
+	s.AddResource(&mcp.Resource{
+		Name: "slate-go-race", Title: "检查 Go 二进制的竞态构建标记",
+		Description: "在本地读取实际被测程序的 Go 构建信息，不执行目标。",
+		MIMEType:    "text/x-python", URI: skills.GoRaceURI,
+	}, a.readGoRaceScript)
+}
+
+// readGoRaceScript 只返回内嵌脚本，让二进制路径和读取操作保留在客户端。
+func (a API) readGoRaceScript(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+	return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{
+		{URI: req.Params.URI, MIMEType: "text/x-python", Text: skills.GoRaceScript()},
+	}}, nil
 }
 
 // readSkill 返回编译进服务的 skill 全文。skill 和服务端是同一个版本，所以里面提到的工具一定存在。

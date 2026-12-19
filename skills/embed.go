@@ -41,3 +41,14 @@ var integrateScript string
 func IntegrateScript() string {
 	return integrateScript
 }
+
+// GoRaceURI 供客户端按需读取本地竞态构建核验脚本。
+const GoRaceURI = "slate://scripts/slate-go-race.py"
+
+//go:embed slate-kanban/go_race.py
+var goRaceScript string
+
+// GoRaceScript 返回随服务发布的只读工具，避免客户端依赖源码目录。
+func GoRaceScript() string {
+	return goRaceScript
+}
