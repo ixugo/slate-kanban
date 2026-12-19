@@ -123,6 +123,10 @@ func (u *unit) addComment(ctx context.Context, actor Actor, card *Card, body, ex
 	if err := CheckLocalImages(body); err != nil {
 		return nil, 0, err
 	}
+	body, ext, err := u.recordTestRuns(ctx, actor, card, body, ext)
+	if err != nil {
+		return nil, 0, err
+	}
 	now := u.now()
 	comment := &Comment{
 		BoardID: card.BoardID, CardID: card.ID, AuthorKind: string(actor.Kind), Author: actor.Name,
@@ -137,7 +141,7 @@ func (u *unit) addComment(ctx context.Context, actor Actor, card *Card, body, ex
 	if err := u.commitImages(ctx, card.BoardID, body); err != nil {
 		return nil, 0, err
 	}
-	err := u.emit(ctx, actor, newEvent{
+	err = u.emit(ctx, actor, newEvent{
 		BoardID: card.BoardID, CardID: card.ID, Type: EventCommentAdded,
 		Payload: map[string]any{
 			"key": card.Key, "comment_id": comment.ID, "author": comment.Author,

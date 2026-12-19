@@ -100,8 +100,20 @@ func (u *unit) markReviewBlockers(ctx context.Context, card *Card, body, ext str
 // reworkText 线性跳过 Markdown 围栏内的示例，防止把示例当作正式问题或回复。
 func reworkText(body string) string {
 	var text strings.Builder
+	lines := strings.Split(body, "\n")
+	for _, i := range plainCommentLines(lines) {
+		line := lines[i]
+		text.WriteString(line)
+		text.WriteByte('\n')
+	}
+	return text.String()
+}
+
+// plainCommentLines 线性筛出围栏外行号，让返工校验和长测记录使用同一示例排除规则。
+func plainCommentLines(lines []string) []int {
+	var result []int
 	var fence string
-	for line := range strings.SplitSeq(body, "\n") {
+	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if fence != "" {
 			if strings.HasPrefix(trimmed, fence) && strings.Trim(trimmed, fence[:1]) == "" {
@@ -113,8 +125,8 @@ func reworkText(body string) string {
 			fence = trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, trimmed[:1]))]
 			continue
 		}
-		text.WriteString(line)
-		text.WriteByte('\n')
+
+		result = append(result, i)
 	}
-	return text.String()
+	return result
 }

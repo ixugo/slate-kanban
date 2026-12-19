@@ -1,0 +1,269 @@
+package kanban
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// 独立行约定只接收脱敏标识，原始命令、路径和日志都不进入检查点。
+// 每条评论最多四个长测，给现有扩展标记留空间。卡面最多列十个命令，完整统计按卡查询。
+const maxTestLines = 4
+const maxTestNames = 10
+const testPrefix = "Slate test:"
+const testExtKey = "test_runs"
+
+var testToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$`)
+
+// TestRun 是一次真实运行的自报记录。成功状态也需要回查原始证据。
+type TestRun struct {
+	ID          string `json:"id"`
+	Revision    string `json:"revision"`
+	Environment string `json:"environment"`
+	Command     string `json:"command"`
+	Scope       string `json:"scope"`
+	Start       int64  `json:"start"`
+	End         int64  `json:"end"`
+	State       string `json:"state"`
+	Exit        string `json:"exit"`
+	Intent      string `json:"intent"`
+	Evidence    string `json:"evidence"`
+	CommentID   int64  `json:"comment_id"`
+}
+
+// TestReport 分开累计命令工作量和真实时间，未结束的记录只列状态。
+type TestReport struct {
+	Runs          []TestRun        `json:"runs"`
+	ByCommand     map[string]int64 `json:"command_seconds"`
+	Span          int64            `json:"span_seconds"`
+	Overlap       int64            `json:"overlap_seconds"`
+	Duplicates    int              `json:"duplicates"`
+	Reruns        int              `json:"reruns"`
+	DuplicateRate float64          `json:"duplicate_rate"`
+}
+
+// parseTestRun 校验固定字段、时间和退出码，避免把中断或缺少结果当作成功。
+func parseTestRun(line string) (TestRun, error) {
+	p := strings.Fields(line)
+	if len(p) != 11 || !fullCommit.MatchString(p[1]) || (p[9] != "normal" && p[9] != "rerun") {
+		return TestRun{}, invalidf("测试记录需提供完整提交、运行标识、环境、命令、范围、起止时间、状态、退出码、意图和证据标识")
+	}
+	for _, i := range []int{0, 2, 3, 4, 10} {
+		if !testToken.MatchString(p[i]) {
+			return TestRun{}, invalidf("测试标识必须以字母或数字开头，只用字母、数字、点、短横线和下划线，最长 48 字符")
+		}
+	}
+	start, e1 := strconv.ParseUint(p[5], 10, 34)
+	end, e2 := strconv.ParseUint(p[6], 10, 34)
+	if e1 != nil || e2 != nil || start == 0 || (p[7] == "running" && end != 0) || (p[7] != "running" && end < start) {
+		return TestRun{}, invalidf("请检查测试起止 Unix 秒，运行中结束时间填 0")
+	}
+	code, err := strconv.ParseUint(p[8], 10, 8)
+	switch p[7] {
+	case "passed":
+		if p[8] != "0" {
+			return TestRun{}, invalidf("通过的测试退出码必须为 0")
+		}
+	case "failed":
+		if err != nil || code == 0 {
+			return TestRun{}, invalidf("失败的测试退出码应为 1 到 255")
+		}
+	case "running", "interrupted":
+		if p[8] != "-" {
+			return TestRun{}, invalidf("运行中或中断的测试退出码填 -")
+		}
+	default:
+		return TestRun{}, invalidf("未知测试状态")
+	}
+	return TestRun{ID: p[0], Revision: p[1], Environment: p[2], Command: p[3], Scope: p[4], Start: int64(start), End: int64(end), State: p[7], Exit: p[8], Intent: p[9], Evidence: p[10]}, nil
+}
+
+// sameTest 标识相同条件的运行，区分不同提交、测试环境和范围。
+func (r TestRun) sameTest() [4]string {
+	return [4]string{r.Revision, r.Environment, r.Command, r.Scope}
+}
+
+// mergeTestRun 允许同一运行幂等重报或从运行中转为终态，禁止覆盖已结束的结果。
+func mergeTestRun(runs map[string]TestRun, r TestRun) error {
+	if old, ok := runs[r.ID]; ok {
+		if old.sameTest() != r.sameTest() || old.Start != r.Start || old.Intent != r.Intent || old.Evidence != r.Evidence ||
+			(old.State != "running" && (old.State != r.State || old.Exit != r.Exit || old.End != r.End)) {
+			return invalidf("测试运行编号已使用，重跑请换新编号")
+		}
+	}
+	runs[r.ID] = r
+	return nil
+}
+
+// buildTestReport 按评论顺序恢复检查点，再按起始时间统计，耗时 O(评论字节数 + n log n)。
+func buildTestReport(comments []*Comment) (TestReport, error) {
+	runs := map[string]TestRun{}
+	for _, c := range comments {
+		if !strings.Contains(c.Ext, `"test_runs"`) || c.AuthorKind != string(ActorAgent) {
+			continue
+		}
+		var meta struct {
+			Lines []string `json:"test_runs"`
+		}
+		if err := json.Unmarshal([]byte(c.Ext), &meta); err != nil {
+			return TestReport{}, err
+		}
+		for _, line := range meta.Lines {
+			r, err := parseTestRun(line)
+			if err != nil {
+				return TestReport{}, err
+			}
+			r.CommentID = c.ID
+			if err := mergeTestRun(runs, r); err != nil {
+				return TestReport{}, err
+			}
+		}
+	}
+	return summarizeRuns(runs), nil
+}
+
+// summarizeRuns 用区间并集扣除空闲时间，重叠秒数是各命令累计秒数减去并集。
+func summarizeRuns(runs map[string]TestRun) TestReport {
+	out := TestReport{Runs: make([]TestRun, 0, len(runs)), ByCommand: map[string]int64{}}
+	for _, r := range runs {
+		out.Runs = append(out.Runs, r)
+	}
+	slices.SortFunc(out.Runs, func(a, b TestRun) int {
+		if a.Start == b.Start {
+			return strings.Compare(a.ID, b.ID)
+		}
+		return cmp.Compare(a.Start, b.Start)
+	})
+	seen := map[[4]string]bool{}
+	var first, last int64
+	for _, r := range out.Runs {
+		if r.Intent == "rerun" {
+			out.Reruns++
+		} else if seen[r.sameTest()] {
+			out.Duplicates++
+		}
+		seen[r.sameTest()] = true
+		if r.End == 0 {
+			continue
+		}
+		if first == 0 {
+			first = r.Start
+		}
+		out.ByCommand[r.Command] += r.End - r.Start
+		out.Overlap += max(0, min(last, r.End)-r.Start)
+		last = max(last, r.End)
+	}
+	out.Span = last - first
+	if len(out.Runs) > 0 {
+		out.DuplicateRate = float64(out.Duplicates) / float64(len(out.Runs))
+	}
+	return out
+}
+
+// CardTestRuns 从卡片重新构造统计，不依赖调度进程的内存状态。
+func (c Core) CardTestRuns(ctx context.Context, id int64) (TestReport, error) {
+	detail, err := c.GetCardDetail(ctx, id)
+	if err != nil {
+		return TestReport{}, err
+	}
+	return buildTestReport(detail.Comments)
+}
+
+// recordTestRuns 复用评论事务保留完整提交，卡面只显示前六位和脱敏统计。
+func (u *unit) recordTestRuns(ctx context.Context, actor Actor, card *Card, body, ext string) (string, string, error) {
+	if !actor.IsAgent() || !strings.Contains(body, testPrefix) {
+		return body, ext, nil
+	}
+	var lines []string
+	parts := strings.Split(body, "\n")
+	first := -1
+	for _, i := range plainCommentLines(parts) {
+		line := strings.TrimSpace(parts[i])
+		if !strings.HasPrefix(line, testPrefix) {
+			continue
+		}
+		if card.ClaimedBy != actor.Name || !claimActive(card, u.now()) {
+			return "", "", ErrNotHolder
+		}
+		raw := strings.TrimSpace(strings.TrimPrefix(line, testPrefix))
+		r, err := parseTestRun(raw)
+		if err != nil {
+			return "", "", err
+		}
+		if len(lines) >= maxTestLines {
+			return "", "", invalidf("每条评论最多记录 4 个长测，请拆分记录")
+		}
+		lines = append(lines, strings.Join(strings.Fields(raw), " "))
+		fields := strings.Fields(raw)
+		fields[1] = r.Revision[:6]
+		parts[i] = testPrefix + " " + strings.Join(fields, " ")
+		if first < 0 {
+			first = i
+		}
+	}
+	if len(lines) == 0 {
+		return body, ext, nil
+	}
+	ext, err := testRunExt(lines, ext)
+	if err != nil {
+		return "", "", err
+	}
+	stats, err := u.testRunSummary(ctx, card.ID, ext)
+	if err != nil {
+		return "", "", err
+	}
+	parts[first] = stats + "\n\n" + parts[first]
+	body = strings.Join(parts, "\n")
+	return body, ext, checkText("评论内容", body, 1, maxCommentLen)
+}
+
+// testRunExt 合并桌面和审核已有标记，避免覆盖交接凭证。
+func testRunExt(lines []string, ext string) (string, error) {
+	fields := map[string]json.RawMessage{}
+	if ext != "" {
+		if err := json.Unmarshal([]byte(ext), &fields); err != nil {
+			return "", err
+		}
+	}
+	encoded, err := json.Marshal(lines)
+	if err != nil {
+		return "", err
+	}
+	fields[testExtKey] = encoded
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return "", err
+	}
+	ext = string(data)
+	if err := checkCommentExt(ext); err != nil {
+		return "", err
+	}
+	return ext, nil
+}
+
+// testRunSummary 在卡片上附上本次统计，保留正文末尾的审批行。
+func (u *unit) testRunSummary(ctx context.Context, id int64, ext string) (string, error) {
+	comments, err := u.comment.ListByCard(ctx, id)
+	if err != nil {
+		return "", wrapDB("读取测试检查点", err)
+	}
+	report, err := buildTestReport(append(comments, &Comment{AuthorKind: string(ActorAgent), Ext: ext}))
+	if err != nil {
+		return "", err
+	}
+	names := make([]string, 0, len(report.ByCommand))
+	for name, seconds := range report.ByCommand {
+		names = append(names, fmt.Sprintf("%s %ds", name, seconds))
+	}
+	slices.Sort(names)
+	if len(names) > maxTestNames {
+		names = append(names[:maxTestNames], "其余见 get_test_runs")
+	}
+	stats := fmt.Sprintf("**测试统计** 累计 %d 次，重复 %.1f%%，主动复跑 %d 次，已结束跨度 %ds，并行重叠 %ds。%s", len(report.Runs), report.DuplicateRate*100, report.Reruns, report.Span, report.Overlap, strings.Join(names, "、"))
+	return stats, nil
+}

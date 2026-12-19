@@ -202,6 +202,7 @@ func (a API) registerSharedWork(s *mcp.Server) {
 
 // registerAgentWork 注册只有 agent 视图才有的干活工具。
 func (a API) registerAgentWork(s *mcp.Server) {
+	register(s, spec{name: "get_test_runs", kind: kindRead, desc: "按卡读取长测检查点、脱敏命令累计耗时、重复率、并行重叠和跨度。记录不能替代原证据。"}, a.getTestRuns)
 	register(s, spec{
 		name: "next_card", kind: kindWrite,
 		desc: "检查前置依赖全部完成再派发。按列顺序领取首张可做任务，新派发传 fresh_only=true，默认优先返回自己已持有的；card 为 null 表示本列无任务。返回详情、评论及列指令。",
@@ -394,4 +395,9 @@ func (a API) setProjectPath(ctx context.Context, actor kanban.Actor, in setProje
 		return nil, kanban.ErrInvalidInput.WithMsg("项目路径不能为空")
 	}
 	return a.core.UpdateBoard(ctx, actor, in.BoardID, kanban.UpdateBoardInput{ProjectPath: &path})
+}
+
+// getTestRuns 与 get_card 共用读取权限，只返回本卡的检查点，不运行历史命令。
+func (a API) getTestRuns(ctx context.Context, actor kanban.Actor, in cardIn) (any, error) {
+	return a.core.CardTestRuns(ctx, in.CardID)
 }
