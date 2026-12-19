@@ -2027,6 +2027,7 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 				"a shell command like date", "Return " + outcomeReported, "ready or reported result, items has one Markdown checkbox",
 				"<!-- slate-delivery:solution -->", "precise programming terminology", "root cause",
 				"for the desktop to commit", "Do not return " + outcomeReady, "proposal without implementation",
+				"before editing", "human return", "- [x] R1-01",
 			},
 			missing: []string{"Outcome must be plan.", "Regression file:", "related regressions"},
 		},
@@ -2045,6 +2046,7 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 			want: []string{
 				"Outcome must be passed, failed or waiting.", "no repository change", "posts your summary on the card as a comment",
 				"rerun all related regressions", "Regression reuse:", "Regression file:", "disposable checkout", "build and run tests", "rejects the review",
+				"real user actions", "all unresolved blockers", "- [ ] R1-01 阻塞",
 				"slate-delivery:evidence", "slate-delivery:risks", "slate-delivery:preview",
 			},
 			missing: []string{"Outcome must be plan.", "return reported", "read-only", "slate-delivery:solution", "slate-delivery:result", "precise programming terminology"},

@@ -118,7 +118,7 @@ func makeBuiltins() []Document {
 		{
 			Name:        WritingName,
 			Description: "编写 Slate 卡片描述、评论与验收清单、查询任务列表语法和读取上传图片时加载。",
-			Body: "# 卡片写作" + CardWritingInstructions + delivery + "\n\n## 查询任务\n\n列表查询：" + search +
+			Body: "# 卡片写作" + CardWritingInstructions + "\n6. 建卡前从需求和验收条件找出必须先交付的任务，用 list_cards 和 get_card 核对同板任务，将其数字 ID 填入 waits_on，不能只写进描述。只有展示编号时先查 ID，不猜测依赖。" + delivery + "\n\n## 查询任务\n\n列表查询：" + search +
 				"\n\n## 图片\n\n" + legacySection("## 七、图片", "## 八、合并已审查的本地分支") + "\n",
 		},
 		{

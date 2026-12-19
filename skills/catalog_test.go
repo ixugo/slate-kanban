@@ -22,3 +22,21 @@ func TestRegressionGuidanceOnlyInReview(t *testing.T) {
 		}
 	}
 }
+
+// TestReviewAndDependencyRules 检查各入口实际下发的规则，防止按需加载时漏掉关键步骤。
+func TestReviewAndDependencyRules(t *testing.T) {
+	for name, rules := range map[string][]string{
+		CoreName:        {"waits_on", "漏填"},
+		WatchName:       {"dependencies", "漏填"},
+		WritingName:     {"waits_on", "数字 ID"},
+		DevelopmentName: {"修复前", "人工退回", "- [x] R1-01"},
+		ReviewName:      {"先复验", "人工退回", "真实操作", "- [ ] R1-01 阻塞", "待确认"},
+	} {
+		doc, ok := Builtin(name)
+		for _, rule := range rules {
+			if !ok || !strings.Contains(doc.Body, rule) || !strings.Contains(SlateKanban(), rule) {
+				t.Errorf("%s 缺少规则 %q", name, rule)
+			}
+		}
+	}
+}
