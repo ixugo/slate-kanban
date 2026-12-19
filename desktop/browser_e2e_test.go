@@ -64,6 +64,9 @@ func TestBrowserDesktopService(t *testing.T) {
 	if onboarding {
 		js += ";\n" + s.connection.script(s.url)
 	}
+	if err := os.WriteFile(filepath.Join(root, "connection.js"), []byte(s.connection.script(s.url)), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(root, "bridge.js"), []byte(js), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -280,10 +280,10 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
       </div>
     </HistoryPane>}
     <div className="flex min-w-0 flex-1 flex-col">
-      <header {...windowTitlebar} className="chat-header flex shrink-0 items-center justify-between gap-3 px-5 py-3">
+      {!quickBoard && <header {...windowTitlebar} className="chat-header flex shrink-0 items-center justify-between gap-3 px-5 py-3">
         <div className="min-w-0"><h2 className="truncate text-body font-semibold">{item?.title??t('chat.new')}</h2>
           <p className="truncate text-xs text-muted-foreground">{item?.directory||board?.name||t('chat.general')}</p></div>
-      </header>
+      </header>}
       <div className={cn('flex min-h-0 flex-1 flex-col',empty && 'justify-center overflow-y-auto pb-[8vh]')}>
       <div ref={scroll} onScroll={event => {
         const el = event.currentTarget
@@ -325,7 +325,7 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
           <span className="flex-1">{t('setup.compose')}</span>
           <Button size="sm" variant="ghost" onClick={() => setGuideBoard(undefined)}>{t('setup.skip')}</Button>
         </div>}
-        <ChatComposer bridge={bridge} prompt={prompt} setPrompt={setPrompt} tools={nativeTools??[]} models={models.data??[]}
+        <ChatComposer autoFocus={!!quickBoard} bridge={bridge} prompt={prompt} setPrompt={setPrompt} tools={nativeTools??[]} models={models.data??[]}
           files={files} setFiles={setFiles} profile={profile} setProfile={setProfile} efforts={efforts} skills={skills} setSkills={setSkills}
           boards={quickBoard ? boards.filter(b=>b.id===quickBoard) : boards} boardId={boardId} setBoardId={setBoardId}
           busy={busy} canSend={canSend} usage={shownUsage} send={()=>void send(prompt)} stop={()=>controller.current?.abort()}/>

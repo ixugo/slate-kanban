@@ -1,7 +1,7 @@
 import { usePendingRemoval } from '../card/deferRemoval'
 // 看板页：工具栏、搜索与筛选、列画布、任务弹窗与实时同步。
 
-import { lazy, Suspense, useCallback, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { useTranslation } from '@/i18n/react'
 import { ApiError } from '@/lib/api/client'
@@ -31,6 +31,7 @@ import type { Tag } from '@/lib/api/types'
 /** 快照里没有标签库时用的空库，保持引用不变，避免上下文每次渲染都变 */
 const NO_TAGS: Tag[] = []
 
+const QuickChat = lazy(() => import('../chat/ChatPage'))
 const CardDialog = lazy(() => import('@/features/card/CardDialog'))
 const ActivityDrawer = lazy(() => import('@/features/activity/ActivityDrawer'))
 const ArchiveDrawer = lazy(() => import('@/features/card/ArchiveDrawer'))
@@ -42,6 +43,24 @@ export default function BoardPage() {
   const { boardId: rawId } = useParams()
   const boardId = parseId(rawId)
   const { state } = useLocation()
+  const [chatOrigin, setChatOrigin] = useState<number>()
+  const chatButton = useRef<HTMLButtonElement>(null)
+  const chatOpen = chatOrigin !== undefined
+  const closeChat = useCallback(() => {
+    setChatOrigin(undefined)
+    chatButton.current?.focus()
+  }, [])
+  useEffect(() => {
+    if (!chatOpen) return
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+      if (document.querySelector('[role="dialog"][data-state="open"], [role="listbox"], [role="menu"][data-state="open"]')) return
+      event.preventDefault()
+      closeChat()
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [chatOpen, closeChat])
   const [dismissed, setDismissed] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
   const [gone, setGone] = useState(false)
@@ -103,7 +122,7 @@ export default function BoardPage() {
     onNewCard: openNewCard,
     onFocusSearch: () => searchRef.current?.focus(),
     onEscape: clearSearchAndAdd,
-    disabled: boardId === null || gone,
+    disabled: boardId === null || gone || chatOpen,
   })
 
   if (boardId === null) {
@@ -160,6 +179,13 @@ export default function BoardPage() {
       <LabelsProvider boardId={boardId} tags={snapshot.tags ?? NO_TAGS}>
       <div className="flex min-h-0 flex-1 flex-col">
         <BoardToolbar
+          chatOpen={chatOpen}
+          onToggleChat={button => {
+            if (chatOpen) return closeChat()
+            chatButton.current = button
+            const rect = button.getBoundingClientRect()
+            setChatOrigin(rect.left + rect.width / 2 - button.form!.getBoundingClientRect().left)
+          }}
           board={snapshot}
           searchRef={searchRef}
           query={search.query}
@@ -179,51 +205,64 @@ export default function BoardPage() {
           onActivityOpen={() => setActivity({ open: true, loaded: true })}
           onArchiveOpen={() => setArchive({ open: true, loaded: true })}
         />
-        {firstTask && <div className="mx-4 mb-3 flex items-center gap-3 rounded-xl bg-muted px-4 py-2 text-ui" role="status">
-          <Link className="font-medium underline" to={'?card='+firstTask.id}>{firstTask.key}</Link>
-          <span className="flex-1">{t('setup.track')}</span>
-          <Button size="sm" variant="ghost" onClick={()=>setDismissed(true)}>{t('common.close')}</Button>
-        </div>}
-        <ActiveFilters filters={filters} columns={columns} onChange={setFilters} />
-        {viewMode === 'board' && dragDisabled && (
-          <p className="border-b bg-muted/40 px-3 py-1 text-center text-[11px] text-muted-foreground">{t('board.dragDisabledFilters')}</p>
-        )}
-        {viewMode === 'board' ? (
-          <BoardCanvas
-            reviewOnly={reviewOnly}
-            boardId={boardId}
-            columns={columns}
-            cardsById={cardsById}
-            visibleIds={visibleIds}
-            highlights={search.highlights}
-            dragDisabled={dragDisabled}
-            onClearSearch={search.query ? () => search.setQuery('') : undefined}
-            onMove={(cardId, plan) => move.mutate({ cardId, plan })}
-            addColumnId={addColumnId}
-            onAddOpen={setAddColumnId}
-            onAddClose={() => setAddColumnId(null)}
-            onAddCard={(columnId, title) => create.mutateAsync({ columnId, title })}
-            addBusy={create.isPending}
-          />
-        ) : (
-          <Suspense fallback={null}>
-            <ListView
-              reviewOnly={reviewOnly}
-              columns={columns}
-              cards={snapshot.cards}
-              visibleIds={visibleIds}
-              highlights={search.highlights}
-              listAddOpen={listAddOpen}
-              onListAddOpen={() => setListAddOpen(true)}
-              onListAddClose={() => setListAddOpen(false)}
-              onAddCard={(title) => {
-                const first = columns[0]
-                if (first) create.mutate({ columnId: first.id, title })
-              }}
-              addBusy={create.isPending}
-            />
-          </Suspense>
-        )}
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div inert={chatOpen} className="flex min-h-0 flex-1 flex-col">
+            {firstTask && <div className="mx-4 mb-3 flex items-center gap-3 rounded-xl bg-muted px-4 py-2 text-ui" role="status">
+              <Link className="font-medium underline" to={'?card='+firstTask.id}>{firstTask.key}</Link>
+              <span className="flex-1">{t('setup.track')}</span>
+              <Button size="sm" variant="ghost" onClick={()=>setDismissed(true)}>{t('common.close')}</Button>
+            </div>}
+            <ActiveFilters filters={filters} columns={columns} onChange={setFilters} />
+            {viewMode === 'board' && dragDisabled && (
+              <p className="border-b bg-muted/40 px-3 py-1 text-center text-[11px] text-muted-foreground">{t('board.dragDisabledFilters')}</p>
+            )}
+            {viewMode === 'board' ? (
+              <BoardCanvas
+                reviewOnly={reviewOnly}
+                boardId={boardId}
+                columns={columns}
+                cardsById={cardsById}
+                visibleIds={visibleIds}
+                highlights={search.highlights}
+                dragDisabled={dragDisabled}
+                onClearSearch={search.query ? () => search.setQuery('') : undefined}
+                onMove={(cardId, plan) => move.mutate({ cardId, plan })}
+                addColumnId={addColumnId}
+                onAddOpen={setAddColumnId}
+                onAddClose={() => setAddColumnId(null)}
+                onAddCard={(columnId, title) => create.mutateAsync({ columnId, title })}
+                addBusy={create.isPending}
+              />
+            ) : (
+              <Suspense fallback={null}>
+                <ListView
+                  reviewOnly={reviewOnly}
+                  columns={columns}
+                  cards={snapshot.cards}
+                  visibleIds={visibleIds}
+                  highlights={search.highlights}
+                  listAddOpen={listAddOpen}
+                  onListAddOpen={() => setListAddOpen(true)}
+                  onListAddClose={() => setListAddOpen(false)}
+                  onAddCard={(title) => {
+                    const first = columns[0]
+                    if (first) create.mutate({ columnId: first.id, title })
+                  }}
+                  addBusy={create.isPending}
+                />
+              </Suspense>
+            )}
+          </div>
+          {chatOpen && (
+            <section id="board-chat" aria-label={t('chat.boardShortcut')}
+              className="absolute inset-0 z-20 flex flex-col bg-background"
+              style={{ '--chat-origin': chatOrigin + 'px' } as React.CSSProperties}>
+              <Suspense fallback={<div className="m-auto text-muted-foreground">{t('common.loading')}</div>}>
+                <QuickChat quickBoard={boardId} onOpenTask={closeChat} />
+              </Suspense>
+            </section>
+          )}
+        </div>
         <Suspense fallback={null}>
           <CardDialog reviewOnly={reviewOnly} boardId={boardId} visibleIds={visibleIds} />
         </Suspense>

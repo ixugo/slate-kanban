@@ -462,9 +462,9 @@ html:lang(ja) {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .quick-chat[data-state="open"] { animation: quick-chat-open 240ms cubic-bezier(.2,.8,.2,1); }
-  @keyframes quick-chat-open {
-    from { transform: translate(var(--from-x),var(--from-y)) scale(.045); opacity: .35; }
-    to { transform: none; opacity: 1; }
+  #board-chat { animation: board-chat-expand 300ms cubic-bezier(.2,.8,.2,1); }
+  @keyframes board-chat-expand {
+    from { clip-path: inset(0 calc(100% - var(--chat-origin) - 16px) calc(100% - 8px) calc(var(--chat-origin) - 16px) round 16px); }
+    to { clip-path: inset(0 round 0); }
   }
 }

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -466,15 +467,56 @@ test('task drawer remembers resizing and delegates title gestures to Wails', asy
   expect(await drawer.evaluate(el=>getComputedStyle(el,'::-webkit-scrollbar').width)).toBe('6px')
 })
 
-test('quick chat opens above its board and keeps the current route', async ({page,request}) => {
+test('quick chat expands inline below the toolbar and keeps the current route', async ({page,request}) => {
+  await page.addInitScript({content:readFileSync(join(root,'connection.js'),'utf8')})
   const board=await json<{id:number}>(await request.post('/api/v1/boards',{data:{name:'Quick project',slug:'QUICKCHAT',template:'dev',locale:'en'}}))
   await page.goto('/b/'+board.id)
-  await page.getByRole('button',{name:en.chat.boardShortcut}).click()
-  const dialog=page.getByRole('dialog',{name:en.chat.boardShortcut})
-  await expect(dialog.getByRole('textbox',{name:en.chat.prompt})).toBeVisible()
-  await expect(dialog.getByText('Quick project').first()).toBeVisible()
+  const trigger=page.getByRole('button',{name:en.chat.boardShortcut})
+  await trigger.click()
+  const chat=page.getByRole('region',{name:en.chat.boardShortcut})
+  await expect(chat.getByRole('textbox',{name:en.chat.prompt})).toBeFocused()
+  await expect(chat.getByText('Quick project').first()).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page).toHaveURL(new RegExp('/b/'+board.id+'$'))
+  const toolbar=(await page.locator('.board-toolbar').boundingBox())!
+  const panel=(await chat.boundingBox())!
+  expect(panel.y).toBeCloseTo(toolbar.y+toolbar.height,0)
+  expect(panel.width).toBeCloseTo(toolbar.width,0)
   await page.keyboard.press('Escape')
-  await expect(dialog).toBeHidden()
-  await expect(page.getByRole('heading',{name:'Quick project'})).toBeVisible()
+  await expect(chat).toBeHidden()
+  await expect(trigger).toBeFocused()
+})
+
+test('Git Graph auto-loads and finds older commits with highlighted literal matches', async ({page,request}) => {
+  await page.addInitScript({content:readFileSync(join(root,'connection.js'),'utf8')})
+  const repo=join(root,'history')
+  execFileSync('git',['init','-q','-b','main',repo])
+  const history=Array.from({length:405},(_,i)=>{
+    const text=i===1||i===404 ? 'Fix [ui].' : 'Record '+i
+    return 'commit refs/heads/main\ncommitter Tester <test@example.org> '+(1700000000+i)+' +0000\ndata '+text.length+'\n'+text+'\n\n'
+  }).join('')
+  execFileSync('git',['-C',repo,'fast-import','--quiet'],{input:history})
+  const board=await json<{id:number}>(await request.post('/api/v1/boards',{data:{name:'History',slug:'HISTORY',template:'dev',locale:'en',project_path:repo}}))
+  await page.goto('/b/'+board.id+'/git')
+  const rows=page.locator('tbody tr')
+  await expect(rows).toHaveCount(200)
+  await rows.last().scrollIntoViewIfNeeded()
+  await expect(rows).toHaveCount(400)
+  await page.keyboard.press('Control+f')
+  const find=page.getByRole('textbox',{name:en.gitGraph.find})
+  await expect(find).toBeFocused()
+  await find.fill('[UI].')
+  await expect(page.getByText('1 / 2',{exact:true})).toBeVisible()
+  await find.press('Enter')
+  await expect(rows).toHaveCount(405)
+  const current=page.locator('tr[aria-current=true] mark')
+  await expect(current).toHaveText('[ui].')
+  await expect(current).toBeInViewport()
+  await find.press('Shift+Enter')
+  await expect(rows.first()).toHaveAttribute('aria-current','true')
+  await find.fill('main')
+  await expect(page.locator('[data-ref] mark')).toHaveText('main')
+  await find.press('Escape')
+  await expect(find).toBeHidden()
+  await expect(page.locator('mark')).toHaveCount(0)
 })

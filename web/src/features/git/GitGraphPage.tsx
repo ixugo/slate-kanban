@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
-import { ChevronLeftIcon, GitBranchIcon, RefreshCwIcon, TagIcon } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMutation, useInfiniteQuery } from '@tanstack/react-query'
+import { ChevronUpIcon, ChevronDownIcon, XIcon, ChevronLeftIcon, GitBranchIcon, RefreshCwIcon, TagIcon } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { windowTitlebar } from '@/app/windowDrag'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
@@ -27,6 +27,23 @@ function useGraphCopy() {
 }
 const headers = { 'X-Slate-Desktop': 'git-graph' }
 
+const batch = 200
+const maxHistory = 5000
+const date = new Intl.DateTimeFormat('sv-SE', {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+})
+const refLabel = (ref: string) => ref.replace(/^HEAD -> /, '').replace(/^tag: /, '').replace(/^refs\/(heads|remotes|tags)\//, '')
+
+function searchPattern(keyword: string) {
+  return keyword ? new RegExp('(' + keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'iu') : null
+}
+
+function highlight(value: string, pattern: RegExp | null) {
+  if (!pattern || !pattern.test(value)) return value
+  return value.split(pattern).map((part, i) => i % 2
+    ? <mark className="rounded-sm bg-yellow-300 text-black" key={i}>{part}</mark> : part)
+}
+
 export default function GitGraphPage() {
   const { t } = useTranslation()
   const { boardId } = useParams()
@@ -35,19 +52,47 @@ export default function GitGraphPage() {
   const location = useLocation()
   const desktop = useDesktopApp()
   const path = window.slateDesktopServer?.graphPath
-  const [limit, setLimit] = useState(200)
+  const [search, setSearch] = useState<string>()
+  const keyword = search?.trim() ?? ''
+  const [cursor, setCursor] = useState(0)
+  const [shown, setShown] = useState(batch)
+  const input = useRef<HTMLInputElement>(null)
+  const bottom = useRef<HTMLDivElement>(null)
+  const viewport = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || document.querySelector('[role="dialog"][data-state="open"]')) return
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        setSearch(previous => previous ?? '')
+        input.current?.select()
+      } else if (event.key === 'Escape' && input.current && !document.querySelector('[role="menu"][data-state="open"]')) {
+        event.preventDefault()
+        setSearch(undefined)
+        setCursor(0)
+      }
+    }
+    window.addEventListener('keydown', keydown)
+    return () => window.removeEventListener('keydown', keydown)
+  }, [])
   const [change, setChange] = useState<Change>()
   const [name, setName] = useState('')
   const url = path + '?board=' + Number(boardId)
-  const query = useQuery({
-    queryKey: ['desktop-git-graph', boardId, path, limit],
+  // Git returns a complete date-ordered prefix each time. Keep the last
+  // successful prefix visible while the next one loads, including on error.
+  const query = useInfiniteQuery({
+    initialPageParam: batch,
+    maxPages: 1,
+    getNextPageParam: (last: History, _, limit) => last.commits.length === limit && limit < maxHistory
+      ? keyword ? maxHistory : limit + batch
+      : undefined,
+    queryKey: ['desktop-git-graph', boardId, path],
     enabled: desktop && !!path,
-    queryFn: async ({ signal }): Promise<History> => {
+    queryFn: async ({ signal, pageParam: limit }): Promise<History> => {
       const response = await fetch(url + '&limit=' + limit, { method: 'POST', headers, signal })
       if (!response.ok) throw new Error(String(response.status))
       return response.json()
     },
-    placeholderData: previous => previous,
     retry: false, gcTime: 0, refetchOnWindowFocus: false,
   })
   const save = useMutation({
@@ -60,7 +105,46 @@ export default function GitGraphPage() {
       await query.refetch()
     },
   })
-  const data = query.data
+  const data = query.data?.pages[0]
+  const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = query
+  const canLoad = hasNextPage && !isFetching && !isFetchNextPageError && !save.isPending
+  const count = data?.commits.length ?? 0
+  // A find reads older history once, without adding thousands of DOM rows on every keystroke.
+  useEffect(() => {
+    if (!keyword || !canLoad) return
+    const timer = setTimeout(() => void fetchNextPage({ cancelRefetch: false }), 220)
+    return () => clearTimeout(timer)
+  }, [keyword, canLoad, fetchNextPage])
+  const pattern = useMemo(() => searchPattern(keyword), [keyword])
+  const matches = useMemo(() => {
+    const result: number[] = []
+    if (pattern) data?.commits.forEach((commit, index) => {
+      if ([commit.subject, commit.author, commit.id, date.format(commit.timestamp * 1000),
+        ...commit.refs.split(', ').map(refLabel)].some(text => pattern.test(text))) result.push(index)
+    })
+    return result
+  }, [data, pattern])
+  const position = matches.length ? cursor % matches.length : 0
+  const active = matches[position]
+  if (active !== undefined && active >= shown) setShown((Math.floor(active / batch) + 1) * batch)
+  const visible = useMemo(() => data && count > shown ? {...data, commits: data.commits.slice(0, shown)} : data, [data, count, shown])
+  useEffect(() => {
+    if (active !== undefined) viewport.current?.querySelectorAll('tbody tr')[active]?.scrollIntoView?.({ block: 'center' })
+  }, [active, keyword])
+  useEffect(() => {
+    const sentinel = bottom.current
+    if (!sentinel || !viewport.current || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return
+      if (count > shown) setShown(shown + batch)
+      else if (canLoad) void fetchNextPage({ cancelRefetch: false })
+    }, {root: viewport.current, rootMargin: '0px 0px 120px'})
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [canLoad, count, shown, fetchNextPage])
+  function step(direction: number) {
+    if (matches.length) setCursor((position + direction + matches.length) % matches.length)
+  }
   function prepare(action: Action, branch: string, commit: string) {
     if (!data || save.isPending) return
     if (action !== 'create' && data.branches[branch] !== commit) return
@@ -86,6 +170,21 @@ export default function GitGraphPage() {
           <ChevronLeftIcon />
         </Button>
         <h1 className="min-w-0 flex-1 truncate text-lg font-semibold">{board?.name}</h1>
+        {search !== undefined && <div className="flex min-w-0 items-center gap-1" role="search">
+          <Input autoFocus ref={input} type="text" className="h-8 w-56 min-w-0" value={search}
+            placeholder={t('gitGraph.find')} aria-label={t('gitGraph.find')}
+            onChange={event => { setSearch(event.target.value); setCursor(0) }}
+            onKeyDown={event => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                step(event.shiftKey ? -1 : 1)
+              }
+            }} />
+          <span className="px-1 text-xs whitespace-nowrap tabular-nums" aria-live="polite">{matches.length ? position + 1 : 0} / {matches.length}</span>
+          <Button size="icon-sm" variant="ghost" aria-label={t('gitGraph.previous')} disabled={!matches.length} onClick={() => step(-1)}><ChevronUpIcon /></Button>
+          <Button size="icon-sm" variant="ghost" aria-label={t('gitGraph.next')} disabled={!matches.length} onClick={() => step(1)}><ChevronDownIcon /></Button>
+          <Button size="icon-sm" variant="ghost" aria-label={t('common.close')} onClick={() => { setSearch(undefined); setCursor(0) }}><XIcon /></Button>
+        </div>}
         <Button variant="ghost" size="icon-sm" aria-label={t('gitGraph.refresh')} disabled={query.isFetching || save.isPending}
           onClick={() => { setChange(undefined); save.reset(); void query.refetch() }}>
           <RefreshCwIcon className={query.isFetching ? 'animate-spin' : ''} />
@@ -101,9 +200,12 @@ export default function GitGraphPage() {
         <Button type="button" size="sm" variant="ghost" disabled={save.isPending} onClick={() => { setChange(undefined); save.reset() }}>{t('common.cancel')}</Button>
       </form>}
       {save.isError && <p className="px-5 py-2 text-sm text-destructive" role="alert">{t(`gitGraph.${error}`)}</p>}
-      {data?.commits.length ? <div className="min-h-0 flex-1 [container-type:inline-size] overflow-y-auto overflow-x-hidden border-t dark:bg-[#282c34] dark:text-[#c4c4c4]">
-        <Graph data={data} prepare={prepare} busy={save.isPending} />
-        {data.commits.length === limit && limit < 5000 && <Button className="m-3" disabled={query.isFetching} onClick={() => setLimit(limit + 200)}>{t('gitGraph.more')}</Button>}
+      {visible?.commits.length ? <div ref={viewport} className="min-h-0 flex-1 [container-type:inline-size] overflow-y-auto overflow-x-hidden border-t dark:bg-[#282c34] dark:text-[#c4c4c4]">
+        <Graph data={visible} pattern={pattern} active={active} prepare={prepare} busy={save.isPending} />
+        <div ref={bottom} className="min-h-px text-center text-sm text-muted-foreground">
+          {isFetchNextPageError ? <Button variant="ghost" onClick={() => void fetchNextPage()}>{t('common.retry')}</Button>
+            : query.isFetchingNextPage && <p role="status" className="p-2">{t('common.loading')}</p>}
+        </div>
       </div> : <p className="m-auto p-5 text-sm text-muted-foreground" role="status">
         {!path ? t('gitGraph.error') : query.isPending ? t('common.loading') : query.isSuccess ? t('gitGraph.empty') :
           query.error.message === '422' ? t('gitGraph.missing') : t('gitGraph.error')}
@@ -118,7 +220,9 @@ const color = (lane: number) => colors[lane % colors.length]
 type MenuTarget = { commit: string; element: HTMLElement; label?: string; local: boolean }
 const menuItem = 'cursor-default rounded-lg px-2.5 py-2 outline-none data-highlighted:bg-accent data-disabled:opacity-40'
 
-function Graph({ data, prepare, busy }: {
+function Graph({ data, prepare, busy, pattern, active }: {
+  pattern: RegExp | null
+  active?: number
   data: History
   prepare: (action: Action, branch: string, commit: string) => void
   busy: boolean
@@ -128,9 +232,6 @@ function Graph({ data, prepare, busy }: {
   const { commits } = data
   const { rows, width } = useMemo(() => layoutGraph(commits), [commits])
   const [target, setTarget] = useState<MenuTarget>()
-  const date = new Intl.DateTimeFormat('sv-SE', {
-    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
-  })
   return (
     <ContextMenu.Root modal={false}>
       <table className="w-full table-fixed border-separate border-spacing-0 text-left text-[13px]">
@@ -160,7 +261,7 @@ function Graph({ data, prepare, busy }: {
               const refs = commit.refs.split(', ').filter(Boolean)
               const head = refs.some(r => r === 'HEAD' || r.startsWith('HEAD -> '))
               const ink = color(lane)
-              return <tr data-commit={commit.id} className="hover:bg-foreground/5 [&>td]:p-0" key={commit.id}>
+              return <tr data-commit={commit.id} aria-current={i === active || undefined} className="aria-current:bg-yellow-400/10 hover:bg-foreground/5 [&>td]:p-0" key={commit.id}>
                 <td className="relative [--graph-bg:var(--background)] dark:[--graph-bg:#282c34]">
                   <svg className="absolute inset-0 size-full overflow-hidden" viewBox={`0 0 ${width} 24`} preserveAspectRatio="none" fill="none" strokeWidth="1.8" aria-hidden>
                     {above.map((edge, index) => <path key={'a'+index} d={edgePath(edge, true)} stroke={color(edge.color)} vectorEffect="non-scaling-stroke" />)}
@@ -173,7 +274,7 @@ function Graph({ data, prepare, busy }: {
                   {refs.map(ref => {
                     const tag = ref.startsWith('tag: ')
                     const Icon = tag ? TagIcon : GitBranchIcon
-                    const label = ref.replace(/^HEAD -> /, '').replace(/^tag: /, '').replace(/^refs\/(heads|remotes|tags)\//, '')
+                    const label = refLabel(ref)
                     const local = /^(HEAD -> )?refs\/heads\//.test(ref)
                     const canSwitch = local && label !== data.current && !busy
                     const switchBranch = () => { if (canSwitch) prepare('switch', label, commit.id) }
@@ -182,15 +283,15 @@ function Graph({ data, prepare, busy }: {
                       className="inline-flex max-w-full select-none items-center rounded border border-foreground/25 bg-foreground/5 pr-1.5 text-left text-xs hover:bg-foreground/10"
                       style={ref.startsWith('HEAD') ? { borderColor: ink, fontWeight: 700 } : undefined}>
                       <Icon className="mr-1 size-4 shrink-0 rounded-l p-0.5 text-[#20242a]" style={{ background: ink }} />
-                      <span className="min-w-0 break-all">{label}</span>
+                      <span className="min-w-0 break-all">{highlight(label, pattern)}</span>
                     </button>
                   })}
-                  <span className="min-w-0 flex-[1_1_5rem] truncate" title={commit.subject}>{commit.subject}</span>
+                  <span className={`min-w-0 flex-[1_1_5rem] ${i === active ? 'break-words' : 'truncate'}`} title={commit.subject}>{highlight(commit.subject, pattern)}</span>
                 </div></td>
-                <td className="text-center text-xs tabular-nums whitespace-nowrap">{date.format(commit.timestamp * 1000)}</td>
-                <td><span className="block truncate px-1 text-center" title={commit.author}>{commit.author}</span></td>
-                <td className="text-center"><button type="button" className="font-mono hover:underline" title={commit.id}
-                  aria-label={t('common.copy') + ' ' + commit.id} onClick={event => copy(commit.id, event.currentTarget)}>{commit.id.slice(0,8)}</button></td>
+                <td className="text-center text-xs tabular-nums whitespace-nowrap">{highlight(date.format(commit.timestamp * 1000), pattern)}</td>
+                <td><span className={`block px-1 text-center ${i === active ? 'break-all' : 'truncate'}`} title={commit.author}>{highlight(commit.author, pattern)}</span></td>
+                <td className="text-center"><button type="button" className="break-all font-mono hover:underline" title={commit.id}
+                  aria-label={t('common.copy') + ' ' + commit.id} onClick={event => copy(commit.id, event.currentTarget)}>{highlight(pattern?.test(commit.id) && !pattern.test(commit.id.slice(0,8)) ? commit.id : commit.id.slice(0,8), pattern)}</button></td>
               </tr>
             })}
           </tbody>

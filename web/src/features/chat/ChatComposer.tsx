@@ -18,6 +18,7 @@ const compact = (n: number) => n >= 1000 ? Number((n / 1000).toFixed(1)) + 'k' :
 const field = 'h-9 w-full min-w-0 rounded-lg border bg-field px-2 text-ui outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 interface Props {
+  autoFocus?: boolean
   bridge: string
   prompt: string
   setPrompt: (prompt: string) => void
@@ -203,7 +204,7 @@ export function ChatComposer(p: Props) {
           ? <span key={i} className="rounded bg-blue-500/10 text-blue-600 dark:text-blue-300">{part}</span>
           : part)}{'\u200b'}
       </div>}
-    <Textarea ref={input} onScroll={alignMirror}
+    <Textarea autoFocus={p.autoFocus} ref={input} onScroll={alignMirror}
       onPaste={event => {
         if (event.clipboardData.files.length) {
           event.preventDefault()

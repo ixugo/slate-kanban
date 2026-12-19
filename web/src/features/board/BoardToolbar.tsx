@@ -2,11 +2,9 @@ import { GitGraphButton } from '@/features/git/GitGraphButton'
 // 看板页顶栏：名称、搜索与筛选、活动、归档、实时状态。
 
 import type { RefObject } from 'react'
-import { ActivityIcon, ArchiveIcon, EllipsisIcon, LayoutGridIcon, ListIcon, MessageSquarePlusIcon } from 'lucide-react'
+import { ActivityIcon, ArchiveIcon, EllipsisIcon, LayoutGridIcon, ListIcon, MessageSquarePlusIcon, XIcon } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { windowTitlebar } from '@/app/windowDrag'
-import { lazy, Suspense, useState } from 'react'
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { useDesktopChat } from '@/lib/useDesktopChat'
 import { useTranslation } from '@/i18n/react'
 import { Button } from '@/components/ui/button'
@@ -18,9 +16,9 @@ import type { LiveState } from './useBoardLive'
 import type { BoardViewMode } from './useBoardView'
 import { cn } from '@/lib/utils'
 
-const QuickChat = lazy(() => import('../chat/ChatPage'))
-
 interface BoardToolbarProps {
+  chatOpen: boolean
+  onToggleChat: (button: HTMLButtonElement) => void
   board: Board
   searchRef: RefObject<HTMLInputElement | null>
   query: string
@@ -46,6 +44,8 @@ interface BoardToolbarProps {
 /** 看板画布上方的工具栏 */
 export function BoardToolbar({
   board,
+  chatOpen,
+  onToggleChat,
   searchRef,
   query,
   onQueryChange,
@@ -66,7 +66,6 @@ export function BoardToolbar({
   onArchiveOpen,
 }: BoardToolbarProps) {
   const { t } = useTranslation()
-  const [origin,setOrigin] = useState<{x:number;y:number}>()
   const desktopChat = useDesktopChat()
   const menuItemClass = 'flex cursor-default items-center gap-2 rounded-lg px-2.5 py-2 outline-none data-highlighted:bg-accent [&_svg]:size-4 [&_svg]:shrink-0'
   return (
@@ -79,23 +78,17 @@ export function BoardToolbar({
         <h1 className="max-w-[16rem] truncate text-title font-semibold tracking-tight">{board.name}</h1>
         <GitGraphButton board={board} />
         {desktopChat && (
-          <Dialog open={!!origin} onOpenChange={open=>{if (!open) setOrigin(undefined)}}>
-            <Button type="button" variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground"
-              aria-label={t('chat.boardShortcut')} title={t('chat.boardShortcut')} onClick={event=>{
-                const rect=event.currentTarget.getBoundingClientRect()
-                setOrigin({x:rect.left+rect.width/2-window.innerWidth/2,y:rect.top+rect.height/2-window.innerHeight/2})
-              }}>
-              <MessageSquarePlusIcon aria-hidden />
-            </Button>
-            <DialogContent aria-describedby={undefined} className="quick-chat flex h-[min(76dvh,42rem)] flex-col overflow-hidden p-0 sm:max-w-3xl"
-              style={{'--from-x':origin?.x+'px','--from-y':origin?.y+'px'} as React.CSSProperties}>
-              <DialogTitle className="sr-only">{t('chat.boardShortcut')}</DialogTitle>
-              <Suspense fallback={null}><QuickChat quickBoard={board.id} onOpenTask={()=>setOrigin(undefined)} /></Suspense>
-            </DialogContent>
-          </Dialog>
+          <Button type="button" variant="ghost" size="icon-sm"
+            className="shrink-0 text-muted-foreground aria-expanded:bg-secondary aria-expanded:text-foreground"
+            aria-label={chatOpen ? t('common.close') : t('chat.boardShortcut')}
+            title={chatOpen ? t('common.close') : t('chat.boardShortcut')}
+            aria-expanded={chatOpen} aria-controls={chatOpen ? 'board-chat' : undefined}
+            onClick={event => onToggleChat(event.currentTarget)}>
+            {chatOpen ? <XIcon aria-hidden /> : <MessageSquarePlusIcon aria-hidden />}
+          </Button>
         )}
       </div>
-      <div className="flex min-w-0 flex-1 items-start gap-3 sm:min-w-[min(100%,29rem)] sm:justify-end">
+      <div hidden={chatOpen} className="flex min-w-0 flex-1 items-start gap-3 sm:min-w-[min(100%,29rem)] sm:justify-end">
         <div
           className="flex shrink-0 rounded-full border bg-muted/50 p-0.5"
           role="group"
