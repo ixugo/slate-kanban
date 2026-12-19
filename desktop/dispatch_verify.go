@@ -59,6 +59,7 @@ func (d *desktopDispatch) setVerification(ctx context.Context, id int64, p verif
 }
 
 type integrationReceipt struct {
+	SharedPaths   []string `json:"shared_paths,omitempty"`
 	Head          string   `json:"head"`
 	Before        string   `json:"before"`
 	MergedCommits []string `json:"merged_commits"`

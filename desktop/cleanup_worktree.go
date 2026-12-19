@@ -126,9 +126,29 @@ func runIntegrate(ctx context.Context, project string, card *kanban.CardDetail, 
 	return runIntegrateChecked(ctx, project, card, approval, nil, action...)
 }
 
-// During apply the helper prepares and locks the exact refs before asking Go
-// for permission to publish. EOF, cancellation and failed checks abort it.
-func runIntegrateChecked(ctx context.Context, project string, card *kanban.CardDetail, approval int64, check func() error, action ...string) ([]byte, error) {
+// runIntegrateChecked 在同一仓库内串行合入。排队后和发布前各检查一次，避免使用过期审批。
+func runIntegrateChecked(ctx context.Context, project string, card *kanban.CardDetail, approval int64, check func() error, action ...string) (dataOut []byte, resultErr error) {
+	if len(action) > 0 && action[0] == "apply" {
+		lock, err := lockMerge(ctx, project)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if unlockErr := lock.Unlock(); unlockErr != nil {
+				resultErr = errors.Join(resultErr, unlockErr)
+			}
+		}()
+		if check != nil {
+			if err := check(); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return runIntegrationScript(ctx, project, card, approval, check, action...)
+}
+
+// runIntegrationScript 通过管道确认发布许可，在脚本锁定引用后才允许更新主工作区。
+func runIntegrationScript(ctx context.Context, project string, card *kanban.CardDetail, approval int64, check func() error, action ...string) ([]byte, error) {
 	python, err := exec.LookPath("python3")
 	if err != nil && runtime.GOOS == "windows" {
 		python, err = exec.LookPath("python")

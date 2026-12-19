@@ -16,6 +16,10 @@ import sys
 import tempfile
 
 
+# 限制回执与评论长度，优先给出排序后的前十个共改文件。
+SHARED_PATH_LIMIT = 10
+
+
 class IntegrationError(Exception):
     pass
 
@@ -254,6 +258,23 @@ def apply(args, project, state, receipt_path, task_path, branch_ref):
     return receipt
 
 
+# 用临时检出验证同一文件的本地修改能按原暂存状态恢复，避免合入后才发现冲突。
+def check_restore(project, path, head, oid, status):
+    with tempfile.TemporaryDirectory(prefix="restore-", dir=path.parent) as parent:
+        trial = Path(parent) / "worktree"
+        hooks = f"core.hooksPath={path.parent / 'no-hooks'}"
+        git(project, "-c", hooks, "worktree", "add", "--detach", "--quiet", str(trial), head)
+        try:
+            git(trial, "-c", hooks, "-c", "rerere.enabled=false", "stash", "apply", "--index", oid)
+            if git(trial, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none") != status:
+                raise IntegrationError("restored paths or staging state changed")
+        except IntegrationError as error:
+            raise IntegrationError(f"worktree has changes that cannot be safely restored: {error}") from error
+        finally:
+            git(project, "worktree", "remove", "--force", str(trial))
+
+
+# 保存并按本次对象恢复主工作区改动，保留其他 stash 和暂存状态。
 @contextlib.contextmanager
 def preserve_local_work(project, receipt, path):
     require_idle_git(project)
@@ -266,15 +287,19 @@ def preserve_local_work(project, receipt, path):
     if not status:
         yield
         return
-    # Refuse path collisions before touching the user's index, including staged
-    # edits subsequently undone only in the working tree.
+    # 仅同路径的普通跟踪文件可预演恢复。新增、删除、目录和大小写碰撞保持原样。
     local = set()
     for args in (("diff", "--name-only", "--no-renames", "-z"),
                  ("diff", "--cached", "--name-only", "--no-renames", "-z"),
                  ("ls-files", "--others", "--exclude-standard", "-z")):
         local.update(filter(None, git(project, *args).split("\0")))
     changed = git(project, "diff", "--name-only", "--no-renames", "-z", before, head).split("\0")
+    overlap = False
+    tracked = set(git(project, "diff", "--diff-filter=M", "--name-only", "--no-renames", "-z", before, head).split("\0"))
     for name in local:
+        if name in tracked:
+            overlap = True
+            continue
         key = name.casefold() + "/"
         if any(key.startswith(item.casefold() + "/") or (item.casefold() + "/").startswith(key)
                for item in changed if item):
@@ -287,6 +312,8 @@ def preserve_local_work(project, receipt, path):
     try:
         receipt["pending_stash"] = oid
         write_receipt(path, receipt)
+        if overlap:
+            check_restore(project, path, head, oid, status)
         yield
     finally:
         if (git(project, "symbolic-ref", "-q", "HEAD", check=False) != receipt["target_ref"]
@@ -358,7 +385,19 @@ def protect_ignored_paths(project, before, head):
             raise IntegrationError(f"ignored local path overlaps the integration: {path}")
 
 
+# 提前找出两侧共同改动的路径。集合相交平均 O(n)，只将有限数量写入回执。
+def shared_paths(project, base, before, reviewed):
+    if before == base:
+        return []
+    diff = ("diff", "--name-only", "--no-renames", "-z", base)
+    target = set(git(project, *diff, before, "--").split("\0"))
+    task = git(project, *diff, reviewed, "--").split("\0")
+    return [name for name in task if name and name in target][:SHARED_PATH_LIMIT]
+
+
+# 先在独立检出变基，把潜在热点和真实冲突分开记录。
 def stage(project, state, requested, before, receipt_path):
+    shared = shared_paths(project, requested["base"], before, requested["reviewed_head"])
     with tempfile.TemporaryDirectory(prefix="stage-", dir=state) as parent:
         stage_path = Path(parent) / "worktree"
         hooks = f"core.hooksPath={state / 'no-hooks'}"
@@ -372,11 +411,13 @@ def stage(project, state, requested, before, receipt_path):
                     "rebase", "--reapply-cherry-picks", "--empty=keep", "--onto", before, requested["base"])
             except IntegrationError as error:
                 if git(stage_path, "ls-files", "--unmerged", check=False):
-                    raise IntegrationError(f"rebase conflict: {error}") from error
+                    conflicts = git(stage_path, "diff", "--name-only", "-z", "--diff-filter=U").split("\0")
+                    paths = json.dumps(list(filter(None, conflicts))[:SHARED_PATH_LIMIT], ensure_ascii=False)
+                    raise IntegrationError(f"rebase conflict: {paths}\n{error}") from error
                 raise
             head = git(stage_path, "rev-parse", "HEAD")
             hashes = git(stage_path, "rev-list", "--reverse", f"{before}..{head}").splitlines()
-            receipt = {**requested, "before": before, "head": head,
+            receipt = {**requested, "before": before, "head": head, "shared_paths": shared,
                        "merged_commits": [value[:6] for value in hashes]}
             # Keep staged objects reachable across interruption before the main branch is updated.
             ref = f"refs/slate/integrations/{requested['card_id']}/{requested['approval']}"

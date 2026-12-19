@@ -31,7 +31,7 @@ func WithLocalTools(next http.Handler, local LocalTools) http.Handler {
 }
 
 func (local LocalTools) register(s *mcp.Server) {
-	register(s, spec{name: "merge_card", kind: kindDestroy, desc: "在登记的主工作区变基并快进已审分支。需持有审查任务和最新审批，返回 merged_commits 供 finish_card。"}, local.Merge)
+	register(s, spec{name: "merge_card", kind: kindDestroy, desc: "在登记的主工作区变基并快进已审分支。需持有审查任务和最新审批，同仓库排队合并，自动暂存并恢复本地改动。返回 merged_commits 供 finish_card，共改路径见可选 shared_paths。"}, local.Merge)
 	register(s, spec{name: "get_card_terminal", kind: kindRead, desc: "读取进行中任务的当前终端输出快照。"}, func(ctx context.Context, actor kanban.Actor, in cardIn) (any, error) {
 		return local.Terminal(ctx, actor, in.CardID)
 	})

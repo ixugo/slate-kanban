@@ -218,7 +218,7 @@ func TestDesktopDispatchReviewReturnsConflictToDevelopment(t *testing.T) {
 	if mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD") != mainBefore || mergeTestGit(t, board.ProjectPath, "status", "--porcelain") != "" {
 		t.Fatal("a conflicting integration must leave the project checkout untouched")
 	}
-	if !strings.Contains(lastDesktopComment(got), mainBefore[:12]) || rebaseTarget(got) != mainBefore {
+	if !strings.Contains(lastDesktopComment(got), "feature.txt") || !strings.Contains(lastDesktopComment(got), mainBefore[:12]) || rebaseTarget(got) != mainBefore {
 		t.Fatalf("conflict comment does not name the commit to rebase onto: %q", lastDesktopComment(got))
 	}
 }
@@ -349,9 +349,14 @@ func TestDesktopDispatchMergeReceiptSurvivesStop(t *testing.T) {
 	}
 }
 
+// TestLocalMCPReviewedMerge 验证本地合并权限和回执，确保共改路径能被调用方看到。
 func TestLocalMCPReviewedMerge(t *testing.T) {
 	core, human, b, flow := setupMergeTest(t)
+	content := "first" + strings.Repeat("\nmiddle", 10) + "\nlast"
+	mergeTestCommit(t, b.ProjectPath, "shared", content)
 	card, source := newMergeTestCard(t, core, human, b, flow)
+	mergeTestCommit(t, source, "shared", strings.Replace(content, "first", "reviewed", 1))
+	mergeTestCommit(t, b.ProjectPath, "shared", strings.Replace(content, "last", "target", 1))
 	head := mergeTestCommit(t, source, "feature", "new")
 	actor := kanban.Actor{Kind: kanban.ActorAgent, Name: "tester"}
 	held, err := core.ClaimCard(t.Context(), actor, card.ID, kanban.ClaimCardInput{EngineerID: b.Engineers[2].ID})
@@ -388,7 +393,7 @@ func TestLocalMCPReviewedMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.(integrationReceipt).MergedCommits) != 1 || mergeTestGit(t, b.ProjectPath, "show", "HEAD:feature") != "new" {
+	if !slices.Equal(result.(integrationReceipt).SharedPaths, []string{"shared"}) || len(result.(integrationReceipt).MergedCommits) != 2 || mergeTestGit(t, b.ProjectPath, "show", "HEAD:feature") != "new" {
 		t.Fatal(result)
 	}
 	if data, err := os.ReadFile(dirty); err != nil || string(data) != "local" {

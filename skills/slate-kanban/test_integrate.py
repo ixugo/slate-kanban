@@ -615,6 +615,43 @@ if any(arg.startswith('--disambiguate=') for arg in args):
         self.assertEqual(self.apply(head), receipt)
         self.assertEqual(self.git(self.project, "rev-parse", "HEAD"), receipt["head"])
 
+    # 两个分支共改文件但可以自动变基时，回执要保留热点提示。
+    def test_shared_path_receipt(self):
+        content = "first" + "\nmiddle" * 10 + "\nlast"
+        self.base = self.commit(self.project, "shared", content)
+        self.git(self.source, "merge", "--ff-only", self.base)
+        head = self.commit(self.source, "shared", content.replace("first", "reviewed"))
+        self.commit(self.project, "shared", content.replace("last", "target"))
+        self.write_card(head)
+        self.assertEqual(self.apply(head)["shared_paths"], ["shared"])
+
+    # 用同文件的不同段落验证预演不会把本地编辑混入合并结果。
+    def test_overlapping_file_restores_local_edit(self):
+        content = "first" + "\nmiddle" * 10 + "\nlast"
+        self.base = self.commit(self.project, "shared", content)
+        self.git(self.source, "merge", "--ff-only", self.base)
+        head = self.commit(self.source, "shared", content.replace("first", "reviewed"))
+        self.write_card(head)
+        shared = self.project / "shared"
+        shared.write_text(content.replace("last", "local") + "\n")
+        self.apply(head)
+        self.assertEqual(shared.read_text(), "reviewed" + "\nmiddle" * 10 + "\nlocal\n")
+        self.assertEqual(self.git(self.project, "show", ":shared"), content.replace("first", "reviewed"))
+        self.assertEqual(self.git(self.project, "stash", "list"), "")
+
+    # 本地改动和任务争用同一行时，不能发布，也不能丢失暂存内容。
+    def test_local_conflict_keeps_index(self):
+        head = self.commit(self.source, "shared", "reviewed")
+        self.write_card(head)
+        shared = self.project / "shared"
+        shared.write_text("local")
+        self.git(self.project, "add", "shared")
+        shared.write_text("working")
+        self.assertIn("worktree has changes", self.apply(head, succeeds=False))
+        self.assertEqual(self.git(self.project, "rev-parse", "HEAD"), self.base)
+        self.assertEqual(self.git(self.project, "show", ":shared"), "local")
+        self.assertEqual(shared.read_text(), "working")
+
     def test_restores_index_unstaged_untracked_and_prior_stash(self):
         head = self.commit(self.source, "feature", "reviewed")
         self.write_card(head)

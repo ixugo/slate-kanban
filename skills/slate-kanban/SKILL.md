@@ -183,7 +183,7 @@ Codex 的工作视图配置用 `tool_timeout_sec = 3660`（秒）。Claude Code 
 
 ## 八、合并已审查的本地分支
 
-这一步由本机调度 agent 执行，审查子 agent 只负责验收。适用于按第四节创建的本地专属 Slate 分支，且审查列的下一列已标记为完成。以项目的列规则和授权为准。用登记的主工作区路径，只合入任务记录的 target_branch。合并前核验当前分支名完全相同，即便 SHA 相同也不得改投其他分支。分支变化时保留现场、暂停合并。本机 merge_card 或脚本在隔离变基后临时 stash -u 不重叠的修改并恢复暂存状态。改动重叠、恢复失败、目标未确定、分支不满足归属或权限不足时，评论说明具体卡点并保留现场，不改动主工作区来解锁。
+这一步由本机调度 agent 执行，审查子 agent 只负责验收。适用于按第四节创建的本地专属 Slate 分支，且审查列的下一列已标记为完成。以项目的列规则和授权为准。用登记的主工作区路径，只合入任务记录的 target_branch。合并前核验当前分支名完全相同，即便 SHA 相同也不得改投其他分支。分支变化时保留现场、暂停合并。本机 `merge_card` 和桌面调度按 Git 公共目录排队，同一仓库同时只合入一张卡。等待期间不要并发重试。轮到本卡后重新核对审批和租约，发布前再次核验。脚本在隔离变基后对本地改动自动执行 `stash -u`，用本次 stash 的对象 ID 和 `apply --index` 恢复暂存状态。同一跟踪文件也有修改时先在临时检出预演恢复。新增路径冲突、预演不通过或实际恢复失败时停止，核对主分支、索引和回执；有 `pending_stash` 时保留并报告，禁止直接 pop 或清理。目标未确定、分支不满足归属或权限不足时，评论说明具体卡点并保留现场，不改动主工作区来解锁。
 
 **合并必须先 Rebase，再仅快进合入（`git merge --ff-only`）。** 以任务创建时记录的 `target_branch` 的最新 HEAD 为变基目标。由下方脚本执行，不要另行合并。
 
@@ -195,7 +195,7 @@ Codex 的工作视图配置用 `tool_timeout_sec = 3660`（秒）。Claude Code 
 
 2. 用 `git rev-parse --disambiguate=<前 6 位>` 核对起点和已审 HEAD 各自只解析为对应完整 SHA。若有歧义或不匹配，在评论中说明并保留审查状态。用 `comment_card` 记录验收证据，单独附一行 `Slate review: <起点前6位>..<已验收 HEAD 前6位>`，以这条评论的 ID 作为合并凭证。
 
-   续租并重新读取任务，确认仍由当前调度 agent 用测试工程师名额持有，仍处于原审查列，且未收到改变审批结论或分支的新信息。桌面端优先调用 `merge_card(card_id, version, approval, base, reviewed_head)`，成功后用返回的 merged_commits 执行第 3 步。工具报错时停下核对，禁止绕过检查。仅未提供该工具时，把最新 `get_card` 的结构化结果保存为临时 JSON 文件。用 Python 3.9+ 和 Git 运行，传入两端的完整 SHA。
+   续租并重新读取任务，确认仍由当前调度 agent 用测试工程师名额持有，仍处于原审查列，且未收到改变审批结论或分支的新信息。桌面端优先调用 `merge_card(card_id, version, approval, base, reviewed_head)`，成功后用返回的 merged_commits 执行第 3 步。回执有 `shared_paths` 时，在交付中注明两侧共同改动的文件（最多十项）。共同改动不代表冲突。实际发生 `rebase conflict` 时记录脚本列出的冲突路径和目标提交，交研发处理。其他错误停下核对，禁止绕过检查。仅未提供该工具时，把最新 `get_card` 的结构化结果保存为临时 JSON 文件。用 Python 3.9+ 和 Git 运行，传入两端的完整 SHA。
 
    ```sh
    python slate-integrate.py --project "<主工作区>" --card-id <任务数字ID> --key <任务编号> --branch "<专属分支>" --approval <审批评论ID> --card-json "<任务JSON>" apply --base <起点SHA> --reviewed-head <已验收HEAD>

@@ -193,7 +193,7 @@ func (d *dispatchRun) resumeApproved(ctx context.Context, job dispatchJob, card 
 
 // integrateApproved 用内置脚本把审查过的提交合入原目标，再记录合并并等待用户验收。
 // 合并不动用模型：脚本先在临时工作树里对已审提交执行 rebase，成功后才快进项目分支；
-// 不重叠的本地修改由脚本暂存并恢复，冲突时保留现场并报告。
+// 本地修改由脚本暂存并恢复，同文件改动先预演恢复，冲突时保留现场并报告。
 // 提交有冲突时，把任务退回「进行中」，让研发变基并解决冲突，之后重新审查再合并。
 func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, approval int64, base, head string, text desktopText, expected *kanban.CardDetail) error {
 	card, err := d.checkJob(ctx, job)
@@ -253,6 +253,9 @@ func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, ap
 	input := kanban.FinishCardInput{
 		HumanDigest: kanban.HumanDigest(card.Comments), Summary: text.dispatchMerged + "\n\n" + verification, MergedCommits: receipt.MergedCommits, Version: &card.Version,
 	}
+	if len(receipt.SharedPaths) > 0 {
+		input.Summary += fmt.Sprintf("\n\n目标分支与任务共同修改的文件（最多十项，已变基）%q", receipt.SharedPaths)
+	}
 	marker := completedReview
 	if repair {
 		if job.flow.dev <= 0 {
@@ -305,7 +308,7 @@ func (d *dispatchRun) recordMergeFailure(ctx context.Context, job dispatchJob, c
 	}
 	if isMergeConflict(cause) {
 		// 冲突是正常流转而不是故障：退回研发后由研发自动接手，不暂停这张任务。
-		return d.returnConflictToDevelopment(ctx, job, text, card.TargetBranch)
+		return d.returnConflictToDevelopment(ctx, job, text, card.TargetBranch, cause)
 	}
 	reason := cause.Error()
 	if runes := []rune(reason); len(runes) > maxMergeReasonRunes {
@@ -323,12 +326,19 @@ func isMergeConflict(err error) bool {
 
 // returnConflictToDevelopment 记下项目分支当前的提交并把任务退回「进行中」，
 // 研发据此把分支变基过去解决冲突，交接后会重新审查。
-func (d *dispatchRun) returnConflictToDevelopment(ctx context.Context, job dispatchJob, text desktopText, name string) error {
+func (d *dispatchRun) returnConflictToDevelopment(ctx context.Context, job dispatchJob, text desktopText, name string, cause error) error {
 	tip, err := gitOutput(ctx, job.project, "rev-parse", "--verify", "refs/heads/"+name+"^{commit}")
 	if err != nil {
 		return err
 	}
 	body := fmt.Sprintf(text.dispatchMergeConflict, name, tip[:12])
+	if _, detail, ok := strings.Cut(cause.Error(), "rebase conflict: "); ok {
+		paths, _, _ := strings.Cut(detail, "\n")
+		var files []string
+		if json.Unmarshal([]byte(paths), &files) == nil && len(files) > 0 {
+			body += fmt.Sprintf("\n\n冲突文件（最多十项）%q", files)
+		}
+	}
 	if _, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, body, markerExt(mergeConflictPrefix+tip+" -->")); err != nil {
 		return err
 	}
