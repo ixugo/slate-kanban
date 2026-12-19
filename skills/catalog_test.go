@@ -5,6 +5,18 @@ import (
 	"testing"
 )
 
+// TestValidationPlan 检查共享方案进入两个按需资源，避免审查或研发漏掉验证边界。
+func TestValidationPlan(t *testing.T) {
+	for _, name := range []string{DevelopmentName, ReviewName} {
+		doc, ok := Builtin(name)
+		for _, rule := range []string{"共改路径", "18 组", "最终提交稳定", "被测进程", "横向检查", "基线已有", "首个确认阻塞", "独立复验"} {
+			if !ok || !strings.Contains(doc.Body, rule) || !strings.Contains(SlateKanban(), rule) {
+				t.Errorf("%s 缺少验证规则 %q", name, rule)
+			}
+		}
+	}
+}
+
 func TestDeliverySolutionInSkills(t *testing.T) {
 	for _, name := range []string{DevelopmentName, WritingName, ReviewName} {
 		doc, ok := Builtin(name)

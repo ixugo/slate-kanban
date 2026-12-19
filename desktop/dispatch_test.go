@@ -2009,6 +2009,21 @@ func TestDesktopDispatchReportedOutcomeRejectsChangedWorktree(t *testing.T) {
 	}
 }
 
+// TestDispatchValidationPlan 覆盖计划和执行两个阶段，避免宿主重复启动已覆盖的长测或跳过独立审核。
+func TestDispatchValidationPlan(t *testing.T) {
+	card := &kanban.CardDetail{CardView: &kanban.CardView{Card: &kanban.Card{Key: "DISP-1"}}}
+	for _, review := range []bool{false, true} {
+		for _, planning := range []bool{false, true} {
+			prompt := dispatchPrompt(dispatchJob{review: review}, card, "", "", planning, "English")
+			for _, rule := range []string{"shared paths", "stable final revision", "equivalent in-flight", "tested binary", "baseline", "first confirmed blocker", "independent verification"} {
+				if !strings.Contains(prompt, rule) {
+					t.Errorf("review=%t planning=%t missing %q", review, planning, rule)
+				}
+			}
+		}
+	}
+}
+
 // 提示词要把结果怎么回到看板讲清楚：摘要会被桌面端发成评论、不改仓库的任务回 reported、
 // 实时信息自己用命令取、评审遇到无改动交接时去卡片上核对；规划阶段的结论仍只能是 plan。
 func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
