@@ -393,7 +393,7 @@ func TestLocalMCPReviewedMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(result.(integrationReceipt).SharedPaths, []string{"shared"}) || len(result.(integrationReceipt).MergedCommits) != 2 || mergeTestGit(t, b.ProjectPath, "show", "HEAD:feature") != "new" {
+	if !slices.Equal(result.(integrationReceipt).SharedPaths, []string{"shared"}) || len(result.(integrationReceipt).MergedCommits) != 1 || mergeTestGit(t, b.ProjectPath, "show", "HEAD:feature") != "new" {
 		t.Fatal(result)
 	}
 	if data, err := os.ReadFile(dirty); err != nil || string(data) != "local" {

@@ -90,7 +90,7 @@ func (a API) registerResources(s *mcp.Server) {
 	}, a.readWatchScript)
 	s.AddResource(&mcp.Resource{
 		Name: "slate-integrate", Title: "Slate 审查通过后的本机 Git 合并脚本",
-		Description: "调度 agent 按 Slate 技能在本机将已审提交 rebase 到原目标最新 HEAD，仅快进合入（--ff-only），并在看板确认后清理。",
+		Description: "调度 agent 按 Slate 技能在本机将已审改动压成一条提交，再 rebase 到原目标最新 HEAD，仅快进合入（--ff-only），并在看板确认后清理。",
 		MIMEType:    "text/x-python", URI: skills.IntegrateURI,
 	}, a.readIntegrateScript)
 }

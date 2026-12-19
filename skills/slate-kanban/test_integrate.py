@@ -211,16 +211,46 @@ if 'update-ref' in args and '--stdin' in args:
         self.assertTrue(self.run_script("cleanup")["cleaned"])
         self.assertFalse(self.source.exists())
 
+    # 只看最终差异，避免已经撤销的中间改动与目标分支产生冲突。
+    def test_squash_precedes_rebase(self):
+        self.commit(self.source, "shared", "temporary")
+        self.commit(self.source, "shared", "base")
+        head = self.commit(self.source, "feature", "ready")
+        before = self.commit(self.project, "shared", "target")
+        self.write_card(head)
+        receipt = self.apply(head)
+        self.assertEqual(self.git(self.project, "rev-parse", "HEAD^"), before)
+        self.assertEqual(self.git(self.project, "show", "HEAD:shared"), "target")
+        self.assertEqual(self.git(self.project, "show", "HEAD:feature"), "ready")
+        self.assertEqual(self.git(self.source, "rev-parse", "HEAD"), head)
+        self.assertEqual(receipt["merged_commits"], [receipt["head"][:6]])
+
+    # 目标分支没前进时也要压缩，确保回执只记录一个交付提交。
+    def test_squash_on_unchanged_target(self):
+        self.commit(self.source, "one", "feature")
+        head = self.commit(self.source, "one", "fix")
+        self.write_card(head)
+        self.apply(head)
+        self.assertEqual(self.git(self.project, "rev-parse", "HEAD^"), self.base)
+        self.assertEqual(self.git(self.project, "rev-parse", "HEAD^{tree}"),
+                         self.git(self.source, "rev-parse", "HEAD^{tree}"))
+        self.assertEqual(self.git(self.project, "log", "-1", "--format=%s"), KEY + " feature")
+
+    # 验证重试不会重复合入，清理任务分支后仍能找到已审历史。
     def test_applies_reviewed_commits_once_and_cleans_after_confirmation(self):
-        self.commit(self.source, "one", "task one")
+        self.commit(self.source, "one", "WIP task one")
         head = self.commit(self.source, "two", "task two")
         before = self.commit(self.project, "main", "main advanced")
         self.write_card(head)
+        card = json.loads(self.card_json.read_text(encoding="utf-8"))
+        card["title"] = "完成交付\n补充说明"
+        self.card_json.write_text(json.dumps(card), encoding="utf-8")
         applied = self.apply(head)
+        self.assertEqual(self.git(self.project, "log", "-1", "--format=%s"), KEY + " 完成交付")
 
         ordered = self.git(self.project, "rev-list", "--reverse", f"{before}..HEAD").splitlines()
         self.assertEqual([sha[:6] for sha in ordered], applied["merged_commits"])
-        self.assertEqual(len(ordered), 2)
+        self.assertEqual(len(ordered), 1)
         self.assertEqual(self.git(self.project, "rev-parse", "HEAD"), applied["head"])
         self.assertTrue((self.project / "one").is_file() and (self.project / "two").is_file())
         self.assertEqual(self.apply(head), applied)
@@ -242,6 +272,7 @@ if 'update-ref' in args and '--stdin' in args:
         self.assertTrue(self.run_script("cleanup")["cleaned"])
         self.assertFalse(self.source.exists())
         self.assertEqual(self.git(self.project, "branch", "--list", BRANCH), "")
+        self.assertEqual(self.git(self.project, "rev-parse", "refs/slate/reviews/42/77"), head)
         self.assertEqual(self.run_script("pending"), [])
         self.assertTrue(self.run_script("cleanup")["cleaned"])
 

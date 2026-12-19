@@ -18,6 +18,8 @@ import tempfile
 
 # 限制回执与评论长度，优先给出排序后的前十个共改文件。
 SHARED_PATH_LIMIT = 10
+# 与桌面端生成的卡片提交标题保持一致。
+MAX_COMMIT_SUBJECT = 72
 
 
 class IntegrationError(Exception):
@@ -251,7 +253,7 @@ def apply(args, project, state, receipt_path, task_path, branch_ref):
         if git(project, "rev-list", "--merges", history):
             raise IntegrationError("task contains merge commits; a linear reviewed range is required")
         receipt = stage(project, state, {**requested, "approval_line": approval_line},
-                        before, receipt_path)
+                        before, receipt_path, card.get("title"))
 
     with preserve_local_work(project, receipt, receipt_path):
         publish(project, state, receipt, branch_ref, args.check_publication)
@@ -338,6 +340,9 @@ def publish(project, state, receipt, branch_ref, check_publication=False):
             # Updating HEAD locks both the symbolic reference and its referent. Verify the
             # exact symbolic target after prepare, while a concurrent switch cannot change it.
             command = f"update HEAD {head} {before}\nverify {branch_ref} {receipt['reviewed_head']}"
+            # 发布时同时保存已审历史，清理任务分支后仍能追溯返工记录。
+            if "review_ref" in receipt:
+                command += f"\ncreate {receipt['review_ref']} {receipt['reviewed_head']}"
             with prepared_ref_update(project, state, command):
                 if git(project, "symbolic-ref", "-q", "HEAD", check=False) != target_ref:
                     raise IntegrationError("main branch changed during staging")
@@ -395,14 +400,30 @@ def shared_paths(project, base, before, reviewed):
     return [name for name in task if name and name in target][:SHARED_PATH_LIMIT]
 
 
-# 先在独立检出变基，把潜在热点和真实冲突分开记录。
-def stage(project, state, requested, before, receipt_path):
+# 只压缩多次提交的任务，用已审文件树保留最终内容，避免重放中间改动。
+def squash_review(project, requested, title):
+    base, head, key = (requested[k] for k in ("base", "reviewed_head", "key"))
+    parent = git(project, "rev-parse", f"{head}^")
+    if parent == base:
+        return head
+    if not isinstance(title, str) or not title.strip():
+        first = git(project, "rev-list", "--reverse", f"{base}..{head}").splitlines()[0]
+        title = git(project, "show", "-s", "--format=%s", first)
+    title = title.strip().partition("\n")[0].removeprefix("WIP ").removeprefix(key + " ")
+    subject = f"{key} {title}".strip()[:MAX_COMMIT_SUBJECT]
+    if not subject.isprintable():
+        raise IntegrationError("invalid task commit subject")
+    return git(project, "commit-tree", f"{head}^{{tree}}", "-p", base, "-m", subject)
+
+
+# 先压缩再在独立检出变基，只把一个交付提交写入新回执。
+def stage(project, state, requested, before, receipt_path, title):
     shared = shared_paths(project, requested["base"], before, requested["reviewed_head"])
     with tempfile.TemporaryDirectory(prefix="stage-", dir=state) as parent:
         stage_path = Path(parent) / "worktree"
         hooks = f"core.hooksPath={state / 'no-hooks'}"
-        git(project, "-c", hooks, "worktree", "add", "--detach", "--quiet",
-            str(stage_path), requested["reviewed_head"])
+        delivery = squash_review(project, requested, title)
+        git(project, "-c", hooks, "worktree", "add", "--detach", "--quiet", str(stage_path), delivery)
         try:
             # Rebase a detached copy so the approved branch and other local refs stay intact.
             # publish() performs the ff-only update under the existing HEAD and index locks.
@@ -416,9 +437,12 @@ def stage(project, state, requested, before, receipt_path):
                     raise IntegrationError(f"rebase conflict: {paths}\n{error}") from error
                 raise
             head = git(stage_path, "rev-parse", "HEAD")
-            hashes = git(stage_path, "rev-list", "--reverse", f"{before}..{head}").splitlines()
+            if git(stage_path, "show", "-s", "--format=%P", head) != before:
+                raise IntegrationError("expected one delivery commit on top of the target")
             receipt = {**requested, "before": before, "head": head, "shared_paths": shared,
-                       "merged_commits": [value[:6] for value in hashes]}
+                       "merged_commits": [head[:6]]}
+            if head != requested["reviewed_head"]:
+                receipt["review_ref"] = f"refs/slate/reviews/{requested['card_id']}/{requested['approval']}"
             # Keep staged objects reachable across interruption before the main branch is updated.
             ref = f"refs/slate/integrations/{requested['card_id']}/{requested['approval']}"
             git(project, "update-ref", ref, head)

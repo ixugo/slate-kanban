@@ -192,7 +192,7 @@ func (d *dispatchRun) resumeApproved(ctx context.Context, job dispatchJob, card 
 }
 
 // integrateApproved 用内置脚本把审查过的提交合入原目标，再记录合并并等待用户验收。
-// 合并不动用模型：脚本先在临时工作树里对已审提交执行 rebase，成功后才快进项目分支；
+// 合并不动用模型：脚本先将已审改动压成一条提交，再在临时工作树里执行 rebase，成功后才快进项目分支；
 // 本地修改由脚本暂存并恢复，同文件改动先预演恢复，冲突时保留现场并报告。
 // 提交有冲突时，把任务退回「进行中」，让研发变基并解决冲突，之后重新审查再合并。
 func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, approval int64, base, head string, text desktopText, expected *kanban.CardDetail) error {

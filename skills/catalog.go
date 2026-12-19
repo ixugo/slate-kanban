@@ -25,6 +25,8 @@ const (
 // CardWritingInstructions 同时用于旧客户端初始化和按需的卡片写作 Skill。
 const CardWritingInstructions = `
 
+一张卡只交付一个目标，互不相关的功能必须分卡。
+
 用 Markdown 写卡片描述和评论。短段落或列表，**加粗重点与待决事项**。
 
 1. 短句，一句一事。规则编号。删开篇多余依据、套话、常识和重复。
