@@ -38,9 +38,9 @@ func TestRegressionGuidanceOnlyInReview(t *testing.T) {
 // TestReviewAndDependencyRules 检查各入口实际下发的规则，防止按需加载时漏掉关键步骤。
 func TestReviewAndDependencyRules(t *testing.T) {
 	for name, rules := range map[string][]string{
-		CoreName:        {"互不相关的功能必须分卡", "waits_on", "漏填"},
+		CoreName:        {"互不相关的功能必须分卡", "最小可用链路", "数据正确性", "直接依赖", "联验", "不按技术层", "waits_on", "漏填"},
 		WatchName:       {"dependencies", "漏填"},
-		WritingName:     {"互不相关的功能必须分卡", "waits_on", "数字 ID"},
+		WritingName:     {"互不相关的功能必须分卡", "最小可用链路", "数据正确性", "直接依赖", "联验", "不按技术层", "waits_on", "数字 ID"},
 		DevelopmentName: {"修复前", "人工退回", "- [x] R1-01"},
 		ReviewName:      {"先 Squash，再 Rebase", "先复验", "人工退回", "真实操作", "- [ ] R1-01 阻塞", "待确认"},
 	} {

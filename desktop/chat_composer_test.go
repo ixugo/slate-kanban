@@ -76,12 +76,18 @@ func TestChatUsageUsesHostTelemetry(t *testing.T) {
 	}
 }
 
+// TestChatTaskBatch 验证实际建卡提示和批量请求，避免拆分规则与依赖写入脱节。
 func TestChatTaskBatch(t *testing.T) {
 	ctx := t.Context()
 	core, _, board, flow := newDispatchTestBoard(t)
 	prompt, nonce := chatTaskContext(board.ID, board.Name, board.ProjectPath)
 	if !strings.Contains(prompt, "实际使用可用的只读工具") || !strings.Contains(prompt, "独立验收") || strings.Contains(prompt, "一次只创建一张") {
 		t.Fatal("missing task planning rules")
+	}
+	for _, rule := range []string{"最小可用链路", "数据正确性", "直接依赖", "联验", "不按技术层"} {
+		if !strings.Contains(prompt, rule) {
+			t.Errorf("建卡提示缺少 %q", rule)
+		}
 	}
 	empty, _ := chatTaskContext(board.ID, board.Name, "")
 	if !strings.Contains(empty, "未绑定项目目录") {
