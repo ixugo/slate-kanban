@@ -56,7 +56,7 @@ func (c Core) ClaimCard(ctx context.Context, actor Actor, cardID int64, in Claim
 
 // NextCard 给 agent 取下一个该做的任务并领取。取卡在锁住看板行的事务里完成，
 // 所以多个 agent 同时取也不会拿到同一张。顺序完全由人决定：agent 按提示词选定一列，该列从上到下，
-// 优先级只是展示，不参与排序。默认自己已经持有的可领任务优先，这样 agent 重启后能接着做原来的活。
+// 新派发审查按优先级和入列时间，其余沿用看板位置。默认自己已经持有的可领任务优先，这样 agent 重启后能接着做原来的活。
 // 没有可做的任务不是错误，返回 nil，由 agent 决定是等待还是结束。
 func (c Core) NextCard(ctx context.Context, actor Actor, boardID int64, in NextCardInput) (*CardDetail, error) {
 	if err := requireAgent(actor); err != nil {
@@ -100,6 +100,7 @@ func (u *unit) claimNext(ctx context.Context, actor Actor, boardID int64, in Nex
 	if err != nil {
 		return 0, err
 	}
+	review := in.FreshOnly && (col.WorkflowStage == "review" || deliveryReviewColumn(col, ix.cols))
 	var pick *Card
 	var pickBy *Engineer
 	for _, card := range ix.sortCards(ix.all) {
@@ -113,11 +114,11 @@ func (u *unit) claimNext(ctx context.Context, actor Actor, boardID int64, in Nex
 		if !ok {
 			continue
 		}
-		if card.ClaimedBy == actor.Name {
+		if !in.FreshOnly && card.ClaimedBy == actor.Name {
 			pick, pickBy = card, by
 			break
 		}
-		if pick == nil {
+		if pick == nil || (review && ReviewBefore(card, pick)) {
 			pick, pickBy = card, by
 		}
 	}
@@ -125,6 +126,14 @@ func (u *unit) claimNext(ctx context.Context, actor Actor, boardID int64, in Nex
 		return 0, nil
 	}
 	return pick.ID, u.grantClaim(ctx, actor, pick, ix.now, lease, pickBy, false)
+}
+
+// ReviewBefore 在相同优先级按入列先后分配；升级前已在队列的卡优先，时间相同沿用看板顺序。
+func ReviewBefore(a, b *Card) bool {
+	if a.Priority != b.Priority {
+		return a.Priority > b.Priority
+	}
+	return a.ColumnEnteredMS < b.ColumnEnteredMS
 }
 
 // pickEngineerFor 判断取下一张卡时这张卡能不能由工程师承担，返回承担者和是否可领。

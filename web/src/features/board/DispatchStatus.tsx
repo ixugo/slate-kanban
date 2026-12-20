@@ -17,7 +17,12 @@ interface Status {
   last_claim?: string
   last_dispatch?: string
   eligible: number
-  queue: {card_id: number; reason: Reason}[]
+  queue: {
+    card_id: number
+    reason: Reason
+    wait_seconds?: number
+    risk?: { state: 'conflict' | 'clean' | 'unknown'; target: string; shared_paths: string[] | null; truncated: boolean }
+  }[]
 }
 
 // 未上报不表示离线。使用本地时区显示服务记录的事件时间。
@@ -70,7 +75,14 @@ export default function DispatchStatus({ boardId, cards, close }: {
             if (!card) return null
             return <Link key={card.id} to={'?card='+card.id} onClick={close}
               className="flex items-baseline justify-between gap-3 rounded-lg px-2 py-2 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
-              <span className="min-w-0 truncate"><span className="mr-1 text-muted-foreground">#{card.number}</span> {card.title}</span>
+              <span className="min-w-0">
+                <span className="block truncate"><span className="mr-1 text-muted-foreground">#{card.number}</span> {card.title}</span>
+                {row.wait_seconds != null && <span className="block text-muted-foreground">{t('dispatchPanel.reviewWait')} · {row.wait_seconds}{t('dispatchPanel.seconds')}</span>}
+                {row.risk && <span className={row.risk.state === 'conflict' ? 'block text-destructive' : 'block text-muted-foreground'}>
+                  {t(`dispatchPanel.${row.risk.state === 'unknown' ? 'unchecked' : row.risk.state}`)} {row.risk.target.slice(0, 6)}
+                  {!!row.risk.shared_paths?.length && <span className="block [overflow-wrap:anywhere]">{t('dispatchPanel.shared')} · {row.risk.shared_paths.join(', ')}{row.risk.truncated ? '…' : ''}</span>}
+                </span>}
+              </span>
               <span className="max-w-1/2 shrink-0 text-right text-muted-foreground">{t(`dispatchPanel.${explain(data,row.reason)}`)}</span>
             </Link>
           })}</div>

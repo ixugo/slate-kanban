@@ -197,6 +197,12 @@ export const zhTW: Messages = {
     manualHint: "立即試跑，不改變下一次計畫時間",
   },
   dispatchPanel: {
+    reviewWait: '待審',
+    seconds: '秒',
+    clean: '預檢未發現衝突',
+    conflict: '預檢有衝突',
+    unchecked: '預檢未確認',
+    shared: '共改',
     title: '調度狀態',
     description: '目前服務的心跳超過兩分鐘即過期。可領取不代表已派發。',
     error: '暫時無法讀取調度狀態',

@@ -197,6 +197,12 @@ export const ja: Messages = {
     manualHint: "予定を変更せず今すぐ試行",
   },
   dispatchPanel: {
+    reviewWait: 'レビュー待ち',
+    seconds: '秒',
+    clean: '競合なし',
+    conflict: 'マージ競合',
+    unchecked: '事前確認できず',
+    shared: '共通の変更',
     title: '割り当て状況',
     description: 'このサービスのハートビートは2分で失効します。取得可能でも割り当て済みとは限りません。',
     error: '割り当て状況を取得できません',

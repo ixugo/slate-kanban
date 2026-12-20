@@ -113,8 +113,9 @@ func (u *unit) buildNewCard(ctx context.Context, actor Actor, boardID int64, in 
 		in.HumanOnly = in.HumanOnly || in.Risk == "high" || (in.Risk == "medium" && board.ReviewRisk == "medium") || board.ReviewRisk == "all"
 	}
 	card := &Card{
-		Risk:    in.Risk,
-		BoardID: boardID, ColumnID: target.ID, Version: 1,
+		ColumnEnteredMS: now.UnixMilli(),
+		Risk:            in.Risk,
+		BoardID:         boardID, ColumnID: target.ID, Version: 1,
 		CreatedBy: actor.Name, UpdatedBy: actor.Name, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := u.setScope(ctx, card, in.DeliveryScope); err != nil {

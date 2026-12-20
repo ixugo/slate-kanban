@@ -478,6 +478,30 @@ test('交付列排序刷新后仍生效，详情只切换同列任务且侧栏�
   expect(await width()).toBe(deliveryWidth)
 })
 
+// 真实请求验证等待秒数，独立服务没有桌面调度器，仅模拟本机 Git 预检结果。
+test('review queue preflight', async ({ page, request }, info) => {
+  const { boardId } = await seedBoard(request)
+  const board = await (await request.get(`/api/v1/boards/${boardId}`)).json() as BoardDetail
+  const review = board.columns.filter(c => !c.is_done).at(-1)!
+  await createCard(request, boardId, review.id, 'Update validation rules')
+  await page.route('**/api/v1/update*', route => route.fulfill({ json: { has_update: false } }))
+  await page.route(`**/boards/${boardId}/dispatch-status`, async route => {
+    const report = await (await route.fetch()).json()
+    expect(report.queue[0].wait_seconds).toBeGreaterThanOrEqual(0)
+    report.desktop = 'online'
+    report.queue[0].risk = { state: 'conflict', target: 'ab3210', shared_paths: ['docs/changes.md'] }
+    await route.fulfill({ json: report })
+  })
+  await page.goto(`/b/${boardId}`)
+  await page.getByRole('button', { name: en.common.more, exact: true }).first().click()
+  await page.getByRole('menuitem', { name: en.dispatchPanel.title }).click()
+  const panel = page.getByRole('dialog', { name: en.dispatchPanel.title })
+  await expect(panel.getByText(/Waiting for review/)).toBeVisible()
+  await expect(panel.getByText(/Merge conflict/)).toBeVisible()
+  await panel.evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)))
+  await panel.screenshot({ path: info.outputPath('queue.png') })
+})
+
 // 真实建卡与交接后，从原卡跳到后续卡，验证双向关联无需改动原卡。
 test('delivery scope and follow-up navigation', async ({ page, request }) => {
   const { boardId } = await seedBoard(request)

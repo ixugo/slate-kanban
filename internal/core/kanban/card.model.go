@@ -13,6 +13,9 @@ import "time"
 //
 // 时间字段用指针，nil 表示还没有发生，序列化成 JSON 的 null。
 type Card struct {
+	// 入列时间独立于编辑和续租，旧卡的零值表示等待时长未知。
+	ColumnEnteredMS int64 `gorm:"notNull;default:0" json:"column_entered_ms,omitempty"`
+
 	// EvidenceType 由人设置。旧卡自动判断，混合任务包含界面验收。
 	EvidenceType string `gorm:"size:16;notNull;default:auto" json:"evidence_type"`
 

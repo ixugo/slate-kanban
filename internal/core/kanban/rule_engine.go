@@ -56,6 +56,9 @@ func (r *ruleRun) created(ctx context.Context) error {
 // moved 触发任务换列的规则：先是离开原列的 card_left，再是进入新列的 card_entered。
 // depth 是连锁的层数，人的操作传 0，规则引发的移动比引发它的规则深一层。
 func (r *ruleRun) moved(ctx context.Context, fromID, toID int64, depth int) error {
+	if fromID != toID {
+		r.card.ColumnEnteredMS = r.u.now().UnixMilli()
+	}
 	if err := r.trigger(ctx, TriggerCardLeft, fromID, depth); err != nil {
 		return err
 	}

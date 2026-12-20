@@ -190,6 +190,7 @@ type dispatchWorker struct {
 
 // dispatchSchedule 由唯一的调度循环持有，跨看板共享任务占用和工程师名额。
 type dispatchSchedule struct {
+	reviewRisks     reviewCache
 	mu              sync.Mutex
 	boards          []dispatchBoard
 	snapshots       map[int64]*kanban.Snapshot
@@ -276,6 +277,8 @@ func (d *dispatchRun) run(ctx context.Context) {
 	defer eventTick.Stop()
 	var observing sync.WaitGroup
 	observing.Go(func() { d.pollBoardEvents(ctx, changed, eventTick, &schedule, observer) })
+	// 预检只读待审快照，关闭调度时与事件监听一起收尾。
+	observing.Go(func() { schedule.watchReviewQueue(ctx) })
 	defer observing.Wait()
 	for {
 		var applied chan struct{}
@@ -660,6 +663,9 @@ func dispatchCardAvailable(card *kanban.CardView, flow dispatchFlow, req dispatc
 func compareDispatchCards(a *kanban.CardView, aFlow dispatchFlow, b *kanban.CardView, bFlow dispatchFlow) int {
 	if a.Priority != b.Priority {
 		return cmp.Compare(b.Priority, a.Priority)
+	}
+	if a.ColumnID == aFlow.review && b.ColumnID == bFlow.review && a.ColumnEnteredMS != b.ColumnEnteredMS {
+		return cmp.Compare(a.ColumnEnteredMS, b.ColumnEnteredMS)
 	}
 	aDev := a.ColumnID == aFlow.dev
 	bDev := b.ColumnID == bFlow.dev

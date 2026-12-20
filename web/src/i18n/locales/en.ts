@@ -200,6 +200,12 @@ export const en = {
     manualHint: "Run now without changing the schedule",
   },
   dispatchPanel: {
+    reviewWait: 'Waiting for review',
+    seconds: 's',
+    clean: 'No conflict detected',
+    conflict: 'Merge conflict',
+    unchecked: 'Preflight inconclusive',
+    shared: 'Shared',
     title: 'Dispatch status',
     description: 'Local service signals. Eligibility does not guarantee assignment. A heartbeat expires after 2 minutes.',
     error: 'Dispatch status unavailable',

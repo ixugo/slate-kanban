@@ -11,6 +11,7 @@ const dispatchTTL = 2 * time.Minute
 
 // DispatchCapacity 是桌面调度实际选人时的本板状态，不保留其他项目的任务信息。
 type DispatchCapacity struct {
+	Reviews  map[int64]*ReviewRisk
 	Ready    map[int64]bool
 	Busy     map[int64]bool
 	Blocked  map[int64]int64
@@ -32,8 +33,10 @@ type dispatchTracker struct {
 
 // DispatchRow 只传本板的任务 ID，避免泄露其他项目的占用明细。
 type DispatchRow struct {
-	CardID int64  `json:"card_id"`
-	Reason string `json:"reason"`
+	WaitSeconds *int64      `json:"wait_seconds,omitempty"`
+	Risk        *ReviewRisk `json:"risk,omitempty"`
+	CardID      int64       `json:"card_id"`
+	Reason      string      `json:"reason"`
 }
 
 // DispatchReport 分开呈现心跳、派发和领取三个独立信号。
@@ -186,7 +189,17 @@ func (r *DispatchReport) collect(s *Snapshot, p DispatchCapacity, now time.Time)
 		if reason == "ready" {
 			r.Eligible++
 		}
-		r.Queue = append(r.Queue, DispatchRow{v.ID, reason})
+		row := DispatchRow{CardID: v.ID, Reason: reason}
+		if stage == "review" && !v.ClaimActive && reason != "assigned" {
+			if v.ColumnEnteredMS > 0 {
+				seconds := max(int64(0), now.Unix()-v.ColumnEnteredMS/1000)
+				row.WaitSeconds = &seconds
+			}
+			if r.Desktop == "online" {
+				row.Risk = p.Reviews[v.ID]
+			}
+		}
+		r.Queue = append(r.Queue, row)
 	}
 }
 

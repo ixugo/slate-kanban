@@ -312,6 +312,7 @@ func (u *unit) evacuateColumn(ctx context.Context, actor Actor, cols []*Column, 
 			return 0, 0, err
 		}
 		card.ColumnID, card.Position = target.ID, pos
+		card.ColumnEnteredMS = u.now().UnixMilli()
 		pos += positionStep
 		if err := u.saveCard(ctx, actor, card); err != nil {
 			return 0, 0, err

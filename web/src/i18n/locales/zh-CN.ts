@@ -197,6 +197,12 @@ export const zhCN: Messages = {
     manualHint: "立即试跑，不改变下一次计划时间",
   },
   dispatchPanel: {
+    reviewWait: '待审',
+    seconds: '秒',
+    clean: '预检未发现冲突',
+    conflict: '预检有冲突',
+    unchecked: '预检未确认',
+    shared: '共改',
     title: '调度状态',
     description: '当前服务的心跳超过两分钟即过期。可领取不代表已派发。',
     error: '暂时无法读取调度状态',
