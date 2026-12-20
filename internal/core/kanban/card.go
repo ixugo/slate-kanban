@@ -117,6 +117,9 @@ func (u *unit) buildNewCard(ctx context.Context, actor Actor, boardID int64, in 
 		BoardID: boardID, ColumnID: target.ID, Version: 1,
 		CreatedBy: actor.Name, UpdatedBy: actor.Name, CreatedAt: now, UpdatedAt: now,
 	}
+	if err := u.setScope(ctx, card, in.DeliveryScope); err != nil {
+		return nil, "", err
+	}
 	patch, tagsAdded, err := u.resolveCardTags(ctx, boardID, in.asPatch(actor.IsAgent()))
 	if err != nil {
 		return nil, "", err

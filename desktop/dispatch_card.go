@@ -297,7 +297,10 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		}
 		return d.recordDevelopmentUndelivered(ctx, job, text, &failureBaseline)
 	}
-	summary := final.Summary
+	summary, scope, err := kanban.SplitDeliveryScope(final.Summary)
+	if err != nil {
+		return err
+	}
 	if final.Outcome == outcomeReported {
 		if err := dispatchUnchanged(ctx, workDir, branch, before); err != nil {
 			if strings.TrimSpace(final.Summary) != "" {
@@ -329,7 +332,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	}
 	// 交接会释放领取。先等待续租退出，避免它把正常释放当作丢失租约，取消交接后的读取。
 	stopRenew()
-	_, err = d.core.FinishCardWithExt(ctx, job.actor(), job.id, kanban.FinishCardInput{HumanDigest: kanban.HumanDigest(latest.Comments), Summary: summary, ColumnID: job.flow.review, Branch: branch, Version: &latest.Version, Top: true}, markerExt(completedDevelopment))
+	_, err = d.core.FinishCardWithExt(ctx, job.actor(), job.id, kanban.FinishCardInput{HumanDigest: kanban.HumanDigest(latest.Comments), Summary: summary, DeliveryScope: scope, ColumnID: job.flow.review, Branch: branch, Version: &latest.Version, Top: true}, markerExt(completedDevelopment))
 	return err
 }
 
@@ -734,7 +737,7 @@ func dispatchPrompt(job dispatchJob, card *kanban.CardDetail, related, plan stri
 		task = "Only read the project and draft a short plan. Do not edit files or start implementation. Resolve open design choices yourself using the card and project conventions. Document concrete decisions and assumptions in the plan."
 	}
 	outcomes := outcomeReady + " or " + outcomeReported
-	summaryInstructions := developmentSummaryInstructions
+	summaryInstructions := developmentSummaryInstructions + scopeInstructions
 	switch {
 	case planning:
 		outcomes = "plan"

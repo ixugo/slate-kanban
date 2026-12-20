@@ -44,6 +44,8 @@ type claimCardIn struct {
 
 // finishCardIn 是 finish_card 的入参。
 type finishCardIn struct {
+	DeliveryScope *kanban.DeliveryScope `json:"delivery_scope,omitempty"`
+
 	Replies []kanban.ReworkItem `json:"replies,omitempty" jsonschema:"逐项回应本轮阻塞，提供编号、处理结果和新证据，不重复写入正文"`
 
 	Compact       bool     `json:"compact,omitempty"`
@@ -71,6 +73,8 @@ type commentCardIn struct {
 
 // createCardIn 是创建任务的入参，agent 视图只有这些字段。
 type createCardIn struct {
+	DeliveryScope *kanban.DeliveryScope `json:"delivery_scope,omitempty"`
+
 	WaitsOn     []int64  `json:"waits_on,omitempty" jsonschema:"依赖的任务编号（数字 id）；依赖没完成之前这个任务处于等待状态"`
 	BoardID     int64    `json:"board_id" jsonschema:"看板编号，来自 list_boards"`
 	Title       string   `json:"title" jsonschema:"标题，1 到 200 字，单行"`
@@ -141,7 +145,7 @@ type setProjectPathIn struct {
 // input 把 agent 视图的创建入参换成 Core 的入参。规划类字段保持零值，也就是"没有填"。
 func (in createCardIn) input() kanban.CreateCardInput {
 	return kanban.CreateCardInput{
-		WaitsOn: in.WaitsOn, Title: in.Title, Description: in.Description, ColumnID: in.ColumnID,
+		DeliveryScope: in.DeliveryScope, WaitsOn: in.WaitsOn, Title: in.Title, Description: in.Description, ColumnID: in.ColumnID,
 		Tags: in.Tags, TagIDs: in.TagIDs, Branch: in.Branch, URL: in.URL,
 	}
 }
@@ -278,7 +282,7 @@ func (a API) releaseCard(ctx context.Context, actor kanban.Actor, in cardIn) (an
 // finishCard 完成交接，返回交接后的任务摘要（带着新的所在列），不回显评论和描述。
 func (a API) finishCard(ctx context.Context, actor kanban.Actor, in finishCardIn) (any, error) {
 	input := kanban.FinishCardInput{NoCode: in.NoCode, Replies: in.Replies,
-		Summary: in.Summary, Branch: in.Branch, URL: in.URL, ColumnID: in.ColumnID,
+		DeliveryScope: in.DeliveryScope, Summary: in.Summary, Branch: in.Branch, URL: in.URL, ColumnID: in.ColumnID,
 		BeforeID: in.BeforeID, AfterID: in.AfterID, Top: true,
 		HumanDigest: in.HumanDigest, MergedCommits: in.MergedCommits, Version: in.Version,
 	}

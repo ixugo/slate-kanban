@@ -477,3 +477,26 @@ test('交付列排序刷新后仍生效，详情只切换同列任务且侧栏�
   await expect(next).toBeDisabled()
   expect(await width()).toBe(deliveryWidth)
 })
+
+// 真实建卡与交接后，从原卡跳到后续卡，验证双向关联无需改动原卡。
+test('delivery scope and follow-up navigation', async ({ page, request }) => {
+  const { boardId } = await seedBoard(request)
+  const board = await (await request.get(`/api/v1/boards/${boardId}`)).json() as BoardDetail
+  const review = board.columns.filter(c => !c.is_done).at(-1)!
+  const endpoint = `/api/v1/boards/${boardId}/cards`
+  const origin = await (await request.post(endpoint, { data: { title: 'Save draft', column_id: review.id } })).json()
+  const result = await request.post(`/api/v1/cards/${origin.id}/finish`, { data: {
+    summary: 'Draft saved', delivery_scope: { kind: 'limited', unverified: [{ item: 'Offline synchronization', owner: 'Client team' }] },
+  } })
+  expect(result.ok(), await result.text()).toBeTruthy()
+  const follow = await request.post(endpoint, { data: { title: 'Offline sync', delivery_scope: { follow_up_of: [origin.id] } } })
+  expect(follow.ok(), await follow.text()).toBeTruthy()
+  await page.goto(`/b/${boardId}?card=${origin.id}`)
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText(en.scope.limited)).toBeVisible()
+  await expect(dialog.getByText('Client team')).toBeVisible()
+  const section = dialog.locator('section').filter({ hasText: 'Offline synchronization' })
+  await expect(section.getByText('0 / 1')).toBeVisible()
+  await section.getByText('#2').click()
+  await expect(dialog.getByText(en.scope.follow_up_of)).toBeVisible()
+})

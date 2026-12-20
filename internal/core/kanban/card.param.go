@@ -26,6 +26,8 @@ const (
 // CreateCardInput 是创建任务的入参。ColumnID 为 0 表示放进看板的第一列。
 // 时间字段用 RFC3339 格式的字符串，空字符串表示没有。
 type CreateCardInput struct {
+	DeliveryScope *DeliveryScope `json:"delivery_scope,omitempty"`
+
 	Risk        string `json:"risk"`
 	Title       string `json:"title"`
 	Description string `json:"description"`

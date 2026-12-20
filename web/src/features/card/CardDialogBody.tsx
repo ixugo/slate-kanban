@@ -24,6 +24,7 @@ import { DescriptionEditor } from './DescriptionEditor'
 import { CardTimeline } from './CardTimeline'
 import { CardEvidence } from './CardEvidence'
 import { TaskSessionLinks } from './TaskSessionLinks'
+import { ScopePanel } from './ScopePanel'
 import { CardDelivery } from './CardDelivery'
 import { useCardActivity } from './useCardActivity'
 import { isDeliveryReview } from './deliveryModel'
@@ -130,6 +131,7 @@ export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSav
         {readOnly
           ? <ArchivedCardMeta card={card} engineers={engineers} lang={lang} renderCardReference={renderCardReference} />
           : <CardMeta card={card} depOptions={depOptions} engineers={engineers} onPatch={patch} onSaveDependencies={onSaveDependencies} renderCardReference={renderCardReference} />}
+        <ScopePanel card={card} cards={snapshot?.cards ?? []} renderCardReference={renderCardReference} />
         {delivery ? <>
           <CardDelivery onReviewed={onReviewed} card={card} columns={columns} events={events} renderCardReference={renderCardReference} onRaw={setFocusComment}/>
           <details className="rounded-2xl border p-3"><summary className="cursor-pointer text-ui font-medium">{t('delivery.fullDescription')}</summary><div className="mt-3">{originalDescription}</div></details>

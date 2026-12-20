@@ -84,10 +84,12 @@ func (u *unit) dropDependency(ctx context.Context, actor Actor, card *Card) erro
 			continue
 		}
 		i := slices.Index(other.WaitsOn, card.ID)
-		if i < 0 {
+		removed := other.dropScopeLink(card.ID)
+		if i >= 0 {
+			other.WaitsOn = slices.Delete(other.WaitsOn, i, i+1)
+		} else if !removed {
 			continue
 		}
-		other.WaitsOn = slices.Delete(other.WaitsOn, i, i+1)
 		if err := u.saveCard(ctx, actor, other); err != nil {
 			return err
 		}

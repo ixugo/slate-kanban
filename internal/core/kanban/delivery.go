@@ -159,6 +159,7 @@ func (card *Card) dedicatedDevelopment() bool {
 	return card.BaseSHA != "" || strings.HasPrefix(card.Branch, "slate/"+strings.ToLower(card.Key)+"-")
 }
 func (card *Card) startCorrection() {
+	card.clearScope()
 	card.Iteration++
 	card.Branch, card.TargetBranch, card.BaseSHA = "", "", ""
 	card.MergedCommits = []string{}

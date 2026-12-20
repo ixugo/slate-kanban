@@ -18,6 +18,8 @@ const (
 // 一个看板几十个任务全带上也会撑爆 agent 的上下文），也没有要靠整个看板才能算出来的派生状态。
 // 写入类工具的结果用它。
 type cardBrief struct {
+	DeliveryScope *kanban.DeliveryScope `json:"delivery_scope,omitempty"`
+
 	leaseInfo
 	ClaimExpiresAt *time.Time `json:"claim_expires_at,omitempty"`
 	ID             int64      `json:"id"`
@@ -60,7 +62,7 @@ type cardSummary struct {
 func briefOf(c *kanban.Card, tags []string) cardBrief {
 	b := cardBrief{leaseInfo: leaseAt(c.ClaimExpiresAt), ClaimExpiresAt: c.ClaimExpiresAt,
 		ID: c.ID, Key: c.Key, Title: c.Title, ColumnID: c.ColumnID, Priority: c.Priority,
-		Tags: tags, TagIDs: c.TagIDs, HumanOnly: c.HumanOnly, ClaimedBy: c.ClaimedBy, WaitsOn: c.WaitsOn,
+		DeliveryScope: c.DeliveryScope, Tags: tags, TagIDs: c.TagIDs, HumanOnly: c.HumanOnly, ClaimedBy: c.ClaimedBy, WaitsOn: c.WaitsOn,
 		EngineerID: c.EngineerID, ClaimEngineerID: c.ClaimEngineerID,
 		DueAt: c.DueAt, StartedAt: c.StartedAt, FinishedAt: c.FinishedAt,
 		PendingAcceptance: c.PendingAcceptance, TargetBranch: c.TargetBranch, BaseSHA: c.BaseSHA, Branch: c.Branch, MergedCommits: c.MergedCommits, URL: c.URL, Version: c.Version, UpdatedAt: c.UpdatedAt,

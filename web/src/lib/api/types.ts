@@ -124,7 +124,16 @@ export interface BoardDetail extends Board {
   rules: Rule[]
 }
 
+export interface DeliveryScope {
+  kind?: 'prototype' | 'full' | 'limited' | 'integration'
+  follow_up_of?: number[]
+  regression_of?: number[]
+  verifies?: number[]
+  unverified?: { item: string; owner: string }[]
+}
+
 export interface Card {
+  delivery_scope?: DeliveryScope
   id: number
   board_id: number
   column_id: number
@@ -449,6 +458,7 @@ export interface UpdateColumnInput {
 }
 
 export interface CreateCardInput {
+  delivery_scope?: Pick<DeliveryScope, 'follow_up_of' | 'regression_of' | 'verifies'>
   risk?: "low" | "medium" | "high"
   title: string
   description?: string

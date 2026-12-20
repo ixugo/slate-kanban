@@ -232,6 +232,8 @@ Go 黑盒测试涉及独立进程时，核对测试实际启动的二进制路�
 
 ## 交付卡片与回放
 
+工具支持时，建后续卡用 `create_card.delivery_scope` 的 `follow_up_of`（后续）、`regression_of`（回归）或 `verifies`（补验）关联同板已有任务的数字 ID 数组。不改原卡，关联不代替 `waits_on`。研发交接时在 `finish_card.delivery_scope` 填写 `kind`，可选 `prototype`（原型）、`full`（完整）、`limited`（受限）、`integration`（待联验）。每个未验项写入 `unverified` 数组，使用 `item` 和 `owner` 说明内容及负责人或承接卡。完整交付不能留未验项，受限和待联验必须有归属。必要门禁失败仍不得通过。
+
 研发交接和每次返工后的 `finish_card.summary` 必须按顺序写以下五段。每个标识单独占一行，下一行直接写正文。段内用加粗标签，避免嵌套 Markdown 标题切断解析。
 
 1. `<!-- slate-delivery:result -->` 实际结果。说明触发场景、修改前后的可观察行为和已完成范围。

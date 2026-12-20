@@ -176,6 +176,7 @@ func (u *unit) commitMove(ctx context.Context, actor Actor, card *Card, from, to
 	}
 
 	if from.IsDone && !to.IsDone {
+		card.clearScope()
 		card.DeliveryApproved = false
 		if card.BaseSHA != "" {
 			card.startCorrection()

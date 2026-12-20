@@ -186,3 +186,34 @@ func TestLegacyHumanReviewMigration(t *testing.T) {
 		}
 	})
 }
+
+// TestDeliveryScopeUpgrade 在隔离库模拟旧表，升级后旧记录保持未知，新范围可正常回读。
+func TestDeliveryScopeUpgrade(t *testing.T) {
+	kanbantest.ForEachRawBackend(t, func(t *testing.T, raw *gorm.DB) {
+		db := kanbandb.NewDB(raw).AutoMigrate(true)
+		card := &kanban.Card{Title: "已有任务", Key: "LEGACY-1", Number: 1, Version: 1}
+		if err := db.Card().Create(t.Context(), card); err != nil {
+			t.Fatal(err)
+		}
+		if err := raw.Migrator().DropColumn(&kanban.Card{}, "DeliveryScope"); err != nil {
+			t.Fatal(err)
+		}
+		if raw.Migrator().HasColumn(&kanban.Card{}, "DeliveryScope") {
+			t.Fatal("未模拟旧表")
+		}
+		db.AutoMigrate(true)
+		old, err := db.Card().GetByID(t.Context(), card.ID)
+		if err != nil || old.Title != card.Title || old.DeliveryScope != nil {
+			t.Fatal(old, err)
+		}
+		old.DeliveryScope = &kanban.DeliveryScope{Kind: "prototype"}
+		if err := db.Card().Save(t.Context(), old); err != nil {
+			t.Fatal(err)
+		}
+		db.AutoMigrate(true)
+		got, err := db.Card().GetByID(t.Context(), card.ID)
+		if err != nil || got.DeliveryScope == nil || got.DeliveryScope.Kind != "prototype" {
+			t.Fatal(got, err)
+		}
+	})
+}
