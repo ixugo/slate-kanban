@@ -25,6 +25,8 @@ type NextCardInput struct {
 // FinishCardInput 是完成交接的入参。Summary 是必填的工作总结，会作为评论写在任务下；
 // Branch 和 URL 为空表示不改；ColumnID 为 0 表示移到当前列设置的下一列。
 type FinishCardInput struct {
+	Replies []ReworkItem `json:"-"` // MCP 的逐项返工证据。
+
 	VerificationRepairColumn int64  `json:"-"` // 本机合并后验证失败，直接开启修正迭代
 	NoCode                   bool   `json:"-"`
 	Acceptance               bool   `json:"-"`

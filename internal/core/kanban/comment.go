@@ -57,6 +57,16 @@ func (c Core) AddComment(ctx context.Context, actor Actor, cardID int64, body st
 // 扩展字段必须是 JSON 对象文本，网页不显示，读取评论时随正文一起返回。
 // 带扩展字段时正文可以为空：这样的评论只是一条内部标识，不写活动事件，网页也不显示。
 func (c Core) AddCommentWithExt(ctx context.Context, actor Actor, cardID int64, body, ext string) (*CommentWriteResult, error) {
+	return c.addReviewComment(ctx, actor, cardID, body, ext, nil)
+}
+
+// AddReviewComment 只允许传入问题，不向工具调用方开放内部标记。
+func (c Core) AddReviewComment(ctx context.Context, actor Actor, cardID int64, body string, blockers []ReworkItem) (*CommentWriteResult, error) {
+	return c.addReviewComment(ctx, actor, cardID, body, "", blockers)
+}
+
+// addReviewComment 在领取事务内校验结构化问题，避免先查权限后写入时换人。
+func (c Core) addReviewComment(ctx context.Context, actor Actor, cardID int64, body, ext string, blockers []ReworkItem) (*CommentWriteResult, error) {
 	if err := requireWriter(actor); err != nil {
 		return nil, err
 	}
@@ -85,10 +95,12 @@ func (c Core) AddCommentWithExt(ctx context.Context, actor Actor, cardID int64, 
 		}
 		if actor.Kind == ActorAgent && card.ClaimedBy == actor.Name && claimActive(card, u.now()) {
 			result.LeaseExpires = card.ClaimExpiresAt
-			ext, err = u.markReviewBlockers(ctx, card, body, ext)
+			body, ext, err = u.markReviewBlockers(ctx, card, body, ext, blockers)
 			if err != nil {
 				return err
 			}
+		} else if blockers != nil {
+			return ErrNotHolder
 		}
 		result.Comment, result.EventSeq, err = u.addComment(ctx, actor, card, body, ext)
 		return err

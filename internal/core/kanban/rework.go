@@ -2,6 +2,8 @@ package kanban
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"maps"
 	"regexp"
@@ -9,72 +11,131 @@ import (
 	"strings"
 )
 
-// 只识别技能约定的独立行，普通清单和旧卡不受影响。
-var (
-	blockerLine = regexp.MustCompile(`(?m)^[ \t]*- \[ \] (R[1-9][0-9]*-[0-9]{2,})[ \t]+阻塞(?:[ \t]|$)`)
-	replyLine   = regexp.MustCompile(`(?m)^[ \t]*- \[[xX]\] (R[1-9][0-9]*-[0-9]{2,})[ \t]+(.+)$`)
+// 限制一次提交的条目数和单条长度，避免挤占评论正文和扩展字段。
+const (
+	maxReworkItems = 16
+	maxReworkText  = 1000
 )
 
-// checkRework 按评论时间收集上次有效交接后的阻塞项，只信服务写入的交接标记。
-// 扫描耗时与卡片的评论总字节数成正比，旧回复按内容去重，避免换编号照抄。
-func checkRework(comments []*Comment, summary, ext string) (string, error) {
-	pending := make(map[string]bool)
-	used := make(map[string]bool)
-	for _, c := range comments {
-		if c.AuthorKind != string(ActorAgent) {
-			continue
-		}
-		if c.Ext == "" {
-			continue
-		}
-		var meta struct {
-			State string `json:"rework_state"`
-		}
-		if err := json.Unmarshal([]byte(c.Ext), &meta); err != nil {
-			return "", err
-		}
-		if meta.State == "accepted" {
-			clear(pending)
-			for _, reply := range replyLine.FindAllStringSubmatch(reworkText(c.Body), -1) {
-				used[strings.Join(strings.Fields(reply[2]), " ")] = true
-			}
-			continue
-		}
-		if meta.State != "blocked" {
-			continue
-		}
-		for _, item := range blockerLine.FindAllStringSubmatch(reworkText(c.Body), -1) {
-			pending[item[1]] = true
-		}
-	}
-	if len(pending) == 0 {
-		return ext, nil
-	}
-	for _, reply := range replyLine.FindAllStringSubmatch(reworkText(summary), -1) {
-		evidence := strings.Join(strings.Fields(reply[2]), " ")
-		if evidence != "" && evidence != "处理结果和新证据" && !used[evidence] {
-			delete(pending, reply[1])
-		}
-	}
-	if len(pending) > 0 {
-		return "", invalidf("请逐项补充处理结果和新证据，使用 - [x] 编号 处理结果和新证据，缺少或重复：%s", strings.Join(slices.Sorted(maps.Keys(pending)), "、"))
-	}
-	return markRework(ext, "accepted")
+// ReworkItem 将问题编号和内容分开，避免正文排版改变交接要求。
+type ReworkItem struct {
+	ID   string `json:"id" jsonschema:"本轮唯一编号，例如 R1-01"`
+	Text string `json:"text" jsonschema:"单行问题或处理证据，最多1000字"`
 }
 
-// markRework 保留桌面调度标记，让后续交接能识别已经处理过的阻塞项。
-func markRework(ext, state string) (string, error) {
+// 仅独立清单行参与校验，普通文字中的编号不是任务要求。
+var (
+	reworkID       = regexp.MustCompile(`^R[1-9][0-9]{0,7}-[0-9]{2,8}$`)
+	suspectBlocker = regexp.MustCompile(`(?m)^[ \t]*[-*+] \[ \][ \t]+(R[0-9][^ \t\r\n]*)[ \t]*阻塞([^\r\n]*)`)
+	replyLine      = regexp.MustCompile(`(?m)^[ \t]*[-*+] \[[xX]\][ \t]+(R[1-9][0-9]*-[0-9]{2,})[ \t]+([^\r\n]+)`)
+)
+
+// reworkMeta 用问题编号和证据摘要保留交接依据，完整文字只在正文显示一次。
+type reworkMeta struct {
+	State string            `json:"rework_state"`
+	Items map[string]string `json:"rework_items"`
+}
+
+// evidenceKey 按统一空白识别照抄的旧证据，避免在短扩展中重复保存长正文。
+func evidenceKey(text string) string {
+	sum := sha256.Sum256([]byte(strings.Join(strings.Fields(text), " ")))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// readRework 按评论顺序重建待办和旧证据。只有旧评论需要回读 Markdown，耗时与评论总字节数成正比。
+func readRework(comments []*Comment) (map[string]bool, map[string]bool, error) {
+	pending, used := map[string]bool{}, map[string]bool{}
+	for _, c := range comments {
+		if c.AuthorKind != string(ActorAgent) || c.Ext == "" {
+			continue
+		}
+		var meta reworkMeta
+		if err := json.Unmarshal([]byte(c.Ext), &meta); err != nil {
+			return nil, nil, err
+		}
+		switch meta.State {
+		case "accepted":
+			clear(pending)
+			if meta.Items == nil {
+				for _, reply := range replyLine.FindAllStringSubmatch(reworkText(c.Body), -1) {
+					used[evidenceKey(reply[2])] = true
+				}
+			}
+			for _, hash := range meta.Items {
+				used[hash] = true
+			}
+		case "blocked":
+			if meta.Items == nil {
+				for _, item := range suspectBlocker.FindAllStringSubmatch(reworkText(c.Body), -1) {
+					if reworkID.MatchString(item[1]) {
+						pending[item[1]] = true
+					}
+				}
+			}
+			for id := range meta.Items {
+				pending[id] = true
+			}
+		}
+	}
+	return pending, used, nil
+}
+
+// checkRework 对照已存的编号逐项验收，拒绝漏答、换号照抄和无关的结构化回应。
+func checkRework(comments []*Comment, summary, ext string, replies []ReworkItem) (string, string, error) {
+	pending, used, err := readRework(comments)
+	if err != nil {
+		return "", "", err
+	}
+	if len(pending) == 0 {
+		if replies != nil {
+			return "", "", invalidf("没有待回应的阻塞项")
+		}
+		return summary, ext, nil
+	}
+	matches := replyLine.FindAllStringSubmatch(reworkText(summary), -1)
+	if replies != nil && len(matches) > 0 {
+		return "", "", invalidf("请勿同时在正文和 replies 中填写回应")
+	}
+	if replies == nil {
+		for _, m := range matches {
+			replies = append(replies, ReworkItem{m[1], m[2]})
+		}
+	} else {
+		summary, err = renderRework(summary, replies, "- [x] ", " ")
+		if err != nil {
+			return "", "", err
+		}
+	}
+	items := map[string]string{}
+	for _, r := range replies {
+		hash := evidenceKey(r.Text)
+		if !pending[r.ID] || strings.TrimSpace(r.Text) == "" || strings.TrimSpace(r.Text) == "处理结果和新证据" || used[hash] {
+			return "", "", invalidf("请核对返工编号和新证据，回应无效或重复：%s", r.ID)
+		}
+		delete(pending, r.ID)
+		items[r.ID] = hash
+	}
+	if len(pending) > 0 {
+		return "", "", invalidf("请逐项补充处理结果和新证据，缺少：%s", strings.Join(slices.Sorted(maps.Keys(pending)), "、"))
+	}
+	marked, err := markRework(ext, "accepted", items)
+	return summary, marked, err
+}
+
+// markRework 保留桌面标记、测试检查点等其他扩展，避免覆盖既有审批信息。
+func markRework(ext, state string, items map[string]string) (string, error) {
 	fields := map[string]json.RawMessage{}
 	if ext != "" {
 		if err := json.Unmarshal([]byte(ext), &fields); err != nil {
 			return "", err
 		}
 	}
-	value, err := json.Marshal(state)
+	raw, err := json.Marshal(items)
 	if err != nil {
 		return "", err
 	}
-	fields["rework_state"] = value
+	fields["rework_state"] = json.RawMessage(`"` + state + `"`)
+	fields["rework_items"] = raw
 	data, err := json.Marshal(fields)
 	if err != nil {
 		return "", err
@@ -82,19 +143,75 @@ func markRework(ext, state string) (string, error) {
 	return string(data), checkCommentExt(string(data))
 }
 
-// markReviewBlockers 只为持有者在审查列发布的阻塞项做标记，避免误读研发计划和普通示例。
-func (u *unit) markReviewBlockers(ctx context.Context, card *Card, body, ext string) (string, error) {
-	if !strings.Contains(body, "阻塞") || !blockerLine.MatchString(reworkText(body)) {
-		return ext, nil
+// renderRework 校验结构化输入并生成兼容旧客户端的可见清单，保留交付证据所在段落。
+func renderRework(body string, items []ReworkItem, prefix, sep string) (string, error) {
+	if len(items) == 0 || len(items) > maxReworkItems {
+		return "", invalidf("请提供 1 到 %d 条返工项", maxReworkItems)
+	}
+	var lines strings.Builder
+	for _, r := range items {
+		if strings.TrimSpace(r.Text) == "" {
+			return "", invalidf("返工内容不能为空")
+		}
+		if !reworkID.MatchString(r.ID) {
+			return "", invalidf("返工编号应为 R1-01 这样的格式")
+		}
+		if err := checkLine("返工内容", r.Text, 1, maxReworkText); err != nil {
+			return "", err
+		}
+		lines.WriteString(prefix + r.ID + sep + strings.TrimSpace(r.Text) + "\n")
+	}
+	const marker = "<!-- slate-delivery:evidence -->"
+	if before, after, ok := strings.Cut(body, marker); ok && prefix == "- [x] " {
+		body = before + marker + "\n" + lines.String() + after
+	} else {
+		body = strings.TrimSpace(body + "\n\n" + lines.String())
+	}
+	return body, checkText("评论内容", body, 1, maxCommentLen)
+}
+
+// markReviewBlockers 只给有效审查持有者发布的问题打标。旧格式接受中英文标点，疑似错误时列出编号。
+func (u *unit) markReviewBlockers(ctx context.Context, card *Card, body, ext string, blockers []ReworkItem) (string, string, error) {
+	matches := suspectBlocker.FindAllStringSubmatch(reworkText(body), -1)
+	if blockers == nil && len(matches) == 0 {
+		return body, ext, nil
 	}
 	cols, err := u.column.ListByBoard(ctx, card.BoardID)
 	if err != nil {
-		return "", wrapDB("核对审查列", err)
+		return "", "", wrapDB("核对审查列", err)
 	}
 	if !deliveryReviewColumn(columnByID(cols, card.ColumnID), cols) {
-		return ext, nil
+		if blockers != nil {
+			return "", "", invalidf("只有审查列可提交结构化阻塞项")
+		}
+		return body, ext, nil
 	}
-	return markRework(ext, "blocked")
+	if blockers != nil && len(matches) > 0 {
+		return "", "", invalidf("请勿同时在正文和 blockers 中列出阻塞项")
+	}
+	if blockers == nil {
+		for _, m := range matches {
+			text := strings.TrimLeft(m[2], " \t。:：，,.；;、")
+			if !reworkID.MatchString(m[1]) || text == m[2] || strings.TrimSpace(text) == "" {
+				return "", "", invalidf("阻塞项格式错误，请使用 - [ ] R1-01 阻塞 问题描述")
+			}
+			blockers = append(blockers, ReworkItem{m[1], text})
+		}
+	} else {
+		body, err = renderRework(body, blockers, "- [ ] ", " 阻塞 ")
+		if err != nil {
+			return "", "", err
+		}
+	}
+	items := map[string]string{}
+	for _, r := range blockers {
+		if _, ok := items[r.ID]; ok {
+			return "", "", invalidf("阻塞编号重复：%s", r.ID)
+		}
+		items[r.ID] = ""
+	}
+	marked, err := markRework(ext, "blocked", items)
+	return body, marked, err
 }
 
 // reworkText 线性跳过 Markdown 围栏内的示例，防止把示例当作正式问题或回复。

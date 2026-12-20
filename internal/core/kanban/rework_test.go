@@ -49,3 +49,30 @@ func TestReworkReplies(t *testing.T) {
 		}
 	}
 }
+
+// TestBlockerPunctuation 确认审查常用标点不能绕过交接门禁，普通描述和代码示例不参与校验。
+func TestBlockerPunctuation(t *testing.T) {
+	ctx := t.Context()
+	e := newClaimEnv(t)
+	c := e.card(t, colReview, "格式")
+	if _, err := e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"- [ ] R1-1 阻塞 错误", "- [ ] R1-01 阻塞。", "- [ ] R1-01 阻塞错误", "- [ ] R1-01 阻塞 A\n- [ ] R1-01 阻塞 B"} {
+		if _, err := e.core.AddComment(ctx, testAgent, c.ID, s); err == nil {
+			t.Fatalf("错误未提示 %s", s)
+		}
+	}
+	for _, s := range []string{"- [ ] 普通阻塞", "- [ ] R1-01 检查阻塞问题", "~~~\n- [ ] R1-1 阻塞 错误\n~~~"} {
+		r, err := e.core.AddComment(ctx, testAgent, c.ID, s)
+		if err != nil || r.Comment.Ext != "" {
+			t.Fatalf("误判 %s %v", s, err)
+		}
+	}
+	for _, sep := range []string{"。", "：", ":", "，", " ", ". "} {
+		r, err := e.core.AddComment(ctx, testAgent, c.ID, "- [ ] R1-01 阻塞"+sep+"保存失败")
+		if err != nil || !strings.Contains(r.Comment.Ext, "blocked") {
+			t.Fatalf("遗漏 %q %v", sep, err)
+		}
+	}
+}

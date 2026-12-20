@@ -69,6 +69,9 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 		return invalidf("请在交付中通过或退回")
 	}
 	checkReplies := actor.IsAgent() && !to.IsDone && from.ID != to.ID && !in.NoCode && len(in.MergedCommits) == 0
+	if in.Replies != nil && !checkReplies {
+		return invalidf("仅研发交审时可提交返工回应")
+	}
 	if in.HumanDigest != "" || checkReplies {
 		comments, err := u.comment.ListByCard(ctx, card.ID)
 		if err != nil {
@@ -78,7 +81,7 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 			return ErrCardVersionConflict
 		}
 		if checkReplies {
-			ext, err = checkRework(comments, summary, ext)
+			summary, ext, err = checkRework(comments, summary, ext, in.Replies)
 			if err != nil {
 				return err
 			}

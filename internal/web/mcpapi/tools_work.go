@@ -44,6 +44,8 @@ type claimCardIn struct {
 
 // finishCardIn 是 finish_card 的入参。
 type finishCardIn struct {
+	Replies []kanban.ReworkItem `json:"replies,omitempty" jsonschema:"逐项回应本轮阻塞，提供编号、处理结果和新证据，不重复写入正文"`
+
 	Compact       bool     `json:"compact,omitempty"`
 	NoCode        bool     `json:"no_code,omitempty" jsonschema:"无分支报告经测试工程师审查后交付"`
 	HumanDigest   string   `json:"human_digest,omitempty" jsonschema:"最近一次读取的用户指令摘要，变化时拒绝交接"`
@@ -60,6 +62,8 @@ type finishCardIn struct {
 
 // commentCardIn 是 comment_card 的入参。
 type commentCardIn struct {
+	Blockers []kanban.ReworkItem `json:"blockers,omitempty" jsonschema:"审查持有人逐项列出需要返工的问题，不重复写入正文"`
+
 	Compact bool   `json:"compact,omitempty"`
 	CardID  int64  `json:"card_id" jsonschema:"任务编号，是数字 id，不是 SLATE-12 这样的 key"`
 	Body    string `json:"body" jsonschema:"评论正文，1 到 20000 字；引用同板任务写 #数字（如 #86），网页上可悬浮和点击；引用评论写 评论 ID 加数字（如 评论 ID 801），跨卡引用写 任务卡 #86 下的评论 ID 801；评论只能新增，不能修改"`
@@ -273,7 +277,7 @@ func (a API) releaseCard(ctx context.Context, actor kanban.Actor, in cardIn) (an
 
 // finishCard 完成交接，返回交接后的任务摘要（带着新的所在列），不回显评论和描述。
 func (a API) finishCard(ctx context.Context, actor kanban.Actor, in finishCardIn) (any, error) {
-	detail, err := a.core.FinishCard(ctx, actor, in.CardID, kanban.FinishCardInput{NoCode: in.NoCode,
+	detail, err := a.core.FinishCard(ctx, actor, in.CardID, kanban.FinishCardInput{NoCode: in.NoCode, Replies: in.Replies,
 		Summary: in.Summary, Branch: in.Branch, URL: in.URL, ColumnID: in.ColumnID,
 		BeforeID: in.BeforeID, AfterID: in.AfterID, Top: true,
 		HumanDigest: in.HumanDigest, MergedCommits: in.MergedCommits, Version: in.Version,
@@ -289,7 +293,7 @@ func (a API) finishCard(ctx context.Context, actor kanban.Actor, in finishCardIn
 
 // commentCard 写一条评论，返回写下的评论。
 func (a API) commentCard(ctx context.Context, actor kanban.Actor, in commentCardIn) (any, error) {
-	written, err := a.core.AddComment(ctx, actor, in.CardID, in.Body)
+	written, err := a.core.AddReviewComment(ctx, actor, in.CardID, in.Body, in.Blockers)
 	if err != nil {
 		return nil, err
 	}
