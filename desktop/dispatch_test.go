@@ -2015,7 +2015,7 @@ func TestDispatchValidationPlan(t *testing.T) {
 	for _, review := range []bool{false, true} {
 		for _, planning := range []bool{false, true} {
 			prompt := dispatchPrompt(dispatchJob{review: review}, card, "", "", planning, "English")
-			for _, rule := range []string{"shared paths", "stable final revision", "equivalent in-flight", "tested binary", "baseline", "first confirmed blocker", "independent verification"} {
+			for _, rule := range []string{"actual caller", "final outcome", "time boundaries", "never defer", "shared paths", "stable final revision", "equivalent in-flight", "tested binary", "baseline", "first confirmed blocker", "independent verification"} {
 				if !strings.Contains(prompt, rule) {
 					t.Errorf("review=%t planning=%t missing %q", review, planning, rule)
 				}

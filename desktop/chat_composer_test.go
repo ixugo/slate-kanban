@@ -84,7 +84,7 @@ func TestChatTaskBatch(t *testing.T) {
 	if !strings.Contains(prompt, "实际使用可用的只读工具") || !strings.Contains(prompt, "独立验收") || strings.Contains(prompt, "一次只创建一张") {
 		t.Fatal("missing task planning rules")
 	}
-	for _, rule := range []string{"最小可用链路", "数据正确性", "直接依赖", "联验", "不按技术层"} {
+	for _, rule := range []string{"真实调用方", "最终结果", "时间边界", "不可延期", "最小可用链路", "数据正确性", "直接依赖", "联验", "不按技术层"} {
 		if !strings.Contains(prompt, rule) {
 			t.Errorf("建卡提示缺少 %q", rule)
 		}

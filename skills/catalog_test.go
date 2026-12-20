@@ -9,7 +9,7 @@ import (
 func TestValidationPlan(t *testing.T) {
 	for _, name := range []string{DevelopmentName, ReviewName} {
 		doc, ok := Builtin(name)
-		for _, rule := range []string{"共改路径", "18 组", "最终提交稳定", "被测进程", "横向检查", "基线已有", "首个确认阻塞", "独立复验"} {
+		for _, rule := range []string{"共改路径", "真实调用方", "最终结果", "时间边界", "不可延期", "最终提交稳定", "被测进程", "横向检查", "基线已有", "首个确认阻塞", "独立复验"} {
 			if !ok || !strings.Contains(doc.Body, rule) || !strings.Contains(SlateKanban(), rule) {
 				t.Errorf("%s 缺少验证规则 %q", name, rule)
 			}
@@ -38,9 +38,9 @@ func TestRegressionGuidanceOnlyInReview(t *testing.T) {
 // TestReviewAndDependencyRules 检查各入口实际下发的规则，防止按需加载时漏掉关键步骤。
 func TestReviewAndDependencyRules(t *testing.T) {
 	for name, rules := range map[string][]string{
-		CoreName:        {"互不相关的功能必须分卡", "最小可用链路", "数据正确性", "直接依赖", "联验", "不按技术层", "waits_on", "漏填"},
+		CoreName:        {"真实调用方", "最终结果", "时间边界", "不可延期", "互不相关的功能必须分卡", "最小可用链路", "数据正确性", "直接依赖", "联验", "不按技术层", "waits_on", "漏填"},
 		WatchName:       {"dependencies", "漏填"},
-		WritingName:     {"互不相关的功能必须分卡", "最小可用链路", "数据正确性", "直接依赖", "联验", "不按技术层", "waits_on", "数字 ID"},
+		WritingName:     {"真实调用方", "最终结果", "时间边界", "不可延期", "互不相关的功能必须分卡", "最小可用链路", "数据正确性", "直接依赖", "联验", "不按技术层", "waits_on", "数字 ID"},
 		DevelopmentName: {"修复前", "人工退回", "- [x] R1-01"},
 		ReviewName:      {"先 Squash，再 Rebase", "先复验", "人工退回", "真实操作", "- [ ] R1-01 阻塞", "待确认"},
 	} {
