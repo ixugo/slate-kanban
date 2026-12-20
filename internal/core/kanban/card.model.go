@@ -13,7 +13,8 @@ import "time"
 //
 // 时间字段用指针，nil 表示还没有发生，序列化成 JSON 的 null。
 type Card struct {
-	DeliveryScope *DeliveryScope `gorm:"column:delivery_scope;type:text;serializer:json" json:"delivery_scope,omitempty"`
+	// GORM 的 JSON 序列化器识别带空格的 NOT NULL，未设置范围时写入空串，读出仍为 nil。
+	DeliveryScope *DeliveryScope `gorm:"column:delivery_scope;type:text;serializer:json;not null;default:''" json:"delivery_scope,omitempty"`
 
 	ID                int64      `gorm:"primaryKey" json:"id"`
 	BoardID           int64      `gorm:"column:board_id;notNull;default:0;index:idx_cards_board_column_pos,priority:1;index:idx_cards_board_archive,priority:1;comment:所属看板" json:"board_id"`

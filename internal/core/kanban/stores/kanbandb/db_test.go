@@ -1,6 +1,8 @@
 package kanbandb_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -187,7 +189,23 @@ func TestLegacyHumanReviewMigration(t *testing.T) {
 	})
 }
 
-// TestDeliveryScopeUpgrade 在隔离库模拟旧表，升级后旧记录保持未知，新范围可正常回读。
+// assertNoDeliveryScope 检查数据库不用 NULL，且旧卡和清空后的卡片都不向客户端传递范围。
+func assertNoDeliveryScope(t *testing.T, raw *gorm.DB, card *kanban.Card) {
+	t.Helper()
+	var saved string
+	if err := raw.Raw("SELECT delivery_scope FROM cards WHERE id = ?", card.ID).Row().Scan(&saved); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved != "" || card.DeliveryScope != nil || bytes.Contains(data, []byte(`"delivery_scope":`)) {
+		t.Fatalf("交付范围应未设置，实际存储 %q，接口 %s", saved, data)
+	}
+}
+
+// TestDeliveryScopeUpgrade 在隔离库检查无范围的旧卡升级、写入和清空，防止升级丢值或泄露空对象。
 func TestDeliveryScopeUpgrade(t *testing.T) {
 	kanbantest.ForEachRawBackend(t, func(t *testing.T, raw *gorm.DB) {
 		db := kanbandb.NewDB(raw).AutoMigrate(true)
@@ -195,6 +213,7 @@ func TestDeliveryScopeUpgrade(t *testing.T) {
 		if err := db.Card().Create(t.Context(), card); err != nil {
 			t.Fatal(err)
 		}
+		assertNoDeliveryScope(t, raw, card)
 		if err := raw.Migrator().DropColumn(&kanban.Card{}, "DeliveryScope"); err != nil {
 			t.Fatal(err)
 		}
@@ -206,6 +225,7 @@ func TestDeliveryScopeUpgrade(t *testing.T) {
 		if err != nil || old.Title != card.Title || old.DeliveryScope != nil {
 			t.Fatal(old, err)
 		}
+		assertNoDeliveryScope(t, raw, old)
 		old.DeliveryScope = &kanban.DeliveryScope{Kind: "prototype"}
 		if err := db.Card().Save(t.Context(), old); err != nil {
 			t.Fatal(err)
@@ -215,5 +235,14 @@ func TestDeliveryScopeUpgrade(t *testing.T) {
 		if err != nil || got.DeliveryScope == nil || got.DeliveryScope.Kind != "prototype" {
 			t.Fatal(got, err)
 		}
+		got.DeliveryScope = nil
+		if err := db.Card().Save(t.Context(), got); err != nil {
+			t.Fatal(err)
+		}
+		got, err = db.Card().GetByID(t.Context(), card.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertNoDeliveryScope(t, raw, got)
 	})
 }
