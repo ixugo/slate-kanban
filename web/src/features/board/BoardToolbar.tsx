@@ -2,7 +2,7 @@ import { GitGraphButton } from '@/features/git/GitGraphButton'
 // 看板页顶栏：名称、搜索与筛选、活动、归档、实时状态。
 
 import type { RefObject } from 'react'
-import { ActivityIcon, ArchiveIcon, EllipsisIcon, LayoutGridIcon, ListIcon, MessageSquarePlusIcon, XIcon } from 'lucide-react'
+import { ActivityIcon, ArchiveIcon, ClipboardCheckIcon, EllipsisIcon, LayoutGridIcon, ListIcon, MessageSquarePlusIcon, XIcon } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { windowTitlebar } from '@/app/windowDrag'
 import { useDesktopChat } from '@/lib/useDesktopChat'
@@ -38,6 +38,7 @@ interface BoardToolbarProps {
   viewMode: BoardViewMode
   onViewModeChange: (mode: BoardViewMode) => void
   onActivityOpen: () => void
+  onOverviewOpen: () => void
   onArchiveOpen: () => void
 }
 
@@ -63,6 +64,7 @@ export function BoardToolbar({
   viewMode,
   onViewModeChange,
   onActivityOpen,
+  onOverviewOpen,
   onArchiveOpen,
 }: BoardToolbarProps) {
   const { t } = useTranslation()
@@ -153,6 +155,10 @@ export function BoardToolbar({
                     <DropdownMenu.Item className={menuItemClass} onSelect={onArchiveOpen}>
                       <ArchiveIcon aria-hidden />
                       {t('card.archive.title')}
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item className={menuItemClass} onSelect={onOverviewOpen}>
+                      <ClipboardCheckIcon aria-hidden />
+                      {t('overview.title')}
                     </DropdownMenu.Item>
                   </DropdownMenu.Content>
                 </DropdownMenu.Portal>

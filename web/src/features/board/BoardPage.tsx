@@ -33,6 +33,7 @@ const NO_TAGS: Tag[] = []
 
 const QuickChat = lazy(() => import('../chat/ChatPage'))
 const CardDialog = lazy(() => import('@/features/card/CardDialog'))
+const AcceptanceOverview = lazy(() => import('./AcceptanceOverview'))
 const ActivityDrawer = lazy(() => import('@/features/activity/ActivityDrawer'))
 const ArchiveDrawer = lazy(() => import('@/features/card/ArchiveDrawer'))
 const ListView = lazy(() => import('./ListView'))
@@ -67,6 +68,7 @@ export default function BoardPage() {
   const [addColumnId, setAddColumnId] = useState<number | null>(null)
   const [listAddOpen, setListAddOpen] = useState(false)
   // 活动抽屉：第一次打开时才加载代码（loaded），之后开关只改 open，关闭动画才播得完
+  const [overview, setOverview] = useState(false)
   const [archive, setArchive] = useState({ open: false, loaded: false })
   const [activity, setActivity] = useState({ open: false, loaded: false })
   const { mode: viewMode, setMode: setViewMode } = useBoardViewMode(boardId ?? 0)
@@ -203,6 +205,7 @@ export default function BoardPage() {
           viewMode={viewMode}
           onViewModeChange={setViewMode}
           onActivityOpen={() => setActivity({ open: true, loaded: true })}
+          onOverviewOpen={() => setOverview(true)}
           onArchiveOpen={() => setArchive({ open: true, loaded: true })}
         />
         <div className="relative flex min-h-0 flex-1 flex-col">
@@ -266,6 +269,11 @@ export default function BoardPage() {
         <Suspense fallback={null}>
           <CardDialog reviewOnly={reviewOnly} boardId={boardId} visibleIds={visibleIds} />
         </Suspense>
+        {overview && (
+          <Suspense fallback={null}>
+            <AcceptanceOverview cards={snapshot.cards} open={overview} onOpenChange={setOverview} />
+          </Suspense>
+        )}
         {archive.loaded && (
           <Suspense fallback={null}>
             <ArchiveDrawer boardId={boardId} open={archive.open} onOpenChange={(open) => setArchive({ open, loaded: true })} />

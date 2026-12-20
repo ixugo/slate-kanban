@@ -491,7 +491,19 @@ test('delivery scope and follow-up navigation', async ({ page, request }) => {
   expect(result.ok(), await result.text()).toBeTruthy()
   const follow = await request.post(endpoint, { data: { title: 'Offline sync', delivery_scope: { follow_up_of: [origin.id] } } })
   expect(follow.ok(), await follow.text()).toBeTruthy()
-  await page.goto(`/b/${boardId}?card=${origin.id}`)
+  // 隔离在线版本提示，避免更新弹窗抢占验收抽屉和卡片的焦点。
+  await page.route('**/api/v1/update*', route => route.fulfill({ json: { has_update: false } }))
+  // 从未筛选的项目概览进入原卡，确认未验项有可定位的归属。
+  await page.goto(`/b/${boardId}`)
+  await page.getByRole('button', { name: en.common.more, exact: true }).first().click()
+  await page.getByRole('menuitem', { name: en.overview.title }).click()
+  const overview = page.getByRole('dialog', { name: en.overview.title })
+  await expect(overview.getByText('Offline synchronization · Client team')).toBeVisible()
+  await expect(overview.getByRole('link', { name: /Offline sync$/ })).toBeVisible()
+  // 等抽屉滑入完成，避免指针在运动中落到下层看板。
+  await overview.evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)))
+  await overview.getByRole('link', { name: /Save draft/ }).click()
+  await expect(page).toHaveURL(new RegExp('card=' + origin.id + '$'))
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByText(en.scope.limited)).toBeVisible()
   await expect(dialog.getByText('Client team')).toBeVisible()
