@@ -230,6 +230,17 @@ export const en = {
     ready: 'Eligible',
     empty: 'No tasks in queue',
   },
+  returns: {
+    title: 'Review returns',
+    window: 'Active tasks in the latest 500 column moves. One return per round.',
+    defect: 'Business defect',
+    correction: 'Documentation correction',
+    merge: 'Merge adaptation',
+    waiting: 'Awaiting verification',
+    other: 'Other',
+    unknown: 'Unclassified',
+    error: 'Could not load review returns',
+  },
   overview: {
     title: 'Acceptance overview',
     description: 'All active board tasks, regardless of filters. Human review counts delivered tasks only.',

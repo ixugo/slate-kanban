@@ -3,6 +3,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { useTranslation } from '@/i18n/react'
 import type { CardView } from '@/lib/api/types'
 
+import { ReviewReturns } from './ReviewReturns'
 import { summarize } from './acceptanceStats'
 
 // 按稳定的展示顺序列出交付范围和历史未知项。
@@ -48,6 +49,7 @@ export default function AcceptanceOverview({ cards, open, onOpenChange }: {
               </p> : !s.checks && <p className="text-muted-foreground">{t('overview.clear')}</p>}
             <Tasks cards={s.risks} close={close} />
           </section>
+          {open && <ReviewReturns cards={cards} close={close} />}
           {!!s.open.length && <section className="border-t pt-4">
             <h3 className="mb-2 font-semibold">{t('overview.open')} · {s.open.length}</h3>
             <Tasks cards={s.open} close={close} />

@@ -73,6 +73,9 @@ func (u *unit) moveCard(ctx context.Context, actor Actor, card *Card, in MoveCar
 	if err != nil {
 		return err
 	}
+	if err := u.validateReturn(ctx, actor, card, from, to, in); err != nil {
+		return err
+	}
 	if keepClaim && (from.NextColumnID != to.ID || to.IsDone || from.HumanGate || to.HumanGate) {
 		return ErrInvalidInput
 	}
@@ -117,7 +120,7 @@ func (u *unit) moveCard(ctx context.Context, actor Actor, card *Card, in MoveCar
 		}
 	}
 	card.ColumnID, card.Position = to.ID, pos
-	return u.commitMove(ctx, actor, card, from, to)
+	return u.commitMove(ctx, actor, card, from, to, in)
 }
 
 // resolveMove 读出看板的列，返回任务当前所在的列和移动的目标列。
@@ -185,13 +188,20 @@ func (u *unit) reorderCard(ctx context.Context, actor Actor, card *Card, pos flo
 // commitMove 在任务的新列和位置已经写到内存里之后收尾：先追加 card.moved 事件，
 // 再触发离开原列和进入新列的规则，最后保存一次任务，规则对任务的改动和换列一起落库。
 // 手动移动和完成交接都走这里，换列的收尾只有这一处，所以规则对谁的操作都一样生效。
-func (u *unit) commitMove(ctx context.Context, actor Actor, card *Card, from, to *Column) error {
+func (u *unit) commitMove(ctx context.Context, actor Actor, card *Card, from, to *Column, in MoveCardInput) error {
 	if from.ID != to.ID {
 		card.AutoClaimAfter = 0
 	}
+	payload := movedPayload(from, to)
+	if in.ReturnReason != "" {
+		payload["return_reason"] = in.ReturnReason
+	}
+	if in.Correction != nil {
+		payload["correction"] = in.Correction
+	}
 	err := u.emit(ctx, actor, newEvent{
 		BoardID: card.BoardID, CardID: card.ID, Type: EventCardMoved,
-		Payload: cardPayload(card, movedPayload(from, to)),
+		Payload: cardPayload(card, payload),
 	})
 	if err != nil {
 		return err

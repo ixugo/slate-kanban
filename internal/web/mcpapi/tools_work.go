@@ -129,6 +129,7 @@ type updateCardAdminIn struct {
 
 // moveCardIn 是 move_card 的入参。
 type moveCardIn struct {
+	ReturnReason string `json:"return_reason,omitempty" jsonschema:"审查退回原因 defect、correction、merge、waiting 或 other"`
 	contextCursor
 	Compact  bool   `json:"compact,omitempty"`
 	Version  *int64 `json:"version,omitempty"`
@@ -398,7 +399,11 @@ func (a API) moveCard(ctx context.Context, actor kanban.Actor, in moveCardIn) (a
 	if in.Keep != 0 && in.Version == nil {
 		return nil, kanban.ErrInvalidInput
 	}
-	card, err := a.core.MoveCard(ctx, actor, in.CardID, kanban.MoveCardInput{ExpectedVersion: in.Version, KeepClaimForEngineerID: in.Keep,
+	var proof *kanban.CorrectionProof
+	if in.ReturnReason == "correction" && a.local.Correction != nil {
+		proof = a.local.Correction(ctx, actor, in.CardID)
+	}
+	card, err := a.core.MoveCard(ctx, actor, in.CardID, kanban.MoveCardInput{ReturnReason: in.ReturnReason, Correction: proof, ExpectedVersion: in.Version, KeepClaimForEngineerID: in.Keep,
 		ColumnID: in.ColumnID, BeforeID: in.BeforeID, AfterID: in.AfterID, Top: true,
 	})
 	if err != nil {

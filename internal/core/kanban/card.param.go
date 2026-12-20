@@ -77,9 +77,11 @@ type UpdateCardInput struct {
 // MoveCardInput 是移动任务的入参。ColumnID 为 0 表示留在当前列（只调整顺序）。
 // BeforeID 和 AfterID 最多填一个：放到那个任务的前面或后面；都不填就放到目标列的末尾。
 type MoveCardInput struct {
-	ColumnID int64 `json:"column_id"`
-	BeforeID int64 `json:"before_id"`
-	AfterID  int64 `json:"after_id"`
+	ReturnReason string           `json:"return_reason,omitempty"`
+	Correction   *CorrectionProof `json:"-" form:"-"`
+	ColumnID     int64            `json:"column_id"`
+	BeforeID     int64            `json:"before_id"`
+	AfterID      int64            `json:"after_id"`
 	// Top 为真且没有指定 BeforeID、AfterID 时放到目标列最顶部，否则放到列尾；只由 MCP 设置，不出现在 REST 的请求体里。
 	Top bool `json:"-"`
 	// 桌面从待办移入研发列时，只有持有指定工程师的有效租约且版本一致才移动。

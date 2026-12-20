@@ -48,7 +48,7 @@ func TestPreflightCard(t *testing.T) {
 	if mergeTestGit(t, b.ProjectPath, "rev-parse", "HEAD") != target || mergeTestGit(t, dir, "rev-parse", "HEAD") != head {
 		t.Fatal("changed refs")
 	}
-	if prompt := reviewPreflight(t.Context(), b.ProjectPath, held, head); !strings.Contains(prompt, target) || !strings.Contains(prompt, "shared") {
+	if prompt := reviewPreflight(t.Context(), b.ProjectPath, held, head, core); !strings.Contains(prompt, target) || !strings.Contains(prompt, "shared") {
 		t.Fatal(prompt)
 	}
 }

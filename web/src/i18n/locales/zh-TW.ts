@@ -227,6 +227,17 @@ export const zhTW: Messages = {
     ready: '可領取',
     empty: '佇列中沒有任務',
   },
+  returns: {
+    title: '審核退回',
+    window: '統計最近 500 次移欄中的在板任務，每輪退回計一次。',
+    defect: '業務缺陷',
+    correction: '補正',
+    merge: '合併調整',
+    waiting: '待補驗',
+    other: '其他',
+    unknown: '未分類',
+    error: '無法讀取退回紀錄',
+  },
   overview: {
     title: '驗收概覽',
     description: '包含本看板所有未封存任務，不受篩選影響。人工驗收只統計已交付任務。',

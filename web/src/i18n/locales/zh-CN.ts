@@ -227,6 +227,17 @@ export const zhCN: Messages = {
     ready: '可领取',
     empty: '队列中没有任务',
   },
+  returns: {
+    title: '审核退回',
+    window: '统计最近 500 次移列中的在板任务，每轮退回计一次。',
+    defect: '业务缺陷',
+    correction: '补正',
+    merge: '合并适配',
+    waiting: '待补验',
+    other: '其他',
+    unknown: '未分类',
+    error: '无法读取退回记录',
+  },
   overview: {
     title: '验收概览',
     description: '包含本看板所有未归档任务，不受筛选影响。人工验收只统计已交付任务。',

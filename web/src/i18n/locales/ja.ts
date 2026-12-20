@@ -227,6 +227,17 @@ export const ja: Messages = {
     ready: '取得可能',
     empty: '待機中のタスクはありません',
   },
+  returns: {
+    title: 'レビュー差し戻し',
+    window: '直近 500 回の列移動のうち、ボード上のタスクの差し戻しを各回 1 件として集計します。',
+    defect: '機能不具合',
+    correction: '文書の修正',
+    merge: 'マージ調整',
+    waiting: '追加検証待ち',
+    other: 'その他',
+    unknown: '未分類',
+    error: '差し戻しを読み込めません',
+  },
   overview: {
     title: '検収の概要',
     description: 'フィルターに関係なく、アーカイブされていない全タスクを表示します。人による検収の対象は納品済みタスクのみです。',

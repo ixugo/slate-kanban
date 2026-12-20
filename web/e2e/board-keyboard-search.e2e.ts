@@ -621,3 +621,25 @@ test('missing delivery scope remains unknown', async ({ page, request }, testInf
     await dialog.screenshot({ animations: 'disabled', path: testInfo.outputPath(full ? 'partial.png' : 'missing.png') })
   }
 })
+
+// 退回按实际移列计数，查看分类后可以直接打开原卡。
+test('review returns by round', async ({ page, request }, info) => {
+  const { boardId } = await seedBoard(request)
+  const board = await (await request.get(`/api/v1/boards/${boardId}`)).json() as BoardDetail
+  const active = board.columns.filter(c => !c.is_done)
+  const card = await (await request.post(`/api/v1/boards/${boardId}/cards`, { data: { title: 'Check draft', column_id: active.at(-1)!.id } })).json()
+  const move = await request.post(`/api/v1/cards/${card.id}/move`, { data: { column_id: active.at(-2)!.id, return_reason: 'defect' } })
+  expect(move.ok(), await move.text()).toBeTruthy()
+  await page.route('**/api/v1/update*', route => route.fulfill({ json: { has_update: false } }))
+  await page.goto(`/b/${boardId}`)
+  await page.getByRole('button', { name: en.common.more, exact: true }).first().click()
+  await page.getByRole('menuitem', { name: en.overview.title }).click()
+  const panel = page.getByRole('dialog', { name: en.overview.title })
+  await panel.getByText('Business defect · 1').click()
+  const link = panel.getByRole('link', { name: /Check draft/ })
+  await expect(link).toBeVisible()
+  await panel.evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)))
+  await panel.screenshot({ path: info.outputPath('returns.png') })
+  await link.click()
+  await expect(page).toHaveURL(new RegExp('card=' + card.id + '$'))
+})

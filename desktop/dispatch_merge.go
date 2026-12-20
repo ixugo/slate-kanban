@@ -354,6 +354,6 @@ func (d *dispatchRun) returnConflictToDevelopment(ctx context.Context, job dispa
 	if _, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, body, markerExt(mergeConflictPrefix+tip+" -->")); err != nil {
 		return err
 	}
-	_, err = d.core.MoveCard(ctx, job.actor(), job.id, kanban.MoveCardInput{ColumnID: job.flow.dev, Top: true})
+	_, err = d.core.MoveCard(ctx, job.actor(), job.id, kanban.MoveCardInput{ColumnID: job.flow.dev, Top: true, ReturnReason: "merge"})
 	return err
 }

@@ -18,12 +18,13 @@ const preflightPathLimit = 10
 const preflightPathBytes = 4096
 
 type preflightReport struct {
-	Target    string   `json:"target_head"`
-	Head      string   `json:"task_head"`
-	Fork      string   `json:"merge_base"`
-	Advanced  bool     `json:"target_advanced"`
-	Shared    []string `json:"shared_paths"`
-	Truncated bool     `json:"truncated"`
+	CorrectionEvidence int64    `json:"correction_evidence,omitempty"`
+	Target             string   `json:"target_head"`
+	Head               string   `json:"task_head"`
+	Fork               string   `json:"merge_base"`
+	Advanced           bool     `json:"target_advanced"`
+	Shared             []string `json:"shared_paths"`
+	Truncated          bool     `json:"truncated"`
 }
 
 // preflightCard 只读登记仓库的本地分支，按同一组提交计算分叉点和共改文件。
@@ -92,7 +93,7 @@ func (p *preflightReport) sharedPaths(ctx context.Context, root string) error {
 }
 
 // reviewPreflight 为审查宿主补充最新快照，失败时提示复核，不能拿它代替发布检查。
-func reviewPreflight(ctx context.Context, project string, c *kanban.CardDetail, before string) string {
+func reviewPreflight(ctx context.Context, project string, c *kanban.CardDetail, before string, core dispatchCore) string {
 	if c.BaseSHA == "" || c.TargetBranch == "" {
 		return ""
 	}
@@ -100,6 +101,7 @@ func reviewPreflight(ctx context.Context, project string, c *kanban.CardDetail, 
 	if err != nil || report.Head != before {
 		return "\nPreflight unavailable or task head changed. Verify current refs before long tests."
 	}
+	report.CorrectionEvidence = correctionReview(ctx, core, project, c, report)
 	data, err := json.Marshal(report)
 	if err != nil {
 		return "\nPreflight report unavailable."

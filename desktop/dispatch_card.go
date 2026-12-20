@@ -231,7 +231,8 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	phase := "development"
 	session.requireScope = !job.review
 	if job.review {
-		prompt += reviewPreflight(ctx, job.project, card, before)
+		prompt += reviewPreflight(ctx, job.project, card, before, d.core)
+		prompt += "\nOn failed review, add a standalone line Slate return: defect or use correction, merge or other in place of defect. For correction, include numbered blockers and original verification evidence. Only when correction_evidence is present, check that prior comment ID independently, inspect the documentation delta and rerun affected checks instead of repeating unchanged business tests. If evidence is insufficient run full review. Always issue a fresh review."
 		phase = "review"
 	}
 	final, started, err := d.hostWithBackoff(ctx, job, workDir, prompt, false, session, card, phase)
@@ -269,11 +270,19 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 			}
 		}
 		if final.Outcome == "failed" {
-			if _, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, final.Summary, markerExt(completedReview)); err != nil {
+			review, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, final.Summary, markerExt(completedReview))
+			if err != nil {
 				return err
 			}
 			stopRenew()
-			_, err := d.core.MoveCard(ctx, job.actor(), job.id, kanban.MoveCardInput{ColumnID: job.flow.dev, Top: true})
+			move := kanban.MoveCardInput{ColumnID: job.flow.dev, Top: true, ReturnReason: returnKind(final.Summary)}
+			if move.ReturnReason == "correction" {
+				move.Correction = correctionEvidence(ctx, job.project, latest, review.ID)
+				if move.Correction != nil && move.Correction.Head != before {
+					move.Correction = nil
+				}
+			}
+			_, err = d.core.MoveCard(ctx, job.actor(), job.id, move)
 			return err
 		}
 		if final.Outcome == "passed" {
@@ -285,7 +294,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		// waiting：缺的验证要人来补，交给收件箱。
 		// 人处理完把任务放回审查列，桌面端会重新审查。
 		stopRenew()
-		_, err := d.core.MoveCard(ctx, job.actor(), job.id, kanban.MoveCardInput{ColumnID: job.flow.inbox})
+		_, err := d.core.MoveCard(ctx, job.actor(), job.id, kanban.MoveCardInput{ColumnID: job.flow.inbox, ReturnReason: "waiting"})
 		return err
 	}
 	if (final.Outcome != outcomeReady && final.Outcome != outcomeReported) || !validTaskItems(final.Items) {

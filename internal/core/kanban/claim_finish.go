@@ -269,7 +269,7 @@ func (u *unit) handOver(ctx context.Context, actor Actor, card *Card, from, to *
 	}
 	card.ClaimedBy, card.ClaimExpiresAt, card.ClaimEngineerID = "", nil, 0
 	card.ColumnID, card.Position = to.ID, pos
-	return u.commitMove(ctx, actor, card, from, to)
+	return u.commitMove(ctx, actor, card, from, to, MoveCardInput{})
 }
 
 // developmentToReview 优先使用明确配置的阶段；旧看板按内置模板列名判断，不能只看是否相邻。

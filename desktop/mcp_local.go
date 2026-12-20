@@ -15,6 +15,18 @@ import (
 func localAgentTools(core kanban.Core, logs *dispatchTranscripts, d *desktopDispatch) mcpapi.LocalTools {
 	checks := desktopChecks(core, logs, d)
 	return mcpapi.LocalTools{Verified: checks.verified,
+		// 只在本机读取提交，无法核对时退回普通复审。
+		Correction: func(ctx context.Context, actor kanban.Actor, id int64) *kanban.CorrectionProof {
+			c, err := core.GetCardDetail(ctx, id)
+			if err != nil || !c.ClaimActive || !actor.IsAgent() || c.ClaimedBy != actor.Name || len(c.Comments) == 0 {
+				return nil
+			}
+			b, err := core.GetBoard(ctx, c.BoardID)
+			if err != nil {
+				return nil
+			}
+			return correctionEvidence(ctx, b.ProjectPath, c, c.Comments[len(c.Comments)-1].ID)
+		},
 		// 仅允许有效持有者读取登记仓库，客户端不能指定磁盘路径。
 		Preflight: func(ctx context.Context, actor kanban.Actor, id int64) (any, error) {
 			c, err := core.GetCardDetail(ctx, id)
@@ -28,7 +40,11 @@ func localAgentTools(core kanban.Core, logs *dispatchTranscripts, d *desktopDisp
 			if err != nil {
 				return nil, err
 			}
-			return preflightCard(ctx, b.ProjectPath, c)
+			report, err := preflightCard(ctx, b.ProjectPath, c)
+			if err == nil {
+				report.CorrectionEvidence = correctionReview(ctx, core, b.ProjectPath, c, report)
+			}
+			return report, err
 		},
 		Terminal: func(ctx context.Context, actor kanban.Actor, id int64) (any, error) {
 			c, err := core.GetCardDetail(ctx, id)
