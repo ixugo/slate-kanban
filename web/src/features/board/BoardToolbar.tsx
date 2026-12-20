@@ -39,6 +39,7 @@ interface BoardToolbarProps {
   onViewModeChange: (mode: BoardViewMode) => void
   onActivityOpen: () => void
   onOverviewOpen: () => void
+  onDispatchOpen: () => void
   onArchiveOpen: () => void
 }
 
@@ -65,6 +66,7 @@ export function BoardToolbar({
   onViewModeChange,
   onActivityOpen,
   onOverviewOpen,
+  onDispatchOpen,
   onArchiveOpen,
 }: BoardToolbarProps) {
   const { t } = useTranslation()
@@ -155,6 +157,10 @@ export function BoardToolbar({
                     <DropdownMenu.Item className={menuItemClass} onSelect={onArchiveOpen}>
                       <ArchiveIcon aria-hidden />
                       {t('card.archive.title')}
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item className={menuItemClass} onSelect={onDispatchOpen}>
+                      <ActivityIcon aria-hidden />
+                      {t('dispatchPanel.title')}
                     </DropdownMenu.Item>
                     <DropdownMenu.Item className={menuItemClass} onSelect={onOverviewOpen}>
                       <ClipboardCheckIcon aria-hidden />

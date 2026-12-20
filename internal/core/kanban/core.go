@@ -33,6 +33,7 @@ type Storer interface {
 // Core 是看板领域的业务入口，是个很小的值类型，可以直接按值传递。
 // 人和 agent 共用它的全部方法，区别只在调用时传入的 Actor。
 type Core struct {
+	dispatch     *dispatchTracker
 	clockSession string // 区分服务重启前后无法核实的运行。
 	scheduler    *scheduler
 	store        Storer
@@ -60,7 +61,7 @@ func WithResources(resources, uploads ResourceStorer) Option {
 
 // NewCore 创建看板领域的业务入口，默认使用系统时钟。
 func NewCore(store Storer, opts ...Option) Core {
-	c := Core{clockSession: uuid.NewString(), store: store, now: time.Now, hub: NewHub(), keepEvents: eventKeep, pruneEvery: eventPruneEvery}
+	c := Core{dispatch: &dispatchTracker{boards: make(map[int64]dispatchPulse)}, clockSession: uuid.NewString(), store: store, now: time.Now, hub: NewHub(), keepEvents: eventKeep, pruneEvery: eventPruneEvery}
 	for _, opt := range opts {
 		opt(&c)
 	}

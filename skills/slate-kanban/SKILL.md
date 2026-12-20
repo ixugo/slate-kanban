@@ -48,6 +48,8 @@ description: 接入 Slate 看板替人干活的工作流程：确认看板和项
 
 ## 三、守候和领取
 
+工具支持时，仅实际调度者调用 dispatch_heartbeat(board_id) 报告心跳，工作中每分钟一次。守候时在 wait_for_updates 传 dispatching=true，等待期间由服务续报；旧工具不支持时省略该参数。查询 get_dispatch_status(board_id) 只读本板状态。心跳不代替续租，过期或未知不能作为接管任务的依据。
+
 领取后、移列或派发前，对照描述、最新评论和实际前置成果核对 waits_on 与 dependencies，确认没有漏填且全部 done。发现漏填、依赖缺失或前置成果不可用，停止本卡，按澄清流程说明缺少的任务、依据和恢复条件，请人补齐，不擅改已有依赖，不只释放后反复领取。
 
 同一会话首次完整读取 Slate Skill。使用 delta=true 获取 get_board、next_card 或 claim_card 的初始快照。首次领取直接使用结果，无需再 get_card。后续传同对象上次已应用的 context_cursor，按字段覆盖，null 清除，集合的 *_patch 按 upsert 替换并仅保留 ids 指定的顺序和成员，comments_added 按 ID 追加，comments 整体替换。reset=true 时丢弃旧对象。unchanged 时仍核验租约、列、权限与当前指令。工具上下文压缩、跨会话、身份变化、事件 truncated 或不能证明持有完整原文时，丢弃游标重取全量。skill_digest 变化才重新加载规则。
@@ -73,7 +75,7 @@ description: 接入 Slate 看板替人干活的工作流程：确认看板和项
   4. 这一轮领到的所有任务：研发任务各自建好 worktree，然后在同一次回复里把所有子 agent 一起派出
      （研发按第四节，角色提示词以这位工程师的 prompt 为底稿；审查按第五节），一个任务一个新的子 agent
   5. 刚派发了任务，回到 1；否则守候：
-     result = wait_for_updates(board_id, since=上一次的 cursor, timeout_seconds=按下表选择)
+     result = wait_for_updates(board_id, dispatching=true, since=上一次的 cursor, timeout_seconds=按下表选择)
      记下 result 里的 cursor；timed_out 为 true 只是超时，不是错误
      first 或 truncated 为 true：用 list_cards 重新了解现状
      处理这批事件（见下面），然后回到 1

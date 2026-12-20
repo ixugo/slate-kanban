@@ -95,6 +95,9 @@ var errDispatchTemplate = errors.New("desktop dispatch requires a development bo
 type dispatchCore interface {
 	StartTestRun(context.Context, kanban.Actor, kanban.StartTestInput) (kanban.TestRun, error)
 	FinishTestRun(context.Context, kanban.Actor, kanban.FinishTestInput) (kanban.TestRun, error)
+	DesktopPulse(int64, kanban.DispatchCapacity)
+	PauseDesktop(bool)
+	NoteDispatch(int64)
 	SaveAttachment(context.Context, kanban.Actor, int64, []byte) (*kanban.Attachment, error)
 	ListBoards(context.Context) ([]*kanban.Board, error)
 	ListEngineers(context.Context) ([]*kanban.Engineer, error)
@@ -264,6 +267,7 @@ func (d *dispatchRun) run(ctx context.Context) {
 	var waitingDev, waitingReview []dispatchWorkRequest
 	schedule.mu.Lock()
 	d.refresh(ctx, &schedule, &workers)
+	d.reportDispatch(&schedule)
 	schedule.mu.Unlock()
 	refreshEvery := cmp.Or(d.refreshEvery, dispatchRefreshInterval)
 	refreshTick := time.NewTicker(refreshEvery)
@@ -301,6 +305,7 @@ func (d *dispatchRun) run(ctx context.Context) {
 		for _, board := range schedule.boards {
 			fillDispatchBlocks(board.snapshot, schedule.blocked)
 		}
+		d.reportDispatch(&schedule)
 		schedule.mu.Unlock()
 		if applied != nil {
 			close(applied)
@@ -580,6 +585,9 @@ func (d *dispatchRun) tryAssign(ctx context.Context, boards []dispatchBoard, req
 	select {
 	case req.deliver <- job:
 		active[req.engineer.ID] = job.id
+		if d.core != nil {
+			d.core.NoteDispatch(job.boardID)
+		}
 		return true
 	case <-req.cancelled:
 		return true

@@ -530,3 +530,24 @@ test('evidence type selection', async ({ page, request }, testInfo) => {
   await expect(page.getByRole('radio', { checked: true })).toHaveText(/Backend/)
   await page.screenshot({ animations: 'disabled', path: testInfo.outputPath('evidence.png') })
 })
+
+// 真实空闲服务尚无心跳；检查独立的领取资格与列表跳转。
+test('dispatch status panel', async ({ page, request }, info) => {
+  const { boardId, colB } = await seedBoard(request)
+  const endpoint = `/api/v1/boards/${boardId}/cards`
+  const origin = await (await request.post(endpoint, { data: { title: 'Save draft', column_id: colB } })).json()
+  await request.post(endpoint, { data: { title: 'Review wording', column_id: colB, human_only: true } })
+  await request.post(endpoint, { data: { title: 'Notify team', column_id: colB, waits_on: [origin.id] } })
+  await page.route('**/api/v1/update*', route => route.fulfill({ json: { has_update: false } }))
+  await page.goto(`/b/${boardId}`)
+  await page.getByRole('button', { name: en.common.more, exact: true }).first().click()
+  await page.getByRole('menuitem', { name: en.dispatchPanel.title }).click()
+  const panel = page.getByRole('dialog', { name: en.dispatchPanel.title })
+  await expect(panel.getByText('1 / 3')).toBeVisible()
+  await expect(panel.getByText(en.dispatchPanel.human)).toBeVisible()
+  await expect(panel.getByText(en.dispatchPanel.waiting)).toBeVisible()
+  await panel.evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)))
+  await panel.screenshot({ path: info.outputPath('dispatch.png') })
+  await panel.getByRole('link', { name: /Save draft/ }).click()
+  await expect(page).toHaveURL(new RegExp('card=' + origin.id + '$'))
+})

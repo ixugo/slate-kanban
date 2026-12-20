@@ -276,6 +276,7 @@ func (c Core) DeleteBoard(ctx context.Context, actor Actor, id int64) error {
 		return nil
 	}
 	if err == nil {
+		c.forgetDispatch(id)
 		c.removeResourceDir(slug)
 	}
 	return err

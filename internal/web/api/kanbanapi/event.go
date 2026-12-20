@@ -16,6 +16,7 @@ const maxTimeoutSeconds = 50
 
 // eventRoutes 注册快照、事件、agent 拉取更新和实时流的路由。
 func (a API) eventRoutes(r gin.IRouter) {
+	r.GET("/boards/:board_id/dispatch-status", route(a.dispatchStatus))
 	r.GET("/boards/:board_id/snapshot", route(a.snapshot))
 	r.GET("/boards/:board_id/events", route(a.listEvents))
 	r.GET("/boards/:board_id/activity", route(a.activity))
@@ -56,6 +57,11 @@ type waitUpdatesInput struct {
 	boardPath
 	kanban.PullInput
 	TimeoutSeconds int `json:"timeout_seconds"`
+}
+
+// dispatchStatus 只返回本板调度状态，不执行派发。
+func (a API) dispatchStatus(ctx context.Context, _ kanban.Actor, in *boardPath) (*kanban.DispatchReport, error) {
+	return a.core.DispatchStatus(ctx, in.BoardID)
 }
 
 // snapshot 一次返回整块看板：看板、列、规则、全部任务和读取之前的最新事件序号。

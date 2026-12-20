@@ -64,6 +64,9 @@ func newDesktopDispatch(core dispatchCore, dir string, text func() desktopText) 
 		d.failure = "settings"
 	}
 	d.config = cfg
+	if d.core != nil && err == nil {
+		d.core.PauseDesktop(!cfg.Enabled)
+	}
 	if cfg.Enabled {
 		d.start(cfg)
 	}
@@ -199,6 +202,9 @@ func (d *desktopDispatch) applyConfig(cfg dispatchConfig) error {
 	}
 	if !cfg.Enabled {
 		d.stop()
+	}
+	if d.core != nil {
+		d.core.PauseDesktop(!cfg.Enabled)
 	}
 	d.mu.Lock()
 	d.config, d.failure = cfg, ""

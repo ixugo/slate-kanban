@@ -22,6 +22,7 @@ type pullIn struct {
 
 // waitIn 是 wait_for_updates 的入参：拉取的参数加一个最长等待时间。
 type waitIn struct {
+	Dispatching bool `json:"dispatching,omitempty" jsonschema:"仅实际守候调度时传 true，在阻塞等待期间保持 MCP 心跳"`
 	pullIn
 	TimeoutSeconds int `json:"timeout_seconds,omitempty" jsonschema:"最长等待秒数，默认 30，最多 3600；超时不是错误"`
 }
@@ -51,6 +52,12 @@ func (a API) waitForUpdates(ctx context.Context, actor kanban.Actor, in waitIn) 
 	timeout := time.Duration(min(max(in.TimeoutSeconds, -1), maxTimeoutSeconds)) * time.Second
 	bound, cancel := lifecycle.Bind(ctx)
 	defer cancel()
+	if in.Dispatching {
+		if err := a.core.DispatchHeartbeat(bound, actor, in.BoardID); err != nil {
+			return nil, err
+		}
+		go a.keepDispatchAlive(bound, actor, in.BoardID)
+	}
 	out, err := a.core.WaitUpdates(bound, actor, in.BoardID, kanban.WaitInput{
 		PullInput: kanban.PullInput{Since: in.Since, Limit: in.Limit}, Timeout: timeout,
 	})
