@@ -152,3 +152,63 @@ func TestUIReportedResult(t *testing.T) {
 		t.Fatal("实际结果涉及按钮但未附截图")
 	}
 }
+
+// TestNonVisualWords 验证自动判断在需求和实际结果中都不会把抽象概念当成界面。
+func TestNonVisualWords(t *testing.T) {
+	for _, title := range []string{"缩短时间窗口", "调整观察窗口", "后端组件配置", "CLI 输出样式", "调整批次间距", "无页面改动", "命令行输出窗口大小参数", "滑动窗口大小"} {
+		t.Run(title, func(t *testing.T) {
+			e := newClaimEnv(t)
+			c := e.card(t, colDoing, title)
+			if _, err := e.core.ClaimCard(t.Context(), testAgent, c.ID, kanban.ClaimCardInput{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.core.FinishCard(t.Context(), testAgent, c.ID, kanban.FinishCardInput{Summary: "<!-- slate-delivery:result -->\n" + title}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// TestEvidenceType 由人工指定证据，单靠标签或非界面分类不能免除真实界面变化的截图。
+func TestEvidenceType(t *testing.T) {
+	ctx := t.Context()
+	e := newImageEnv(t)
+	for _, k := range []string{"ui", "interaction", "mixed", "backend", "config", "cli", "docs", "auto"} {
+		c := e.card(t, colDoing, "验收")
+		if _, err := e.core.UpdateCard(ctx, testActor, c.ID, kanban.UpdateCardInput{EvidenceType: &k}); err != nil {
+			t.Fatal(err)
+		}
+		d, err := e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{})
+		if err != nil || d.EvidenceType != k {
+			t.Fatal(k, err)
+		}
+		bad := "unrecognized"
+		if _, err := e.core.UpdateCard(ctx, testActor, c.ID, kanban.UpdateCardInput{EvidenceType: &bad}); err == nil {
+			t.Fatal("未知类型")
+		}
+		backend := "backend"
+		if _, err := e.core.UpdateCard(ctx, testAgent, c.ID, kanban.UpdateCardInput{EvidenceType: &backend}); err == nil {
+			t.Fatal("越权")
+		}
+		if _, err := e.core.FinishCard(ctx, testAgent, c.ID, kanban.FinishCardInput{Summary: "<!-- slate-delivery:result -->\n调整页面按钮"}); err == nil {
+			t.Fatal("界面绕过", k)
+		}
+		const evidence = "<!-- slate-delivery:evidence -->\n核对输入输出与退出码 0\n"
+		if k != "auto" {
+			if _, err := e.core.FinishCard(ctx, testAgent, c.ID, kanban.FinishCardInput{Summary: "完成"}); err == nil {
+				t.Fatal("缺失证据", k)
+			}
+		}
+		_, err = e.core.FinishCard(ctx, testAgent, c.ID, kanban.FinishCardInput{Summary: evidence})
+		if k == "ui" || k == "interaction" || k == "mixed" {
+			if err == nil {
+				t.Fatal(k)
+			}
+			if _, err = e.core.FinishCard(ctx, testAgent, c.ID, kanban.FinishCardInput{Summary: evidence + uiReport + runtimeShot(t, e)}); err != nil {
+				t.Fatal(err)
+			}
+		} else if err != nil {
+			t.Fatal(k, err)
+		}
+	}
+}

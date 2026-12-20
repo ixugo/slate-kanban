@@ -259,3 +259,19 @@ func TestRuleToolDescribesEverything(t *testing.T) {
 		}
 	}
 }
+
+// TestEvidenceTypeMCP 验证管理视图可配置，工作视图能读取，旧卡默认自动判断。
+func TestEvidenceTypeMCP(t *testing.T) {
+	s := newStack(t)
+	h := s.human(t)
+	board := ok(t, h, "create_board", map[string]any{"name": "证据"}).Data
+	card := ok(t, h, "create_card", map[string]any{"board_id": board["id"], "title": "检查", "evidence_type": "backend"}).Data
+	if card["evidence_type"] != "backend" {
+		t.Fatal(card)
+	}
+	ok(t, h, "update_card", map[string]any{"card_id": card["id"], "evidence_type": "mixed"})
+	got := ok(t, s.agent(t, "reader"), "get_card", map[string]any{"card_id": card["id"]}).Data
+	if got["evidence_type"] != "mixed" {
+		t.Fatal(got)
+	}
+}

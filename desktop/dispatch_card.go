@@ -614,7 +614,8 @@ func dispatchCardDataForHost(card *kanban.CardDetail) ([]byte, error) {
 		URL          string            `json:"url,omitempty"`
 		Target       string            `json:"target_branch,omitempty"`
 		Base         string            `json:"base_sha,omitempty"`
-	}{task, card.ID, card.Dependencies, card.ColumnInstruction, card.URL, card.TargetBranch, card.BaseSHA})
+		EvidenceType string            `json:"evidence_type"`
+	}{task, card.ID, card.Dependencies, card.ColumnInstruction, card.URL, card.TargetBranch, card.BaseSHA, card.EvidenceType})
 }
 
 // dispatchUnconfirmedRetries 是正式执行里 Agent 没给出可确认结果时自动重跑的次数上限，
@@ -771,7 +772,7 @@ Use %s for all human-facing text in "summary" and "items", even if the other ins
 
 // screenshotInstructions 同时约束研发交接和独立审查，避免用输入资料或上一轮的图片替代本轮运行结果。
 const screenshotInstructions = `
-涉及 UI 的每轮研发交接、返工和通过审查均须独立运行当前版本，截取关键状态、交互前后，修复时尽量附修复前对照。即使没有 UI 标签也要执行。请在 summary 的预览标识下一行单独写“运行截图”（固定原文，不翻译），再逐行贴本轮新截图，例如 ![操作结果](slate-upload:shot.png)。不要重复预览标识。禁止复用旧图、其他阶段截图或需求图。Figma 和原型仅作输入。可运行成果链接只能补充截图。缺图时说明原因，不得交审或通过。纯后端等无可视化成果的任务可注明不适用。
+遵守人工指定的 evidence_type。auto 按实际成果判断，ui、interaction 和 mixed 需运行截图，混合任务还须分项附证据。backend 给请求、响应和断言，cli 给命令、输出和退出码，config 对照生效前后行为，docs 核对内容和引用。时间窗口等抽象概念无需截图，任何类型都不能免除实际界面改动的截图要求。涉及 UI 的每轮研发交接、返工和通过审查均须独立运行当前版本，截取关键状态、交互前后，修复时尽量附修复前对照。即使没有 UI 标签也要执行。请在 summary 的预览标识下一行单独写“运行截图”（固定原文，不翻译），再逐行贴本轮新截图，例如 ![操作结果](slate-upload:shot.png)。不要重复预览标识。禁止复用旧图、其他阶段截图或需求图。Figma 和原型仅作输入。可运行成果链接只能补充截图。缺图时说明原因，不得交审或通过。纯后端等无可视化成果的任务可注明不适用。
 `
 
 const developmentSummaryInstructions = `Put verification and limitations in summary. For ready/reported delivery, write five sections in summary using these exact standalone markers in order. Put content on the next line and use bold labels instead of nested headings.

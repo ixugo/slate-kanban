@@ -15,6 +15,7 @@ export function applyCardPatch<T extends Card & { tags?: string[] }>(card: T, in
   const next: T = { ...card }
   if (input.title !== undefined) next.title = input.title
   if (input.description !== undefined) next.description = input.description
+  if (input.evidence_type !== undefined) next.evidence_type = input.evidence_type
   if (input.priority !== undefined) next.priority = input.priority
   if (input.human_only !== undefined) next.human_only = input.human_only
   if (input.engineer_id !== undefined) next.engineer_id = input.engineer_id

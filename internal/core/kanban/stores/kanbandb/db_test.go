@@ -246,3 +246,31 @@ func TestDeliveryScopeUpgrade(t *testing.T) {
 		assertNoDeliveryScope(t, raw, got)
 	})
 }
+
+// TestEvidenceTypeUpgrade 确保旧表补列后保持自动判断，并能保存人工指定的证据类型。
+func TestEvidenceTypeUpgrade(t *testing.T) {
+	kanbantest.ForEachRawBackend(t, func(t *testing.T, raw *gorm.DB) {
+		db := kanbandb.NewDB(raw).AutoMigrate(true)
+		c := &kanban.Card{Key: "LEGACY-1", Title: "原任务", Number: 1, Version: 1}
+		if err := db.Card().Create(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
+		if err := raw.Migrator().DropColumn(&kanban.Card{}, "EvidenceType"); err != nil {
+			t.Fatal(err)
+		}
+		db.AutoMigrate(true)
+		old, err := db.Card().GetByID(t.Context(), c.ID)
+		if err != nil || old.EvidenceType != "auto" {
+			t.Fatal(old, err)
+		}
+		old.EvidenceType = "mixed"
+		if err := db.Card().Save(t.Context(), old); err != nil {
+			t.Fatal(err)
+		}
+		db.AutoMigrate(true)
+		got, err := db.Card().GetByID(t.Context(), c.ID)
+		if err != nil || got.EvidenceType != "mixed" {
+			t.Fatal(got, err)
+		}
+	})
+}

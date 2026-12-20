@@ -37,15 +37,16 @@ func (c Core) ForkCard(ctx context.Context, actor Actor, cardID int64) (*Card, e
 		}
 		// Fork 的落点和继承字段由调用契约决定，不触发可能改写它们的创建规则。
 		out, err = u.createCard(ctx, actor, boardID, CreateCardInput{
-			ColumnID:    inbox.ID,
-			Title:       source.Title,
-			Description: fmt.Sprintf("接着任务 #%d 继续", source.Number),
-			Priority:    source.Priority,
-			TagIDs:      source.TagIDs,
-			WaitsOn:     source.WaitsOn,
-			URL:         source.URL,
-			HumanOnly:   source.HumanOnly,
-			Risk:        source.Risk,
+			ColumnID:     inbox.ID,
+			Title:        source.Title,
+			Description:  fmt.Sprintf("接着任务 #%d 继续", source.Number),
+			Priority:     source.Priority,
+			TagIDs:       source.TagIDs,
+			WaitsOn:      source.WaitsOn,
+			URL:          source.URL,
+			EvidenceType: source.EvidenceType,
+			HumanOnly:    source.HumanOnly,
+			Risk:         source.Risk,
 		})
 		return err
 	})

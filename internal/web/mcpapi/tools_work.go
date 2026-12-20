@@ -89,12 +89,13 @@ type createCardIn struct {
 // createCardAdminIn 是管理视图的创建任务入参：在 agent 的字段之外还有规划类字段，这些只有人能写。
 type createCardAdminIn struct {
 	createCardIn
-	Priority   int    `json:"priority,omitempty" jsonschema:"优先级：0 未设置，1 低，2 中，3 高"`
-	HumanOnly  bool   `json:"human_only,omitempty" jsonschema:"为 true 表示只能由人处理，agent 不会领取"`
-	EngineerID int64  `json:"engineer_id,omitempty" jsonschema:"绑定一位研发类工程师（全栈、前端、后端、UI，来自 get_board 的 engineers），领取时由他承担；不填表示领取时随机分配"`
-	DueAt      string `json:"due_at,omitempty" jsonschema:"到期时间，RFC3339 格式，例如 2026-12-01T18:00:00+08:00"`
-	StartedAt  string `json:"started_at,omitempty" jsonschema:"开始时间，RFC3339 格式；通常由自动化规则写入"`
-	FinishedAt string `json:"finished_at,omitempty" jsonschema:"完成时间，RFC3339 格式；通常由自动化规则写入"`
+	EvidenceType string `json:"evidence_type,omitempty" jsonschema:"验收证据类型：auto、ui、interaction、backend、cli、config、docs、mixed；明确界面改动仍需独立运行截图"`
+	Priority     int    `json:"priority,omitempty" jsonschema:"优先级：0 未设置，1 低，2 中，3 高"`
+	HumanOnly    bool   `json:"human_only,omitempty" jsonschema:"为 true 表示只能由人处理，agent 不会领取"`
+	EngineerID   int64  `json:"engineer_id,omitempty" jsonschema:"绑定一位研发类工程师（全栈、前端、后端、UI，来自 get_board 的 engineers），领取时由他承担；不填表示领取时随机分配"`
+	DueAt        string `json:"due_at,omitempty" jsonschema:"到期时间，RFC3339 格式，例如 2026-12-01T18:00:00+08:00"`
+	StartedAt    string `json:"started_at,omitempty" jsonschema:"开始时间，RFC3339 格式；通常由自动化规则写入"`
+	FinishedAt   string `json:"finished_at,omitempty" jsonschema:"完成时间，RFC3339 格式；通常由自动化规则写入"`
 }
 
 // updateCardIn 是修改任务的入参，agent 视图只有这些字段。指针字段为 null 或不填都表示不改。
@@ -115,13 +116,14 @@ type updateCardIn struct {
 // updateCardAdminIn 是管理视图的修改任务入参：在 agent 的字段之外还有规划类字段。
 type updateCardAdminIn struct {
 	updateCardIn
-	Priority   *int     `json:"priority,omitempty" jsonschema:"优先级：0 未设置，1 低，2 中，3 高；不填不改"`
-	HumanOnly  *bool    `json:"human_only,omitempty" jsonschema:"是否只能由人处理；不填不改"`
-	EngineerID *int64   `json:"engineer_id,omitempty" jsonschema:"绑定的研发工程师编号，来自 get_board 的 engineers；传 0 取消绑定；不填不改"`
-	WaitsOn    *[]int64 `json:"waits_on,omitempty" jsonschema:"依赖的任务编号，整体替换；传空数组清空；不填不改"`
-	DueAt      *string  `json:"due_at,omitempty" jsonschema:"到期时间，RFC3339 格式；传空字符串清除；不填不改"`
-	StartedAt  *string  `json:"started_at,omitempty" jsonschema:"开始时间，RFC3339 格式；传空字符串清除；不填不改"`
-	FinishedAt *string  `json:"finished_at,omitempty" jsonschema:"完成时间，RFC3339 格式；传空字符串清除；不填不改"`
+	EvidenceType *string  `json:"evidence_type,omitempty" jsonschema:"验收证据类型：auto、ui、interaction、backend、cli、config、docs、mixed；明确界面改动仍需独立运行截图"`
+	Priority     *int     `json:"priority,omitempty" jsonschema:"优先级：0 未设置，1 低，2 中，3 高；不填不改"`
+	HumanOnly    *bool    `json:"human_only,omitempty" jsonschema:"是否只能由人处理；不填不改"`
+	EngineerID   *int64   `json:"engineer_id,omitempty" jsonschema:"绑定的研发工程师编号，来自 get_board 的 engineers；传 0 取消绑定；不填不改"`
+	WaitsOn      *[]int64 `json:"waits_on,omitempty" jsonschema:"依赖的任务编号，整体替换；传空数组清空；不填不改"`
+	DueAt        *string  `json:"due_at,omitempty" jsonschema:"到期时间，RFC3339 格式；传空字符串清除；不填不改"`
+	StartedAt    *string  `json:"started_at,omitempty" jsonschema:"开始时间，RFC3339 格式；传空字符串清除；不填不改"`
+	FinishedAt   *string  `json:"finished_at,omitempty" jsonschema:"完成时间，RFC3339 格式；传空字符串清除；不填不改"`
 }
 
 // moveCardIn 是 move_card 的入参。
@@ -153,6 +155,7 @@ func (in createCardIn) input() kanban.CreateCardInput {
 // input 把管理视图的创建入参换成 Core 的入参，带上规划类字段。
 func (in createCardAdminIn) input() kanban.CreateCardInput {
 	out := in.createCardIn.input()
+	out.EvidenceType = in.EvidenceType
 	out.Priority, out.HumanOnly = in.Priority, in.HumanOnly
 	out.DueAt, out.StartedAt, out.FinishedAt = in.DueAt, in.StartedAt, in.FinishedAt
 	out.EngineerID = in.EngineerID
@@ -170,6 +173,7 @@ func (in updateCardIn) patch() kanban.UpdateCardInput {
 // patch 把管理视图的修改入参换成 Core 的入参，带上规划类字段。
 func (in updateCardAdminIn) patch() kanban.UpdateCardInput {
 	out := in.updateCardIn.patch()
+	out.EvidenceType = in.EvidenceType
 	out.Priority, out.HumanOnly, out.WaitsOn = in.Priority, in.HumanOnly, in.WaitsOn
 	out.DueAt, out.StartedAt, out.FinishedAt = in.DueAt, in.StartedAt, in.FinishedAt
 	out.EngineerID = in.EngineerID

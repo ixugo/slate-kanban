@@ -64,10 +64,14 @@ func reviewedMergeBase(ctx context.Context, project, key, branch, head, target s
 	return base, ahead != "0", nil
 }
 
-// Bind approval to the full OIDs and reviewed requirements. Claim and
-// release change the version, so version alone cannot authorize a retry.
+// approvalProof 绑定审批范围和验收要求，避免重新领取后沿用已经失效的结论。
 func approvalProof(c *kanban.CardDetail, base, head string) string {
-	raw, _ := json.Marshal([]any{c.Title, c.Description, c.Tags, c.ColumnInstruction, c.Dependencies, kanban.HumanDigest(c.Comments), c.Branch, c.TargetBranch, c.BaseSHA, c.Iteration, base, head})
+	fields := []any{c.Title, c.Description, c.Tags, c.ColumnInstruction, c.Dependencies, kanban.HumanDigest(c.Comments), c.Branch, c.TargetBranch, c.BaseSHA, c.Iteration, base, head}
+	// 旧卡默认自动判断，保留原有审批凭证。
+	if c.EvidenceType != "" && c.EvidenceType != "auto" {
+		fields = append(fields, c.EvidenceType)
+	}
+	raw, _ := json.Marshal(fields)
 	return cardDescriptionHash(string(raw))
 }
 

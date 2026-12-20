@@ -132,7 +132,10 @@ export interface DeliveryScope {
   unverified?: { item: string; owner: string }[]
 }
 
+export type EvidenceType = 'auto' | 'ui' | 'interaction' | 'backend' | 'cli' | 'config' | 'docs' | 'mixed'
+
 export interface Card {
+  evidence_type?: EvidenceType
   delivery_scope?: DeliveryScope
   id: number
   board_id: number
@@ -458,6 +461,7 @@ export interface UpdateColumnInput {
 }
 
 export interface CreateCardInput {
+  evidence_type?: EvidenceType
   delivery_scope?: Pick<DeliveryScope, 'follow_up_of' | 'regression_of' | 'verifies'>
   risk?: "low" | "medium" | "high"
   title: string
@@ -476,6 +480,7 @@ export interface CreateCardInput {
 
 /** 只提交出现的字段；标签和依赖传空数组表示清空，时间传空串表示清除 */
 export interface UpdateCardInput {
+  evidence_type?: EvidenceType
   title?: string
   description?: string
   priority?: number

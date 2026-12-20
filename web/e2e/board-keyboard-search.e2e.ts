@@ -512,3 +512,21 @@ test('delivery scope and follow-up navigation', async ({ page, request }) => {
   await section.getByText('#2').click()
   await expect(dialog.getByText(en.scope.follow_up_of)).toBeVisible()
 })
+
+// 使用真实接口验证旧卡默认值、类型选择及刷新后的持久化。
+test('evidence type selection', async ({ page, request }, testInfo) => {
+  const { boardId, colA } = await seedBoard(request)
+  const response = await request.post(`/api/v1/boards/${boardId}/cards`, { data: { title: 'Check saved settings', column_id: colA } })
+  const card = await response.json()
+  expect(card.evidence_type).toBe('auto')
+  await page.route('**/api/v1/update*', route => route.fulfill({ json: { has_update: false } }))
+  await page.goto(`/b/${boardId}?card=${card.id}`)
+  await page.getByRole('button', { name: 'Evidence · Automatic' }).click()
+  const saved = page.waitForResponse(r => r.url().endsWith('/cards/' + card.id) && r.request().method() !== 'GET')
+  await page.getByRole('radio', { name: /^Backend/ }).click()
+  expect((await saved).ok()).toBeTruthy()
+  await page.reload()
+  await page.getByRole('button', { name: 'Evidence · Backend' }).click()
+  await expect(page.getByRole('radio', { checked: true })).toHaveText(/Backend/)
+  await page.screenshot({ animations: 'disabled', path: testInfo.outputPath('evidence.png') })
+})

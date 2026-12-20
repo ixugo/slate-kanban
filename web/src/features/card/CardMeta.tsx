@@ -3,7 +3,7 @@
 // 标签例外：设了标签以后单独占一行，显示成大号标签（对齐 Trello）。
 
 import { useId, useRef, useState, type MouseEvent, type ReactNode } from 'react'
-import { CheckIcon, FlagIcon, GitBranchIcon, Link2Icon, LinkIcon, LockIcon, PlusIcon, TagIcon } from 'lucide-react'
+import { CheckIcon, ClipboardCheckIcon, FlagIcon, GitBranchIcon, Link2Icon, LinkIcon, LockIcon, PlusIcon, TagIcon } from 'lucide-react'
 import { useTranslation } from '@/i18n/react'
 import type { CardDetail, Engineer } from '@/lib/api/types'
 import { Button } from '@/components/ui/button'
@@ -298,6 +298,7 @@ export function CardMeta({ card, depOptions, engineers, onPatch, renderCardRefer
     <Popover open={tagsOpen} onOpenChange={setTagsOpen}>
       <div className="flex flex-wrap items-center gap-2">
         <PriorityChip card={card} onPatch={onPatch} />
+        <EvidenceChip card={card} onPatch={onPatch} />
         {!hasTags && <TagsChip onTriggerClick={freezeAnchor} />}
         <EngineerChip card={card} engineers={engineers} onPatch={onPatch} />
         {!hasDates(card) && <DatesChip card={card} onPatch={onPatch} />}
@@ -349,4 +350,35 @@ export function CardMeta({ card, depOptions, engineers, onPatch, renderCardRefer
       </Popover>
     </Popover>
   )
+}
+
+// 每种证据在选择前展示所需材料，按人工规划字段提交并检查卡片版本。
+function EvidenceChip({ card, onPatch }: CardMetaProps) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const selected = card.evidence_type || 'auto'
+  const title = t('card.evidence.title')
+  return <Popover open={open} onOpenChange={setOpen}>
+    <PopoverTrigger asChild>
+      <Button type="button" variant="secondary" className={CHIP_CLASS}>
+        <ChipLabel icon={<ClipboardCheckIcon />}>{title} · {t(`card.evidence.${selected}`)}</ChipLabel>
+      </Button>
+    </PopoverTrigger>
+    <PopoverContent align="start" className="max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[90vw] overflow-y-auto p-2 text-ui">
+      <div role="radiogroup" aria-label={title}>
+        {(['auto', 'ui', 'interaction', 'backend', 'cli', 'config', 'docs', 'mixed'] as const).map(kind =>
+          <Button key={kind} type="button" role="radio" aria-checked={selected === kind} variant="ghost"
+            className="h-auto w-full justify-start whitespace-normal rounded-lg px-2 py-1.5 text-left aria-checked:bg-accent"
+            onClick={() => {
+              if (kind !== selected) onPatch({ evidence_type: kind, version: card.version })
+              setOpen(false)
+            }}>
+            <span className="flex-1">{t(`card.evidence.${kind}`)}</span>
+            <span className="max-w-[60%] text-right text-xs text-muted-foreground">{t(`card.evidence.${kind}Hint`)}</span>
+            {selected === kind && <CheckIcon />}
+          </Button>)}
+      </div>
+      <p className="border-t px-2 pt-2 text-xs text-muted-foreground">{t('card.evidence.notice')}</p>
+    </PopoverContent>
+  </Popover>
 }

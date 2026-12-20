@@ -26,6 +26,7 @@ const (
 // CreateCardInput 是创建任务的入参。ColumnID 为 0 表示放进看板的第一列。
 // 时间字段用 RFC3339 格式的字符串，空字符串表示没有。
 type CreateCardInput struct {
+	EvidenceType  string         `json:"evidence_type"`
 	DeliveryScope *DeliveryScope `json:"delivery_scope,omitempty"`
 
 	Risk        string `json:"risk"`
@@ -54,6 +55,7 @@ type CreateCardInput struct {
 // Tags 在入库前由 resolveCardTags 换成 TagIDs，apply 只认 TagIDs。
 // Version 是调用方上次读到的版本号，带了而且和当前不一致就说明有人先改过，返回 409。
 type UpdateCardInput struct {
+	EvidenceType *string   `json:"evidence_type"`
 	TargetBranch string    `json:"-"`
 	BaseSHA      string    `json:"-"`
 	Title        *string   `json:"title"`
@@ -99,6 +101,9 @@ func (in CreateCardInput) asPatch(agent bool) UpdateCardInput {
 		patch.TagIDs = &in.TagIDs
 	}
 	if !agent {
+		if in.EvidenceType != "" {
+			patch.EvidenceType = &in.EvidenceType
+		}
 		patch.Priority, patch.HumanOnly = &in.Priority, &in.HumanOnly
 		patch.EngineerID = &in.EngineerID
 		patch.DueAt, patch.StartedAt, patch.FinishedAt = &in.DueAt, &in.StartedAt, &in.FinishedAt
@@ -109,14 +114,14 @@ func (in CreateCardInput) asPatch(agent bool) UpdateCardInput {
 
 // planningSet 判断创建入参里有没有填规划类字段。
 func (in CreateCardInput) planningSet() bool {
-	return in.Risk != "" || in.Priority != 0 || in.HumanOnly || in.EngineerID != 0 ||
+	return in.EvidenceType != "" || in.Risk != "" || in.Priority != 0 || in.HumanOnly || in.EngineerID != 0 ||
 		in.DueAt != "" || in.StartedAt != "" || in.FinishedAt != ""
 }
 
 // touchesPlanning 判断这次修改有没有出现规划类字段：优先级、HumanOnly、绑定的工程师、依赖、到期、开始、完成时间。
 // 这些是人对工作的安排，agent 不能改。只看字段是否出现，不看值有没有变，规则才简单可预期。
 func (in UpdateCardInput) touchesPlanning() bool {
-	return in.Priority != nil || in.HumanOnly != nil || in.EngineerID != nil || in.WaitsOn != nil ||
+	return in.EvidenceType != nil || in.Priority != nil || in.HumanOnly != nil || in.EngineerID != nil || in.WaitsOn != nil ||
 		in.DueAt != nil || in.StartedAt != nil || in.FinishedAt != nil
 }
 
@@ -209,6 +214,14 @@ func (in UpdateCardInput) applyFlags(c *Card) ([]string, error) {
 			return nil, invalidf("优先级必须在 0 到 %d 之间", maxCardPriority)
 		}
 		assign(&c.Priority, in.Priority, "priority", &changed)
+	}
+	if in.EvidenceType != nil {
+		switch *in.EvidenceType {
+		case "auto", "ui", "interaction", "backend", "cli", "config", "docs", "mixed":
+			assign(&c.EvidenceType, in.EvidenceType, "evidence_type", &changed)
+		default:
+			return nil, invalidf("验收证据类型无效")
+		}
 	}
 	assign(&c.HumanOnly, in.HumanOnly, "human_only", &changed)
 	if in.EngineerID != nil && *in.EngineerID < 0 {

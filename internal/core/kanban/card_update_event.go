@@ -22,6 +22,8 @@ func (u *unit) cardUpdatePreviousValues(ctx context.Context, before *Card, chang
 			previous[name] = before.MergedCommits
 		case "url":
 			previous[name] = before.URL
+		case "evidence_type":
+			previous[name] = before.EvidenceType
 		case "human_only":
 			previous[name] = before.HumanOnly
 		case "priority":

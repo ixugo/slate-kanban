@@ -85,6 +85,9 @@ func (u *unit) moveCard(ctx context.Context, actor Actor, card *Card, in MoveCar
 		if err != nil {
 			return err
 		}
+		if needsTextEvidence(card.EvidenceType) {
+			return invalidf("请通过 finish_card 提交本轮验收证据")
+		}
 		if required {
 			return invalidf("涉及 UI，请通过 finish_card 附运行截图交接")
 		}

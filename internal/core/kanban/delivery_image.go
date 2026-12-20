@@ -30,14 +30,25 @@ const (
 
 var (
 	designHost = regexp.MustCompile(`(?i)\b(?:figma\.(?:com|site|short\.gy)|fig\.ma)\b`)
-	visualWork = regexp.MustCompile(`(?i)\b(?:ui|ux|frontend|front-end|figma|dialog|modal|sidebar|toolbar|layout|button|screen|popup|dropdown|tooltip|stylesheet|navbar|widget|css|tsx|jsx|vue)\b|前端|页面|頁面|界面|介面|弹窗|彈窗|窗口|視窗|按钮|按鈕|组件|元件|布局|佈局|样式|樣式|交互|设计稿|设计图|侧边栏|抽屉|对话框|菜单|弹层|卡片样式|字体|字号|图标|间距|边距|圆角|配色|悬浮|工具栏|输入框|表单|导航栏|视觉还原`)
-	reviewLine = regexp.MustCompile(`(?m)^Slate review: (?:[0-9a-f]{6}|[0-9a-f]{40}|[0-9a-f]{64})\.\.(?:[0-9a-f]{6}|[0-9a-f]{40}|[0-9a-f]{64})\r?$`)
-	shotLine   = regexp.MustCompile(`^!\[[^\]]*\]\(/api/v1/attachments/([0-9a-f]{32})\)$`)
+	// 只消除具体的非视觉短语，保留同一句里可能存在的真实界面操作。
+	nonVisualPhrase = regexp.MustCompile(`(?i)(?:无|無|没有|沒有|不涉及|不改动|不改動)\s*(?:页面|頁面|界面|介面|前端|UI)(?:改动|改動|修改|变化|變化|变更|變更)?|(?:时间|時間|观察|觀察|滑动|滑動|采样|採樣|统计|統計|接收|发送|發送|限流|回放)窗口|窗口大小参数|no (?:ui|frontend) changes?`)
+	visualWork      = regexp.MustCompile(`(?i)\b(?:ui|ux|frontend|front-end|figma|dialog|modal|sidebar|toolbar|layout|button|screen|popup|dropdown|tooltip|stylesheet|navbar|widget|css|tsx|jsx|vue)\b|前端|页面|頁面|界面|介面|弹窗|彈窗|(?:打开|打開|关闭|關閉|拖动|拖動|预览|預覽|应用|應用|主|弹出|彈出|浮动|浮動|缩放|縮放)(?:窗口|視窗)|(?:窗口|視窗)(?:尺寸|大小|位置|标题|標題|最大化|最小化|全屏)|按钮|按鈕|布局|佈局|设计稿|设计图|侧边栏|抽屉|对话框|菜单|弹层|卡片样式|字体|字号|图标|圆角|配色|悬浮|工具栏|输入框|表单|导航栏|视觉还原`)
+	reviewLine      = regexp.MustCompile(`(?m)^Slate review: (?:[0-9a-f]{6}|[0-9a-f]{40}|[0-9a-f]{64})\.\.(?:[0-9a-f]{6}|[0-9a-f]{40}|[0-9a-f]{64})\r?$`)
+	shotLine        = regexp.MustCompile(`^!\[[^\]]*\]\(/api/v1/attachments/([0-9a-f]{32})\)$`)
 )
+
+// visualText 对需求和实际结果应用同一判断，不能只凭一个模糊名词要求截图。
+func visualText(text string) bool {
+	return visualWork.MatchString(nonVisualPhrase.ReplaceAllString(text, " "))
+}
 
 // visualCard 同时看原需求和标签，避免只按工程师类型漏掉全栈完成的界面任务。
 func visualCard(card *Card, tags []string) bool {
-	return designHost.MatchString(card.URL) || visualWork.MatchString(card.Title+"\n"+card.Description) || slices.ContainsFunc(tags, visualWork.MatchString)
+	switch card.EvidenceType {
+	case "ui", "interaction", "mixed":
+		return true
+	}
+	return designHost.MatchString(card.URL) || visualText(card.Title+"\n"+card.Description) || slices.ContainsFunc(tags, visualText)
 }
 
 // needsShots 在当前事务内读取标签，防止更新标签和交接读到不同版本。
@@ -190,12 +201,29 @@ func reportsVisualChange(body string) bool {
 		return false
 	}
 	result, _, _ = strings.Cut(result, "<!-- slate-delivery:")
-	return visualWork.MatchString(result)
+	return visualText(result)
+}
+
+// needsTextEvidence 明确指定的非界面部分要有测试证据，旧卡自动判断保留原交接格式。
+func needsTextEvidence(kind string) bool {
+	switch kind {
+	case "backend", "config", "docs", "cli", "mixed":
+		return true
+	}
+	return false
 }
 
 // checkScreenshots 在写审批或交接前检查本轮附件，合并回执只认已经校验的审批。
 func (u *unit) checkScreenshots(ctx context.Context, card *Card, comments []*Comment, report shotReport) (string, error) {
 	body, ext := report.body, report.ext
+	if !report.approval && !report.receipt && needsTextEvidence(card.EvidenceType) {
+		_, section, _ := strings.Cut(body, "<!-- slate-delivery:evidence -->")
+		evidence, _, _ := strings.Cut(section, "<!-- slate-delivery:")
+		switch strings.TrimSpace(evidence) {
+		case "", "不适用", "未提供", "N/A":
+			return "", invalidf("请在测试证据段填写 %s 的实际验证结果", card.EvidenceType)
+		}
+	}
 	tokens, err := runtimeTokens(body)
 	if err != nil {
 		return "", err

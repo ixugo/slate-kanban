@@ -67,6 +67,7 @@ const CARD_FIELD_LABELS: Record<string, TranslationKey> = {
   description: 'card.field.description',
   priority: 'card.field.priority',
   tags: 'card.field.tags',
+  evidence_type: 'card.evidence.title',
   human_only: 'card.field.humanOnly',
   engineer_id: 'card.field.engineer',
   waits_on: 'card.field.deps',

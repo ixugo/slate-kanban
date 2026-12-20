@@ -56,7 +56,7 @@ func (c Core) CreateCard(ctx context.Context, actor Actor, boardID int64, in Cre
 		return nil, invalidf("invalid task risk")
 	}
 	if actor.IsAgent() && in.planningSet() {
-		return nil, ErrHumanOnly.WithMsg("agent 不能设置优先级、依赖、时间和仅限人处理这些规划类字段")
+		return nil, ErrHumanOnly.WithMsg("agent 不能设置验收证据类型、优先级、依赖、时间和仅限人处理这些规划类字段")
 	}
 	var out *Card
 	err := c.run(ctx, boardID, func(u *unit) error {
@@ -293,7 +293,7 @@ func (c Core) UpdateCard(ctx context.Context, actor Actor, cardID int64, in Upda
 		return nil, err
 	}
 	if actor.IsAgent() && in.touchesPlanning() {
-		return nil, ErrHumanOnly.WithMsg("agent 不能修改优先级、依赖、时间和仅限人处理这些规划类字段")
+		return nil, ErrHumanOnly.WithMsg("agent 不能修改验收证据类型、优先级、依赖、时间和仅限人处理这些规划类字段")
 	}
 	boardID, err := c.boardOfCard(ctx, cardID)
 	if err != nil {

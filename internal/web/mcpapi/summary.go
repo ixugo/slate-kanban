@@ -29,6 +29,7 @@ type cardBrief struct {
 	Priority       int        `json:"priority"`
 	Tags           []string   `json:"tags"`
 	TagIDs         []int64    `json:"tag_ids"`
+	EvidenceType   string     `json:"evidence_type"`
 	HumanOnly      bool       `json:"human_only"`
 	ClaimedBy      string     `json:"claimed_by"`
 	// EngineerID 是任务绑定或分配的研发工程师，ClaimEngineerID 是现在领取它的工程师，0 时不出现。
@@ -62,7 +63,7 @@ type cardSummary struct {
 func briefOf(c *kanban.Card, tags []string) cardBrief {
 	b := cardBrief{leaseInfo: leaseAt(c.ClaimExpiresAt), ClaimExpiresAt: c.ClaimExpiresAt,
 		ID: c.ID, Key: c.Key, Title: c.Title, ColumnID: c.ColumnID, Priority: c.Priority,
-		DeliveryScope: c.DeliveryScope, Tags: tags, TagIDs: c.TagIDs, HumanOnly: c.HumanOnly, ClaimedBy: c.ClaimedBy, WaitsOn: c.WaitsOn,
+		DeliveryScope: c.DeliveryScope, Tags: tags, TagIDs: c.TagIDs, EvidenceType: c.EvidenceType, HumanOnly: c.HumanOnly, ClaimedBy: c.ClaimedBy, WaitsOn: c.WaitsOn,
 		EngineerID: c.EngineerID, ClaimEngineerID: c.ClaimEngineerID,
 		DueAt: c.DueAt, StartedAt: c.StartedAt, FinishedAt: c.FinishedAt,
 		PendingAcceptance: c.PendingAcceptance, TargetBranch: c.TargetBranch, BaseSHA: c.BaseSHA, Branch: c.Branch, MergedCommits: c.MergedCommits, URL: c.URL, Version: c.Version, UpdatedAt: c.UpdatedAt,

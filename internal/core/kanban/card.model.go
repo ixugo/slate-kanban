@@ -13,6 +13,9 @@ import "time"
 //
 // 时间字段用指针，nil 表示还没有发生，序列化成 JSON 的 null。
 type Card struct {
+	// EvidenceType 由人设置。旧卡自动判断，混合任务包含界面验收。
+	EvidenceType string `gorm:"size:16;notNull;default:auto" json:"evidence_type"`
+
 	// GORM 的 JSON 序列化器识别带空格的 NOT NULL，未设置范围时写入空串，读出仍为 nil。
 	DeliveryScope *DeliveryScope `gorm:"column:delivery_scope;type:text;serializer:json;not null;default:''" json:"delivery_scope,omitempty"`
 
