@@ -136,6 +136,15 @@ func (u *unit) resolveMove(ctx context.Context, card *Card, columnID int64) (fro
 	if to = columnByID(cols, columnID); to == nil {
 		return nil, nil, invalidf("目标列不存在，或者不属于这个看板")
 	}
+	if !from.IsDone && (to.IsDone || deliveryReviewColumn(to, cols)) {
+		comments, err := u.comment.ListByCard(ctx, card.ID)
+		if err != nil {
+			return nil, nil, wrapDB("读取待落实决定", err)
+		}
+		if len(DecisionHistory(comments)) > 0 {
+			return nil, nil, invalidf("请先落实本卡决定")
+		}
+	}
 	return from, to, nil
 }
 

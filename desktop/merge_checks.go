@@ -18,6 +18,9 @@ type candidateCheckKey struct{}
 
 // checkedApply 在发布前验证隔离快照，并在最后一次审批复核时检查策略是否改变。
 func (d *dispatchRun) checkedApply(ctx context.Context, project string, card *kanban.CardDetail, in mcpapi.MergeRequest, recheck func() error) ([]byte, error) {
+	if len(kanban.DecisionHistory(card.Comments)) > 0 {
+		return nil, errors.New("请先落实本卡决定再合入")
+	}
 	if err := kanban.CheckMergeScreenshots(card, in.Approval); err != nil {
 		return nil, err
 	}

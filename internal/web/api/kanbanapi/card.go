@@ -65,7 +65,8 @@ type moveCardInput struct {
 // addCommentInput 是写评论的请求。
 type addCommentInput struct {
 	cardPath
-	Body string `json:"body"`
+	Body     string                 `json:"body"`
+	Decision *kanban.DecisionAction `json:"decision,omitempty"`
 }
 
 // listCards 按筛选条件列出看板里的任务，筛选语法见看板设计文档。
@@ -130,6 +131,13 @@ func (a API) markCardRead(ctx context.Context, _ kanban.Actor, in *cardPath) (em
 
 // addComment 在任务下写一条评论，人和 agent 都能写。
 func (a API) addComment(ctx context.Context, actor kanban.Actor, in *addCommentInput) (*kanban.Comment, error) {
+	if in.Decision != nil {
+		written, err := a.core.Decide(ctx, actor, in.CardID, in.Body, *in.Decision)
+		if err != nil {
+			return nil, err
+		}
+		return written.Comment, nil
+	}
 	written, err := a.core.AddComment(ctx, actor, in.CardID, in.Body)
 	if err != nil {
 		return nil, err

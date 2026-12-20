@@ -64,7 +64,8 @@ type finishCardIn struct {
 
 // commentCardIn 是 comment_card 的入参。
 type commentCardIn struct {
-	Blockers []kanban.ReworkItem `json:"blockers,omitempty" jsonschema:"审查持有人逐项列出需要返工的问题，不重复写入正文"`
+	Decision *kanban.DecisionAction `json:"decision,omitempty"`
+	Blockers []kanban.ReworkItem    `json:"blockers,omitempty" jsonschema:"审查持有人逐项列出需要返工的问题，不重复写入正文"`
 
 	Compact bool   `json:"compact,omitempty"`
 	CardID  int64  `json:"card_id" jsonschema:"任务编号，是数字 id，不是 SLATE-12 这样的 key"`
@@ -313,7 +314,16 @@ func (a API) finishCard(ctx context.Context, actor kanban.Actor, in finishCardIn
 
 // commentCard 写一条评论，返回写下的评论。
 func (a API) commentCard(ctx context.Context, actor kanban.Actor, in commentCardIn) (any, error) {
-	written, err := a.core.AddReviewComment(ctx, actor, in.CardID, in.Body, in.Blockers)
+	var written *kanban.CommentWriteResult
+	var err error
+	if in.Decision != nil {
+		if in.Blockers != nil {
+			return nil, kanban.ErrInvalidInput
+		}
+		written, err = a.core.Decide(ctx, actor, in.CardID, in.Body, *in.Decision)
+	} else {
+		written, err = a.core.AddReviewComment(ctx, actor, in.CardID, in.Body, in.Blockers)
+	}
 	if err != nil {
 		return nil, err
 	}

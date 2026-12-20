@@ -209,7 +209,10 @@ export interface Attachment {
   size: number
 }
 
+export interface DecisionAction { action: 'confirm' | 'complete' | 'revoke'; ref: number }
+
 export interface Comment {
+  ext?: string
   id: number
   board_id: number
   card_id: number

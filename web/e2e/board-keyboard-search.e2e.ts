@@ -223,6 +223,26 @@ test.describe('搜索后用键盘拖动任务', () => {
   })
 })
 
+// 在真实服务上保留确认人与原始依据，验证刷新后仍能撤销。
+test('decision lifecycle', async ({page, request}, testInfo) => {
+  const { boardId, colA } = await seedBoard(request)
+  const card = await (await request.post(`/api/v1/boards/${boardId}/cards`, {data:{ title:'Draft settings', column_id:colA }})).json()
+  const c = await (await request.post(`/api/v1/cards/${card.id}/comments`, {data:{body:'Preserve existing preferences'}})).json()
+  await page.route('**/api/v1/update*', route => route.fulfill({ json: { has_update: false } }))
+  await page.goto(`/b/${boardId}?card=${card.id}`)
+  await page.getByText('Decisions · 0').click()
+  await page.getByLabel('Source comment').selectOption(String(c.id))
+  await page.getByLabel('Required changes').fill('Update the preferences guide')
+  await page.getByRole('button',{name:'Confirm decision'}).click()
+  await expect(page.getByRole('button',{name:'Resolve decision'})).toBeVisible()
+  await page.reload()
+  await page.getByRole('button',{name:'Resolve decision'}).click()
+  await page.getByLabel('Evidence or reason for revocation').fill('Replaced by a separate guide')
+  await page.screenshot({animations:'disabled',path:testInfo.outputPath('decision.png')})
+  await page.getByRole('button',{name:'Revoke',exact:true}).click()
+  await expect(page.getByText(/^Revoked ·/)).toBeVisible()
+})
+
 test('短标题保持一行，长标题在看板、详情和调整宽度后完整展示', async ({page,request}) => {
   await page.route('**/api/v1/update', route => route.fulfill({json:{has_update:false}}))
   const {boardId,colA}=await seedBoard(request)

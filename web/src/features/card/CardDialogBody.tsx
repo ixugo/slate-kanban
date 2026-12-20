@@ -17,6 +17,7 @@ import { formatDateTime } from '@/lib/format'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { CARD_TITLE_MAX } from '@/lib/limits'
+import { DecisionPanel } from './DecisionPanel'
 import { CardMeta } from './CardMeta'
 import { ArchivedCardMeta } from './ArchivedCardMeta'
 import { CardTimeMeta } from './CardTimeMeta'
@@ -131,6 +132,7 @@ export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSav
         {readOnly
           ? <ArchivedCardMeta card={card} engineers={engineers} lang={lang} renderCardReference={renderCardReference} />
           : <CardMeta card={card} depOptions={depOptions} engineers={engineers} onPatch={patch} onSaveDependencies={onSaveDependencies} renderCardReference={renderCardReference} />}
+        <DecisionPanel key={card.id} card={card} engineers={engineers} />
         <ScopePanel card={card} cards={snapshot?.cards ?? []} renderCardReference={renderCardReference} />
         {delivery ? <>
           <CardDelivery onReviewed={onReviewed} card={card} columns={columns} events={events} renderCardReference={renderCardReference} onRaw={setFocusComment}/>

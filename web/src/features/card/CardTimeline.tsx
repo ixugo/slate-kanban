@@ -19,6 +19,7 @@ import { queryKeys } from '@/lib/queryKeys'
 import { useErrorToast } from '@/lib/useErrorToast'
 import { formatDateTime, formatRelative, parseTime } from '@/lib/format'
 import { useCardActivity } from './useCardActivity'
+import { decisionIndex } from './decisionIndex'
 import { buildTimeline } from './timeline'
 
 interface CardTimelineProps {
@@ -88,6 +89,7 @@ export function CardTimeline({ cardId, boardId, comments, engineers, renderCardR
   const queryClient = useQueryClient()
   const toastError = useErrorToast()
   const activity = useCardActivity(boardId, cardId, showDetails)
+  const { locked } = decisionIndex(comments ?? [])
   const items = useMemo(() => buildTimeline(comments ?? [], activity.data?.events ?? [], showDetails), [comments, activity.data, showDetails])
 
   useEffect(() => {
@@ -154,7 +156,7 @@ export function CardTimeline({ cardId, boardId, comments, engineers, renderCardR
                 </span>
                 {item.comment.author_kind === 'agent' && <span>{kindLabel(item.comment.author_kind)}</span>}
                 <CommentTime createdAt={item.comment.created_at} lang={lang} justNow={t('card.comment.justNow')} />
-                {!readOnly && <Button type="button" variant="ghost" size="xs" className="ml-auto" onClick={() => remove.mutate(item.comment.id)}>
+                {!readOnly && !locked.has(item.comment.id) && <Button type="button" variant="ghost" size="xs" className="ml-auto" onClick={() => remove.mutate(item.comment.id)}>
                   {t('common.delete')}
                 </Button>}
               </div>

@@ -72,13 +72,22 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 	if in.Replies != nil && !checkReplies {
 		return invalidf("仅研发交审时可提交返工回应")
 	}
-	if in.HumanDigest != "" || actor.IsAgent() {
+	if in.HumanDigest != "" || actor.IsAgent() || from.ID != to.ID {
 		comments, err := u.comment.ListByCard(ctx, card.ID)
 		if err != nil {
 			return err
 		}
 		if in.HumanDigest != "" && HumanDigest(comments) != in.HumanDigest {
 			return ErrCardVersionConflict
+		}
+		if from.ID != to.ID {
+			proof := ""
+			if checkReplies {
+				proof = summary
+			}
+			if err := u.closeDecisions(ctx, actor, card, comments, proof); err != nil {
+				return err
+			}
 		}
 		if checkReplies {
 			summary, ext, err = checkRework(comments, summary, ext, in.Replies)

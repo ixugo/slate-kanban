@@ -186,8 +186,8 @@ export function releaseCard(cardId: number): Promise<Empty> {
 }
 
 /** 给任务加评论 */
-export function addComment(cardId: number, body: string): Promise<Comment> {
-  return request<Comment>(`/cards/${cardId}/comments`, { method: 'POST', body: { body } })
+export function addComment(cardId: number, body: string, decision?: import('./types').DecisionAction): Promise<Comment> {
+  return request<Comment>(`/cards/${cardId}/comments`, { method: 'POST', body: { body, decision } })
 }
 
 /** 删除评论 */

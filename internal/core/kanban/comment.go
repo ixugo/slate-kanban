@@ -217,6 +217,9 @@ func (c Core) DeleteComment(ctx context.Context, actor Actor, commentID int64) e
 		if err != nil {
 			return wrapDB("读取评论", err)
 		}
+		if err := u.protectDecision(ctx, current); err != nil {
+			return err
+		}
 		card, err := u.loadCard(ctx, current.BoardID, current.CardID)
 		if err != nil {
 			return err
