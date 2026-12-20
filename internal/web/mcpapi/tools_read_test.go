@@ -95,6 +95,7 @@ func TestGetBoard(t *testing.T) {
 	}
 }
 
+// TestGetBoardReviewEvidenceWithCustomColumn 检查看板守候提示，避免自定义列漏掉审查证据要求。
 func TestGetBoardReviewEvidenceWithCustomColumn(t *testing.T) {
 	s := newStack(t)
 	b := s.seed(t, "SLATE")
@@ -122,7 +123,7 @@ func TestGetBoardReviewEvidenceWithCustomColumn(t *testing.T) {
 	if got["description"] != projectPrompt || !strings.Contains(prompt, "## 项目说明（AGENTS.md）\n\n"+projectPrompt) {
 		t.Errorf("项目提示应按看板原样返回: %q", got["description"])
 	}
-	for _, want := range []string{"所有审查入口", "upload_image", "实际截图", "- [x] 通过", "- [ ] 未通过或未验证", "暂不判通过"} {
+	for _, want := range []string{"所有审查入口", "运行截图", "Figma", "不得合并", "upload_image", "实际截图", "- [x] 通过", "- [ ] 未通过或未验证", "暂不判通过"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("自定义看板的守候提示词缺少审查证据要求 %q", want)
 		}

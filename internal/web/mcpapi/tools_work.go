@@ -196,11 +196,11 @@ func (a API) registerSharedWork(s *mcp.Server) {
 	}, a.releaseCard)
 	register(s, spec{
 		name: "finish_card", kind: kindWrite,
-		desc: "原子交接并释放领取。记录合并回执并移入交付列，done 和 pending_acceptance 可同时为真。",
+		desc: "原子交接并释放领取。实际结果按 1. 2. 逐行编号，一项一句，只写可见变化。方案、证据、风险各写关键信息，不复述结果。涉及 UI 的每轮研发交接须在预览段单独写「运行截图」并另起一行贴新上传的实测图片。Figma 只作输入。合入回执不要重复实际结果段。记录合并回执并移入交付列，done 和 pending_acceptance 可同时为真。",
 	}, a.finishCard)
 	register(s, spec{
 		name: "comment_card", kind: kindWrite,
-		desc: "新增任务评论。持有者评论顺延租约。",
+		desc: "新增任务评论。持有者评论顺延租约。涉及 UI 的审批评论须在预览段单独写「运行截图」并另起一行贴本轮独立运行的新截图，缺图不得合并。",
 	}, a.commentCard)
 	register(s, spec{
 		name: "move_card", kind: kindWrite,
@@ -221,7 +221,7 @@ func (a API) registerAgentWork(s *mcp.Server) {
 	}, a.claimCard)
 	register(s, spec{
 		name: "create_card", kind: kindWrite,
-		desc: "创建任务前检查前置依赖，有则填写 waits_on 数字 ID。column_id 缺省放入第一列。",
+		desc: "创建任务前检查前置依赖，有则填写 waits_on 数字 ID。column_id 缺省放入第一列。读取设计稿用项目配置的 Figma MCP。卡片只写设计链接、节点和验收要求，不写本机脚本、密钥变量或配置路径。忽略历史卡片中的本机取稿命令。",
 	}, a.createCard)
 	register(s, spec{
 		name: "update_card", kind: kindWrite,

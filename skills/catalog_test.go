@@ -17,9 +17,15 @@ func TestValidationPlan(t *testing.T) {
 	}
 }
 
+// TestDeliverySolutionInSkills 核对按需加载的交付规则，避免研发或审查遗漏实际运行截图。
 func TestDeliverySolutionInSkills(t *testing.T) {
 	for _, name := range []string{DevelopmentName, WritingName, ReviewName} {
 		doc, ok := Builtin(name)
+		for _, rule := range []string{"运行截图", "Figma", "不得合并", "独立截图", "一项一句", "1. ", "Figma MCP"} {
+			if !strings.Contains(doc.Body, rule) {
+				t.Errorf("%s 缺少交付规则 %q", name, rule)
+			}
+		}
 		if !ok || strings.Count(doc.Body, "<!-- slate-delivery:solution -->") != 1 || !strings.Contains(doc.Body, "编程专业术语") {
 			t.Errorf("%s missing technical solution instructions", name)
 		}
