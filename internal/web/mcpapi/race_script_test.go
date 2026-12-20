@@ -31,3 +31,18 @@ func TestRaceScriptResource(t *testing.T) {
 		t.Fatal("完整技能未引用核验脚本")
 	}
 }
+
+// TestRegenerateResource 确认客户端可以读取原始工具，两种角色都能看到授权边界。
+func TestRegenerateResource(t *testing.T) {
+	sess := newStack(t).agent(t, "codex")
+	res, err := sess.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: skills.RegenerateURI})
+	if err != nil || len(res.Contents) != 1 || res.Contents[0].Text != skills.RegenerateScript() {
+		t.Fatalf("无法获取重算脚本 %v", err)
+	}
+	for _, name := range []string{skills.DevelopmentName, skills.ReviewName} {
+		doc, ok := skills.Builtin(name)
+		if !ok || !strings.Contains(doc.Body, skills.RegenerateURI) || !strings.Contains(doc.Body, "临时目录不是沙箱") {
+			t.Fatalf("请核对 %s", name)
+		}
+	}
+}

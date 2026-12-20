@@ -98,6 +98,17 @@ func (a API) registerResources(s *mcp.Server) {
 		Description: "在本地读取实际被测程序的 Go 构建信息，不执行目标。",
 		MIMEType:    "text/x-python", URI: skills.GoRaceURI,
 	}, a.readGoRaceScript)
+	s.AddResource(&mcp.Resource{
+		Name: "slate-regenerate", Title: "核对并重算单个生成文件",
+		Description: "仅供本地研发在授权后处理同一任务树的统计冲突。", MIMEType: "text/x-python", URI: skills.RegenerateURI,
+	}, a.readRegenerateScript)
+}
+
+// readRegenerateScript 仅返回工具源码，服务端不接收或执行生成命令。
+func (a API) readRegenerateScript(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+	return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{
+		{URI: req.Params.URI, MIMEType: "text/x-python", Text: skills.RegenerateScript()},
+	}}, nil
 }
 
 // readGoRaceScript 只返回内嵌脚本，让二进制路径和读取操作保留在客户端。

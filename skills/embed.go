@@ -52,3 +52,12 @@ var goRaceScript string
 func GoRaceScript() string {
 	return goRaceScript
 }
+
+// RegenerateURI 是只读重算工具的资源地址，下载不代表授权执行。
+const RegenerateURI = "slate://scripts/slate-regenerate.py"
+
+//go:embed slate-kanban/regenerate.py
+var regenerateScript string
+
+// RegenerateScript 返回本机研发按用户授权调用的生成工具。
+func RegenerateScript() string { return regenerateScript }

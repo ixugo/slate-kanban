@@ -123,6 +123,7 @@ type engineerStatus struct {
 }
 
 type dispatchJob struct {
+	peers              *kanban.Snapshot // 只读派发快照，避免再次查询整板。
 	id                 int64
 	boardID            int64
 	cardKey            string
@@ -619,7 +620,7 @@ func (d *dispatchRun) pickDispatchJob(boards []dispatchBoard, req dispatchWorkRe
 			if best == nil || compareDispatchCards(card, board.flow, best, job.flow) < 0 {
 				best = card
 				job = dispatchJob{
-					id: card.ID, boardID: snapshot.ID, cardKey: card.Key,
+					id: card.ID, boardID: snapshot.ID, cardKey: card.Key, peers: snapshot,
 					review: req.review, engineer: *snapshot.Engineers[index], profile: req.profile,
 					flow: board.flow, project: snapshot.ProjectPath, projectDescription: snapshot.Description, retries: blockRetries(blocked[card.ID]),
 				}
