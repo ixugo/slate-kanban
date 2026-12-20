@@ -1,13 +1,17 @@
 package mcpapi_test
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"slate-kanban/skills"
 )
 
 var (
@@ -165,5 +169,46 @@ func TestNewProtocolGetsClearError(t *testing.T) {
 	}
 	if code != http.StatusBadRequest || out.ID != 7 || out.Error.Code != -32022 || !slices.Contains(out.Error.Data.Supported, "2025-11-25") {
 		t.Errorf("期望 400 和协议版本错误，实际 %d %s", code, resp)
+	}
+}
+
+// checkSessionTools 将 whoami 与同一会话实时工具清单比对，避免会话之间串用权限。
+func checkSessionTools(t *testing.T, session *mcp.ClientSession) {
+	t.Helper()
+	got := ok(t, session, "whoami", nil).Data
+	if got["skill_digest"] != fmt.Sprintf("%x", sha256.Sum256([]byte(skills.SlateKanban()))) {
+		t.Fatal(got)
+	}
+	entries, valid := got["tools"].([]any)
+	if !valid {
+		t.Fatal(got)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.(string))
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, sorted(toolNames(t, session))) {
+		t.Fatal(names)
+	}
+}
+
+// TestWhoamiCapabilities 验证管理披露只影响当前连接，普通会话可用工具不会凭空增加。
+func TestWhoamiCapabilities(t *testing.T) {
+	s := newStack(t)
+	first, second := s.agent(t, "same"), s.agent(t, "same")
+	checkSessionTools(t, first)
+	checkSessionTools(t, s.human(t))
+	ok(t, first, "enable_management", nil)
+	checkSessionTools(t, first)
+	checkSessionTools(t, second)
+	core, okCore := skills.Builtin(skills.CoreName)
+	if !okCore {
+		t.Fatal("缺少核心技能")
+	}
+	for _, body := range []string{skills.SlateKanban(), core.Body} {
+		if !strings.Contains(body, "skill_digest") || !strings.Contains(body, "tools/list") {
+			t.Fatal("缺少能力核对或旧版处理")
+		}
 	}
 }

@@ -243,6 +243,7 @@ func TestDesktopLocalToolVisibility(t *testing.T) {
 	t.Cleanup(srv.Close)
 	s.URL = srv.URL
 	agent := s.agent(t, "codex")
+	checkSessionTools(t, agent)
 	denied := call(t, agent, "finish_card", map[string]any{"card_id": 42, "summary": "未验证", "merged_commits": []string{"aaaaaa"}})
 	if !denied.IsError || !strings.Contains(denied.Text, "本机验证未通过") {
 		t.Fatal(denied)

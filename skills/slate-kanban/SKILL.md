@@ -27,6 +27,7 @@ description: 接入 Slate 看板替人干活的工作流程：确认看板和项
 ## 一、先确认能用
 
 调用 `whoami`。返回了你的名称，类型是 `agent`，说明 MCP 已经接好。MCP 尚未接通时，只报告连接状态和 Slate 服务的 `/install.md` 接入入口，不启动终端问答。
+连接或恢复时对照 `whoami` 的 `server_version`、`skill_digest`、`tools` 与当前缓存及宿主可见工具。版本或摘要变更时重读服务技能并刷新工具。旧服务缺字段时用 `tools/list` 核对实际能力。发现不匹配要说明缺口，优先使用服务支持的兼容流程；仍缺必要能力时暂停相关步骤，严禁绕过验证或扩大权限。
 
 这个 skill 的最新版可以从服务取：`/skills/slate-kanban/SKILL.md`，或者读 MCP 资源 `slate://skills/slate-kanban`。
 

@@ -34,11 +34,13 @@ type listCardsIn struct {
 
 // whoamiOut 是 whoami 的输出。
 type whoamiOut struct {
-	Name     string           `json:"name"`
-	Kind     kanban.ActorKind `json:"kind"`
-	View     view             `json:"view"`
-	Version  string           `json:"server_version"`
-	BoardURI string           `json:"board_resource_template"`
+	SkillDigest string           `json:"skill_digest"`
+	Tools       []string         `json:"tools"`
+	Name        string           `json:"name"`
+	Kind        kanban.ActorKind `json:"kind"`
+	View        view             `json:"view"`
+	Version     string           `json:"server_version"`
+	BoardURI    string           `json:"board_resource_template"`
 }
 
 // boardsOut 是 list_boards 的输出，列表外面包一层对象，因为结构化输出要求是对象。
@@ -66,9 +68,10 @@ type cardsOut struct {
 
 // registerReadTools 注册所有连接共用的读取工具。
 func (a API) registerReadTools(s *mcp.Server, v view) {
+	s.AddReceivingMiddleware(sessionCapabilities)
 	register(s, spec{
 		name: "whoami", kind: kindRead,
-		desc: "核对身份、工具视图、服务版本与看板资源 URI 模板。",
+		desc: "核对身份、服务版本、技能摘要、会话当前工具清单和看板资源 URI 模板。",
 	}, a.whoami(v))
 	register(s, spec{
 		name: "list_boards", kind: kindRead,
@@ -89,10 +92,45 @@ func (a API) registerReadTools(s *mcp.Server, v view) {
 	}, a.getCard)
 }
 
+type sessionToolsKey struct{}
+
+// sessionCapabilities 只在身份核验时从当前会话读取实时目录，兼容动态注册和本机工具。
+// 调用下一层的 tools/list 不会重新进入 whoami，时间和空间与可见工具数成正比。
+func sessionCapabilities(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		call, ok := req.(*mcp.CallToolRequest)
+		if !ok || call.Params == nil || call.Params.Name != "whoami" {
+			return next(ctx, method, req)
+		}
+		list := &mcp.ListToolsRequest{Session: call.Session, Extra: call.Extra, Params: &mcp.ListToolsParams{Meta: call.Params.Meta}}
+		names := []string{}
+		for {
+			result, err := next(ctx, "tools/list", list)
+			if err != nil {
+				return nil, err
+			}
+			page := result.(*mcp.ListToolsResult)
+			for _, tool := range page.Tools {
+				names = append(names, tool.Name)
+			}
+			if page.NextCursor == "" {
+				break
+			}
+			list.Params.Cursor = page.NextCursor
+		}
+		return next(context.WithValue(ctx, sessionToolsKey{}, names), method, req)
+	}
+}
+
 // whoami 返回调用者的身份和当前视图。身份来自 URL 的 ?name= / ?role=，不来自入参，所以没有入参。
 func (a API) whoami(v view) func(context.Context, kanban.Actor, struct{}) (any, error) {
-	return func(_ context.Context, actor kanban.Actor, _ struct{}) (any, error) {
+	return func(ctx context.Context, actor kanban.Actor, _ struct{}) (any, error) {
+		names, ok := ctx.Value(sessionToolsKey{}).([]string)
+		if !ok {
+			return nil, fmt.Errorf("无法读取当前会话工具清单")
+		}
 		return whoamiOut{
+			SkillDigest: skillVersion, Tools: names,
 			Name: actor.Name, Kind: actor.Kind, View: v,
 			Version: a.version, BoardURI: boardURITemplate,
 		}, nil

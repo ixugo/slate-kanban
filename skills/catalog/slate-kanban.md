@@ -5,6 +5,7 @@
 ## 接入与定位
 
 - 用 `whoami` 核对身份，用 `list_boards(summary=true)` 定位看板，再用 `get_board` 核对列 `instruction`、`next_column_id`、`engineers`、`project_path` 和项目说明 `description`。日常查询可以传 `include_watch_prompt=false`。
+- 连接或恢复时对照 `whoami` 的 `server_version`、`skill_digest`、`tools` 与当前缓存及宿主可见工具。版本或摘要变更时重读服务技能并刷新工具。旧服务缺字段时用 `tools/list` 核对实际能力。发现不匹配要说明缺口，优先使用服务支持的兼容流程；仍缺必要能力时暂停相关步骤，严禁绕过验证或扩大权限。
 - 用户指定看板就用它，否则只选与当前 Git 仓库根目录（比较真实路径）唯一匹配的看板。路径缺失或不一致时在该板收件箱复用或创建配置任务，暂停依赖路径的工作。路径为空且人明确确认后用 `set_project_path`；已有路径只由人调整。收到相关更新时重新核对，匹配后恢复。没有可写入口或唯一看板时报告现状，不猜选，不在终端阻塞提问。
 - 每列的提示词决定能做什么及去向，工具返回的 `column_instruction` 必须遵守。自定义流程用实际列 ID，不按默认列名硬编码。
 - MCP 未接通、鉴权失败或连续三次连不上时只报告状态，安装入口 `/install.md`。
