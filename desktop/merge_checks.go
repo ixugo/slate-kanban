@@ -18,6 +18,9 @@ type candidateCheckKey struct{}
 
 // checkedApply 在发布前验证隔离快照，并在最后一次审批复核时检查策略是否改变。
 func (d *dispatchRun) checkedApply(ctx context.Context, project string, card *kanban.CardDetail, in mcpapi.MergeRequest, recheck func() error) ([]byte, error) {
+	if err := kanban.CheckMergeScreenshots(card, in.Approval); err != nil {
+		return nil, err
+	}
 	policy := d.policy(card.BoardID)
 	if policy.configured() && (!policy.valid() || policy.Project != project) {
 		return nil, errors.New("验证配置无效或项目目录已变化")

@@ -25,7 +25,7 @@ func checkCardMovable(actor Actor, card *Card, now time.Time) error {
 // MoveCard 把任务移到目标列的指定位置，也用来在同一列里调整顺序。
 // 入参的 ColumnID 为零表示留在当前列；BeforeID 和 AfterID 最多给一个，表示放到那张卡的前面或后面，
 // 都不给就放到目标列末尾（Top 为真时放到最顶部）。人可以移动任何任务；agent 可以移动没有被别的 agent
-// 持有的任务，任务能放进哪一列、什么状态下该由谁动，由列的提示词约定，这里不按列限制。
+// 持有的任务，界面任务交审或交付必须用带运行截图的交接入口，其他移动按列提示词约定执行。
 // 换列写 card.moved。agent 换列默认清除领取，桌面开始研发时可以保留自己的有效租约。
 // 人换列不动领取，同列调整顺序写 card.reordered。
 // 位置没有变化时什么都不做。
@@ -78,6 +78,16 @@ func (u *unit) moveCard(ctx context.Context, actor Actor, card *Card, in MoveCar
 	}
 	if !from.IsDone && to.IsDone && card.dedicatedDevelopment() {
 		return invalidf("请先完成技术审查并交付")
+	}
+	// Agent 直接移列不会写交接总结，界面任务必须通过带截图的交接入口。
+	if actor.IsAgent() && !from.IsDone && from.ID != to.ID && (to.IsDone || to.WorkflowStage == "review") {
+		required, err := u.needsShots(ctx, card)
+		if err != nil {
+			return err
+		}
+		if required {
+			return invalidf("涉及 UI，请通过 finish_card 附运行截图交接")
+		}
 	}
 	if err := u.checkHumanTransition(ctx, actor, card, from, to); err != nil {
 		return err

@@ -102,6 +102,28 @@ func (c Core) addReviewComment(ctx context.Context, actor Actor, cardID int64, b
 		} else if blockers != nil {
 			return ErrNotHolder
 		}
+		if actor.IsAgent() && reviewLine.MatchString(reworkText(body)) {
+			comments, err := u.comment.ListByCard(ctx, card.ID)
+			if err != nil {
+				return err
+			}
+			ext, err = u.checkScreenshots(ctx, card, comments, shotReport{body: body, ext: ext, approval: true})
+			if err != nil {
+				return err
+			}
+			if strings.Contains(ext, `"runtime_shots"`) {
+				if card.ClaimedBy != actor.Name || !claimActive(card, u.now()) {
+					return ErrNotHolder
+				}
+				from, to, err := u.finishTarget(ctx, card, 0)
+				if err != nil {
+					return err
+				}
+				if from.IsDone || !to.IsDone {
+					return invalidf("请在审查列提交运行截图审批")
+				}
+			}
+		}
 		result.Comment, result.EventSeq, err = u.addComment(ctx, actor, card, body, ext)
 		return err
 	})

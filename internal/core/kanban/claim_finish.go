@@ -72,7 +72,7 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 	if in.Replies != nil && !checkReplies {
 		return invalidf("仅研发交审时可提交返工回应")
 	}
-	if in.HumanDigest != "" || checkReplies {
+	if in.HumanDigest != "" || actor.IsAgent() {
 		comments, err := u.comment.ListByCard(ctx, card.ID)
 		if err != nil {
 			return err
@@ -82,6 +82,15 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 		}
 		if checkReplies {
 			summary, ext, err = checkRework(comments, summary, ext, in.Replies)
+			if err != nil {
+				return err
+			}
+		}
+		if actor.IsAgent() {
+			if designHost.MatchString(in.URL) {
+				return invalidf("Figma 仅作需求输入，不能作为交付链接")
+			}
+			ext, err = u.checkScreenshots(ctx, card, comments, shotReport{body: summary, ext: ext, approval: to.IsDone, receipt: len(in.MergedCommits) > 0})
 			if err != nil {
 				return err
 			}
