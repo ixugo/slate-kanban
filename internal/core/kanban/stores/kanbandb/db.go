@@ -106,7 +106,7 @@ func (d DB) AutoMigrate(ok bool) DB {
 		panic(err)
 	}
 	if err := d.db.AutoMigrate(
-		new(kanban.Board), new(kanban.Column), new(kanban.Card), new(kanban.CardChange), new(kanban.Comment),
+		new(kanban.TimedTest), new(kanban.Board), new(kanban.Column), new(kanban.Card), new(kanban.CardChange), new(kanban.Comment),
 		new(kanban.Rule), new(kanban.Event), new(kanban.AgentCursor), new(kanban.Attachment), new(kanban.Tag), new(kanban.Engineer), new(kanban.BoardEngineer),
 		new(kanban.ProjectTemplate), new(kanban.Webhook), new(kanban.Skill),
 	); err != nil {

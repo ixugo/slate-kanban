@@ -17,7 +17,7 @@ import (
 var (
 	agentTools = []string{
 		"list_schedules", "save_schedule", "list_schedule_recipes", "propose_schedule_recipe", "get_schedule_run", "whoami", "list_boards", "get_board", "list_cards", "get_card", "pull_updates", "wait_for_updates",
-		"get_test_runs", "next_card", "claim_card", "release_card", "finish_card", "comment_card", "create_card", "update_card",
+		"start_test_run", "finish_test_run", "get_test_runs", "next_card", "claim_card", "release_card", "finish_card", "comment_card", "create_card", "update_card",
 		"move_card", "set_project_path", "create_board", "upload_image", "get_image", "enable_management",
 	}
 	adminTools = []string{

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/ixugo/goddd/pkg/orm"
 )
 
@@ -17,6 +18,7 @@ type Storer interface {
 	Card() CardStorer
 	CardChange() CardChangeStorer
 	Comment() CommentStorer
+	TimedTest() TimedTestStorer
 	Rule() RuleStorer
 	Event() EventStorer
 	Cursor() CursorStorer
@@ -31,14 +33,15 @@ type Storer interface {
 // Core 是看板领域的业务入口，是个很小的值类型，可以直接按值传递。
 // 人和 agent 共用它的全部方法，区别只在调用时传入的 Actor。
 type Core struct {
-	scheduler  *scheduler
-	store      Storer
-	now        func() time.Time
-	hub        *Hub           // 按指针共享，Core 被复制后仍然是同一个唤醒器
-	keepEvents int            // 每个看板保留的事件条数
-	pruneEvery int64          // 事件序号是它的整数倍时顺带清理旧事件
-	resources  ResourceStorer // 图片的正式存放处（资源目录），没配置时不能处理图片
-	uploads    ResourceStorer // 刚粘贴、还没随内容保存的图片的临时存放处（系统临时目录）
+	clockSession string // 区分服务重启前后无法核实的运行。
+	scheduler    *scheduler
+	store        Storer
+	now          func() time.Time
+	hub          *Hub           // 按指针共享，Core 被复制后仍然是同一个唤醒器
+	keepEvents   int            // 每个看板保留的事件条数
+	pruneEvery   int64          // 事件序号是它的整数倍时顺带清理旧事件
+	resources    ResourceStorer // 图片的正式存放处（资源目录），没配置时不能处理图片
+	uploads      ResourceStorer // 刚粘贴、还没随内容保存的图片的临时存放处（系统临时目录）
 }
 
 // Option 修改 Core 的可选行为。
@@ -57,7 +60,7 @@ func WithResources(resources, uploads ResourceStorer) Option {
 
 // NewCore 创建看板领域的业务入口，默认使用系统时钟。
 func NewCore(store Storer, opts ...Option) Core {
-	c := Core{store: store, now: time.Now, hub: NewHub(), keepEvents: eventKeep, pruneEvery: eventPruneEvery}
+	c := Core{clockSession: uuid.NewString(), store: store, now: time.Now, hub: NewHub(), keepEvents: eventKeep, pruneEvery: eventPruneEvery}
 	for _, opt := range opts {
 		opt(&c)
 	}

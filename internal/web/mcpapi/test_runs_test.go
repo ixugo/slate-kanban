@@ -41,3 +41,38 @@ func TestCheckpoints(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// TestRunClock 验证时钟由服务端维护，同一请求只会产生一次结果，不影响卡片版本和审批评论。
+func TestRunClock(t *testing.T) {
+	s := newStack(t)
+	b := s.seed(t, "CLOCK")
+	c := s.card(t, b, b.doing, "计时")
+	a := s.agent(t, "codex")
+	q := map[string]any{"card_id": c.ID}
+	held := ok(t, a, "claim_card", q).Data
+	input := map[string]any{"card_id": c.ID, "revision": strings.Repeat("a", 40), "request_id": "req1", "environment": "linux", "command": "../../private", "scope": "unit"}
+	fails(t, call(t, a, "start_test_run", input), "ErrInvalidInput")
+	input["command"] = "go-test"
+	other := s.agent(t, "other")
+	fails(t, call(t, other, "start_test_run", input), "ErrNotHolder")
+	r := ok(t, a, "start_test_run", input).Data
+	if r["id"] == nil || r["start"].(float64) <= 0 || r["state"] != "running" || r["id"] != ok(t, a, "start_test_run", input).Data["id"] {
+		t.Fatal(r)
+	}
+	end := map[string]any{"card_id": c.ID, "run_id": r["id"]}
+	fails(t, call(t, a, "finish_test_run", end), "ErrInvalidInput")
+	end["exit_code"] = 7
+	fails(t, call(t, other, "finish_test_run", end), "ErrNotHolder")
+	done := ok(t, a, "finish_test_run", end).Data
+	if done["state"] != "failed" || done["exit"] != "7" || done["end"] != ok(t, a, "finish_test_run", end).Data["end"] {
+		t.Fatal(done)
+	}
+	end["exit_code"] = 0
+	fails(t, call(t, a, "finish_test_run", end), "ErrInvalidInput")
+	if got := ok(t, a, "get_test_runs", q).Data["runs"].([]any); len(got) != 1 {
+		t.Fatal(got)
+	}
+	if got := ok(t, a, "get_card", q).Data; got["version"] != held["version"] || len(got["comments"].([]any)) != 0 {
+		t.Fatal(got)
+	}
+}

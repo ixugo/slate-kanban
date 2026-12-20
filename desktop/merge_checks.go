@@ -39,7 +39,7 @@ func (d *dispatchRun) checkedApply(ctx context.Context, project string, card *ka
 			}
 			p := policy
 			p.Script = p.BeforeScript
-			msg, failed, err := d.runCheck(ctx, card, head, p, fmt.Sprintf("合入前验证 · `%s` · `%s`", head, p.Script))
+			msg, failed, err := d.runCheck(ctx, card, head, p, "pre-merge", fmt.Sprintf("合入前验证 · `%s` · `%s`", head, p.Script))
 			if err != nil {
 				return err
 			}

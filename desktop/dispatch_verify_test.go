@@ -201,6 +201,21 @@ func TestLocalMergeChecks(t *testing.T) {
 	if _, err = tools.Verified(t.Context(), actor, c.ID, input); err != nil || mergeTestGit(t, p, "rev-parse", "HEAD") != merged {
 		t.Fatal(err)
 	}
+	// 失败和超时各一次，恢复时不重复执行已成功的候选检查。
+	report, err := core.CardTestRuns(t.Context(), c.ID)
+	if err != nil || len(report.Runs) != 5 {
+		t.Fatalf("自动计时异常 %+v %v", report, err)
+	}
+	count := map[string]int{}
+	for _, r := range report.Runs {
+		count[r.State]++
+		if r.EngineerID != held.ClaimEngineerID || r.Agent != actor.Name || strings.Contains(r.Command, ".sh") {
+			t.Fatal(r)
+		}
+	}
+	if count["passed"] != 2 || count["failed"] != 2 || count["interrupted"] != 1 {
+		t.Fatal(count)
+	}
 	input.MergedCommits = []string{"000000"}
 	if _, err = tools.Verified(t.Context(), actor, c.ID, input); err == nil {
 		t.Fatal("可伪造回执")

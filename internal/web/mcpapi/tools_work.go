@@ -214,6 +214,8 @@ func (a API) registerSharedWork(s *mcp.Server) {
 
 // registerAgentWork 注册只有 agent 视图才有的干活工具。
 func (a API) registerAgentWork(s *mcp.Server) {
+	register(s, spec{name: "start_test_run", kind: kindWrite, desc: "按本轮请求键记录测试开始，传完整提交及脱敏标签，返回服务生成的 id。"}, a.startTestRun)
+	register(s, spec{name: "finish_test_run", kind: kindWrite, desc: "按运行 id 记录实际退出码或中断，自动计算耗时。"}, a.finishTestRun)
 	register(s, spec{name: "get_test_runs", kind: kindRead, desc: "按卡读取长测检查点、脱敏命令累计耗时、重复率、并行重叠和跨度。记录不能替代原证据。"}, a.getTestRuns)
 	register(s, spec{
 		name: "next_card", kind: kindWrite,
@@ -422,4 +424,14 @@ func (a API) setProjectPath(ctx context.Context, actor kanban.Actor, in setProje
 // getTestRuns 与 get_card 共用读取权限，只返回本卡的检查点，不运行历史命令。
 func (a API) getTestRuns(ctx context.Context, actor kanban.Actor, in cardIn) (any, error) {
 	return a.core.CardTestRuns(ctx, in.CardID)
+}
+
+// startTestRun 以当前身份记录开始时间，调用者不能伪造时间和持有者。
+func (a API) startTestRun(ctx context.Context, actor kanban.Actor, in kanban.StartTestInput) (any, error) {
+	return a.core.StartTestRun(ctx, actor, in)
+}
+
+// finishTestRun 以当前身份提交实际退出结果。
+func (a API) finishTestRun(ctx context.Context, actor kanban.Actor, in kanban.FinishTestInput) (any, error) {
+	return a.core.FinishTestRun(ctx, actor, in)
 }

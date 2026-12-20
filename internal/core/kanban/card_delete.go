@@ -38,6 +38,9 @@ func (u *unit) deleteCard(ctx context.Context, actor Actor, card *Card) error {
 	if err != nil {
 		return err
 	}
+	if err := u.timedTest.DeleteByCard(ctx, card.ID); err != nil {
+		return wrapDB("删除测试计时", err)
+	}
 	if err := u.comment.DeleteByCard(ctx, card.ID); err != nil {
 		return wrapDB("删除任务的评论", err)
 	}

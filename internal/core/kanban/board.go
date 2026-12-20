@@ -303,6 +303,7 @@ func (u *unit) deleteBoard(ctx context.Context, id int64) (string, error) {
 		what string
 		del  func() error
 	}{
+		{"测试计时", func() error { return u.timedTest.DeleteByBoard(ctx, id) }},
 		{"评论", func() error { return u.comment.DeleteByBoard(ctx, id) }},
 		{"任务变更记录", func() error { return u.cardChange.DeleteByBoard(ctx, id) }},
 		{"图片记录", func() error { return u.attachment.DeleteByBoard(ctx, id) }},

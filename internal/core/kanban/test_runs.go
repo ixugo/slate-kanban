@@ -22,6 +22,13 @@ var testToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$`)
 
 // TestRun 是一次真实运行的自报记录。成功状态也需要回查原始证据。
 type TestRun struct {
+	Desktop     bool   `json:"desktop,omitempty"`
+	CardID      int64  `json:"card_id,omitempty"`
+	EngineerID  int64  `json:"engineer_id,omitempty"`
+	Agent       string `json:"agent,omitempty"`
+	Iteration   int    `json:"iteration,omitempty"`
+	StartMS     int64  `json:"start_ms,omitempty"`
+	DurationMS  int64  `json:"duration_ms,omitempty"`
 	ID          string `json:"id"`
 	Revision    string `json:"revision"`
 	Environment string `json:"environment"`
@@ -171,7 +178,27 @@ func (c Core) CardTestRuns(ctx context.Context, id int64) (TestReport, error) {
 	if err != nil {
 		return TestReport{}, err
 	}
-	return buildTestReport(detail.Comments)
+	report, err := buildTestReport(detail.Comments)
+	if err != nil {
+		return TestReport{}, err
+	}
+	timed, err := c.store.TimedTest().ListByCard(ctx, id)
+	if err != nil {
+		return TestReport{}, wrapDB("读取测试计时", err)
+	}
+	all := map[string]TestRun{}
+	for _, r := range report.Runs {
+		all[r.ID] = r
+	}
+	for _, row := range timed {
+		r := row.Run
+		// 服务重启或原领取已结束时，数据库记录不能单独证明进程仍在执行。
+		if r.State == "running" && (row.Session != c.clockSession || !detail.ClaimActive || detail.ClaimedBy != r.Agent || detail.ClaimEngineerID != r.EngineerID || detail.Iteration != r.Iteration) {
+			r.State = "unknown"
+		}
+		all[row.ID] = r
+	}
+	return summarizeRuns(all), nil
 }
 
 // recordTestRuns 复用评论事务保留完整提交，卡面只显示前六位和脱敏统计。

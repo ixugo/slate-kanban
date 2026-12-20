@@ -28,6 +28,7 @@ type unit struct {
 	card            CardStorer
 	cardChange      CardChangeStorer
 	comment         CommentStorer
+	timedTest       TimedTestStorer
 	rule            RuleStorer
 	event           EventStorer
 	cursor          CursorStorer
@@ -57,6 +58,7 @@ func newUnit(c Core, tx orm.Tx) *unit {
 		column:          c.store.Column().WithTx(tx),
 		card:            c.store.Card().WithTx(tx),
 		cardChange:      c.store.CardChange().WithTx(tx),
+		timedTest:       c.store.TimedTest().WithTx(tx),
 		comment:         c.store.Comment().WithTx(tx),
 		rule:            c.store.Rule().WithTx(tx),
 		event:           c.store.Event().WithTx(tx),

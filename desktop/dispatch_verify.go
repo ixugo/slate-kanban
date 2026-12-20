@@ -8,8 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"slate-kanban/internal/core/kanban"
 )
@@ -156,11 +159,11 @@ func (d *dispatchRun) postCheck(ctx context.Context, project string, card *kanba
 			return prefix + " · 未执行（目标基线未变，合入提交与审查提交一致）", false, nil
 		}
 	}
-	return d.runCheck(ctx, card, r.Head, p, prefix)
+	return d.runCheck(ctx, card, r.Head, p, "post-merge", prefix)
 }
 
 // runCheck 在候选或实际合入提交的独立检出内执行可信脚本，避免污染主工作区。
-func (d *dispatchRun) runCheck(ctx context.Context, card *kanban.CardDetail, head string, p verificationPolicy, prefix string) (string, bool, error) {
+func (d *dispatchRun) runCheck(ctx context.Context, card *kanban.CardDetail, head string, p verificationPolicy, stage, prefix string) (string, bool, error) {
 	dir, err := os.MkdirTemp("", "slate-verify-")
 	if err != nil {
 		return "", false, err
@@ -212,15 +215,31 @@ func (d *dispatchRun) runCheck(ctx context.Context, card *kanban.CardDetail, hea
 	stream, finish := d.transcripts.start(run, dispatchTranscriptKey{card.BoardID, card.ID}, "verification", dispatchProfile{Host: "Go"})
 	output := mirrorDispatchOutput(stream, capture)
 	cmd.Stdout, cmd.Stderr = output, output
+	actor := kanban.Actor{Kind: kanban.ActorAgent, Name: card.ClaimedBy}
+	tracked, err := d.core.StartTestRun(run, actor, kanban.StartTestInput{
+		CardID: card.ID, RequestID: uuid.NewString(), Revision: head, Command: stage,
+		Scope: "verification", Environment: runtime.GOOS + "-" + runtime.GOARCH, Desktop: true,
+	})
+	if err != nil {
+		finish(err)
+		return "", false, err
+	}
 	start := time.Now()
 	if err = cmd.Start(); err != nil {
 		finish(err)
-		return "", false, fmt.Errorf("%s · 无法启动脚本: %w", prefix, err)
+		return "", false, errors.Join(fmt.Errorf("%s · 无法启动脚本: %w", prefix, err), d.endVerification(ctx, actor, tracked, -1))
 	}
 	untrack := hostTrackerFrom(run).add(cmd.Process.Pid)
 	err = cmd.Wait()
 	finish(err)
 	untrack()
+	code := cmd.ProcessState.ExitCode()
+	if run.Err() != nil || (err != nil && code == 0) {
+		code = -1
+	}
+	if timingErr := d.endVerification(ctx, actor, tracked, code); timingErr != nil {
+		return "", false, errors.Join(err, timingErr)
+	}
 	if _, writeErr := log.Write(capture.Bytes()); writeErr != nil {
 		return "", false, writeErr
 	}
@@ -238,4 +257,16 @@ func (d *dispatchRun) runCheck(ctx context.Context, card *kanban.CardDetail, hea
 		return prefix + " · 失败，请修复失败原因。", true, nil
 	}
 	return prefix + " · 通过", false, nil
+}
+
+// endVerification 给取消后的收尾单独留出时间，避免将已停止的进程继续显示为运行中。
+func (d *dispatchRun) endVerification(ctx context.Context, actor kanban.Actor, r kanban.TestRun, code int) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	in := kanban.FinishTestInput{CardID: r.CardID, RunID: r.ID, Interrupted: code < 0, Desktop: true}
+	if code >= 0 {
+		in.ExitCode = &code
+	}
+	_, err := d.core.FinishTestRun(cleanup, actor, in)
+	return err
 }
