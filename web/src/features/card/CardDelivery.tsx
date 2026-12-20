@@ -15,6 +15,7 @@ import type { CardDetail, Column, BoardEvent } from '@/lib/api/types'
 import { compactDeliveryText,deliverySummary,isDeliveryReview,latestDeliveryDecision,type DeliveryField } from './deliveryModel'
 
 const icons={result:CheckCircle2Icon,solution:CodeXmlIcon,evidence:FileCheckIcon,risks:TriangleAlertIcon,preview:ImageIcon}
+// 分开展示需求和交付证据，预览只使用本轮成果。
 export function CardDelivery({card,columns,events,renderCardReference,onRaw,onReviewed}:{onReviewed?:()=>void;card:CardDetail;columns:readonly Column[];events:readonly BoardEvent[];renderCardReference:CardReferenceRenderer;onRaw?:(id:number)=>void}) {
   const {t}=useTranslation()
   const client=useQueryClient()
@@ -78,14 +79,19 @@ export function CardDelivery({card,columns,events,renderCardReference,onRaw,onRe
         const value=summary[field],Icon=icons[field]
         if (field === 'solution' && !value) return null
         const wide = summary.solution && (field === 'result' || field === 'solution' || field === 'preview')
-        return <div key={field} className={`${wide ? 'lg:col-span-2' : ''} min-w-0 space-y-2 rounded-xl border bg-muted/20 p-3 [&_img]:max-h-36 [&_img]:object-contain`}>
+        return <div key={field} data-delivery-preview={field==='preview'||undefined} className={`${wide ? 'lg:col-span-2' : ''} min-w-0 space-y-2 rounded-xl border bg-muted/20 p-3 [&_img]:max-h-36 [&_img]:object-contain`}>
           <h4 className="flex items-center gap-1.5 text-ui font-semibold"><Icon className="size-4 text-muted-foreground"/>{t(`delivery.${field}`)}</h4>
-          {value?<><Markdown source={field==='solution'?value.text:compactDeliveryText(value.text,field==='preview'?2200:900)}/>
-            {onRaw?<button type="button" className="text-xs text-muted-foreground hover:text-foreground hover:underline" onClick={()=>onRaw(value.comment.id)}>{t('delivery.reportedBy',{author:value.comment.author,id:value.comment.id})}</button>:
-            <p className="text-xs text-muted-foreground">{t('delivery.reportedBy',{author:value.comment.author,id:value.comment.id})}</p>}</>
+          {value?<><Markdown
+              className={field==='preview'?'flex flex-wrap items-center gap-3 space-y-0 [&>p]:min-w-0 [&>p]:max-w-full [&>p:has(a)]:basis-full':undefined}
+              source={value.text}
+            />
+            <div className="flex flex-wrap gap-2">
+              {(value.sources??[value.comment]).map(comment=>onRaw?
+                <button key={comment.id} type="button" className="text-xs text-muted-foreground hover:text-foreground hover:underline" onClick={()=>onRaw(comment.id)}>{t('delivery.reportedBy',{author:comment.author,id:comment.id})}</button>:
+                <p key={comment.id} className="text-xs text-muted-foreground">{t('delivery.reportedBy',{author:comment.author,id:comment.id})}</p>)}
+            </div></>
             :field==='result'&&summary.legacy?<><p className="text-xs text-muted-foreground">{t('delivery.legacy')}</p><Markdown source={compactDeliveryText(summary.legacy.body,400)} /></>:
             <p className="text-ui text-muted-foreground">{t('delivery.missing')}</p>}
-          {field==='preview'&&card.url&&/^https?:\/\//i.test(card.url)&&<a className="block break-all text-xs text-primary underline" href={card.url} target="_blank" rel="noreferrer">{t('delivery.openPreview')}</a>}
         </div>
       })}
     </div>

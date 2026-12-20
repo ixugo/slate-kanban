@@ -1,4 +1,5 @@
 import type { BoardEvent, CardDetail, CardView, Column, Comment, Snapshot } from '@/lib/api/types'
+import { inlineSource, parseInline } from '@/lib/md/inline'
 
 export function needsDeliveryReview(card: CardView) {
   return !card.archived_at && (card.done ? !card.delivery_approved : !!card.pending_acceptance)
@@ -11,7 +12,7 @@ export function needsReview(card: CardView, snapshot: Snapshot) {
 }
 
 export type DeliveryField = 'result' | 'solution' | 'evidence' | 'risks' | 'preview'
-export type DeliverySection = { text: string; comment: Comment }
+export type DeliverySection = { text: string; comment: Comment; sources?: Comment[] }
 export type DeliverySummary = Partial<Record<DeliveryField, DeliverySection>> & { legacy?: Comment }
 
 const fields: Record<string, DeliveryField> = {
@@ -23,7 +24,46 @@ const fields: Record<string, DeliveryField> = {
 }
 const machineSection = /^\s*<!--\s*slate-delivery:(result|solution|evidence|risks|preview)\s*-->\s*$/i
 const decisionPattern = /<!--\s*slate-delivery-review:(approved|returned|approved_pending_merge)\s*-->/
-const imageOrLink = /!\[[^\]]*\]\([^\n]+\)|\[[^\]]+\]\(https?:\/\/[^\n]+\)/gi
+
+// 只接受明确写进交付预览的网页，排除设计稿、原型分享域名和无效地址。
+function isPreviewLink(href:string) {
+  if (!URL.canParse(href)) return false
+  const url=new URL(href)
+  return /^https?:$/.test(url.protocol) && !/(^|\.)(figma\.com|figma\.site|fig\.ma|figma\.short\.gy)\.*$/i.test(url.hostname)
+}
+
+const attachmentPath=/\/api\/v1\/attachments\/[a-f0-9]{32}/g
+
+// 按评论顺序扫描本轮证据，附件去重后排在补充链接之前。总耗时随评论正文长度线性增长。
+function collectPreview(card:CardDetail, comments:readonly Comment[]):DeliverySection|undefined {
+  const images=new Map<string,string>(), links=new Map<string,string>(), sources:Comment[]=[]
+  const current=new Set(comments)
+  const inputs=new Set(card.description.match(attachmentPath))
+  // 旧交付和人工反馈的附件即使被重新引用，仍然属于历史证据或输入。
+  for(const comment of card.comments) {
+    if(current.has(comment)) continue
+    for(const src of comment.body.match(attachmentPath)??[]) inputs.add(src)
+  }
+  for(const comment of comments) {
+    const {body}=comment
+    if(comment.author_kind!=='agent') {
+      for(const src of body.match(attachmentPath)??[]) inputs.add(src)
+      continue
+    }
+    const {preview}=deliveryBlocks(body)
+    if(/(?:审查|复审)结论[：:]\s*不通过|review failed/i.test(body)) continue
+    // 旧版审查可能只在正文里贴图。仅在注明运行截图时回收，避免把计划和设计说明当成果。
+    if(!preview&&!/运行截图|实机截图|runtime screenshots?/i.test(body)) continue
+    const before=images.size+links.size
+    const source=(preview??body).replace(/^(?:\x60{3}|~~~)[^]*?^(?:\x60{3}|~~~)/gm,'')
+    for(const node of parseInline(source)) {
+      if(node.kind==='image'&&!inputs.has(node.src)&&!images.has(node.src)) images.set(node.src,inlineSource([node]))
+      if(preview&&node.kind==='link'&&isPreviewLink(node.href)&&!links.has(node.href)) links.set(node.href,inlineSource([node]))
+    }
+    if(images.size+links.size>before) sources.push(comment)
+  }
+  if(sources.length) return {text:[...images.values(),...links.values()].join('\n\n'),comment:sources[0],sources}
+}
 
 /** Comments are the source of truth. Recognize explicit headings, not inferred outcomes. */
 export function deliveryBlocks(body:string): Partial<Record<DeliveryField,string>> {
@@ -68,17 +108,17 @@ function returnedAt(comments:readonly Comment[], events:readonly BoardEvent[]) {
   return times.length?Math.max(...times):-Infinity
 }
 
+// 只聚合最近一次研发结果之后的截图，返工前的证据留在评论里。
 export function deliverySummary(card:CardDetail, events:readonly BoardEvent[]):DeliverySummary {
   const result:DeliverySummary={}
   const after=returnedAt(card.comments,events)
   const comments=ordered(card.comments).filter(c=>Date.parse(c.created_at)>after && !decisionPattern.test(c.body))
-  for(const comment of comments) {
+  let start=0
+  for(const [index,comment] of comments.entries()) {
     const blocks=deliveryBlocks(comment.body)
     // A new explicit result starts a new delivery attempt; only later evidence belongs to it.
-    if(blocks.result) {delete result.solution;delete result.evidence;delete result.risks;delete result.preview}
-    for(const field of Object.keys(blocks) as DeliveryField[]) result[field]={text:blocks[field]!,comment}
-    const attachments=comment.body.match(imageOrLink)
-    if(!blocks.preview&&attachments?.length&&!result.preview) result.preview={text:attachments.join('\n\n'),comment}
+    if(blocks.result) {delete result.solution;delete result.evidence;delete result.risks;start=index}
+    for(const field of Object.keys(blocks) as DeliveryField[]) if(field!=='preview') result[field]={text:blocks[field]!,comment}
     if(!Object.keys(blocks).length&&comment.author_kind==='agent'&&!/^(?:#{1,4}\s*)?(研发方案|研發方案|审查方案|審查方案|development plan|review plan|計画)/i.test(comment.body.trim())) {
       result.legacy=comment
       const lines=comment.body.split('\n')
@@ -88,6 +128,7 @@ export function deliverySummary(card:CardDetail, events:readonly BoardEvent[]):D
       if(risks.length&&!result.risks) result.risks={text:risks.join('\n'),comment}
     }
   }
+  result.preview=collectPreview(card,comments.slice(start))
   return result
 }
 

@@ -9,9 +9,9 @@ type Point = { x: number; y: number }
 const initial = { x: 0, y: 0, scale: 1 }
 const control = 'grid size-9 shrink-0 place-items-center rounded-full text-white hover:bg-white/20 focus-visible:ring-2 focus-visible:ring-white disabled:opacity-30'
 
-// Only include parsed Markdown attachments in the active card or Markdown block.
+// 从交付预览打开时只浏览该区域，避免切换到原型、评论和过期截图。
 function galleryFor(trigger: HTMLButtonElement): Gallery {
-  const scope = trigger.closest('[data-slot="dialog-content"]') ?? trigger.closest('.markdown') ?? trigger
+  const scope = trigger.closest('[data-delivery-preview]') ?? trigger.closest('[data-slot="dialog-content"]') ?? trigger.closest('.markdown') ?? trigger
   const nodes = Array.from(scope.querySelectorAll<HTMLImageElement>('img[data-preview]'))
   const images = nodes.map(image => ({ src: image.getAttribute('src') ?? image.src, alt: image.alt }))
   return { images, index: nodes.findIndex(node => trigger.contains(node)) }
