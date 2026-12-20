@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"slate-kanban/internal/core/kanban"
+	"slate-kanban/internal/web/mcpapi"
 )
 
 const (
@@ -216,10 +217,8 @@ func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, ap
 		return d.recordMergeFailure(ctx, job, err, text)
 	}
 	// 合并发布期间不能被取消打断，否则可能留下半截状态；脚本自带的回执保证重启后能续办。
-	run, stop := context.WithTimeout(context.WithoutCancel(ctx), integrateTimeout)
-	defer stop()
 	recheck := func() error {
-		latest, err := d.checkJob(run, job)
+		latest, err := d.checkJob(ctx, job)
 		if err != nil {
 			return err
 		}
@@ -231,7 +230,7 @@ func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, ap
 		}
 		return nil
 	}
-	output, err := runIntegrateChecked(run, job.project, card, approval, recheck, "apply", "--base", base, "--reviewed-head", head)
+	output, err := d.checkedApply(ctx, job.project, card, mcpapi.MergeRequest{Approval: approval, Base: base, Head: head}, recheck)
 	if err != nil {
 		return d.recordMergeFailure(ctx, job, err, text)
 	}

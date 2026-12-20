@@ -234,7 +234,7 @@ func (d *desktopDispatch) start(cfg dispatchConfig) {
 	d.cancel, d.done = cancel, done
 	d.settings = make(chan dispatchSettingsUpdate)
 	run := &dispatchRun{
-		verification: func(id int64) verificationPolicy { d.mu.Lock(); defer d.mu.Unlock(); return d.config.Verification[id] },
+		verification: d.verificationForBoard,
 		core:         d.core, config: cfg, host: d.host, text: d.text, settings: d.settings,
 		sessions:    filepath.Join(filepath.Dir(d.file), "desktop-dispatch-sessions"),
 		transcripts: &d.transcripts,

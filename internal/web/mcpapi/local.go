@@ -17,6 +17,7 @@ type MergeRequest struct {
 }
 
 type LocalTools struct {
+	Verified  func(context.Context, kanban.Actor, int64, kanban.FinishCardInput) (string, error)
 	Preflight func(context.Context, kanban.Actor, int64) (any, error)
 	Merge     func(context.Context, kanban.Actor, MergeRequest) (any, error)
 	Terminal  func(context.Context, kanban.Actor, int64) (any, error)
@@ -38,7 +39,7 @@ func (local LocalTools) register(s *mcp.Server) {
 			return local.Preflight(ctx, actor, in.CardID)
 		})
 	}
-	register(s, spec{name: "merge_card", kind: kindDestroy, desc: "在登记的主工作区变基并快进已审分支。需持有审查任务和最新审批，同仓库排队合并，自动暂存并恢复本地改动。返回 merged_commits 供 finish_card，共改路径见可选 shared_paths。"}, local.Merge)
+	register(s, spec{name: "merge_card", kind: kindDestroy, desc: "在登记的主工作区变基并快进已审分支。需持有审查任务和最新审批，同仓库排队合并，自动暂存并恢复本地改动。执行本机启用的合并前后验证，通过后返回 merged_commits 供 finish_card，共改路径见可选 shared_paths。"}, local.Merge)
 	register(s, spec{name: "get_card_terminal", kind: kindRead, desc: "读取进行中任务的当前终端输出快照。"}, func(ctx context.Context, actor kanban.Actor, in cardIn) (any, error) {
 		return local.Terminal(ctx, actor, in.CardID)
 	})

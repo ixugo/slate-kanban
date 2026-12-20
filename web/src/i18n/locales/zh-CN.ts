@@ -3,12 +3,14 @@ import type { Messages } from './en'
 
 export const zhCN: Messages = {
   verification: {
-    title: '合并后验证',
-    path: '脚本路径',
+    title: '合并验证',
+    before: '合并前脚本路径',
+    path: '合并后脚本路径',
+    mode: '合并后策略',
     auto: '按需验证',
     always: '每次合并',
     timeout: '超时（秒）',
-    hint: '仅在本机执行已提交的可信脚本。按需模式在基线变化、冲突修复或验证返工后运行，纯文档变更通常跳过。留空关闭，不会调用 AI 寻找测试命令。',
+    hint: '只在本机运行已提交的可信脚本。合并前验证失败会阻止合入，按需策略只适用于合并后。任一路径留空即可关闭对应检查。',
     saved: '配置已保存',
     error: '请检查项目目录和相对脚本路径。',
     changed: '项目路径已变化，请确认后重新保存。',

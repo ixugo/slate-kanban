@@ -17,7 +17,7 @@ func TestPreflightCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	local := localAgentTools(core, nil)
+	local := localAgentTools(core, nil, nil)
 	for _, actor := range []kanban.Actor{human, {Kind: kanban.ActorAgent, Name: "other"}} {
 		if _, err := local.Preflight(t.Context(), actor, c.ID); err == nil {
 			t.Fatal("non-holder read repository")

@@ -41,6 +41,7 @@ const (
 
 // API 持有看板业务入口与 HTTP 会话共用的资源通知器。
 type API struct {
+	local    LocalTools
 	window   *contextWindow
 	core     kanban.Core
 	version  string
@@ -153,6 +154,9 @@ func limitStream(next http.Handler) http.Handler {
 
 // serverFor 创建会话。旧管理端点仍可迁移，默认接入使用按需披露。
 func (a API) serverFor(r *http.Request) *mcp.Server {
+	if local, ok := r.Context().Value(localKey{}).(LocalTools); ok {
+		a.local = local
+	}
 	if r.Header.Get(headerViewRole) == "manager" {
 		return a.newServer(viewAdmin)
 	}

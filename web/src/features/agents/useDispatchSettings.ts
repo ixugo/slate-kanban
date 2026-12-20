@@ -35,6 +35,7 @@ interface DispatchStatus {
 export interface SetupAction { step: number; profile?: DispatchProfile; enable?: boolean; board?: number }
 
 export interface VerificationPolicy {
+  before_script?: string
   project: string
   script: string
   mode: 'auto' | 'always'

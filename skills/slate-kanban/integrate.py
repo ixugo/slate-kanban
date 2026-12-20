@@ -255,6 +255,11 @@ def apply(args, project, state, receipt_path, task_path, branch_ref):
         receipt = stage(project, state, {**requested, "approval_line": approval_line},
                         before, receipt_path, card.get("title"))
 
+    # 在暂存本地修改之前验证最终候选，恢复已发布的回执时不重复执行。
+    if args.check_candidate:
+        print("SLATE_CANDIDATE " + receipt["head"], flush=True)
+        if sys.stdin.readline().strip() != "verified":
+            raise IntegrationError("candidate verification failed")
     with preserve_local_work(project, receipt, receipt_path):
         publish(project, state, receipt, branch_ref, args.check_publication)
     return receipt
@@ -940,6 +945,7 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", type=Path, required=True)
+    parser.add_argument("--check-candidate", action="store_true")
     parser.add_argument("--check-publication", action="store_true")
     parser.add_argument("--card-id", type=int)
     parser.add_argument("--key")

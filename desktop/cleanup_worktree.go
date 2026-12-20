@@ -177,6 +177,10 @@ func runIntegrationScript(ctx context.Context, project string, card *kanban.Card
 	if approval > 0 {
 		args = append(args, "--approval", fmt.Sprint(approval))
 	}
+	candidate, _ := ctx.Value(candidateCheckKey{}).(func(string) error)
+	if candidate != nil {
+		args = append(args, "--check-candidate")
+	}
 	if check != nil {
 		args = append(args, "--check-publication")
 	}
@@ -198,8 +202,30 @@ func runIntegrationScript(ctx context.Context, project string, card *kanban.Card
 			return nil, err
 		}
 		reader := bufio.NewReader(output)
-		first, _ := reader.ReadString('\n')
-		if first == "SLATE_CHECK_PUBLICATION\n" || first == "SLATE_CHECK_PUBLICATION\r\n" {
+		first, lineErr := reader.ReadString('\n')
+		if lineErr != nil && !errors.Is(lineErr, io.EOF) {
+			err = lineErr
+		}
+		if candidate != nil && strings.HasPrefix(first, "SLATE_CANDIDATE ") {
+			head := strings.TrimSpace(strings.TrimPrefix(first, "SLATE_CANDIDATE "))
+			if !fullGitID.MatchString(head) {
+				err = errors.New("invalid candidate")
+			} else {
+				err = candidate(head)
+			}
+			if err == nil {
+				_, err = io.WriteString(input, "verified\n")
+			}
+			if err == nil {
+				first, lineErr = reader.ReadString('\n')
+				if lineErr != nil && !errors.Is(lineErr, io.EOF) {
+					err = lineErr
+				}
+			}
+		} else if candidate != nil && strings.HasPrefix(first, "SLATE_CHECK_PUBLICATION") {
+			err = errors.New("missing candidate verification")
+		}
+		if err == nil && (first == "SLATE_CHECK_PUBLICATION\n" || first == "SLATE_CHECK_PUBLICATION\r\n") {
 			first = ""
 			err = check()
 			if err == nil {

@@ -9,8 +9,10 @@ import (
 	"testing"
 
 	"slate-kanban/internal/core/kanban"
+	"slate-kanban/internal/web/mcpapi"
 )
 
+// TestPostMergeVerification 覆盖合入后按需跳过、失败修正及脚本中断。
 func TestPostMergeVerification(t *testing.T) {
 	for _, tt := range []struct {
 		name, mode, file, script, want string
@@ -47,7 +49,7 @@ func TestPostMergeVerification(t *testing.T) {
 					if id != board.ID {
 						t.Fatal(id)
 					}
-					return verificationPolicy{project, "verify.sh", tt.mode, 1}
+					return verificationPolicy{Project: project, Script: "verify.sh", Mode: tt.mode, Timeout: 1}
 				}
 			}
 			job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: project}
@@ -104,14 +106,19 @@ func TestPostMergeVerification(t *testing.T) {
 	}
 }
 
+// TestVerificationSettings 验证两个阶段均只接受项目内路径，并允许分别关闭。
 func TestVerificationSettings(t *testing.T) {
 	core, _, board, _ := setupMergeTest(t)
 	d := newDesktopDispatch(core, t.TempDir(), nil)
 	defer d.close()
-	policy := verificationPolicy{board.ProjectPath, "scripts/verify.sh", "auto", 300}
+	policy := verificationPolicy{Project: board.ProjectPath, Script: "scripts/verify.sh", Mode: "auto", Timeout: 300}
 	for _, bad := range []string{"/bin/sh", "../other", "bad\npath", "."} {
 		invalid := policy
 		invalid.Script = bad
+		if err := d.setVerification(t.Context(), board.ID, invalid); err == nil {
+			t.Fatal(bad)
+		}
+		invalid.Script, invalid.BeforeScript = "", bad
 		if err := d.setVerification(t.Context(), board.ID, invalid); err == nil {
 			t.Fatal(bad)
 		}
@@ -129,5 +136,73 @@ func TestVerificationSettings(t *testing.T) {
 	cfg, err = loadDispatchConfig(d.file)
 	if err != nil || len(cfg.Verification) > 0 {
 		t.Fatal(err, cfg)
+	}
+}
+
+// TestLocalMergeChecks 核对候选失败不发布、后验失败不交付，重试只恢复原回执。
+func TestLocalMergeChecks(t *testing.T) {
+	core, h, b, f := setupMergeTest(t)
+	p := b.ProjectPath
+	for name, body := range map[string]string{"pass.sh": "test -f feature && test -f target && test \"$(git rev-parse HEAD)\" = \"$SLATE_MERGED_SHA\" && touch local-only", "fail.sh": "exit 7", "slow.sh": "sleep 10"} {
+		if err := os.WriteFile(filepath.Join(p, name), []byte("#!/bin/sh\n"+body+"\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		mergeTestGit(t, p, "add", "--chmod=+x", name)
+	}
+	mergeTestGit(t, p, "commit", "-m", "scripts")
+	c, dir := newMergeTestCard(t, core, h, b, f)
+	head := mergeTestCommit(t, dir, "feature", "ok")
+	before := mergeTestCommit(t, p, "target", "ok")
+	actor := kanban.Actor{Kind: kanban.ActorAgent, Name: "tester"}
+	held, err := core.ClaimCard(t.Context(), actor, c.ID, kanban.ClaimCardInput{EngineerID: b.Engineers[2].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	note, err := core.AddComment(t.Context(), actor, c.ID, approvalLine(c.BaseSHA, head))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := mcpapi.MergeRequest{CardID: c.ID, Version: held.Version, Approval: note.ID, Base: c.BaseSHA, Head: head}
+	d := newDesktopDispatch(core, t.TempDir(), nil)
+	defer d.close()
+	tools := localAgentTools(core, &d.transcripts, d)
+	policy := verificationPolicy{Project: p, Mode: "always", Timeout: 1}
+	for _, script := range []string{"fail.sh", "slow.sh", "missing.sh"} {
+		policy.BeforeScript = script
+		if err = d.setVerification(t.Context(), b.ID, policy); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tools.Merge(t.Context(), actor, in); err == nil || mergeTestGit(t, p, "rev-parse", "HEAD") != before {
+			t.Fatalf("候选未阻断 %s: %v", script, err)
+		}
+	}
+	policy.BeforeScript, policy.Script = "pass.sh", "fail.sh"
+	if err = d.setVerification(t.Context(), b.ID, policy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tools.Merge(t.Context(), actor, in); err == nil || !strings.Contains(err.Error(), "exit 7") {
+		t.Fatal(err)
+	}
+	merged := mergeTestGit(t, p, "rev-parse", "HEAD")
+	if merged == before || mergeTestGit(t, p, "status", "--porcelain") != "" {
+		t.Fatal("合入或隔离失败")
+	}
+	input := kanban.FinishCardInput{Version: &held.Version, MergedCommits: []string{merged[:6]}}
+	if _, err = tools.Verified(t.Context(), actor, c.ID, input); err == nil {
+		t.Fatal("失败时仍可交付")
+	}
+	policy.Script = "pass.sh"
+	if err = d.setVerification(t.Context(), b.ID, policy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tools.Merge(t.Context(), actor, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tools.Verified(t.Context(), actor, c.ID, input); err != nil || mergeTestGit(t, p, "rev-parse", "HEAD") != merged {
+		t.Fatal(err)
+	}
+	input.MergedCommits = []string{"000000"}
+	if _, err = tools.Verified(t.Context(), actor, c.ID, input); err == nil {
+		t.Fatal("可伪造回执")
 	}
 }

@@ -277,11 +277,21 @@ func (a API) releaseCard(ctx context.Context, actor kanban.Actor, in cardIn) (an
 
 // finishCard 完成交接，返回交接后的任务摘要（带着新的所在列），不回显评论和描述。
 func (a API) finishCard(ctx context.Context, actor kanban.Actor, in finishCardIn) (any, error) {
-	detail, err := a.core.FinishCard(ctx, actor, in.CardID, kanban.FinishCardInput{NoCode: in.NoCode, Replies: in.Replies,
+	input := kanban.FinishCardInput{NoCode: in.NoCode, Replies: in.Replies,
 		Summary: in.Summary, Branch: in.Branch, URL: in.URL, ColumnID: in.ColumnID,
 		BeforeID: in.BeforeID, AfterID: in.AfterID, Top: true,
 		HumanDigest: in.HumanDigest, MergedCommits: in.MergedCommits, Version: in.Version,
-	})
+	}
+	if a.local.Verified != nil && (len(in.MergedCommits) > 0 || in.NoCode) {
+		note, err := a.local.Verified(ctx, actor, in.CardID, input)
+		if err != nil {
+			return nil, err
+		}
+		if note != "" {
+			input.Summary += "\n\n" + note
+		}
+	}
+	detail, err := a.core.FinishCard(ctx, actor, in.CardID, input)
 	if err != nil {
 		return nil, err
 	}

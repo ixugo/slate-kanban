@@ -3,12 +3,14 @@ import type { Messages } from './en'
 
 export const zhTW: Messages = {
   verification: {
-    title: '合併後驗證',
-    path: '腳本路徑',
+    title: '合併驗證',
+    before: '合併前指令碼路徑',
+    path: '合併後指令碼路徑',
+    mode: '合併後策略',
     auto: '按需驗證',
     always: '每次合併',
     timeout: '逾時（秒）',
-    hint: '僅在本機執行已提交的可信腳本。按需模式在基線變動、衝突修正或驗證返工後執行，純文件變更通常略過。留空停用，不會呼叫 AI 尋找測試指令。',
+    hint: '僅在本機執行已提交的可信指令碼。合併前驗證失敗會阻止合併，按需策略只適用於合併後。任一路徑留空即可停用對應檢查。',
     saved: '設定已儲存',
     error: '請檢查專案目錄和腳本相對路徑。',
     changed: '專案路徑已變更，請確認後重新儲存。',

@@ -11,8 +11,10 @@ import (
 	"slate-kanban/internal/web/mcpapi"
 )
 
-func localAgentTools(core kanban.Core, logs *dispatchTranscripts) mcpapi.LocalTools {
-	return mcpapi.LocalTools{
+// localAgentTools 绑定本机的验证策略与会话共享回执。
+func localAgentTools(core kanban.Core, logs *dispatchTranscripts, d *desktopDispatch) mcpapi.LocalTools {
+	checks := desktopChecks(core, logs, d)
+	return mcpapi.LocalTools{Verified: checks.verified,
 		// 仅允许有效持有者读取登记仓库，客户端不能指定磁盘路径。
 		Preflight: func(ctx context.Context, actor kanban.Actor, id int64) (any, error) {
 			c, err := core.GetCardDetail(ctx, id)
@@ -43,14 +45,15 @@ func localAgentTools(core kanban.Core, logs *dispatchTranscripts) mcpapi.LocalTo
 			return map[string]any{"run": view.Runs[0], "text": view.Text}, nil
 		},
 		Merge: func(ctx context.Context, actor kanban.Actor, in mcpapi.MergeRequest) (any, error) {
-			return mergeLocalCard(ctx, core, actor, in)
+			return checks.mergeLocalCard(ctx, core, actor, in)
 		},
 	}
 }
 
 var fullGitID = regexp.MustCompile("^[a-f0-9]{40}([a-f0-9]{24})?$")
 
-func mergeLocalCard(ctx context.Context, core kanban.Core, actor kanban.Actor, in mcpapi.MergeRequest) (any, error) {
+// mergeLocalCard 仅在本机策略通过后返回交付回执。
+func (d *localChecks) mergeLocalCard(ctx context.Context, core kanban.Core, actor kanban.Actor, in mcpapi.MergeRequest) (any, error) {
 	if !fullGitID.MatchString(in.Base) || !fullGitID.MatchString(in.Head) || in.Approval <= 0 {
 		return nil, kanban.ErrInvalidInput
 	}
@@ -97,20 +100,40 @@ func mergeLocalCard(ctx context.Context, core kanban.Core, actor kanban.Actor, i
 	if err := check(ctx); err != nil {
 		return nil, err
 	}
-	run, cancel := context.WithTimeout(context.WithoutCancel(ctx), integrateTimeout)
-	defer cancel()
-	out, err := runIntegrateChecked(run, project, card, in.Approval, func() error {
+	p := d.policy(card.BoardID)
+	d.proofs.Delete(card.ID)
+	out, err := d.checkedApply(ctx, project, card, in, func() error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return check(run)
-	}, "apply", "--base", in.Base, "--reviewed-head", in.Head)
+		return check(ctx)
+	})
 	if err != nil {
 		return nil, kanban.ErrInvalidInput.WithMsg(err.Error())
 	}
 	var receipt integrationReceipt
 	if err := json.Unmarshal(out, &receipt); err != nil {
 		return nil, err
+	}
+	if p.configured() {
+		if err := check(ctx); err != nil {
+			return nil, err
+		}
+		if d.policy(card.BoardID) != p {
+			return nil, kanban.ErrInvalidInput.WithMsg("验证配置已改变")
+		}
+		msg, failed, err := d.postCheck(ctx, project, card, receipt, in.Head, p)
+		if err != nil {
+			return nil, kanban.ErrInvalidInput.WithMsg("已合入但未交付，修复后用原审批重试：" + err.Error())
+		}
+		if failed {
+			return nil, kanban.ErrInvalidInput.WithMsg(msg + " 已合入但未交付，请保留原审批。")
+		}
+		if err := check(ctx); err != nil {
+			return nil, err
+		}
+		receipt.Verification = msg
+		d.proofs.Store(card.ID, localProof{in.Version, in.Approval, p, receipt})
 	}
 	return receipt, nil
 }

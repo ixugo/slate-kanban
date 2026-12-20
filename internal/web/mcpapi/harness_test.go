@@ -222,9 +222,14 @@ func (s *stack) do(t *testing.T, r raw) (int, http.Header, string) {
 
 const initializeBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"raw","version":"0"}}}`
 
+// TestDesktopLocalToolVisibility 确认只有本机工作会话能调合并，交付还要经过本机验证。
 func TestDesktopLocalToolVisibility(t *testing.T) {
 	s := newStack(t)
 	srv := httptest.NewServer(mcpapi.WithLocalTools(s.api.Handler(), mcpapi.LocalTools{
+		// 模拟已启用验证的桌面，验证失败时必须在完成交接前拒绝。
+		Verified: func(context.Context, kanban.Actor, int64, kanban.FinishCardInput) (string, error) {
+			return "", kanban.ErrInvalidInput.WithMsg("本机验证未通过")
+		},
 		Preflight: func(_ context.Context, a kanban.Actor, id int64) (any, error) {
 			return map[string]any{"actor": a.Name, "card_id": id}, nil
 		},
@@ -238,6 +243,10 @@ func TestDesktopLocalToolVisibility(t *testing.T) {
 	t.Cleanup(srv.Close)
 	s.URL = srv.URL
 	agent := s.agent(t, "codex")
+	denied := call(t, agent, "finish_card", map[string]any{"card_id": 42, "summary": "未验证", "merged_commits": []string{"aaaaaa"}})
+	if !denied.IsError || !strings.Contains(denied.Text, "本机验证未通过") {
+		t.Fatal(denied)
+	}
 	names := toolNames(t, agent)
 	if !names["merge_card"] || !names["get_card_terminal"] || toolNames(t, s.human(t))["merge_card"] {
 		t.Fatal(names)

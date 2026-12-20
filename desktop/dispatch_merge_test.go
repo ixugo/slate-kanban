@@ -382,7 +382,7 @@ func TestLocalMCPReviewedMerge(t *testing.T) {
 	}
 	in := mcpapi.MergeRequest{CardID: card.ID, Version: held.Version, Approval: proof.ID, Base: card.BaseSHA, Head: head}
 	logs := &dispatchTranscripts{}
-	tools := localAgentTools(core, logs)
+	tools := localAgentTools(core, logs, nil)
 	run, stop := logs.start(t.Context(), dispatchTranscriptKey{b.ID, card.ID}, "review", testDispatchProfile("pi"))
 	run.Value(dispatchTranscriptContextKey{}).(*dispatchTranscript).Write([]byte("live output"))
 	if _, err := tools.Terminal(t.Context(), kanban.Actor{Kind: kanban.ActorAgent, Name: "another"}, card.ID); err == nil {

@@ -117,7 +117,7 @@ func startService(bc conf.Bootstrap, build app.BuildInfo, language *desktopLangu
 			}
 		}
 		handler = dispatch.wrap(origin, handler)
-		handler = mcpapi.WithLocalTools(handler, localAgentTools(services.Kanban, &dispatch.transcripts))
+		handler = mcpapi.WithLocalTools(handler, localAgentTools(services.Kanban, &dispatch.transcripts, dispatch))
 		chat = newChatBridge(closing, bc.Runtime.ConfigDir, services.Kanban)
 		if err := services.DB.AutoMigrate(&desktopChatPreference{}); err != nil {
 			slog.Error("Chat preferences unavailable", "err", err)
