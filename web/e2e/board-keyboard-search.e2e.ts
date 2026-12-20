@@ -595,3 +595,29 @@ test('dispatch status panel', async ({ page, request }, info) => {
   await panel.getByRole('link', { name: /Save draft/ }).click()
   await expect(page).toHaveURL(new RegExp('card=' + origin.id + '$'))
 })
+
+// 使用真实新旧交付记录检查全缺失、部分缺失和详情，不从空数据推断无风险。
+test('missing delivery scope remains unknown', async ({ page, request }, testInfo) => {
+  const { boardId } = await seedBoard(request)
+  const board = await (await request.get(`/api/v1/boards/${boardId}`)).json() as BoardDetail
+  const review = board.columns.filter(c => !c.is_done).at(-1)!
+  await page.route('**/api/v1/update*', route => route.fulfill({ json: { has_update: false } }))
+  for (const full of [false, true]) {
+    const card = await (await request.post(`/api/v1/boards/${boardId}/cards`, { data: {
+      title: full ? 'New task' : 'Legacy task', column_id: review.id,
+    } })).json()
+    const result = await request.post(`/api/v1/cards/${card.id}/finish`, { data: {
+      summary: 'Saved', delivery_scope: full ? { kind: 'full' } : undefined,
+    } })
+    expect(result.ok(), await result.text()).toBeTruthy()
+    await page.goto(`/b/${boardId}?card=${card.id}`)
+    await expect(page.getByText(full ? en.overview.clear : en.overview.missing)).toBeVisible()
+    await page.goto(`/b/${boardId}`)
+    await page.getByRole('button', { name: en.common.more, exact: true }).first().click()
+    await page.getByRole('menuitem', { name: en.overview.title }).click()
+    const dialog = page.getByRole('dialog', { name: en.overview.title })
+    await expect(dialog.getByText(full ? en.overview.partial : en.overview.missing)).toBeVisible()
+    await expect(dialog.getByText(en.overview.clear)).toHaveCount(0)
+    await dialog.screenshot({ animations: 'disabled', path: testInfo.outputPath(full ? 'partial.png' : 'missing.png') })
+  }
+})

@@ -856,13 +856,15 @@ case ":$PATH:" in
 esac
 exit 127
 `
+	// 可执行文件探测也会启动该夹具，只有临时看板的专属任务树能写入并提交。
 	launcherRuntime := `#!/bin/sh
+[ -n "$SLATE_FIXTURE_TASK_TREE" ] && [ "$(pwd -P)" = "$SLATE_FIXTURE_TASK_TREE" ] && [ -f .git ] || exit 1
 case "$*" in
   *read-only*) reply='{"outcome":"plan","summary":"Setup plan","items":""}' ;;
   *)
     printf '%s' 'dispatch integration' > feature.txt
     git add feature.txt && git -c user.name=Test -c user.email=test@example.local commit -m Implement || exit 1
-    reply='{"outcome":"ready","summary":"Setup complete","items":"- [x] Implementation"}' ;;
+    reply='{"outcome":"ready","summary":"Setup complete\nSlate scope: {\"kind\":\"full\"}","items":"- [x] Implementation"}' ;;
 esac
 while [ "$#" -gt 1 ]; do
   if [ "$1" = '--output-last-message' ]; then
@@ -880,6 +882,20 @@ exit 1
 	}
 	t.Setenv("PATH", strings.Join([]string{bin, "/usr/bin", "/bin"}, string(os.PathListSeparator)))
 	t.Setenv("SLATE_FIXTURE_NODE_DIR", nodeBin)
+	taskDir, err := taskWorktreePath(board.ProjectPath, card.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SLATE_FIXTURE_TASK_TREE", taskDir)
+	// 在临时非任务目录复现宿主探测，确保拒绝发生在写文件之前。
+	probe := exec.CommandContext(t.Context(), filepath.Join(nodeBin, "node"), "--version")
+	probe.Dir = prefix
+	if err := probe.Run(); err == nil {
+		t.Fatal("夹具不应接受非任务目录")
+	}
+	if _, err := os.Stat(filepath.Join(prefix, "feature.txt")); !os.IsNotExist(err) {
+		t.Fatal("夹具越界写入", err)
+	}
 	run := dispatchRun{core: core, host: localDispatchHost}
 	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(t.Context(), job, nil); err != nil {

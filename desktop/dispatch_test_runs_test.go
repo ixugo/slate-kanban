@@ -67,3 +67,24 @@ func TestSplitScope(t *testing.T) {
 		t.Fatal("未拒绝非法范围")
 	}
 }
+
+// TestScopeProtocol 验证新派发缺少范围时拒绝交审，旧回执和非交付状态仍可读取。
+func TestScopeProtocol(t *testing.T) {
+	for _, outcome := range []string{outcomeReady, outcomeReported} {
+		reply := dispatchReply{Outcome: outcome, Summary: "成果"}
+		if checkHostScope(reply, true) == nil || checkHostScope(reply, false) != nil {
+			t.Fatal("新旧回执未区分")
+		}
+		reply.Summary += "\nSlate scope: {\"kind\":\"limited\"}"
+		if checkHostScope(reply, true) == nil {
+			t.Fatal("缺少承接人")
+		}
+		reply.Summary = "成果\nSlate scope: {\"kind\":\"full\"}"
+		if err := checkHostScope(reply, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := checkHostScope(dispatchReply{Outcome: "waiting"}, true); err != nil {
+		t.Fatal(err)
+	}
+}

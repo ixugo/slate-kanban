@@ -35,3 +35,18 @@ it('tracks unknown scope, unverified ownership and pending follow-ups', async ()
   await userEvent.setup().click(link)
   expect(close).toHaveBeenCalledWith(false)
 })
+
+// 缺报的旧卡不能解释为已经检查且没有遗留项。
+it('separates incomplete reporting from explicitly clear deliveries', () => {
+  for (const known of [false, true]) {
+    const cards = [makeCard({ id: 1, done: true })]
+    if (known) cards.push(makeCard({ id: 2, done: true, delivery_scope: { kind: 'full' } }))
+    const view = renderApp(<AcceptanceOverview cards={cards} open onOpenChange={vi.fn()} />)
+    expect(screen.queryByText(en.overview.clear)).toBeNull()
+    expect(screen.queryByText(en.overview.checks + ' · 0')).toBeNull()
+    expect(screen.getByText(known ? en.overview.partial : en.overview.missing)).toBeVisible()
+    view.unmount()
+  }
+  renderApp(<AcceptanceOverview cards={[makeCard({ id: 2, done: true, delivery_scope: { kind: 'full' } })]} open onOpenChange={vi.fn()} />)
+  expect(screen.getByText(en.overview.clear)).toBeVisible()
+})

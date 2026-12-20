@@ -229,6 +229,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	}
 	prompt := dispatchPrompt(job, card, related, plan.Summary, false, text.dispatchOutputLanguage) + peerNotice
 	phase := "development"
+	session.requireScope = !job.review
 	if job.review {
 		prompt += reviewPreflight(ctx, job.project, card, before)
 		phase = "review"

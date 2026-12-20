@@ -201,7 +201,7 @@ func (a API) registerSharedWork(s *mcp.Server) {
 	}, a.releaseCard)
 	register(s, spec{
 		name: "finish_card", kind: kindWrite,
-		desc: "原子交接并释放领取。实际结果按 1. 2. 逐行编号，一项一句，只写可见变化。方案、证据、风险各写关键信息，不复述结果。涉及 UI 的每轮研发交接须在预览段单独写「运行截图」并另起一行贴新上传的实测图片。Figma 只作输入。合入回执不要重复实际结果段。记录合并回执并移入交付列，done 和 pending_acceptance 可同时为真。",
+		desc: "审批回执及旧版交接。新版研发用 submit_for_review。实际结果按 1. 2. 逐行编号，一项一句，只写可见变化。方案、证据、风险各写关键信息，不复述结果。涉及 UI 的每轮研发交接须在预览段单独写「运行截图」并另起一行贴新上传的实测图片。Figma 只作输入。合入回执不要重复实际结果段。记录合并回执并移入交付列，done 和 pending_acceptance 可同时为真。",
 	}, a.finishCard)
 	register(s, spec{
 		name: "comment_card", kind: kindWrite,
@@ -215,6 +215,7 @@ func (a API) registerSharedWork(s *mcp.Server) {
 
 // registerAgentWork 注册只有 agent 视图才有的干活工具。
 func (a API) registerAgentWork(s *mcp.Server) {
+	register(s, spec{name: "submit_for_review", kind: kindWrite, desc: "新版研发交审与返工必用。必须提供 delivery_scope，每项未验内容须有归属。审批后的合并回执用 finish_card。"}, a.submitForReview)
 	register(s, spec{name: "start_test_run", kind: kindWrite, desc: "按本轮请求键记录测试开始，传完整提交及脱敏标签，返回服务生成的 id。"}, a.startTestRun)
 	register(s, spec{name: "finish_test_run", kind: kindWrite, desc: "按运行 id 记录实际退出码或中断，自动计算耗时。"}, a.finishTestRun)
 	register(s, spec{name: "get_test_runs", kind: kindRead, desc: "按卡读取长测检查点、脱敏命令累计耗时、重复率、并行重叠和跨度。记录不能替代原证据。"}, a.getTestRuns)
@@ -288,7 +289,17 @@ func (a API) releaseCard(ctx context.Context, actor kanban.Actor, in cardIn) (an
 
 // finishCard 完成交接，返回交接后的任务摘要（带着新的所在列），不回显评论和描述。
 func (a API) finishCard(ctx context.Context, actor kanban.Actor, in finishCardIn) (any, error) {
-	input := kanban.FinishCardInput{NoCode: in.NoCode, Replies: in.Replies,
+	return a.finishHandoff(ctx, actor, in, false)
+}
+
+// submitForReview 区分新版研发交审与旧客户端，防止新版漏填范围。
+func (a API) submitForReview(ctx context.Context, actor kanban.Actor, in finishCardIn) (any, error) {
+	return a.finishHandoff(ctx, actor, in, true)
+}
+
+// finishHandoff 共用交接和回执校验，严格模式仅由服务端按入口指定。
+func (a API) finishHandoff(ctx context.Context, actor kanban.Actor, in finishCardIn, requireScope bool) (any, error) {
+	input := kanban.FinishCardInput{RequireScope: requireScope, NoCode: in.NoCode, Replies: in.Replies,
 		DeliveryScope: in.DeliveryScope, Summary: in.Summary, Branch: in.Branch, URL: in.URL, ColumnID: in.ColumnID,
 		BeforeID: in.BeforeID, AfterID: in.AfterID, Top: true,
 		HumanDigest: in.HumanDigest, MergedCommits: in.MergedCommits, Version: in.Version,

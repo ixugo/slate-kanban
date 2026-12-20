@@ -119,7 +119,7 @@ var templateTexts = map[string]localeTexts{
 			},
 			textDoing: {
 				Name:        "进行中",
-				Instruction: "一个终端只跑一个调度 agent。并发按名册算，有几个空闲研发名额就一次领几个研发任务、同时派出各自的子 agent，一个任务新开一个子 agent。审查的名额另算，不占研发名额。工作区隔离必须由你主动做，绝不能让多个任务共用同一个目录。新建前按 Skill 固定主工作区当前分支或显式目标及完整 SHA，git worktree add 使用该 SHA，已有现场直接复用。用 comment_card 发布只读计划，评论成功后再开发、测试和提交。用 update_card 贴已有标签，不要新建标签，补「任务项」清单，再用 finish_card 交审，不自行合并或推送。",
+				Instruction: "一个终端只跑一个调度 agent。并发按名册算，有几个空闲研发名额就一次领几个研发任务、同时派出各自的子 agent，一个任务新开一个子 agent。审查的名额另算，不占研发名额。工作区隔离必须由你主动做，绝不能让多个任务共用同一个目录。新建前按 Skill 固定主工作区当前分支或显式目标及完整 SHA，git worktree add 使用该 SHA，已有现场直接复用。用 comment_card 发布只读计划，评论成功后再开发、测试和提交。用 update_card 贴已有标签，不要新建标签，补「任务项」清单，再用 submit_for_review 填写交付范围交审（旧服务用 finish_card），不自行合并或推送。",
 			},
 			textReview: {
 				Name:        "审查",
@@ -144,7 +144,7 @@ var templateTexts = map[string]localeTexts{
 			},
 			textDoing: {
 				Name:        "進行中",
-				Instruction: "依 Slate Skill 隔離工作區，git worktree add 使用主工作區目前分支或明確指定分支的完整 SHA，既有現場直接復用。唯讀方案以 comment_card 留言成功後開始開發、測試和提交。update_card 僅貼既有標籤，不要新建標籤，補「任務項」清單，再用 finish_card 交接審查。",
+				Instruction: "依 Slate Skill 隔離工作區，git worktree add 使用主工作區目前分支或明確指定分支的完整 SHA，既有現場直接復用。唯讀方案以 comment_card 留言成功後開始開發、測試和提交。update_card 僅貼既有標籤，不要新建標籤，補「任務項」清單，再用 submit_for_review 填寫交付範圍交接審查（舊服務用 finish_card）。",
 			},
 			textReview: {
 				Name:        "審查",
@@ -169,7 +169,7 @@ var templateTexts = map[string]localeTexts{
 			},
 			textDoing: {
 				Name:        "In progress",
-				Instruction: "Use the Slate Skill to isolate work. Run git worktree add at the full SHA of the explicit target or current project branch. Resume existing work. Post the plan via comment_card. Implement, test and commit only after the comment is saved with the read-only plan. Use update_card for existing tags (do not create new tags) and the list of task items, then finish_card for review.",
+				Instruction: "Use the Slate Skill to isolate work. Run git worktree add at the full SHA of the explicit target or current project branch. Resume existing work. Post the plan via comment_card. Implement, test and commit only after the comment is saved with the read-only plan. Use update_card for existing tags (do not create new tags) and the list of task items, then submit_for_review with delivery_scope (finish_card on legacy servers).",
 			},
 			textReview: {
 				Name:        "Review",
@@ -194,7 +194,7 @@ var templateTexts = map[string]localeTexts{
 			},
 			textDoing: {
 				Name:        "進行中",
-				Instruction: "Slate Skill に従い既存の作業を再開します。新規の git worktree add は明示されたブランチまたは現在のブランチの完全な SHA を使用します。計画が comment_card で保存されたことを確認してから実装、テスト、コミットします。update_card で新しいタグは作らず、タスク項目の一覧を追記し finish_card でレビューに渡します。",
+				Instruction: "Slate Skill に従い既存の作業を再開します。新規の git worktree add は明示されたブランチまたは現在のブランチの完全な SHA を使用します。計画が comment_card で保存されたことを確認してから実装、テスト、コミットします。update_card で新しいタグは作らず、タスク項目の一覧を追記し、submit_for_review で納品範囲を添えてレビューに渡します（旧サーバーでは finish_card）。",
 			},
 			textReview: {
 				Name:        "レビュー",

@@ -32,3 +32,40 @@ func TestDeliveryScope(t *testing.T) {
 		t.Fatal(d)
 	}
 }
+
+// TestSubmitForReview 验证新版研发交审要求范围，旧入口仍可以交接历史回执。
+func TestSubmitForReview(t *testing.T) {
+	s := newStack(t)
+	b := s.seed(t, "NEWSCOPE")
+	a := s.agent(t, "codex")
+	for _, tool := range []string{"submit_for_review", "finish_card"} {
+		c := s.card(t, b, b.doing, "交接")
+		ok(t, a, "claim_card", map[string]any{"card_id": c.ID})
+		req := map[string]any{"card_id": c.ID, "summary": "完成"}
+		if tool == "submit_for_review" {
+			fails(t, call(t, a, tool, req), "ErrInvalidInput")
+			req["delivery_scope"] = map[string]any{"kind": "limited"}
+			fails(t, call(t, a, tool, req), "ErrInvalidInput")
+			req["delivery_scope"] = map[string]any{"kind": "full"}
+		}
+		ok(t, a, tool, req)
+		got := ok(t, a, "get_card", map[string]any{"card_id": c.ID}).Data
+		if (got["delivery_scope"] != nil) != (tool == "submit_for_review") || got["claim_active"] == true {
+			t.Fatal(got)
+		}
+	}
+}
+
+// TestSubmitForReviewRejectsTodo 不能把待办移到研发列冒充一次正式交审。
+func TestSubmitForReviewRejectsTodo(t *testing.T) {
+	s := newStack(t)
+	b := s.seed(t, "TODOSCOPE")
+	c := s.card(t, b, b.todo, "等待研发")
+	a := s.agent(t, "codex")
+	ok(t, a, "claim_card", map[string]any{"card_id": c.ID})
+	fails(t, call(t, a, "submit_for_review", map[string]any{"card_id": c.ID, "summary": "错误交审", "delivery_scope": map[string]any{"kind": "full"}}), "ErrInvalidInput")
+	got, err := s.core.GetCardDetail(t.Context(), c.ID)
+	if err != nil || got.ColumnID != b.todo || !got.ClaimActive || len(got.Comments) != 0 {
+		t.Fatal(got, err)
+	}
+}

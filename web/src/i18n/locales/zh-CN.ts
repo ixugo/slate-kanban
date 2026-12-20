@@ -237,7 +237,10 @@ export const zhCN: Messages = {
     unknown: '未记录',
     linked: '关联任务已交付',
     checks: '未验项',
-    clear: '暂无已记录的未验项。',
+    missing: '未填报交付范围，遗留情况未知。',
+    partial: '部分任务未填报范围，仅统计已填报的未验项。',
+    none: '尚无已交付任务。',
+    clear: '已填报范围内没有未验项。',
     open: '未交付的关联任务',
   },
   decision: {

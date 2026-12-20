@@ -31,7 +31,7 @@ func TestInstructions(t *testing.T) {
 	}{
 		{
 			"agent", agentTools,
-			[]string{"whoami", "list_boards", "get_board", "finish_card", "enable_management", "slate://skills/slate-kanban"},
+			[]string{"whoami", "list_boards", "get_board", "submit_for_review", "finish_card", "enable_management", "slate://skills/slate-kanban"},
 			agent,
 		},
 		{

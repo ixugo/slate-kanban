@@ -69,6 +69,9 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 		return invalidf("请在交付中通过或退回")
 	}
 	checkReplies := actor.IsAgent() && !to.IsDone && from.ID != to.ID && !in.NoCode && len(in.MergedCommits) == 0
+	if in.RequireScope && (!checkReplies || !developmentToReview(from, to) || in.DeliveryScope == nil) {
+		return invalidf("新版研发交审必须填写 delivery_scope，且只能交接到下一审查列")
+	}
 	if in.Replies != nil && !checkReplies {
 		return invalidf("仅研发交审时可提交返工回应")
 	}
@@ -267,4 +270,22 @@ func (u *unit) handOver(ctx context.Context, actor Actor, card *Card, from, to *
 	card.ClaimedBy, card.ClaimExpiresAt, card.ClaimEngineerID = "", nil, 0
 	card.ColumnID, card.Position = to.ID, pos
 	return u.commitMove(ctx, actor, card, from, to)
+}
+
+// developmentToReview 优先使用明确配置的阶段；旧看板按内置模板列名判断，不能只看是否相邻。
+func developmentToReview(from, to *Column) bool {
+	if from.IsDone || to.IsDone || from.NextColumnID != to.ID {
+		return false
+	}
+	if from.WorkflowStage != "" || to.WorkflowStage != "" {
+		return from.WorkflowStage == "development" && to.WorkflowStage == "review"
+	}
+	switch strings.ToLower(from.Name) {
+	case "进行中", "進行中", "in progress", "진행 중":
+		switch strings.ToLower(to.Name) {
+		case "审查", "審查", "review", "レビュー", "검토":
+			return true
+		}
+	}
+	return false
 }

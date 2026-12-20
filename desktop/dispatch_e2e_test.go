@@ -46,7 +46,7 @@ case "$stage" in
     printf '%s\n' "${FAKE_CLAUDE_CONTENT:-from claude}" > feature.txt
     if [ -n "$FAKE_CLAUDE_FAIL" ]; then exit 1; fi
     echo 'test -s feature.txt' > test-feature.sh
-    emit ready "Implemented by claude" "- [x] Add feature" ;;
+    emit ready 'Implemented by claude\\nSlate scope: {\\\"kind\\\":\\\"full\\\"}' "- [x] Add feature" ;;
   review)
     if ! sh test-feature.sh; then emit failed "feature.txt is missing" ""; exit 0; fi
     emit "${FAKE_CLAUDE_REVIEW:-passed}" "Reviewed by claude" "Regression file: test-feature.sh" ;;

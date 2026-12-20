@@ -240,7 +240,10 @@ export const en = {
     unknown: 'Unrecorded',
     linked: 'Linked tasks delivered',
     checks: 'Outstanding checks',
-    clear: 'No outstanding checks recorded.',
+    missing: 'Delivery scope not reported. Outstanding checks are unknown.',
+    partial: 'Some tasks have no scope report. Only reported checks are counted.',
+    none: 'No tasks delivered yet.',
+    clear: 'No outstanding checks in the reported scope.',
     open: 'Open linked tasks',
   },
   decision: {

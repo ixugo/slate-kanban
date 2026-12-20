@@ -335,6 +335,9 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		}
 	}
 	reply, err = parseDispatchReply(raw)
+	if err == nil {
+		err = checkHostScope(reply, session.requireScope)
+	}
 	if err != nil || session.dir == "" {
 		return reply, err
 	}

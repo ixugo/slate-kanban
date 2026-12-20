@@ -237,7 +237,10 @@ export const zhTW: Messages = {
     unknown: '未記錄',
     linked: '關聯任務已交付',
     checks: '未驗項目',
-    clear: '暫無已記錄的未驗項目。',
+    missing: '未填報交付範圍，遺留情況未知。',
+    partial: '部分任務未填報範圍，僅統計已填報的未驗項目。',
+    none: '尚無已交付任務。',
+    clear: '已填報範圍內沒有未驗項目。',
     open: '未交付的關聯任務',
   },
   decision: {

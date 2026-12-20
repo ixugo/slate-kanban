@@ -41,8 +41,11 @@ export default function AcceptanceOverview({ cards, open, onOpenChange }: {
           {!!s.delivered && <Breakdown stats={s} />}
           {!!s.linked && <div className="flex justify-between font-medium">{t('overview.linked')}<span>{s.linkedDone} / {s.linked}</span></div>}
           <section className="border-t pt-4">
-            <h3 className="mb-2 font-semibold">{t('overview.checks')} · {s.checks}</h3>
-            {!s.checks && <p className="text-muted-foreground">{t('overview.clear')}</p>}
+            <h3 className="mb-2 font-semibold">{t('overview.checks')}{s.delivered > 0 && !s.kinds.unknown && ` · ${s.checks}`}</h3>
+            {!s.delivered ? <p>{t('overview.none')}</p> : s.kinds.unknown > 0 ?
+              <p className="mb-2 rounded-lg bg-secondary p-3 font-medium">
+                {t(s.kinds.unknown === s.delivered ? 'overview.missing' : 'overview.partial')}
+              </p> : !s.checks && <p className="text-muted-foreground">{t('overview.clear')}</p>}
             <Tasks cards={s.risks} close={close} />
           </section>
           {!!s.open.length && <section className="border-t pt-4">

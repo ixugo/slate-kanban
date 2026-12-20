@@ -25,12 +25,14 @@ export function ScopePanel({ card, cards, renderCardReference }: {
   const { t } = useTranslation()
   const scope = card.delivery_scope
   const rows = linkedCards(card, cards)
-  if (!scope?.kind && !rows.length) return null
+  if (!card.done && !scope?.kind && !rows.length) return null
   return <section className="space-y-2 rounded-2xl border border-border bg-secondary/30 px-4 py-3 text-ui">
     {scope?.kind && <h3 className="flex items-center gap-2 font-medium">
       {t('scope.title')}
       <span className="rounded-md bg-primary/10 px-2 py-0.5 text-primary">{t(`scope.${scope.kind}`)}</span>
     </h3>}
+    {card.done && !scope?.kind && <p className="font-medium">{t('overview.missing')}</p>}
+    {card.done && scope?.kind && !scope.unverified?.length && <p>{t('overview.clear')}</p>}
     {!!scope?.unverified?.length && <>
       <h4 className="text-muted-foreground">{t('scope.unverified')}</h4>
       {scope.unverified.map(({ item, owner }, i) => <div key={i} className="flex flex-wrap justify-between gap-x-3 break-words [overflow-wrap:anywhere]">

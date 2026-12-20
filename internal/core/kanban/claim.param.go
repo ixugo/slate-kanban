@@ -25,6 +25,7 @@ type NextCardInput struct {
 // FinishCardInput 是完成交接的入参。Summary 是必填的工作总结，会作为评论写在任务下；
 // Branch 和 URL 为空表示不改；ColumnID 为 0 表示移到当前列设置的下一列。
 type FinishCardInput struct {
+	RequireScope  bool           `json:"-"` // 新版研发交审必须明确填写交付范围。
 	DeliveryScope *DeliveryScope `json:"delivery_scope,omitempty"`
 
 	Replies []ReworkItem `json:"-"` // MCP 的逐项返工证据。
