@@ -543,10 +543,23 @@ test('quick chat expands inline below the toolbar and keeps the current route', 
   await expect(chat.getByText('Background turn started')).toBeVisible()
   await page.locator('[data-reveal="board-chat"]').click()
   await expect(chat).toBeHidden()
+  // Hold the initial (stale) history response until the native turn completes.
+  let stale = false
+  let releaseSnapshot!: () => void
+  const pendingSnapshot = new Promise<void>(resolve=>{ releaseSnapshot=resolve })
+  await page.route(url=>url.searchParams.get('action')==='history',async route=>{
+    const response=await route.fetch()
+    stale=true
+    await pendingSnapshot
+    await route.fulfill({response})
+  },{times:1})
   await page.getByRole('link',{name:en.nav.chat,exact:true}).click()
+  await expect.poll(()=>stale).toBe(true)
   writeFileSync(join(root,'quick-continue'),'ok')
   const session=page.getByRole('button',{name:/Fixture quick background/})
   await expect(session).toBeVisible({timeout:15000})
+  releaseSnapshot()
+  await page.unrouteAll({behavior:"wait"})
   await session.click()
   await expect(page.getByText('Fixture native chat answer',{exact:true})).toBeVisible()
 })

@@ -213,6 +213,10 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
       // the native session appears in the index.
       if(reply.reply) setOptimistic(old=>[...old,{role:'assistant',text:reply.reply}])
       const nextParams={session:reply.id,host:profile.host,...taskParam,...(boardId?{board:String(boardId)}:{})}
+      // The full chat page may still be loading its first history snapshot
+      // from before this background turn finished. Invalidation alone reuses
+      // that in-flight query when there is no cached data yet.
+      if (quickBoard) await client.cancelQueries({queryKey:['chat-history',bridge]})
       await client.invalidateQueries({queryKey:['chat-history',bridge]})
       try {
         const fresh=await chatMessages(bridge,reply.id,0,ac.signal)
