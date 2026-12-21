@@ -445,7 +445,7 @@ html:lang(ja) {
       background: var(--background);
     }
     & #main { margin-top: -52px; }
-    & .board-toolbar { padding-block: 7px; }
+    & :is(.board-toolbar, .graph-toolbar) { padding-block: 7px; }
     & .chat-header { height: 52px; padding-block: 0; }
     & .app-header[data-sidebar-open="false"] + div .chat-history { padding-top: 52px; }
     & .app-header[data-sidebar-open="false"] + div :is(.board-toolbar, .graph-toolbar) { padding-left: 10rem; }

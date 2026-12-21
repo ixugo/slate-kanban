@@ -467,19 +467,45 @@ test('task drawer remembers resizing and delegates title gestures to Wails', asy
   expect(await drawer.evaluate(el=>getComputedStyle(el,'::-webkit-scrollbar').width)).toBe('6px')
 })
 
-// Sample the browser's real animations, including the return trip after navigation.
-async function watchReveal(page: Page, id: string) {
-  await page.evaluate(id => {
-    const sample = () => {
-      const panel = document.getElementById(id)
-      const animation = panel?.getAnimations()[0]
-      if (animation && getComputedStyle(panel!).clipPath.startsWith('inset(')) {
-        document.body.dataset[animation.playbackRate > 0 ? 'expanded' : 'collapsed'] = id
-      }
-      if (!document.body.dataset.collapsed) requestAnimationFrame(sample)
-    }
-    requestAnimationFrame(sample)
-  }, id)
+// Freeze the real return animation at its first frame, then step through it
+// at 60 Hz. A running Animation alone does not guarantee a visible transition.
+async function checkCollapse(page: Page, id: string, close: () => Promise<void>) {
+  const panel = page.locator('#'+id)
+  await panel.evaluate(async el => {
+    await Promise.all(el.getAnimations().map(a=>a.finished))
+    const observer = new MutationObserver(() => {
+      const animation = el.getAnimations().find(a=>a.id==='collapse')
+      if (!animation) return
+      observer.disconnect()
+      animation.pause()
+      animation.currentTime = 0
+    })
+    observer.observe(el, {attributes:true, attributeFilter:['inert']})
+  })
+  await close()
+  await expect.poll(()=>panel.evaluate(el=>el.getAnimations()[0]?.playState)).toBe('paused')
+  const frames: number[] = []
+  for (let frame=0; frame<16; frame++) {
+    const fraction=await panel.evaluate(async (el, frame) => {
+      const animation=el.getAnimations()[0]
+      animation.currentTime = frame * 1000 / 60
+      await new Promise(requestAnimationFrame)
+      const clip=getComputedStyle(el).clipPath
+      const values=clip.split(' round')[0].match(/[\d.]+(?=px)/g)?.map(Number) ?? []
+      const right=values[1]??values[0]
+      const left=values[3]??right
+      return 1-(left+right)/el.clientWidth
+    },frame)
+    frames.push(fraction)
+    if (process.env.SLATE_FRAMES) await page.screenshot({path:join(process.env.SLATE_FRAMES,id+'-'+String(frame).padStart(2,'0')+'.png')})
+  }
+  expect(frames[0]).toBeCloseTo(1)
+  expect(frames[8]).toBeGreaterThan(.25)
+  expect(frames[8]).toBeLessThan(.75)
+  expect(frames[15]).toBeLessThan(.12)
+  expect(frames.every((value,i)=>!i || value<frames[i-1])).toBe(true)
+  await panel.evaluate(el=>el.getAnimations()[0].play())
+  await expect(panel).toBeHidden()
 }
 
 test('quick chat expands inline below the toolbar and keeps the current route', async ({page,request}) => {
@@ -487,7 +513,6 @@ test('quick chat expands inline below the toolbar and keeps the current route', 
   const board=await json<{id:number}>(await request.post('/api/v1/boards',{data:{name:'Quick project',slug:'QUICKCHAT',template:'dev',locale:'en'}}))
   await page.goto('/b/'+board.id)
   const trigger=page.getByRole('button',{name:en.chat.boardShortcut})
-  await watchReveal(page,'board-chat')
   await trigger.click()
   const chat=page.getByRole('region',{name:en.chat.boardShortcut})
   await expect(chat.getByRole('textbox',{name:en.chat.prompt})).toBeFocused()
@@ -498,11 +523,32 @@ test('quick chat expands inline below the toolbar and keeps the current route', 
   const panel=(await chat.boundingBox())!
   expect(panel.y).toBeCloseTo(toolbar.y+toolbar.height,0)
   expect(panel.width).toBeCloseTo(toolbar.width,0)
-  await page.keyboard.press('Escape')
-  await expect(page.locator('#board-chat')).toHaveCount(0)
-  await expect(page.locator('body')).toHaveAttribute('data-expanded','board-chat')
-  await expect(page.locator('body')).toHaveAttribute('data-collapsed','board-chat')
+  const prompt=chat.getByRole('textbox',{name:en.chat.prompt})
+  await prompt.fill('Draft for this project')
+  await checkCollapse(page,'board-chat',()=>page.keyboard.press('Escape'))
   await expect(trigger).toBeFocused()
+  await trigger.click()
+  await expect(prompt).toHaveValue('Draft for this project')
+  await expect(prompt).toBeFocused()
+  await prompt.fill('Fixture quick background')
+  const send=chat.getByRole('button',{name:en.chat.send})
+  if (await send.isDisabled()) {
+    await chat.getByRole('button',{name:en.chat.model,exact:true}).click()
+    await page.getByRole('combobox',{name:en.chat.tool,exact:true}).click()
+    await page.getByRole('option',{name:'Codex',exact:true}).click()
+    await page.getByRole('button',{name:'fixture-model',exact:true}).click()
+    await page.keyboard.press('Escape')
+  }
+  await send.click()
+  await expect(chat.getByText('Background turn started')).toBeVisible()
+  await page.locator('[data-reveal="board-chat"]').click()
+  await expect(chat).toBeHidden()
+  await page.getByRole('link',{name:en.nav.chat,exact:true}).click()
+  writeFileSync(join(root,'quick-continue'),'ok')
+  const session=page.getByRole('button',{name:/Fixture quick background/})
+  await expect(session).toBeVisible({timeout:15000})
+  await session.click()
+  await expect(page.getByText('Fixture native chat answer',{exact:true})).toBeVisible()
 })
 
 test('Git Graph auto-loads and finds older commits with highlighted literal matches', async ({page,request}) => {
@@ -516,8 +562,9 @@ test('Git Graph auto-loads and finds older commits with highlighted literal matc
   execFileSync('git',['-C',repo,'fast-import','--quiet'],{input:history})
   const board=await json<{id:number}>(await request.post('/api/v1/boards',{data:{name:'History',slug:'HISTORY',template:'dev',locale:'en',project_path:repo}}))
   await page.goto('/b/'+board.id)
-  await watchReveal(page,'project-graph')
-  await page.getByRole('link',{name:'Git Graph · History'}).click()
+  const graph=page.getByRole('link',{name:'Git Graph · History'})
+  const origin=(await graph.boundingBox())!
+  await graph.click()
   await expect(page).toHaveURL(new RegExp('/b/'+board.id+'/git$'))
   const rows=page.locator('#project-graph tbody tr')
   await expect(rows).toHaveCount(200)
@@ -540,9 +587,9 @@ test('Git Graph auto-loads and finds older commits with highlighted literal matc
   await find.press('Escape')
   await expect(find).toBeHidden()
   await expect(page.locator('mark')).toHaveCount(0)
-  await page.getByRole('button',{name:en.common.back,exact:true}).click()
+  const back=page.getByRole('button',{name:en.common.back,exact:true})
+  expect(await back.boundingBox()).toEqual(origin)
+  await checkCollapse(page,'project-graph',()=>back.click())
   await expect(page).toHaveURL(new RegExp('/b/'+board.id+'$'))
   await expect(page.locator('#project-graph')).toHaveCount(0)
-  await expect(page.locator('body')).toHaveAttribute('data-expanded','project-graph')
-  await expect(page.locator('body')).toHaveAttribute('data-collapsed','project-graph')
 })

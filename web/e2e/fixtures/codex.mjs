@@ -13,6 +13,13 @@ const root = process.env.SLATE_DESKTOP_E2E_ROOT
 // The native chat CLI omits the dispatch receipt flag.
 if (!args.includes('--output-last-message')) {
   const id=args.includes('resume') ? args.at(-2) : randomUUID()
+  if (prompt.startsWith('Fixture quick background')) {
+    console.log(JSON.stringify({type:'item.completed', item:{type:'agent_message',text:'Background turn started'}}))
+    for (let i=0; i<600 && !fs.existsSync(path.join(root,'quick-continue')); i++) {
+      await new Promise(resolve => setTimeout(resolve,50))
+    }
+    if (!fs.existsSync(path.join(root,'quick-continue'))) process.exit(1)
+  }
   if (prompt.startsWith('Fixture expired login')) {
     console.error('WARNING: unrelated warning')
     console.log(JSON.stringify({type:'turn.failed',error:{message:'401 Unauthorized: expired credentials\n'}}))

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useInfiniteQuery } from '@tanstack/react-query'
-import { ChevronUpIcon, ChevronDownIcon, XIcon, ChevronLeftIcon, GitBranchIcon, RefreshCwIcon, TagIcon } from 'lucide-react'
+import { ChevronUpIcon, ChevronDownIcon, XIcon, GitBranchIcon, RefreshCwIcon, TagIcon } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { windowTitlebar } from '@/app/windowDrag'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
@@ -164,12 +164,15 @@ export default function GitGraphPage() {
   const needsName = change?.action === 'create' || change?.action === 'rename'
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background dark:bg-[#282c34]">
-      <header {...windowTitlebar} className="graph-toolbar flex h-[52px] shrink-0 items-center gap-3 px-4">
-        <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={t('common.back')}
-          onClick={() => location.state?.fromSlate ? navigate(-1) : navigate('/b/' + boardId)}>
-          <ChevronLeftIcon />
-        </Button>
-        <h1 className="min-w-0 flex-1 truncate text-lg font-semibold">{board?.name}</h1>
+      <header {...windowTitlebar} className="graph-toolbar flex shrink-0 flex-wrap items-start gap-3 px-4 pt-4 pb-3 sm:px-6">
+        <div className="flex min-h-9 min-w-0 max-w-full items-center gap-2.5">
+          <h1 className="max-w-[16rem] truncate text-title font-semibold tracking-tight">{board?.name}</h1>
+          <Button variant="ghost" size="icon-sm" className="shrink-0 bg-secondary text-foreground" aria-label={t('common.back')}
+            title={t('common.close')} onClick={() => location.state?.fromSlate ? navigate(-1) : navigate('/b/' + boardId)}>
+            <XIcon />
+          </Button>
+        </div>
+        <div className="ml-auto flex min-h-9 min-w-0 items-center gap-3">
         {search !== undefined && <div className="flex min-w-0 items-center gap-1" role="search">
           <Input autoFocus ref={input} type="text" className="h-8 w-56 min-w-0" value={search}
             placeholder={t('gitGraph.find')} aria-label={t('gitGraph.find')}
@@ -189,6 +192,7 @@ export default function GitGraphPage() {
           onClick={() => { setChange(undefined); save.reset(); void query.refetch() }}>
           <RefreshCwIcon className={query.isFetching ? 'animate-spin' : ''} />
         </Button>
+        </div>
       </header>
       {change && <form className="flex flex-wrap items-center gap-2 border-t bg-muted/50 px-5 py-3 text-sm" onSubmit={e => {
         e.preventDefault()

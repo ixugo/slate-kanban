@@ -151,7 +151,9 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
   const usage=messages.data?.pages[0]?.usage
   const shownUsage=usage?.limit ? usage : currentTurn?.usage ?? usage
 
-  useEffect(()=>()=>controller.current?.abort(),[])
+  // A quick turn belongs to the native session, even after leaving the board.
+  // Explicit Stop still aborts it. The completion callback refreshes chat history.
+  useEffect(()=>()=>{ if (!quickBoard) controller.current?.abort() },[quickBoard])
   useEffect(()=>{
     if (scroll.current) scroll.current.scrollTop=scroll.current.scrollHeight
   },[sessionId,optimistic.length,newestMessageCount,currentTurn?.tasks])

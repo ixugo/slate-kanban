@@ -259,7 +259,7 @@ export default function BoardPage() {
               </Suspense>
             )}
           </div>
-          <ProjectReveal id="board-chat" label={t('chat.boardShortcut')} open={chatOpen}>
+          <ProjectReveal keepMounted id="board-chat" label={t('chat.boardShortcut')} open={chatOpen}>
             <Suspense fallback={<div className="m-auto text-muted-foreground">{t('common.loading')}</div>}>
               <QuickChat quickBoard={boardId} onOpenTask={closeChat} />
             </Suspense>
