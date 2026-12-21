@@ -200,9 +200,10 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
       setLastTurn({id: reply.id, recoveredEffort:reply.recovered_effort, usage:reply.usage, tasks})
       setSkills([]);setFiles([])
       if(tasks[0]) void client.invalidateQueries({queryKey:queryKeys.board(tasks[0].board_id)})
-      if (tasks.length && !reply.task_error && showGuide && tasks.every(task=>task.board_id===guideBoard)) {
+      const firstCreated = tasks.find(task => !task.moved_to)
+      if (firstCreated && !reply.task_error && showGuide && tasks.every(task=>task.board_id===guideBoard)) {
         void client.invalidateQueries({queryKey:['chat-history',bridge]})
-        navigate('/b/'+guideBoard,{replace:true,state:{firstTask:tasks[0].id}})
+        navigate('/b/'+guideBoard,{replace:true,state:{firstTask:firstCreated.id}})
         return
       }
       if(reply.task_error) setProblem(t('chat.taskFailed',{error:reply.task_error}))
@@ -297,7 +298,7 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
           {currentTurn?.tasks.map(task => <Link onClick={onOpenTask} key={task.id} to={`/b/${task.board_id}?card=${task.id}`}
             className="flex items-center gap-3 rounded-2xl border bg-card p-3 text-ui hover:bg-secondary">
             <ListChecksIcon className="size-4 text-blue-600" aria-hidden />
-            <span className="min-w-0 flex-1"><span className="block text-xs text-muted-foreground">{t('chat.taskCreated')} · {task.key}</span>
+            <span className="min-w-0 flex-1"><span className="block text-xs text-muted-foreground">{task.moved_to ? t('chat.taskMoved',{column:task.moved_to}) : t('chat.taskCreated')} · {task.key}</span>
               <span className="block truncate font-medium">{task.title}</span></span>
             <ArrowUpRightIcon className="size-4" aria-hidden />
           </Link>)}

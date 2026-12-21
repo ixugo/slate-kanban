@@ -21,6 +21,8 @@ import (
 	"uuid"
 
 	"gorm.io/gorm"
+
+	"slate-kanban/internal/core/kanban"
 )
 
 type chatEffortKey struct{ session, model string }
@@ -240,6 +242,7 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 	}
 	localContext += input.fileContext()
 	var taskNonce string
+	var initial *kanban.Snapshot
 	if input.TaskBoardID != 0 {
 		if input.TaskBoardID < 0 || b.core == nil || b.createTask == nil {
 			return chatTurnResult{}, errors.New("invalid task project")
@@ -251,7 +254,8 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		dir = board.ProjectPath
 		var taskContext string
 		taskContext, taskNonce = chatTaskContext(input.TaskBoardID, board.Name, dir)
-		localContext += taskContext
+		initial = board
+		localContext += taskContext + chatMoveContext(board, taskNonce)
 	}
 	if localContext != "" {
 		input.Prompt += chatContextMarker + "Context selected in Slate for this message:" + localContext
@@ -391,7 +395,7 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		prose, payload := splitChatTaskReply(reply)
 		result.Reply = prose
 		if payload != "" {
-			result.Tasks, err = createChatTasks(ctx, b.core, b.createTask, input.TaskBoardID, input.Profile.Host+"/"+result.ID, taskNonce, payload)
+			result.Tasks, err = applyChatTasks(ctx, b.core, b.createTask, initial, input.Profile.Host+"/"+result.ID, taskNonce, payload)
 			if err != nil {
 				result.TaskError = err.Error()
 			}

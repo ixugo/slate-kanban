@@ -339,7 +339,8 @@ export const en = {
     contextBudget: '{{used}} tokens used of {{limit}}',
     tokensUnknown: "Token usage unavailable",
     taskCreated: "Task created",
-    taskFailed: "Could not create task: {{error}}",
+    taskMoved: "Moved to {{column}}",
+    taskFailed: "Task operation failed: {{error}}",
 
     humanOnly: "Human only",
     workflowStage: "Workflow stage",

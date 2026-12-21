@@ -35,7 +35,7 @@ function setup(route='/chat?board=1', profile={host:'',model:'',effort:''}) {
     'PUT /chat-bridge': (call:FakeCall)=>({body:call.body}),
     'POST /chat-bridge': (call:FakeCall)=>({body:{
       id:source.id,native_id:'native',reply:'The navigation plan is ready.',usage:{used:4200,limit:16000},
-      ...((call.body as {task_board_id?:number}).task_board_id ? {tasks:[{id:4,key:'SLATE-4',board_id:1,title:'Build navigation'},{id:5,key:'SLATE-5',board_id:1,title:'Export report'}]} : {}),
+      ...((call.body as {task_board_id?:number}).task_board_id ? {tasks:[{id:4,key:'SLATE-4',board_id:1,title:'Build navigation'},{id:5,key:'SLATE-5',board_id:1,title:'Export report',moved_to:'To do'}]} : {}),
     }}),
   })
   renderApp(<Routes>
@@ -203,7 +203,7 @@ describe('Chat workspace',()=>{
       task_board_id:1,skills:['design-review'],prompt:'/design-review Create a card for navigation',
     })
     expect(await screen.findByRole('link',{name:/SLATE-4.*Build navigation/})).toHaveAttribute('href','/b/1?card=4')
-    expect(screen.getByRole('link',{name:/SLATE-5.*Export report/})).toHaveAttribute('href','/b/1?card=5')
+    expect(screen.getByRole('link',{name:/Moved to To do.*SLATE-5.*Export report/})).toHaveAttribute('href','/b/1?card=5')
     const ring = screen.getByRole('img',{name:'4,200 / 16,000 context tokens'})
     await userEvent.hover(ring)
     expect(await screen.findByRole('tooltip')).toHaveTextContent('26% used (74% remaining)')

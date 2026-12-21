@@ -336,7 +336,8 @@ export const ja: Messages = {
     contextBudget: '{{limit}} トークン中 {{used}} 使用済み',
     tokensUnknown: "トークン使用量は未取得です",
     taskCreated: "タスクカードを作成しました",
-    taskFailed: "タスクの作成に失敗しました：{{error}}",
+    taskMoved: "「{{column}}」に移動しました",
+    taskFailed: "タスクの操作に失敗しました：{{error}}",
 
     humanOnly: "人間専用",
     workflowStage: "ワークフロー段階",

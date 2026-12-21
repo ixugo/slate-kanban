@@ -2,7 +2,7 @@ import { usePendingRemoval } from '../card/deferRemoval'
 // 看板页：工具栏、搜索与筛选、列画布、任务弹窗与实时同步。
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useLocation, useParams } from 'react-router-dom'
+import { Link, useLocation, useMatch, useParams } from 'react-router-dom'
 import { useTranslation } from '@/i18n/react'
 import { ApiError } from '@/lib/api/client'
 import { Button } from '@/components/ui/button'
@@ -17,6 +17,7 @@ import { useMoveCard } from './useMoveCard'
 import { useBoardSearch } from './useBoardSearch'
 import { useBoardFilters } from './useBoardFilters'
 import { useCreateCard } from './useCreateCard'
+import { ProjectReveal } from './ProjectReveal'
 import { useBoardKeyboard } from './useBoardKeyboard'
 import { BoardToolbar } from './BoardToolbar'
 import { ActiveFilters } from './ActiveFilters'
@@ -45,15 +46,15 @@ export default function BoardPage() {
   const { boardId: rawId } = useParams()
   const boardId = parseId(rawId)
   const { state } = useLocation()
-  const [chatOrigin, setChatOrigin] = useState<number>()
+  const graphOpen = !!useMatch('/b/:boardId/git')
+  const [chatOpen, setChatOpen] = useState(false)
   const chatButton = useRef<HTMLButtonElement>(null)
-  const chatOpen = chatOrigin !== undefined
   const closeChat = useCallback(() => {
-    setChatOrigin(undefined)
+    setChatOpen(false)
     chatButton.current?.focus()
   }, [])
   useEffect(() => {
-    if (!chatOpen) return
+    if (!chatOpen || graphOpen) return
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
       if (document.querySelector('[role="dialog"][data-state="open"], [role="listbox"], [role="menu"][data-state="open"]')) return
@@ -62,7 +63,7 @@ export default function BoardPage() {
     }
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
-  }, [chatOpen, closeChat])
+  }, [chatOpen, closeChat, graphOpen])
   const [dismissed, setDismissed] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
   const [gone, setGone] = useState(false)
@@ -126,7 +127,7 @@ export default function BoardPage() {
     onNewCard: openNewCard,
     onFocusSearch: () => searchRef.current?.focus(),
     onEscape: clearSearchAndAdd,
-    disabled: boardId === null || gone || chatOpen,
+    disabled: boardId === null || gone || chatOpen || graphOpen,
   })
 
   if (boardId === null) {
@@ -187,8 +188,7 @@ export default function BoardPage() {
           onToggleChat={button => {
             if (chatOpen) return closeChat()
             chatButton.current = button
-            const rect = button.getBoundingClientRect()
-            setChatOrigin(rect.left + rect.width / 2 - button.form!.getBoundingClientRect().left)
+            setChatOpen(true)
           }}
           board={snapshot}
           searchRef={searchRef}
@@ -259,15 +259,11 @@ export default function BoardPage() {
               </Suspense>
             )}
           </div>
-          {chatOpen && (
-            <section id="board-chat" aria-label={t('chat.boardShortcut')}
-              className="absolute inset-0 z-20 flex flex-col bg-background"
-              style={{ '--chat-origin': chatOrigin + 'px' } as React.CSSProperties}>
-              <Suspense fallback={<div className="m-auto text-muted-foreground">{t('common.loading')}</div>}>
-                <QuickChat quickBoard={boardId} onOpenTask={closeChat} />
-              </Suspense>
-            </section>
-          )}
+          <ProjectReveal id="board-chat" label={t('chat.boardShortcut')} open={chatOpen}>
+            <Suspense fallback={<div className="m-auto text-muted-foreground">{t('common.loading')}</div>}>
+              <QuickChat quickBoard={boardId} onOpenTask={closeChat} />
+            </Suspense>
+          </ProjectReveal>
         </div>
         <Suspense fallback={null}>
           <CardDialog reviewOnly={reviewOnly} boardId={boardId} visibleIds={visibleIds} />

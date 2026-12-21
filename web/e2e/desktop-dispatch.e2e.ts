@@ -467,11 +467,27 @@ test('task drawer remembers resizing and delegates title gestures to Wails', asy
   expect(await drawer.evaluate(el=>getComputedStyle(el,'::-webkit-scrollbar').width)).toBe('6px')
 })
 
+// Sample the browser's real animations, including the return trip after navigation.
+async function watchReveal(page: Page, id: string) {
+  await page.evaluate(id => {
+    const sample = () => {
+      const panel = document.getElementById(id)
+      const animation = panel?.getAnimations()[0]
+      if (animation && getComputedStyle(panel!).clipPath.startsWith('inset(')) {
+        document.body.dataset[animation.playbackRate > 0 ? 'expanded' : 'collapsed'] = id
+      }
+      if (!document.body.dataset.collapsed) requestAnimationFrame(sample)
+    }
+    requestAnimationFrame(sample)
+  }, id)
+}
+
 test('quick chat expands inline below the toolbar and keeps the current route', async ({page,request}) => {
   await page.addInitScript({content:readFileSync(join(root,'connection.js'),'utf8')})
   const board=await json<{id:number}>(await request.post('/api/v1/boards',{data:{name:'Quick project',slug:'QUICKCHAT',template:'dev',locale:'en'}}))
   await page.goto('/b/'+board.id)
   const trigger=page.getByRole('button',{name:en.chat.boardShortcut})
+  await watchReveal(page,'board-chat')
   await trigger.click()
   const chat=page.getByRole('region',{name:en.chat.boardShortcut})
   await expect(chat.getByRole('textbox',{name:en.chat.prompt})).toBeFocused()
@@ -483,7 +499,9 @@ test('quick chat expands inline below the toolbar and keeps the current route', 
   expect(panel.y).toBeCloseTo(toolbar.y+toolbar.height,0)
   expect(panel.width).toBeCloseTo(toolbar.width,0)
   await page.keyboard.press('Escape')
-  await expect(chat).toBeHidden()
+  await expect(page.locator('#board-chat')).toHaveCount(0)
+  await expect(page.locator('body')).toHaveAttribute('data-expanded','board-chat')
+  await expect(page.locator('body')).toHaveAttribute('data-collapsed','board-chat')
   await expect(trigger).toBeFocused()
 })
 
@@ -497,8 +515,11 @@ test('Git Graph auto-loads and finds older commits with highlighted literal matc
   }).join('')
   execFileSync('git',['-C',repo,'fast-import','--quiet'],{input:history})
   const board=await json<{id:number}>(await request.post('/api/v1/boards',{data:{name:'History',slug:'HISTORY',template:'dev',locale:'en',project_path:repo}}))
-  await page.goto('/b/'+board.id+'/git')
-  const rows=page.locator('tbody tr')
+  await page.goto('/b/'+board.id)
+  await watchReveal(page,'project-graph')
+  await page.getByRole('link',{name:'Git Graph · History'}).click()
+  await expect(page).toHaveURL(new RegExp('/b/'+board.id+'/git$'))
+  const rows=page.locator('#project-graph tbody tr')
   await expect(rows).toHaveCount(200)
   await rows.last().scrollIntoViewIfNeeded()
   await expect(rows).toHaveCount(400)
@@ -519,4 +540,9 @@ test('Git Graph auto-loads and finds older commits with highlighted literal matc
   await find.press('Escape')
   await expect(find).toBeHidden()
   await expect(page.locator('mark')).toHaveCount(0)
+  await page.getByRole('button',{name:en.common.back,exact:true}).click()
+  await expect(page).toHaveURL(new RegExp('/b/'+board.id+'$'))
+  await expect(page.locator('#project-graph')).toHaveCount(0)
+  await expect(page.locator('body')).toHaveAttribute('data-expanded','project-graph')
+  await expect(page.locator('body')).toHaveAttribute('data-collapsed','project-graph')
 })

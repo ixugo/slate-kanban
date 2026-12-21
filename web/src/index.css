@@ -460,11 +460,3 @@ html:lang(ja) {
   .hire-count { animation: hire-roll 280ms ease-out both; }
   @keyframes hire-roll { from { transform: translateY(0); } to { transform: translateY(-50%); } }
 }
-
-@media (prefers-reduced-motion: no-preference) {
-  #board-chat { animation: board-chat-expand 300ms cubic-bezier(.2,.8,.2,1); }
-  @keyframes board-chat-expand {
-    from { clip-path: inset(0 calc(100% - var(--chat-origin) - 16px) calc(100% - 8px) calc(var(--chat-origin) - 16px) round 16px); }
-    to { clip-path: inset(0 round 0); }
-  }
-}

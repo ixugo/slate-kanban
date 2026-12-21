@@ -47,10 +47,10 @@ func TestChatTaskCreatesInSelectedBoardThroughMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := createChatTasks(t.Context(), core, core.CreateCard, board.ID, "codex/session", "another-turn", string(raw)); err == nil {
+	if _, err := applyChatTasks(t.Context(), core, core.CreateCard, chatSnapshot(t, core, board.ID), "codex/session", "another-turn", string(raw)); err == nil {
 		t.Fatal("accepted a request from another turn")
 	}
-	created, err := createChatTasks(t.Context(), core, core.CreateCard, board.ID, "codex/session", "current-turn", string(raw))
+	created, err := applyChatTasks(t.Context(), core, core.CreateCard, chatSnapshot(t, core, board.ID), "codex/session", "current-turn", string(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestChatTaskBatch(t *testing.T) {
 		{Turn: "old", Title: "Invalid turn", Description: "Invalid", Acceptance: []string{"Invalid"}, Risk: "low"},
 		third, // the second task cannot depend on itself
 	} {
-		if _, err := createChatTasks(ctx, core, core.CreateCard, board.ID, "codex/s", nonce, encode([]chatTaskRequest{first, bad})); err == nil {
+		if _, err := applyChatTasks(ctx, core, core.CreateCard, chatSnapshot(t, core, board.ID), "codex/s", nonce, encode([]chatTaskRequest{first, bad})); err == nil {
 			t.Fatal("accepted invalid batch")
 		}
 	}
@@ -125,7 +125,7 @@ func TestChatTaskBatch(t *testing.T) {
 	if len(record.Messages) != 1 || record.Messages[0].Text != "Plan" {
 		t.Fatal("private payload leaked into history")
 	}
-	tasks, err := createChatTasks(ctx, core, core.CreateCard, board.ID, "codex/s", nonce, raw)
+	tasks, err := applyChatTasks(ctx, core, core.CreateCard, chatSnapshot(t, core, board.ID), "codex/s", nonce, raw)
 	if err != nil || len(tasks) != 3 {
 		t.Fatal(tasks, err)
 	}
@@ -153,7 +153,7 @@ func TestChatTaskBatch(t *testing.T) {
 		}
 		return core.CreateCard(ctx, actor, id, in)
 	}
-	partial, err := createChatTasks(ctx, core, failSecond, board.ID, "codex/s", nonce, raw)
+	partial, err := applyChatTasks(ctx, core, failSecond, chatSnapshot(t, core, board.ID), "codex/s", nonce, raw)
 	if err == nil || len(partial) != 1 || attempts != 2 {
 		t.Fatal("partial batch result", partial, err)
 	}
@@ -191,7 +191,7 @@ func TestChatExistingDependencies(t *testing.T) {
 	payload := func(keys string) string { return "[" + first + "," + second + keys + "}]" }
 	key := `"` + old.Key + `"`
 	for _, bad := range []string{`["OTHER-1"]`, `[""]`, `[0]`, `["` + board.Slug + `-0"]`, `["` + board.Slug + `-9999"]`, "[" + key + "," + key + "]", "[" + strings.Repeat(key+",", 19) + key + "]"} {
-		if _, err := createChatTasks(ctx, core, core.CreateCard, board.ID, "codex/s", "now", payload(bad)); err == nil {
+		if _, err := applyChatTasks(ctx, core, core.CreateCard, chatSnapshot(t, core, board.ID), "codex/s", "now", payload(bad)); err == nil {
 			t.Fatal("accepted", bad)
 		}
 	}
@@ -199,7 +199,7 @@ func TestChatExistingDependencies(t *testing.T) {
 	if err != nil || len(snap.Cards) != 1 {
 		t.Fatal("invalid request wrote a card", err)
 	}
-	tasks, err := createChatTasks(ctx, core, core.CreateCard, board.ID, "codex/s", "now", payload("["+key+"]"))
+	tasks, err := applyChatTasks(ctx, core, core.CreateCard, chatSnapshot(t, core, board.ID), "codex/s", "now", payload("["+key+"]"))
 	if err != nil || len(tasks) != 2 {
 		t.Fatal(tasks, err)
 	}
@@ -218,5 +218,53 @@ func TestChatExistingDependencies(t *testing.T) {
 	}
 	if _, err := core.ClaimCard(ctx, agent, card.ID, kanban.ClaimCardInput{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func chatSnapshot(t *testing.T, core dispatchCore, id int64) *kanban.Snapshot {
+	t.Helper()
+	board, err := core.BoardSnapshot(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return board
+}
+
+func TestChatMovesExistingCards(t *testing.T) {
+	ctx := t.Context()
+	core, human, b, flow := newDispatchTestBoard(t)
+	c, err := core.CreateCard(ctx, human, b.ID, kanban.CreateCardInput{Title: "move", ColumnID: flow.inbox})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := chatSnapshot(t, core, b.ID)
+	req := chatTaskRequest{Turn: "turn", Action: "move", Key: c.Key, Column: b.Columns[1].Name}
+	run := func(requests ...chatTaskRequest) ([]chatCreatedTask, error) {
+		raw, _ := json.Marshal(requests)
+		return applyChatTasks(ctx, core, core.CreateCard, initial, "codex/s", "turn", string(raw))
+	}
+	for _, bad := range []chatTaskRequest{{Turn: "turn", Action: "move", Key: "OTHER-1", Column: req.Column}, {Turn: "turn", Action: "move", Key: c.Key, Column: "unknown"}, req} {
+		if _, err := run(req, bad); err == nil {
+			t.Fatal("invalid batch accepted")
+		}
+	}
+	got, err := run(req)
+	if err != nil || len(got) != 1 || got[0].MovedTo != req.Column || got[0].ID != c.ID {
+		t.Fatal(got, err)
+	}
+	after := chatSnapshot(t, core, b.ID)
+	if len(after.Cards) != 1 || after.Cards[0].ColumnID != flow.todo {
+		t.Fatal(after.Cards)
+	}
+	req.Column = b.Columns[2].Name
+	if _, err := run(req); err == nil || !strings.Contains(err.Error(), "已变更") {
+		t.Fatal("expected stale move error", err)
+	}
+	initial = after
+	req.Column = b.Columns[0].Name
+	create := chatTaskRequest{Turn: "turn", Title: "new", Description: "another task", Acceptance: []string{"done"}, Risk: "low"}
+	got, err = run(req, create)
+	if err != nil || len(got) != 2 || got[0].ID != c.ID || got[1].ID == c.ID || got[1].MovedTo != "" {
+		t.Fatal(got, err)
 	}
 }

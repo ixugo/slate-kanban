@@ -336,7 +336,8 @@ export const zhCN: Messages = {
     contextBudget: '已用 {{used}} 标记，共 {{limit}}',
     tokensUnknown: "暂未获取 token 用量",
     taskCreated: "已创建任务卡",
-    taskFailed: "任务卡创建失败：{{error}}",
+    taskMoved: "已移至「{{column}}」",
+    taskFailed: "任务卡操作失败：{{error}}",
 
     humanOnly: "仅人工",
     workflowStage: "工作流阶段",

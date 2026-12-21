@@ -18,7 +18,7 @@ export interface ChatMessage { role: 'user' | 'assistant' | 'tool' | 'thinking' 
 export interface ChatHistoryPage { items: ChatHistoryItem[]; more: boolean }
 export interface ChatUsage { used: number; limit?: number }
 export interface ChatSkill { name: string; description?: string; source: 'agents' | 'claude' | 'codex' }
-export interface ChatCreatedTask { id: number; key: string; title: string; board_id: number }
+export interface ChatCreatedTask { moved_to?: string; id: number; key: string; title: string; board_id: number }
 export interface ChatMessagesPage { item: ChatHistoryItem; messages: ChatMessage[]; more: boolean; usage?: ChatUsage }
 export interface ChatTurnResult { recovered_effort?: string; id: string; native_id: string; reply: string; usage?: ChatUsage; tasks?: ChatCreatedTask[]; task?: ChatCreatedTask; task_error?: string }
 

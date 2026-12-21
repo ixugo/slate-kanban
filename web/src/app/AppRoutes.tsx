@@ -5,8 +5,9 @@ import { getConnectGuide, getSnapshot } from '@/lib/api/endpoints'
 import { queryKeys } from '@/lib/queryKeys'
 import { useDesktopApp } from './desktopApp'
 import { isNativeShell } from './nativeShell'
-import { lazy, useEffect, useState, type ComponentType } from 'react'
-import { Route, Routes, useLocation } from 'react-router-dom'
+import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react'
+import { Route, Routes, useLocation, useMatch } from 'react-router-dom'
+import { ProjectReveal } from '@/features/board/ProjectReveal'
 import { BoardListPage } from '@/features/boards/BoardListPage'
 import { AppShell } from './AppShell'
 import { NotFoundPage } from './NotFoundPage'
@@ -31,6 +32,21 @@ const SchedulesPage = desktopRoute(() => import('@/features/schedules/SchedulesP
 const ReviewPage = desktopRoute(() => import('@/features/review/ReviewPage'))
 const ChatPage = desktopRoute(() => import('@/features/chat/ChatPage'))
 const AgentsPage = lazy(() => import('@/features/agents/AgentsPage'))
+
+// Both routes share the board underneath the graph, including on history back.
+function ProjectPage() {
+  const graph = !!useMatch('/b/:boardId/git')
+  return (
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      <div inert={graph} className="flex min-h-0 flex-1 flex-col">
+        <BoardPage />
+      </div>
+      <ProjectReveal id="project-graph" label="Git Graph" open={graph}>
+        <Suspense fallback={null}><GitGraphPage /></Suspense>
+      </ProjectReveal>
+    </div>
+  )
+}
 
 /** 全部页面的路由 */
 export function AppRoutes() {
@@ -80,8 +96,8 @@ export function AppRoutes() {
     <Routes location={shown}>
       <Route element={<AppShell switchingTo={switching ? targetId : undefined} agents={desktop ? <AgentsPage /> : undefined} />}>
         <Route index element={<BoardListPage />} />
-        <Route path="b/:boardId" element={<BoardPage />} />
-        <Route path="b/:boardId/git" element={<GitGraphPage />} />
+        <Route path="b/:boardId" element={<ProjectPage />} />
+        <Route path="b/:boardId/git" element={<ProjectPage />} />
         <Route path="b/:boardId/settings" element={<SettingsPage />} />
         <Route path="schedules" element={<SchedulesPage />} />
         <Route path="review" element={<ReviewPage />} />

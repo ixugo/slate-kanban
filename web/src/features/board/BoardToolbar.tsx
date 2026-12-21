@@ -86,7 +86,7 @@ export function BoardToolbar({
             className="shrink-0 text-muted-foreground aria-expanded:bg-secondary aria-expanded:text-foreground"
             aria-label={chatOpen ? t('common.close') : t('chat.boardShortcut')}
             title={chatOpen ? t('common.close') : t('chat.boardShortcut')}
-            aria-expanded={chatOpen} aria-controls={chatOpen ? 'board-chat' : undefined}
+            data-reveal="board-chat" aria-expanded={chatOpen} aria-controls={chatOpen ? 'board-chat' : undefined}
             onClick={event => onToggleChat(event.currentTarget)}>
             {chatOpen ? <XIcon aria-hidden /> : <MessageSquarePlusIcon aria-hidden />}
           </Button>

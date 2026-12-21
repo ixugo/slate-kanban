@@ -25,6 +25,9 @@ const chatTaskFence = "\n```slate-task\n"
 const maxChatDependencies = 20
 
 type chatTaskRequest struct {
+	Action       string   `json:"action,omitempty"`
+	Key          string   `json:"key,omitempty"`
+	Column       string   `json:"column,omitempty"`
 	Turn         string   `json:"turn"`
 	Title        string   `json:"title"`
 	Description  string   `json:"description"`
@@ -35,6 +38,7 @@ type chatTaskRequest struct {
 }
 
 type chatCreatedTask struct {
+	MovedTo string `json:"moved_to,omitempty"`
 	ID      int64  `json:"id"`
 	Key     string `json:"key"`
 	Title   string `json:"title"`
@@ -49,7 +53,7 @@ func chatTaskContext(boardID int64, project, dir string) (string, string) {
 	if dir == "" {
 		location = "此看板未绑定项目目录。当前聊天工作区不能作为项目源码依据。"
 	}
-	return fmt.Sprintf("\n\n%s\n\n目标项目：%q（ID %d）。%s Slate 只会为这个项目调用 MCP create_card。建卡时在答复末尾仅输出一个如下格式的独立代码块。JSON 数组中每项是一张卡，先放前置卡。单批上限 20 张，按实际需要精简。每项保留相同的 turn 值，risk 取 low、medium 或 high。after 只填本批中必须先完成的卡片序号，从 1 开始，只能引用前面的卡，不能填看板 ID。existing_keys 只填本项目已核实的完整任务编号，两种依赖合计最多 20 项。无依赖填 []，例如第 3 张依赖第 1 和第 2 张则填 [1,2]。MCP 返回结果前不要宣称任务已创建。\n```slate-task\n%s\n```", chatTaskSkill, project, boardID, location, example), nonce
+	return fmt.Sprintf("\n\n%s\n\n目标项目：%q（ID %d）。%s Slate 仅在本项目调用 MCP create_card 或 move_card。建卡时在答复末尾仅输出一个如下格式的独立代码块。JSON 数组中每项是一张卡，先放前置卡。单批上限 20 张，按实际需要精简。每项保留相同的 turn 值，risk 取 low、medium 或 high。after 只填本批中必须先完成的卡片序号，从 1 开始，只能引用前面的卡，不能填看板 ID。existing_keys 只填本项目已核实的完整任务编号，两种依赖合计最多 20 项。无依赖填 []，例如第 3 张依赖第 1 和第 2 张则填 [1,2]。MCP 返回结果前不要宣称任务已创建。\n```slate-task\n%s\n```", chatTaskSkill, project, boardID, location, example), nonce
 }
 
 func splitChatTaskReply(reply string) (string, string) {
@@ -145,22 +149,88 @@ func resolveChatDependencies(snapshot *kanban.Snapshot, requests []chatTaskReque
 	return nil
 }
 
-// createChatTasks 先核对整批请求，再依次创建，确保本批引用能取到前置卡的真实 ID。
-func createChatTasks(ctx context.Context, core dispatchCore, create chatCardCreator, boardID int64, source, nonce, payload string) ([]chatCreatedTask, error) {
+// Bind card keys to the versions seen before the CLI turn. Never accept raw IDs from model output.
+type chatMove struct {
+	ID       int64 `json:"card_id"`
+	Version  int64 `json:"version"`
+	ColumnID int64 `json:"column_id"`
+}
+
+func chatMoveContext(board *kanban.Snapshot, nonce string) string {
+	names := make([]string, 0, len(board.Columns))
+	for _, col := range board.Columns {
+		names = append(names, col.Name)
+	}
+	columns, _ := json.Marshal(names)
+	return fmt.Sprintf(`
+移卡时改用同一个 slate-task 代码块，数组项格式为 {"turn":%q,"action":"move","key":"%s-数字","column":"目标列原名"}。#数字指本项目任务。可用列为 %s。仅移卡不填建卡字段。`, nonce, board.Slug, columns)
+}
+
+func resolveChatMove(board *kanban.Snapshot, req chatTaskRequest) (chatMove, error) {
+	var move chatMove
+	var sourceColumn int64
+	for _, card := range board.Cards {
+		if card.Key == req.Key {
+			if card.HumanOnly || card.ClaimActive {
+				return move, errors.New("任务仅限人工处理或已被领取")
+			}
+			move.ID, move.Version, sourceColumn = card.ID, card.Version, card.ColumnID
+			break
+		}
+	}
+	for _, col := range board.Columns {
+		if col.Name == req.Column {
+			if move.ColumnID != 0 {
+				return move, errors.New("目标列名称不唯一")
+			}
+			move.ColumnID = col.ID
+		}
+	}
+	if move.ID == 0 || move.ColumnID == 0 {
+		return move, errors.New("请核对当前项目的任务编号和目标列")
+	}
+	if sourceColumn == move.ColumnID {
+		return move, errors.New("任务已在目标列")
+	}
+	return move, nil
+}
+
+// Validate the entire batch before invoking any tool.
+func applyChatTasks(ctx context.Context, core dispatchCore, create chatCardCreator, initial *kanban.Snapshot, source, nonce, payload string) ([]chatCreatedTask, error) {
 	requests, err := decodeChatTasks(payload)
 	if err != nil {
 		return nil, err
 	}
 	// Validate the whole graph before any MCP write. Earlier-only references
 	// make cycles and references to arbitrary board IDs impossible.
+	boardID := initial.ID
+	moves := make(map[int]chatMove)
+	seenMoves := make(map[int64]bool)
 	cards := make([]chatCardArguments, len(requests))
 	for i, request := range requests {
 		if request.Turn != nonce || nonce == "" {
 			return nil, errors.New("invalid task request for this turn")
 		}
+		if request.Action == "move" {
+			if request.Title != "" || request.Description != "" || request.Risk != "" || len(request.Acceptance)+len(request.After)+len(request.ExistingKeys) != 0 {
+				return nil, errors.New("移卡请求不能包含建卡字段")
+			}
+			move, err := resolveChatMove(initial, request)
+			if err != nil {
+				return nil, err
+			}
+			if seenMoves[move.ID] {
+				return nil, errors.New("同一批次不可重复移动任务")
+			}
+			moves[i], seenMoves[move.ID] = move, true
+			continue
+		}
+		if request.Action != "" || request.Key != "" || request.Column != "" {
+			return nil, errors.New("invalid task action")
+		}
 		seen := map[int]bool{}
 		for _, ref := range request.After {
-			if ref < 1 || ref > i || seen[ref] {
+			if ref < 1 || ref > i || seen[ref] || moves[ref-1].ID != 0 {
 				return nil, fmt.Errorf("invalid dependency for task %d", i+1)
 			}
 			seen[ref] = true
@@ -176,11 +246,22 @@ func createChatTasks(ctx context.Context, core dispatchCore, create chatCardCrea
 	if err != nil {
 		return nil, err
 	}
+	// Check for renamed columns and changed cards before any writes. Core
+	// also checks the expected version inside each move transaction.
+	for i, expected := range moves {
+		live, err := resolveChatMove(board, requests[i])
+		if err != nil {
+			return nil, err
+		}
+		if live != expected {
+			return nil, errors.New("任务或目标列已变更，请核对后重试")
+		}
+	}
 	if err := resolveChatDependencies(board, requests, cards); err != nil {
 		return nil, err
 	}
 	flow, err := templateFlow(board.Columns)
-	if err != nil || flow.todo <= 0 {
+	if len(moves) < len(requests) && (err != nil || flow.todo <= 0) {
 		return nil, errors.New("cannot identify the To do queue: select a development board with a valid workflow")
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "slate-chat-tasks", Version: "1"}, nil)
@@ -190,6 +271,13 @@ func createChatTasks(ctx context.Context, core dispatchCore, create chatCardCrea
 			return nil, chatCreatedTask{}, err
 		}
 		return nil, chatCreatedTask{ID: card.ID, Key: card.Key, Title: card.Title, BoardID: boardID}, nil
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "move_card", Description: "Move a card within the selected project"}, func(ctx context.Context, _ *mcp.CallToolRequest, in chatMove) (*mcp.CallToolResult, chatCreatedTask, error) {
+		card, err := core.MoveCard(ctx, kanban.Actor{Kind: kanban.ActorAgent, Name: "Slate Chat"}, in.ID, kanban.MoveCardInput{ColumnID: in.ColumnID, ExpectedVersion: &in.Version})
+		if err != nil {
+			return nil, chatCreatedTask{}, err
+		}
+		return nil, chatCreatedTask{ID: card.ID, Key: card.Key, Title: card.Title, BoardID: card.BoardID}, nil
 	})
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	serverSession, err := server.Connect(ctx, serverTransport, nil)
@@ -208,18 +296,22 @@ func createChatTasks(ctx context.Context, core dispatchCore, create chatCardCrea
 		for _, ref := range requests[i].After {
 			card.WaitsOn = append(card.WaitsOn, created[ref-1].ID)
 		}
-		next, err := callCreateChatCard(ctx, session, card)
+		tool, args := "create_card", any(card)
+		if move, ok := moves[i]; ok {
+			tool, args = "move_card", move
+		}
+		next, err := callChatCard(ctx, session, tool, args)
 		if err != nil {
 			return created, fmt.Errorf("task %d/%d: %w", i+1, len(cards), err)
 		}
+		next.MovedTo = requests[i].Column
 		created = append(created, *next)
 	}
 	return created, nil
 }
 
-func callCreateChatCard(ctx context.Context, session *mcp.ClientSession, card chatCardArguments) (*chatCreatedTask, error) {
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "create_card", Arguments: card})
-
+func callChatCard(ctx context.Context, session *mcp.ClientSession, tool string, card any) (*chatCreatedTask, error) {
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: card})
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +321,7 @@ func callCreateChatCard(ctx context.Context, session *mcp.ClientSession, card ch
 				return nil, errors.New(message.Text)
 			}
 		}
-		return nil, errors.New("MCP create_card failed")
+		return nil, fmt.Errorf("MCP %s failed", tool)
 	}
 	raw, err := json.Marshal(result.StructuredContent)
 	var created chatCreatedTask
