@@ -13,7 +13,7 @@ import { useDesktopChat } from '@/lib/useDesktopChat'
 import { useBoards } from '@/features/boards/useBoards'
 import { createCard, getSnapshot } from '@/lib/api/endpoints'
 import { queryKeys } from '@/lib/queryKeys'
-import { ChatActivity } from './ChatActivity'
+import { ChatTranscript } from './ChatActivity'
 import { HistoryPane } from './HistoryPane'
 import { cn } from '@/lib/utils'
 import { copyWithToast } from '@/features/agents/copyText'
@@ -190,10 +190,10 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
       const reply=await chatTurn(bridge,{...profile,model:profile.model.trim()},source,board?.project_path??'',input,ac.signal,{
         ...(skills.length ? {skills:skills.map(skill=>skill.name)} : {}),
         task_board_id:boardId,
-      },files, (text, role='assistant') => setLive(old => {
+      },files, (text, role='assistant', event) => setLive(old => {
         const last = old.at(-1)
         if (role==='assistant' && last?.role===role) return [...old.slice(0,-1),{role,text:last.text+text}]
-        return [...old,{role,text}]
+        return [...old,event ?? {role,text}]
       }))
       setLive([])
       const tasks = reply.tasks ?? (reply.task ? [reply.task] : [])
@@ -282,19 +282,18 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
     </HistoryPane>}
     <div className="flex min-w-0 flex-1 flex-col">
       {!quickBoard && <header {...windowTitlebar} className="chat-header flex shrink-0 items-center justify-between gap-3 px-5 py-3">
-        <div className="min-w-0"><h2 className="truncate text-body font-semibold">{item?.title??t('chat.new')}</h2>
-          <p className="truncate text-xs text-muted-foreground">{item?.directory||board?.name||t('chat.general')}</p></div>
+        <h2 className="min-w-0 truncate text-ui font-semibold" title={item?.directory || board?.name}>{item?.title??t('chat.new')}</h2>
       </header>}
       <div className={cn('flex min-h-0 flex-1 flex-col',empty && 'justify-center overflow-y-auto pb-[8vh]')}>
       <div ref={scroll} onScroll={event => {
         const el = event.currentTarget
         followOutput.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
       }} className={cn('min-h-0 px-4 sm:px-8',empty ? 'pb-5 pt-3' : 'flex-1 overflow-y-auto py-6')}>
-        <div className="mx-auto max-w-3xl space-y-5">
+        <div className="mx-auto max-w-3xl space-y-4">
           {messages.hasNextPage&&<Button variant="ghost" className="w-full" onClick={()=>void messages.fetchNextPage()}>{t('chat.earlier')}</Button>}
           {messages.isError&&sessionId&&!optimistic.length&&<p role="alert" className="text-ui text-destructive">{t('chat.sessionMissing')}</p>}
           {!live.length&&displayMessages.length===0&&(!sessionId||!messages.isPending)&&<div className="space-y-2 text-center"><h2 className="text-display font-semibold tracking-tight">{t('chat.welcome')}</h2></div>}
-          {displayMessages.map((msg,i)=><ChatActivity key={i} message={msg}/>)}
+          <ChatTranscript messages={displayMessages}/>
           {currentTurn?.tasks.map(task => <Link onClick={onOpenTask} key={task.id} to={`/b/${task.board_id}?card=${task.id}`}
             className="flex items-center gap-3 rounded-2xl border bg-card p-3 text-ui hover:bg-secondary">
             <ListChecksIcon className="size-4 text-blue-600" aria-hidden />
@@ -305,8 +304,8 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
           {!busy && currentTurn?.recoveredEffort && <p className="text-xs text-muted-foreground">
             {t('chat.recoveredEffort', { effort: currentTurn.recoveredEffort })}
           </p>}
-          {live.length>0 && streamed.map((message,i)=><ChatActivity key={i} message={message}/>)}
-          {busy && (!streamed.length || streamed.at(-1)?.role==='tool') && <p role="status" className="animate-pulse text-ui text-muted-foreground">{t('chat.thinking')}</p>}
+          {live.length>0 && <ChatTranscript messages={streamed}/>}
+          {busy && (!streamed.length || streamed.at(-1)?.role==='thinking' || streamed.at(-1)?.role==='tool') && <p role="status" className="animate-pulse text-ui text-muted-foreground">{t('chat.thinking')}</p>}
         </div>
       </div>
       <div className="mx-auto w-full max-w-3xl shrink-0 space-y-2 px-4 pb-4">

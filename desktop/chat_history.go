@@ -24,8 +24,11 @@ const (
 )
 
 type chatMessage struct {
-	Role string `json:"role"`
-	Text string `json:"text"`
+	CallID string `json:"call_id,omitempty"`
+	Tool   string `json:"tool,omitempty"`
+	Exit   *int   `json:"exit_code,omitempty"`
+	Role   string `json:"role"`
+	Text   string `json:"text"`
 }
 
 type chatHistoryItem struct {
@@ -187,7 +190,11 @@ func nativeToolText(host, typ string, row map[string]any) string {
 		switch stringValue(payload, "type") {
 		case "function_call_output", "custom_tool_call_output":
 			return chatText(payload["output"])
-		case "function_call":
+		case "function_call", "custom_tool_call":
+			name := stringValue(payload, "name")
+			if strings.HasPrefix(name, "mcp__") {
+				return name
+			}
 			var args map[string]any
 			if json.Unmarshal([]byte(stringValue(payload, "arguments")), &args) == nil {
 				return toolInputText(args)
@@ -306,7 +313,15 @@ func readNativeChat(path, host string, reader io.Reader, updated time.Time, inde
 				}
 			}
 		}
+		before := len(c.Messages)
 		c.add(role, text)
+		if host == "codex" && role == "tool" && len(c.Messages) > before {
+			event := &c.Messages[before]
+			event.CallID = stringValue(payload, "call_id")
+			if kind := stringValue(payload, "type"); kind == "function_call" || kind == "custom_tool_call" {
+				event.Tool = stringValue(payload, "name")
+			}
+		}
 		if !indexOnly && entryID != "" && (parentID != "" || role == "user" || role == "assistant") {
 			branches[entryID] = branchEntry{parentID, role, text}
 			leaf = entryID

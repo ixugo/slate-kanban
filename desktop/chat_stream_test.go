@@ -84,9 +84,27 @@ func TestChatActivityOmitsPrivateReasoning(t *testing.T) {
 	if err != nil || len(events) != 3 || len(r.Messages) != 3 {
 		t.Fatal(err, events, r.Messages)
 	}
-	for i, want := range []chatMessage{{"thinking", ""}, {"progress", "Checking tests"}, {"tool", "Script completed"}} {
+	for i, want := range []chatMessage{{Role: "thinking"}, {Role: "progress", Text: "Checking tests"}, {Role: "tool", Text: "Script completed"}} {
 		if events[i] != want || r.Messages[i] != want {
 			t.Fatal(i, events, r.Messages)
 		}
+	}
+}
+
+func TestChatCommandCorrelation(t *testing.T) {
+	const history = `{"type":"response_item","payload":{"type":"function_call","call_id":"a","name":"exec_command","arguments":"{\"cmd\":\"pwd\"}"}}
+{"type":"response_item","payload":{"type":"function_call","call_id":"b","name":"mcp__slate__list_cards","arguments":"{}"}}
+{"type":"response_item","payload":{"type":"function_call_output","call_id":"a","output":"example"}}`
+	record, err := parseNativeChat("history.jsonl", "codex", strings.NewReader(history), time.Now())
+	if err != nil || len(record.Messages) != 3 || record.Messages[0].Text != "pwd" || record.Messages[1].Tool != "mcp__slate__list_cards" || record.Messages[2].CallID != "a" {
+		t.Fatal(record.Messages, err)
+	}
+	var events []chatMessage
+	stream := chatStream{activity: func(m chatMessage) { events = append(events, m) }}
+	stream.Write([]byte(`{"type":"item.started","item":{"type":"command_execution","id":"a","command":"pwd"}}
+{"type":"item.completed","item":{"type":"command_execution","id":"a","exit_code":0,"aggregated_output":""}}
+`))
+	if len(events) != 2 || events[0].Tool != "exec_command" || events[0].CallID != "a" || events[1].CallID != "a" || events[1].Exit == nil || *events[1].Exit != 0 {
+		t.Fatal(events)
 	}
 }

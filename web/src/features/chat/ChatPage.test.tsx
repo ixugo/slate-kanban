@@ -1,5 +1,5 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
-import { ChatActivity } from './ChatActivity'
+import { ChatActivity, ChatTranscript } from './ChatActivity'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -78,6 +78,31 @@ describe('Chat workspace',()=>{
     await screen.findByText('First project board')
   })
 
+  it('shows progress inline and groups commands by call ID between public messages', async () => {
+    renderApp(<ChatTranscript messages={[
+      {role:'thinking', text:'private'},
+      {role:'progress', text:'**Checking tests**'},
+      {role:'tool',call_id:'1',tool:'exec_command',text:'pwd'},
+      {role:'thinking',text:''},
+      {role:'tool',call_id:'2',tool:'exec_command',text:'git status'},
+      {role:'tool',call_id:'2',text:'clean',exit_code:0},
+      {role:'tool',call_id:'1',text:'/project',exit_code:0},
+      {role:'tool',tool:'mcp__slate__list_cards',text:'cards'},
+      {role:'assistant',text:'Done'},
+    ]}/>)
+    expect(screen.getByText('Checking tests').tagName).toBe('STRONG')
+    expect(screen.queryByText('private')).toBeNull()
+    expect(screen.queryByText(en.chat.thought)).toBeNull()
+    expect(screen.getByText('Used the Slate integration')).toBeVisible()
+    expect(screen.getByText('Done')).toBeVisible()
+    const group=screen.getByText('Ran 2 commands')
+    expect(group.closest('details')?.open).toBe(false)
+    await userEvent.click(group)
+    const command=screen.getByText('Ran pwd')
+    await userEvent.click(command)
+    expect(command.closest('details')?.querySelector('pre')?.textContent).toBe('$ pwd\n/project')
+  })
+
   it('collapses script metadata and preserves the raw result on demand',async()=>{
     const raw='Script completed\nWall time 0.2 seconds\nOutput:\n{"exit_code":0,"output":"hello"}'
     renderApp(<ChatActivity message={{role:'tool',text:raw}}/>)
@@ -87,7 +112,9 @@ describe('Chat workspace',()=>{
     expect(details).toHaveTextContent('0.2s · exit 0')
     await userEvent.click(summary)
     expect(details.open).toBe(true)
-    expect(details.querySelector('pre')?.textContent).toBe(raw)
+    expect(details.querySelector('pre')?.textContent).toBe('hello')
+    await userEvent.click(screen.getByText(en.chat.rawOutput))
+    expect(details.querySelector('details')?.querySelector('pre')?.textContent).toBe(raw)
   })
 
   it('limits pasted files, allows attachment-only turns and preserves the draft after failure', async () => {

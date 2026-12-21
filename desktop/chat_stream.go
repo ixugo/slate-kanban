@@ -133,12 +133,30 @@ func (s *chatStream) showActivity(role, text string) {
 	}
 }
 
+func (s *chatStream) codexTool(item map[string]any, tool, text string) {
+	if s.activity == nil {
+		s.showActivity("tool", text)
+		return
+	}
+	if s.hidden {
+		return
+	}
+	msg := chatMessage{Role: "tool", Text: text, CallID: stringValue(item, "id"), Tool: tool}
+	if value, ok := item["exit_code"].(float64); ok {
+		code := int(value)
+		msg.Exit = &code
+	}
+	if text != "" || msg.Exit != nil {
+		s.activity(msg)
+	}
+}
+
 func (s *chatStream) event(row map[string]any) {
 	item := mapValue(row, "item")
 	switch stringValue(row, "type") {
 	case "item.started":
 		if stringValue(item, "type") == "command_execution" {
-			s.showActivity("tool", stringValue(item, "command"))
+			s.codexTool(item, "exec_command", stringValue(item, "command"))
 		}
 	case "item.completed":
 		switch stringValue(item, "type") {
@@ -151,9 +169,9 @@ func (s *chatStream) event(row map[string]any) {
 				s.text(stringValue(item, "text"), false)
 			}
 		case "command_execution":
-			s.showActivity("tool", stringValue(item, "aggregated_output"))
+			s.codexTool(item, "", stringValue(item, "aggregated_output"))
 		case "mcp_tool_call":
-			s.showActivity("tool", chatText(mapValue(item, "result")["content"]))
+			s.codexTool(item, "mcp__"+stringValue(item, "server")+"__"+stringValue(item, "tool"), chatText(mapValue(item, "result")["content"]))
 		}
 	case "stream_event": // Claude Code
 		delta := mapValue(mapValue(row, "event"), "delta")
