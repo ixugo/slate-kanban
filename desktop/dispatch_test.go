@@ -1583,7 +1583,7 @@ func TestCheckoutUnchanged(t *testing.T) {
 
 // 提交说明只取标题首行，并限制在固定长度内。
 func TestDispatchCommitMessage(t *testing.T) {
-	if got := dispatchCommitMessage("SLATE-9", "标题\n第二行"); got != "SLATE-9 标题" {
+	if got := dispatchCommitMessage("SLATE-9", "标题\n第二行"); got != "feat: 标题" {
 		t.Fatalf("unexpected message %q", got)
 	}
 	if got := dispatchCommitMessage("SLATE-9", strings.Repeat("长", 200)); len([]rune(got)) != maxCommitSubjectRunes {
@@ -2225,7 +2225,7 @@ func TestDesktopDispatchResumeSavesLeftoverWork(t *testing.T) {
 			}
 			// 自动重跑在原工作树上接着做，半成品随最终交付一起提交，不会单独存 WIP。
 			inPlace := tc.crashes > 0 && tc.crashes <= dispatchUnconfirmedRetries
-			if subjects, err := gitOutput(ctx, board.ProjectPath, "log", "--format=%s", "-3", got.Branch); err != nil || (!inPlace && !strings.Contains(subjects, "WIP "+got.Key)) {
+			if subjects, err := gitOutput(ctx, board.ProjectPath, "log", "--format=%s", "-3", got.Branch); err != nil || (!inPlace && !strings.Contains(subjects, "chore: WIP ")) {
 				t.Fatalf("leftover work must be saved as a WIP commit: %q %v", subjects, err)
 			}
 		})

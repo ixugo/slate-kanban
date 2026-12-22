@@ -123,7 +123,7 @@ var templateTexts = map[string]localeTexts{
 			},
 			textReview: {
 				Name:        "审查",
-				Instruction: "直接领取审查，不要先移到「进行中」。用 comment_card 发布独立只读方案，评论成功后开始验证，不改源码。comment_card 记录实际截图、命令和证据，逐项标明 - [x] 或 - [ ]。证据不足不得通过。技术退回到研发。通过后按 Slate Skill 安全合入原目标分支，finish_card 记录回执并移入交付，人工审核在交付后独立进行。",
+				Instruction: "直接领取审查，不要先移到「进行中」。用 comment_card 发布独立只读方案，评论成功后开始验证，不改源码。comment_card 记录实际截图、命令和证据，逐项标明 - [x] 或 - [ ]。证据不足不得通过。技术退回用 move_card.failed_review 一并提交证据和阻塞项，不另发失败评论。通过后按 Slate Skill 安全合入原目标分支，finish_card 记录回执并移入交付，人工审核在交付后独立进行。",
 			},
 			textDone: {
 				Name:        "交付",
@@ -148,7 +148,7 @@ var templateTexts = map[string]localeTexts{
 			},
 			textReview: {
 				Name:        "審查",
-				Instruction: "在審查欄領取，獨立唯讀方案以 comment_card 留言成功後驗證，不改程式碼。comment_card 記錄實際畫面截圖及 - [x] / - [ ] 證據，缺證據不通過。失敗退回研發。通過後依 Slate Skill 合入原目標分支，finish_card 記錄回執並移入交付，再由使用者獨立驗收。",
+				Instruction: "在審查欄領取，獨立唯讀方案以 comment_card 留言成功後驗證，不改程式碼。comment_card 記錄實際畫面截圖及 - [x] / - [ ] 證據，缺證據不通過。失敗用 move_card.failed_review 一併提交證據並退回研發。通過後依 Slate Skill 合入原目標分支，finish_card 記錄回執並移入交付，再由使用者獨立驗收。",
 			},
 			textDone: {
 				Name:        "交付",
@@ -173,7 +173,7 @@ var templateTexts = map[string]localeTexts{
 			},
 			textReview: {
 				Name:        "Review",
-				Instruction: "Claim in review. Post the plan via comment_card. Verify independently only after the comment is saved with the review plan. Record screenshots of the actual pages, commands and - [x] / - [ ] evidence with comment_card. Return failures to development. On success integrate into the recorded target per Slate Skill, record the receipt via finish_card, and deliver immediately. Human acceptance follows delivery.",
+				Instruction: "Claim in review. Post the plan via comment_card. Verify independently only after the comment is saved with the review plan. Record screenshots of the actual pages, commands and - [x] / - [ ] evidence with comment_card. Return failures with evidence via move_card.failed_review only. On success integrate into the recorded target per Slate Skill, record the receipt via finish_card, and deliver immediately. Human acceptance follows delivery.",
 			},
 			textDone: {
 				Name:        "Delivered",
@@ -198,7 +198,7 @@ var templateTexts = map[string]localeTexts{
 			},
 			textReview: {
 				Name:        "レビュー",
-				Instruction: "レビュー列で取得し、計画が comment_card で保存されたことを確認してから独立して検証します。comment_card にスクリーンショットと - [x] / - [ ] の根拠を記載します。不合格なら開発に戻します。合格なら元のブランチに統合し finish_card で記録し納品します。利用者の確認は納品後です。",
+				Instruction: "レビュー列で取得し、計画が comment_card で保存されたことを確認してから独立して検証します。comment_card にスクリーンショットと - [x] / - [ ] の根拠を記載します。不合格なら move_card.failed_review で根拠と共に開発に戻します。合格なら元のブランチに統合し finish_card で記録し納品します。利用者の確認は納品後です。",
 			},
 			textDone: {
 				Name:        "納品",

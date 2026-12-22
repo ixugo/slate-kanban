@@ -20,6 +20,7 @@ func TestPostMergeVerification(t *testing.T) {
 	}{
 		{"off", "", "feature.py", "", "未配置脚本", true, false, false},
 		{"unchanged", "auto", "feature.ts", "exit 7", "目标基线未变", false, false, false},
+		{"normalized", "auto", "feature.ts", "exit 0", "exit 0", false, false, false},
 		{"docs", "auto", "guide.md", "exit 7", "仅文档", true, false, false},
 		{"changed", "auto", "feature.ts", `test "$(git rev-parse HEAD)" = "$SLATE_MERGED_SHA" && test -f main.txt && test -f feature.ts && touch generated && echo verified`, "exit 0", true, false, false},
 		{"failure", "always", "feature.py", "echo failed; exit 7", "exit 7", false, true, false},
@@ -39,6 +40,12 @@ func TestPostMergeVerification(t *testing.T) {
 			}
 			card, source := newMergeTestCard(t, core, human, board, flow)
 			mergeTestCommit(t, source, tt.file, "change")
+			if tt.name == "unchanged" {
+				mergeTestGit(t, source, "commit", "--amend", "-m", "feat: add feature")
+			}
+			if tt.name == "normalized" {
+				mergeTestGit(t, source, "commit", "--amend", "-m", "IMPC-98 add feature")
+			}
 			if tt.diverge {
 				mergeTestCommit(t, project, "main.txt", "target")
 			}
@@ -62,6 +69,11 @@ func TestPostMergeVerification(t *testing.T) {
 				t.Fatal(err)
 			}
 			head := mergeTestGit(t, project, "rev-parse", "HEAD")
+			if tt.name == "normalized" {
+				if subject := mergeTestGit(t, project, "log", "-1", "--format=%s"); subject != "feat: Local integration" {
+					t.Fatal(subject)
+				}
+			}
 			msg := lastDesktopComment(got)
 			if !strings.Contains(msg, tt.want) || !strings.Contains(msg, head) || got.ClaimActive {
 				t.Fatalf("%s: %s", head, msg)

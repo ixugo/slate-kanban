@@ -347,7 +347,9 @@ def publish(project, state, receipt, branch_ref, check_publication=False):
             command = f"update HEAD {head} {before}\nverify {branch_ref} {receipt['reviewed_head']}"
             # 发布时同时保存已审历史，清理任务分支后仍能追溯返工记录。
             if "review_ref" in receipt:
-                command += f"\ncreate {receipt['review_ref']} {receipt['reviewed_head']}"
+                ref = receipt["review_ref"]
+                action = "verify" if git(project, "rev-parse", "--verify", ref, check=False) else "create"
+                command += f"\n{action} {ref} {receipt['reviewed_head']}"
             with prepared_ref_update(project, state, command):
                 if git(project, "symbolic-ref", "-q", "HEAD", check=False) != target_ref:
                     raise IntegrationError("main branch changed during staging")
@@ -405,17 +407,29 @@ def shared_paths(project, base, before, reviewed):
     return [name for name in task if name and name in target][:SHARED_PATH_LIMIT]
 
 
-# 只压缩多次提交的任务，用已审文件树保留最终内容，避免重放中间改动。
+CONVENTIONAL = re.compile(r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]+\))?!?:\s+\S")
+
+
+def commit_subject(key, title):
+    title = title.strip().partition("\n")[0].removeprefix("chore: WIP ").removeprefix("WIP ").removeprefix(key + " ").strip()
+    if not CONVENTIONAL.match(title):
+        fix = re.match(r"^(fix(es)?\b|bug\b|修复|修正|修復|解决|解決|纠正)", title, re.I)
+        title = ("fix: " if fix else "feat: ") + title
+    return title[:MAX_COMMIT_SUBJECT]
+
+
+# 单条合规提交沿用原 SHA，其余按已审文件树生成规范提交。
 def squash_review(project, requested, title):
     base, head, key = (requested[k] for k in ("base", "reviewed_head", "key"))
     parent = git(project, "rev-parse", f"{head}^")
     if parent == base:
-        return head
+        original = git(project, "show", "-s", "--format=%s", head)
+        if CONVENTIONAL.match(original) and not original.startswith("chore: WIP "):
+            return head
     if not isinstance(title, str) or not title.strip():
         first = git(project, "rev-list", "--reverse", f"{base}..{head}").splitlines()[0]
         title = git(project, "show", "-s", "--format=%s", first)
-    title = title.strip().partition("\n")[0].removeprefix("WIP ").removeprefix(key + " ")
-    subject = f"{key} {title}".strip()[:MAX_COMMIT_SUBJECT]
+    subject = commit_subject(key, title)
     if not subject.isprintable():
         raise IntegrationError("invalid task commit subject")
     return git(project, "commit-tree", f"{head}^{{tree}}", "-p", base, "-m", subject)

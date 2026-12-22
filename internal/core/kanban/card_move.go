@@ -73,6 +73,11 @@ func (u *unit) moveCard(ctx context.Context, actor Actor, card *Card, in MoveCar
 	if err != nil {
 		return err
 	}
+	if in.FailedReview != nil {
+		if err := u.recordFailure(ctx, actor, card, &in); err != nil {
+			return err
+		}
+	}
 	if err := u.validateReturn(ctx, actor, card, from, to, in); err != nil {
 		return err
 	}

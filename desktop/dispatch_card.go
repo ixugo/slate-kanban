@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -270,18 +271,29 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 			}
 		}
 		if final.Outcome == "failed" {
-			review, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, final.Summary, markerExt(completedReview))
-			if err != nil {
-				return err
+			var history string
+			if round, batch := kanban.ReviewBatch(latest.Comments); len(batch) > 0 {
+				history = d.reviewDigest(ctx, job, latest, workDir, final.Summary, text.dispatchOutputLanguage, round, batch)
+				if err := checkoutUnchanged(ctx, workDir, before); err != nil {
+					return d.recordDispatchFailure(ctx, job, errUnconfirmedRun, text, &failureBaseline)
+				}
 			}
-			stopRenew()
-			move := kanban.MoveCardInput{ColumnID: job.flow.dev, Top: true, ReturnReason: returnKind(final.Summary)}
+			reason := returnKind(final.Summary)
+			if reason == "" {
+				reason = "other"
+			}
+			move := kanban.MoveCardInput{ColumnID: job.flow.dev, Top: true, ExpectedVersion: &latest.Version, ReturnReason: reason,
+				FailedReview: &kanban.FailedReview{Summary: final.Summary, History: history, DesktopMarker: completedReview}}
 			if move.ReturnReason == "correction" {
-				move.Correction = correctionEvidence(ctx, job.project, latest, review.ID)
+				move.Correction = correctionEvidence(ctx, job.project, latest, 0)
 				if move.Correction != nil && move.Correction.Head != before {
 					move.Correction = nil
 				}
 			}
+			if _, err := d.checkDispatchContext(ctx, job, latest); err != nil {
+				return err
+			}
+			stopRenew()
 			_, err = d.core.MoveCard(ctx, job.actor(), job.id, move)
 			return err
 		}
@@ -395,7 +407,7 @@ func (d *dispatchRun) supersedeFormalRun(ctx context.Context, job dispatchJob, d
 
 // leftoverCommitMessage 生成"进行中改动"的提交说明，在任务提交说明前加 WIP 前缀以便识别。
 func leftoverCommitMessage(key, title string) string {
-	return "WIP " + dispatchCommitMessage(key, title)
+	return "chore: WIP " + dispatchCommitMessage(key, title)
 }
 
 // saveLeftoverWork 在研发开始前，把任务工作树里未提交的改动存成 WIP 提交。
@@ -1020,10 +1032,20 @@ func commitPendingChanges(ctx context.Context, dir, message string) error {
 	return err
 }
 
-// dispatchCommitMessage 用任务编号和标题首行生成提交说明，并限制长度。
+// 与 skills/slate-kanban/integrate.py 保持一致。卡片关联由合并回执保存。
+var conventionalSubject = regexp.MustCompile(`^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]+\))?!?:\s+\S`)
+var fixSubject = regexp.MustCompile(`(?i)^(fix(es)?\b|bug\b|修复|修正|修復|解决|解決|纠正)`)
+
 func dispatchCommitMessage(key, title string) string {
 	title, _, _ = strings.Cut(strings.TrimSpace(title), "\n")
-	message := strings.TrimSpace(key + " " + title)
+	message := strings.TrimSpace(strings.TrimPrefix(title, key+" "))
+	if !conventionalSubject.MatchString(message) {
+		prefix := "feat: "
+		if fixSubject.MatchString(message) {
+			prefix = "fix: "
+		}
+		message = prefix + message
+	}
 	if runes := []rune(message); len(runes) > maxCommitSubjectRunes {
 		message = string(runes[:maxCommitSubjectRunes])
 	}

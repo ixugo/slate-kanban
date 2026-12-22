@@ -10,7 +10,8 @@ import (
 // correctionEvidence 只在退回时绑定实际检出的原审提交、主线和审核评论。研发不能传入凭证。
 func correctionEvidence(ctx context.Context, project string, c *kanban.CardDetail, evidence int64) *kanban.CorrectionProof {
 	p, err := preflightCard(ctx, project, c)
-	if err != nil || evidence <= 0 {
+	// Atomic review returns bind the new comment ID in the move transaction.
+	if err != nil || evidence < 0 {
 		return nil
 	}
 	return &kanban.CorrectionProof{Head: p.Head, Target: p.Target, Proof: approvalProof(c, p.Target, p.Head), Evidence: evidence}

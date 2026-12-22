@@ -227,16 +227,21 @@ func (c Core) DeleteComment(ctx context.Context, actor Actor, commentID int64) e
 		if err := checkCardUnarchived(card); err != nil {
 			return err
 		}
-		if err := u.comment.Delete(ctx, current); err != nil {
-			return wrapDB("删除评论", err)
-		}
-		if err := u.releaseImages(ctx, current.BoardID, attachmentTokens(current.Body)); err != nil {
-			return err
-		}
-		return u.emit(ctx, actor, newEvent{
-			BoardID: current.BoardID, CardID: card.ID, Type: EventCommentDeleted,
-			Payload: map[string]any{"key": card.Key, "comment_id": current.ID},
-		})
+		return u.removeComment(ctx, actor, card, current)
+	})
+}
+
+// 调用方在同一事务中确认删除权限和决策引用后，统一清理资源并发布删除事件。
+func (u *unit) removeComment(ctx context.Context, actor Actor, card *Card, current *Comment) error {
+	if err := u.comment.Delete(ctx, current); err != nil {
+		return wrapDB("删除评论", err)
+	}
+	if err := u.releaseImages(ctx, current.BoardID, attachmentTokens(current.Body)); err != nil {
+		return err
+	}
+	return u.emit(ctx, actor, newEvent{
+		BoardID: current.BoardID, CardID: card.ID, Type: EventCommentDeleted,
+		Payload: map[string]any{"key": card.Key, "comment_id": current.ID},
 	})
 }
 

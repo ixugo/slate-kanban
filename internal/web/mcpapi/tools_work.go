@@ -129,7 +129,8 @@ type updateCardAdminIn struct {
 
 // moveCardIn 是 move_card 的入参。
 type moveCardIn struct {
-	ReturnReason string `json:"return_reason,omitempty" jsonschema:"审查退回原因 defect、correction、merge、waiting 或 other"`
+	FailedReview *kanban.FailedReview `json:"failed_review,omitempty" jsonschema:"审查失败时将评论、累计每3轮压缩和退回原子提交，不再另发失败评论"`
+	ReturnReason string               `json:"return_reason,omitempty" jsonschema:"审查退回原因 defect、correction、merge、waiting 或 other"`
 	contextCursor
 	Compact  bool   `json:"compact,omitempty"`
 	Version  *int64 `json:"version,omitempty"`
@@ -210,7 +211,7 @@ func (a API) registerSharedWork(s *mcp.Server) {
 	}, a.commentCard)
 	register(s, spec{
 		name: "move_card", kind: kindWrite,
-		desc: "移动或重排任务。默认换列释放，连续研发可保留同一有效领取。",
+		desc: "移动或重排任务。默认换列释放，连续研发可保留同一有效领取。技术退回用 failed_review 一并提交，按审查 Skill 每三轮压缩。",
 	}, a.moveCard)
 }
 
@@ -403,7 +404,7 @@ func (a API) moveCard(ctx context.Context, actor kanban.Actor, in moveCardIn) (a
 	if in.ReturnReason == "correction" && a.local.Correction != nil {
 		proof = a.local.Correction(ctx, actor, in.CardID)
 	}
-	card, err := a.core.MoveCard(ctx, actor, in.CardID, kanban.MoveCardInput{ReturnReason: in.ReturnReason, Correction: proof, ExpectedVersion: in.Version, KeepClaimForEngineerID: in.Keep,
+	card, err := a.core.MoveCard(ctx, actor, in.CardID, kanban.MoveCardInput{FailedReview: in.FailedReview, ReturnReason: in.ReturnReason, Correction: proof, ExpectedVersion: in.Version, KeepClaimForEngineerID: in.Keep,
 		ColumnID: in.ColumnID, BeforeID: in.BeforeID, AfterID: in.AfterID, Top: true,
 	})
 	if err != nil {

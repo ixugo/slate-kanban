@@ -86,14 +86,14 @@ export default function GitGraphPage() {
     getNextPageParam: (last: History, _, limit) => last.commits.length === limit && limit < maxHistory
       ? keyword ? maxHistory : limit + batch
       : undefined,
-    queryKey: ['desktop-git-graph', boardId, path],
+    queryKey: ['desktop-git-graph', boardId, path, board?.project_path],
     enabled: desktop && !!path,
     queryFn: async ({ signal, pageParam: limit }): Promise<History> => {
       const response = await fetch(url + '&limit=' + limit, { method: 'POST', headers, signal })
       if (!response.ok) throw new Error(String(response.status))
       return response.json()
     },
-    retry: false, gcTime: 0, refetchOnWindowFocus: false,
+    retry: false, gcTime: 30 * 60_000, refetchOnMount: 'always', refetchOnWindowFocus: false,
   })
   const save = useMutation({
     mutationFn: async (request: Change) => {
@@ -190,7 +190,7 @@ export default function GitGraphPage() {
         </div>}
         <Button variant="ghost" size="icon-sm" aria-label={t('gitGraph.refresh')} disabled={query.isFetching || save.isPending}
           onClick={() => { setChange(undefined); save.reset(); void query.refetch() }}>
-          <RefreshCwIcon className={query.isFetching ? 'animate-spin' : ''} />
+          <RefreshCwIcon />
         </Button>
         </div>
       </header>
@@ -208,10 +208,10 @@ export default function GitGraphPage() {
         <Graph data={visible} pattern={pattern} active={active} prepare={prepare} busy={save.isPending} />
         <div ref={bottom} className="min-h-px text-center text-sm text-muted-foreground">
           {isFetchNextPageError ? <Button variant="ghost" onClick={() => void fetchNextPage()}>{t('common.retry')}</Button>
-            : query.isFetchingNextPage && <p role="status" className="p-2">{t('common.loading')}</p>}
+            : null}
         </div>
       </div> : <p className="m-auto p-5 text-sm text-muted-foreground" role="status">
-        {!path ? t('gitGraph.error') : query.isPending ? t('common.loading') : query.isSuccess ? t('gitGraph.empty') :
+        {!path ? t('gitGraph.error') : query.isPending ? null : query.isSuccess ? t('gitGraph.empty') :
           query.error.message === '422' ? t('gitGraph.missing') : t('gitGraph.error')}
       </p>}
     </section>

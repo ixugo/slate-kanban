@@ -978,8 +978,8 @@ export const zhCN: Messages = {
       recruitTitle: '招募工程师',
       recruitEmpty: '没有可以招募的工程师了，请先到「接入 Agent」页培养。',
       empty: '团队还没有成员，点「招募」选择工程师。',
-      unbind: '解绑',
-      unbindTitle: '把「{{name}}」移出团队？',
+      unbind: '请出',
+      unbindTitle: '把「{{name}}」请出团队？',
       unbindBody: '他在这个项目里的任务绑定会一并清除，工程师本人不受影响。',
     },
     columns: {

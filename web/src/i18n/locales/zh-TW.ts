@@ -979,8 +979,8 @@ export const zhTW: Messages = {
       recruitTitle: '招募工程師',
       recruitEmpty: '沒有可以招募的工程師了，請先到「接入 Agent」頁培養。',
       empty: '團隊還沒有成員，點「招募」選擇工程師。',
-      unbind: '解除綁定',
-      unbindTitle: '把「{{name}}」移出團隊？',
+      unbind: '請出',
+      unbindTitle: '把「{{name}}」請出團隊？',
       unbindBody: '他在這個專案裡的任務綁定會一併清除，工程師本人不受影響。',
     },
     columns: {

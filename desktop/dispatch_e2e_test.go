@@ -148,7 +148,7 @@ func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
 	if !slices.Equal(got.MergedCommits, []string{head[:6]}) {
 		t.Fatalf("merged commits %v, project head %s", got.MergedCommits, head)
 	}
-	if subject := mergeTestGit(t, board.ProjectPath, "log", "-1", "--format=%s"); subject != card.Key+" Add feature file" {
+	if subject := mergeTestGit(t, board.ProjectPath, "log", "-1", "--format=%s"); subject != "feat: Add feature file" {
 		t.Fatalf("unexpected merged commit subject %q", subject)
 	}
 	if data, err := os.ReadFile(filepath.Join(board.ProjectPath, "feature.txt")); err != nil || string(data) != "from claude\n" {
@@ -238,7 +238,7 @@ func TestDesktopDispatchClaudeCrashResumesFromLeftoverWork(t *testing.T) {
 	if err != nil || got.ColumnID != flow.review || lastDesktopMarker(got) != completedDevelopment {
 		t.Fatalf("the resumed run must hand off to review: err=%v card=%+v", err, got)
 	}
-	if subjects := mergeTestGit(t, board.ProjectPath, "log", "--format=%s", mainBefore+".."+got.Branch); !strings.Contains(subjects, "WIP "+card.Key) {
+	if subjects := mergeTestGit(t, board.ProjectPath, "log", "--format=%s", mainBefore+".."+got.Branch); !strings.Contains(subjects, "chore: WIP ") {
 		t.Fatalf("leftover work must be saved as a WIP commit, got %q", subjects)
 	}
 	if content := mergeTestGit(t, board.ProjectPath, "show", got.Branch+":feature.txt"); content != "fixed by claude" {

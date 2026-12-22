@@ -234,7 +234,7 @@ if 'update-ref' in args and '--stdin' in args:
         self.assertEqual(self.git(self.project, "rev-parse", "HEAD^"), self.base)
         self.assertEqual(self.git(self.project, "rev-parse", "HEAD^{tree}"),
                          self.git(self.source, "rev-parse", "HEAD^{tree}"))
-        self.assertEqual(self.git(self.project, "log", "-1", "--format=%s"), KEY + " feature")
+        self.assertEqual(self.git(self.project, "log", "-1", "--format=%s"), "feat: feature")
 
     # 验证重试不会重复合入，清理任务分支后仍能找到已审历史。
     def test_applies_reviewed_commits_once_and_cleans_after_confirmation(self):
@@ -246,7 +246,7 @@ if 'update-ref' in args and '--stdin' in args:
         card["title"] = "完成交付\n补充说明"
         self.card_json.write_text(json.dumps(card), encoding="utf-8")
         applied = self.apply(head)
-        self.assertEqual(self.git(self.project, "log", "-1", "--format=%s"), KEY + " 完成交付")
+        self.assertEqual(self.git(self.project, "log", "-1", "--format=%s"), "feat: 完成交付")
 
         ordered = self.git(self.project, "rev-list", "--reverse", f"{before}..HEAD").splitlines()
         self.assertEqual([sha[:6] for sha in ordered], applied["merged_commits"])

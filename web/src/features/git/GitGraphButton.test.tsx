@@ -80,3 +80,39 @@ it('switches only local branches on double click and creates from the targeted r
   expect(await screen.findByRole('menuitem', {name:'Rename'})).toBeVisible()
   expect(screen.getByRole('menuitem', {name:'Delete branch'})).not.toHaveAttribute('aria-disabled')
 })
+
+it('shows cached commits immediately and refreshes only the opened project without loading text', async () => {
+  vi.stubGlobal('slateDesktopServer', {graphPath:'/local/graph'})
+  const requests: Array<(subject: string)=>void> = []
+  vi.stubGlobal('fetch', async (url:string) => {
+    if (url.includes('/boards')) return Response.json([])
+    return new Promise<Response>(resolve=>requests.push(subject=>resolve(Response.json({
+      current:'main',branches:{main:'abc123def'},
+      commits:[{id:'abc123def',parents:[],subject,author:'Dev',timestamp:1,refs:'HEAD -> refs/heads/main'}],
+    }))))
+  })
+  renderApp(<Routes>
+    <Route path="/" element={<><GitGraphButton board={{id:8,name:'A'}}/><GitGraphButton board={{id:9,name:'B'}}/></>}/>
+    <Route path="/b/:boardId/git" element={<GitGraphPage/>}/>
+  </Routes>)
+  const open = async (name:string) => {
+    await userEvent.click(screen.getByRole('link',{name:'Git Graph · '+name}))
+    await vi.waitFor(()=>expect(requests).toHaveLength(1))
+    expect(screen.queryByText(/Loading/i)).toBeNull()
+  }
+  const close = () => userEvent.click(screen.getByRole('button',{name:'Back'}))
+  await open('A')
+  requests.shift()!('Commit A')
+  await screen.findByText('Commit A')
+  await close()
+  await open('B')
+  expect(screen.queryByText('Commit A')).toBeNull()
+  requests.shift()!('Commit B')
+  await screen.findByText('Commit B')
+  await close()
+  await open('A')
+  expect(screen.getByText('Commit A')).toBeVisible()
+  expect(screen.queryByText('Commit B')).toBeNull()
+  requests.shift()!('Fresh A')
+  expect(await screen.findByText('Fresh A')).toBeVisible()
+})
