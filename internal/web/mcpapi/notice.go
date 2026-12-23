@@ -22,33 +22,37 @@ func withNotice(detail *kanban.CardDetail) cardDetailOut {
 	return cardDetailOut{leaseInfo: leaseAt(detail.ClaimExpiresAt), taskContext: taskOf(detail), Notice: unclearTaskNotice}
 }
 
-// Comments are immutable and scoped to the enclosing card. Use exactly the
-// same representation for snapshots, prefix fingerprints and additions.
+// Comments are scoped to the enclosing card. Archive relationships may change;
+// snapshots, prefix fingerprints and additions must share the same projection.
+// Explicit comment queries and pagination retain the original evidence.
 type commentInfo struct {
-	ID         int64     `json:"id"`
-	AuthorKind string    `json:"author_kind"`
-	Author     string    `json:"author"`
-	Body       string    `json:"body"`
-	Ext        string    `json:"ext,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID               int64     `json:"id"`
+	AuthorKind       string    `json:"author_kind"`
+	Author           string    `json:"author"`
+	Body             string    `json:"body"`
+	Ext              string    `json:"ext,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
+	ReportArchivedBy int64     `json:"report_archived_by,omitempty"`
 }
 
 func commentsOf(rows []*kanban.Comment) []commentInfo {
 	out := make([]commentInfo, len(rows))
 	for i, c := range rows {
-		out[i] = commentInfo{c.ID, c.AuthorKind, c.Author, c.Body, c.Ext, c.CreatedAt}
+		out[i] = commentInfo{ID: c.ID, AuthorKind: c.AuthorKind, Author: c.Author, Body: c.Body, Ext: c.Ext, CreatedAt: c.CreatedAt, ReportArchivedBy: c.ReportArchivedBy}
 	}
 	return out
 }
 
 type taskContext struct {
 	*kanban.CardDetail
-	Comments []commentInfo `json:"comments"`
+	Comments         []commentInfo `json:"comments"`
+	PendingReworkIDs []string      `json:"pending_rework_ids,omitempty"`
 	// Shadow REST-only fields without changing the underlying card.
 	UnreadCount *int     `json:"unread_count,omitempty"`
 	Position    *float64 `json:"position,omitempty"`
 }
 
 func taskOf(d *kanban.CardDetail) taskContext {
-	return taskContext{CardDetail: d, Comments: commentsOf(d.Comments)}
+	pending, _ := kanban.PendingReworkIDs(d.Comments)
+	return taskContext{CardDetail: d, Comments: commentsOf(kanban.ArchivedReportContext(d.Comments)), PendingReworkIDs: pending}
 }

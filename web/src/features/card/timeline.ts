@@ -21,3 +21,19 @@ export function buildTimeline(comments: readonly Comment[], events: readonly Boa
     return rank(a) - rank(b) || b.id - a.id
   })
 }
+
+/** Only explicit, valid archive metadata may hide a comment from the active timeline. */
+export function reportArchiveTarget(comment: Comment): number | undefined {
+  const target = comment.report_archived_by
+  return typeof target === 'number' && Number.isSafeInteger(target) && target > 0 && target !== comment.id ? target : undefined
+}
+
+export function splitReportArchive(items: readonly TimelineItem[]) {
+  const active: TimelineItem[] = []
+  const archived: Extract<TimelineItem, { kind: 'comment' }>[] = []
+  for (const item of items) {
+    if (item.kind === 'comment' && reportArchiveTarget(item.comment) !== undefined) archived.push(item)
+    else active.push(item)
+  }
+  return { active, archived }
+}

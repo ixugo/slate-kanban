@@ -947,6 +947,10 @@ export const zhCN: Messages = {
     deleteTitle: '删除这个任务？',
     deleteBody: '此操作不可撤销，评论也会一并删除。',
     timeline: {
+      reportArchive: "历史报告与审查证据（{{count}}）",
+      commentId: "评论 ID {{id}}",
+      archivedBy: "已合并至评论 ID {{id}}",
+
       title: '评论和活动',
       showDetails: '显示详情',
       hideDetails: '隐藏详情',

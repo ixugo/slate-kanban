@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BoardEvent, Comment } from '@/lib/api/types'
-import { buildTimeline } from './timeline'
+import { buildTimeline, splitReportArchive } from './timeline'
 
 /** 造一条评论 */
 const comment = (id: number, at: string): Comment => ({
@@ -60,5 +60,41 @@ describe('buildTimeline', () => {
     const comments = [comment(1, '2026-11-01T10:00:00Z'), comment(2, '2026-11-02T10:00:00Z')]
     buildTimeline(comments, [], true)
     expect(comments.map((c) => c.id)).toEqual([1, 2])
+  })
+})
+
+
+describe('splitReportArchive', () => {
+  it('presents nine rounds as 1,2,1,2,1,2,1,2,1 active reports while preserving every archived original', () => {
+    const at = '2026-11-01T10:00:00Z'
+    const comments: Comment[] = []
+    for (let round = 1; round <= 9; round++) {
+      if (round >= 3 && round % 2 === 1) {
+        for (const previous of comments) if (!previous.report_archived_by) previous.report_archived_by = round
+      }
+      comments.push(comment(round, at))
+      const { active, archived } = splitReportArchive(buildTimeline(comments, [], false))
+      expect(active).toHaveLength(round % 2 ? 1 : 2)
+      expect(active.length + archived.length).toBe(round)
+    }
+  })
+  it('only folds explicit positive archive IDs, keeps chronological order and preserves originals', () => {
+    const at = '2026-11-01T10:00:00Z'
+    const comments = [
+      { ...comment(1, at), report_archived_by: 3 },
+      { ...comment(2, at), report_archived_by: 3 },
+      { ...comment(3, at), report_archived_by: 5 },
+      { ...comment(4, at), report_archived_by: 5 },
+      comment(5, at),
+      { ...comment(6, at), report_archived_by: 0 },
+      { ...comment(7, at), report_archived_by: -1 },
+      { ...comment(8, at), report_archived_by: 8 },
+      { ...comment(9, at), body: 'Review failed: ordinary comment with no archive metadata' },
+    ]
+    const { active, archived } = splitReportArchive(buildTimeline(comments, [event(10, at)], true))
+    expect(describeIds(active)).toEqual(['c9', 'c8', 'c7', 'c6', 'c5', 'e10'])
+    expect(describeIds(archived)).toEqual(['c4', 'c3', 'c2', 'c1'])
+    expect(archived.map(item => item.comment)).toEqual(comments.slice(0,4).reverse())
+    expect(comments[0].body).toBe('c1')
   })
 })

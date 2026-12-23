@@ -89,7 +89,7 @@ export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSav
   const engineers = snapshot?.engineers ?? NO_ENGINEERS
   const columns = snapshot?.columns ?? []
   const delivery = card.done || card.pending_acceptance || !!(card.human_only || card.human_gate) && isDeliveryReview(columns.find(c=>c.id===card.column_id),columns)
-  const [focusComment,setFocusComment]=useState<number>()
+  const [focusComment,setFocusComment]=useState<{ id: number }>()
   const activity=useCardActivity(boardId,card.id,delivery)
   const events=activity.data?.events??[]
   const originalDescription = readOnly ? <><h3 className="mb-2 text-body font-semibold tracking-tight">{t('card.field.description')}</h3><Markdown source={card.description} renderCardReference={renderCardReference}/></> :
@@ -136,7 +136,7 @@ export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSav
         <DecisionPanel key={card.id} card={card} engineers={engineers} />
         <ScopePanel card={card} cards={snapshot?.cards ?? []} renderCardReference={renderCardReference} />
         {delivery ? <>
-          <CardDelivery onReviewed={onReviewed} card={card} columns={columns} events={events} renderCardReference={renderCardReference} onRaw={setFocusComment}/>
+          <CardDelivery onReviewed={onReviewed} card={card} columns={columns} events={events} renderCardReference={renderCardReference} onRaw={id => setFocusComment({ id })}/>
           <details className="rounded-2xl border p-3"><summary className="cursor-pointer text-ui font-medium">{t('delivery.fullDescription')}</summary><div className="mt-3">{originalDescription}</div></details>
         </> : <section>{originalDescription}</section>}
         {source && chatBridge && <Button asChild variant="outline" size="sm"><Link to={`/chat?session=${source.id}&host=${source.host}&board=${boardId}`}>{t('chat.source')}</Link></Button>}

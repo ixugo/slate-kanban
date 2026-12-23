@@ -1,5 +1,9 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
+import { useState } from 'react'
+import userEvent from '@testing-library/user-event'
+import { cardEvidence } from './CardEvidence'
+import { makeCard } from '@/test/factories'
 import { readSelection, readValue, writeSelection } from '@/features/editor/dom'
 import { en } from '@/i18n/locales/en'
 import { installFakeApi, type FakeCall } from '@/test/fakeApi'
@@ -94,5 +98,71 @@ describe('CardTimeline 评论框', () => {
     expect(boxes).toHaveLength(2)
     expect(boxes.every((box) => !(box as HTMLInputElement).checked)).toBe(true)
     expect(commentBlock.getByText('中文')).toBeInTheDocument()
+  })
+})
+
+describe('CardTimeline 历史报告', () => {
+  const attachment = '/api/v1/attachments/0123456789abcdef0123456789abcdef'
+  const at = '2026-11-18T10:00:00Z'
+  const item = (id: number, body: string, target?: number): Comment => ({
+    id, board_id: 1, card_id: 1, author_kind: 'agent', author: 'Reviewer', body,
+    created_at: at, updated_at: at, report_archived_by: target,
+  })
+  const comments = [
+    item(1, 'First review failure\n\n- [x] Initial test evidence\n\n![Original screenshot]('+attachment+')', 3),
+    item(2, 'Second review failure', 3),
+    item(3, 'Previous consolidated review evidence', 5),
+    item(4, 'Repeated test report', 5),
+    item(5, 'Current consolidated review'),
+    { ...item(6, 'Human requirement: review failed previously'), author_kind: 'human' as const },
+    item(7, 'Short unarchived Agent report'),
+  ]
+  it('folds only marked reports, renders originals and references in descending order when opened', async () => {
+    const api = installFakeApi({ 'GET /api/v1/boards/:id/activity': { events: [], has_more: false, latest: 0, actors: [] } })
+    renderApp(<CardTimeline cardId={1} boardId={1} comments={comments} engineers={[]} renderCardReference={(_, label) => label} />)
+    expect(screen.getByText('Current consolidated review')).toBeVisible()
+    expect(screen.getByText('Human requirement: review failed previously')).toBeVisible()
+    expect(screen.getByText('Short unarchived Agent report')).toBeVisible()
+    expect(screen.queryByText('Repeated test report')).toBeNull()
+    expect(screen.queryByRole('img', { name: 'Original screenshot' })).toBeNull()
+    const archive = screen.getByRole('button', { name: 'Previous reports and review evidence (4)' })
+    expect(archive).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(archive)
+    const history = document.getElementById('report-archive-1')!
+    expect(archive).toHaveAttribute('aria-expanded', 'true')
+    expect([...history.querySelectorAll('li[id]')].map(node => node.id)).toEqual(['card-comment-1-4', 'card-comment-1-3', 'card-comment-1-2', 'card-comment-1-1'])
+    expect(within(history).getByRole('img', { name: 'Original screenshot' })).toHaveAttribute('src', attachment)
+    expect(within(history).getByRole('checkbox', { name: 'Initial test evidence' })).toBeChecked()
+    expect(within(history).getByText('Comment ID 1')).toBeVisible()
+    expect(within(history).queryByRole('button', { name: en.common.delete })).toBeNull()
+    expect(document.querySelector('#card-comment-1-1 time')).toHaveAttribute('datetime', at)
+    await userEvent.click(within(document.getElementById('card-comment-1-1')!).getByRole('button', { name: 'Consolidated into comment ID 3' }))
+    await waitFor(() => expect(document.getElementById('card-comment-1-3')).toHaveClass('ring-2'))
+    await userEvent.click(within(document.getElementById('card-comment-1-3')!).getByRole('button', { name: 'Consolidated into comment ID 5' }))
+    await waitFor(() => expect(document.getElementById('card-comment-1-5')).toHaveClass('ring-2'))
+    await userEvent.click(archive)
+    expect(screen.queryByText('First review failure')).toBeNull()
+    expect(api.calls.every(call => call.method === 'GET')).toBe(true)
+  })
+  it('opens historical evidence from a raw delivery source each time, even after re-closing the history', async () => {
+    installFakeApi({ 'GET /api/v1/boards/:id/activity': { events: [], has_more: false, latest: 0, actors: [] } })
+    function Fixture() {
+      const [focus, setFocus] = useState<{ id: number }>()
+      return <><button onClick={() => setFocus({ id: 1 })}>View original source</button><CardTimeline readOnly cardId={1} boardId={1} comments={comments} engineers={[]} renderCardReference={(_, label) => label} focusComment={focus} /></>
+    }
+    renderApp(<Fixture />)
+    const archive = screen.getByRole('button', { name: 'Previous reports and review evidence (4)' })
+    const raw = screen.getByRole('button', { name: 'View original source' })
+    await userEvent.click(raw)
+    await waitFor(() => expect(document.getElementById('card-comment-1-1')).toHaveClass('ring-2'))
+    await userEvent.click(archive)
+    expect(archive).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(raw)
+    await waitFor(() => expect(document.getElementById('card-comment-1-1')).toBeVisible())
+  })
+  it('does not duplicate folded reports in the current task evidence panel', () => {
+    const found = cardEvidence({ ...makeCard({ id: 1 }), column_instruction: '', dependencies: [], comments })
+    expect(found.map(c => c.id)).not.toContain(1)
+    expect(found.map(c => c.id)).not.toContain(4)
   })
 })

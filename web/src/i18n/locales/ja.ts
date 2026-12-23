@@ -947,6 +947,10 @@ export const ja: Messages = {
     deleteTitle: 'このタスクを削除しますか？',
     deleteBody: '元に戻せません。コメントも削除されます。',
     timeline: {
+      reportArchive: "過去の報告とレビュー証拠（{{count}}）",
+      commentId: "コメント ID {{id}}",
+      archivedBy: "コメント ID {{id}} に統合済み",
+
       title: 'コメントとアクティビティ',
       showDetails: '詳細を表示',
       hideDetails: '詳細を隠す',

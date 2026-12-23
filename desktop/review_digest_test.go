@@ -1,38 +1,37 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
 	"slate-kanban/internal/core/kanban"
+	"slate-kanban/internal/core/kanban/stores/blobfs"
 )
 
+// The actual desktop scheduler must fold failure actively without additional
+// model calls, and keep every original report, test and attachment readable.
 func TestReviewDigestRolling(t *testing.T) {
-	for _, tc := range []struct {
-		name          string
-		counts, calls []int
-	}{
-		{"normal", []int{1, 2, 1, 2, 1, 2, 1, 2, 1}, []int{3, 5, 7, 9}},
-		{"invalid", []int{1, 2, 3, 1, 2, 1}, []int{3, 4, 6}},
-		{"unavailable", []int{1, 2, 3, 1}, []int{3, 4}},
-	} {
-		t.Run(tc.name, func(t *testing.T) { testReviewDigest(t, tc.name, tc.counts, tc.calls) })
-	}
-}
-
-func testReviewDigest(t *testing.T, mode string, counts, attempts []int) {
 	ctx := t.Context()
-	core, human, board, flow := newDispatchTestBoard(t)
+	core, human, board, flow := newDispatchTestBoard(t, kanban.WithResources(blobfs.New(t.TempDir()), blobfs.New(t.TempDir())))
 	if _, err := gitOutput(ctx, board.ProjectPath, "branch", "review-digest"); err != nil {
+		t.Fatal(err)
+	}
+	head, err := gitOutput(ctx, board.ProjectPath, "rev-parse", "review-digest")
+	if err != nil {
 		t.Fatal(err)
 	}
 	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "digest", ColumnID: flow.review, Branch: "review-digest"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
+	job := dispatchJob{id: card.ID, boardID: board.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 	run := dispatchRun{core: core, sessions: t.TempDir()}
 	keep, err := core.AddComment(ctx, human, card.ID, "设计讨论，审查不通过只是示例")
 	if err != nil {
@@ -42,39 +41,29 @@ func testReviewDigest(t *testing.T, mode string, counts, attempts []int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ids []int64
-	round, calls := 0, 0
+	var round, calls int
+	png := []byte("\x89PNG\r\n\x1a\nslate-test")
 	run.host = func(_ context.Context, _ dispatchProfile, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
-		if strings.Contains(prompt, "Summarize technical review failures") {
-			calls++
-			if !readOnly || calls > len(attempts) || attempts[calls-1] != round || strings.Contains(prompt, "设计讨论") || strings.Contains(prompt, "审查通过") || !strings.Contains(prompt, fmt.Sprintf("issue%d", round)) {
-				t.Fatalf("bad digest prompt %s", prompt)
-			}
-			if round == 3 {
-				switch mode {
-				case "invalid":
-					return dispatchReply{Outcome: "digest", Summary: "- [x] 999 bad id"}, nil
-				case "unavailable":
-					return dispatchReply{Outcome: "blocked"}, nil
-				}
-			}
-			if round == 4 && (!strings.Contains(prompt, "issue1") || !strings.Contains(prompt, "issue2") || !strings.Contains(prompt, "issue3")) {
-				t.Fatal("retry lost evidence", prompt)
-			}
-			if round >= 5 && !strings.Contains(prompt, "previous-fix-confirmed") {
-				t.Fatal("previous digest missing", prompt)
-			}
-			var lines []string
-			for _, id := range ids {
-				lines = append(lines, fmt.Sprintf("- [x] %d previous-fix-confirmed", id))
-			}
-			return dispatchReply{Outcome: "digest", Summary: strings.Join(lines, "\n")}, nil
+		calls++
+		if readOnly || strings.Contains(prompt, "Summarize technical review failures") {
+			t.Fatal("unexpected extra summary model call")
 		}
-		if readOnly {
-			t.Fatal("unexpected read-only request", prompt)
+		match := regexp.MustCompile(`directly in ("[^"]+")`).FindStringSubmatch(prompt)
+		if len(match) != 2 {
+			t.Fatal("missing screenshot staging")
 		}
-		return dispatchReply{Outcome: "failed", Summary: fmt.Sprintf("- [ ] R%d-01 阻塞 issue%d\nSlate return: defect", round, round)}, nil
+		stage, err := strconv.Unquote(match[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(stage, "shot.png"), png, 0600); err != nil {
+			t.Fatal(err)
+		}
+		summary := fmt.Sprintf("- [ ] R%d-01 阻塞 issue%d\nMultiline reproduction for round %d.\nSlate return: defect\nSlate test: run%d %s arm test package %d %d failed 1 normal log%d\n![evidence](slate-upload:shot.png)", round, round, round, round, head, 100+2*round, 101+2*round, round)
+		return dispatchReply{Outcome: "failed", Summary: summary}, nil
 	}
+	counts := []int{1, 2, 1, 2, 1, 2, 1, 2, 1}
+	originals := map[int64]string{}
 	for round = 1; round <= len(counts); round++ {
 		if round > 1 {
 			if _, err := core.MoveCard(ctx, human, card.ID, kanban.MoveCardInput{ColumnID: flow.review}); err != nil {
@@ -89,35 +78,44 @@ func testReviewDigest(t *testing.T, mode string, counts, attempts []int) {
 			t.Fatal(err)
 		}
 		var failures []*kanban.Comment
-		preserved := 0
+		active, preserved := 0, 0
 		for _, comment := range detail.Comments {
 			if comment.ID == keep.ID || comment.ID == pass.ID {
 				preserved++
 			}
 			if strings.Contains(comment.Ext, "failed_review_round") {
 				failures = append(failures, comment)
+				if comment.ReportArchivedBy == 0 {
+					active++
+				}
+				if previous, ok := originals[comment.ID]; ok && previous != comment.Body {
+					t.Fatalf("original report changed: %d", comment.ID)
+				}
+				originals[comment.ID] = comment.Body
 			}
 		}
-		expected := counts[round-1]
-		if detail.ColumnID != flow.dev || preserved != 2 || len(failures) != expected {
-			t.Fatalf("round=%d comments=%d preserved=%d calls=%d col=%d", round, len(failures), preserved, calls, detail.ColumnID)
+		if detail.ColumnID != flow.dev || preserved != 2 || len(failures) != round || active != counts[round-1] || calls != round {
+			t.Fatalf("round=%d all=%d active=%d preserved=%d calls=%d col=%d", round, len(failures), active, preserved, calls, detail.ColumnID)
 		}
 		if next, _ := kanban.ReviewBatch(detail.Comments); next != round+1 {
 			t.Fatal("lost failure numbering", next)
 		}
-		if expected == 1 && round > 1 {
-			got := failures[0]
-			if strings.Count(got.Body, "- [x]") != len(ids) || !strings.Contains(got.Body, fmt.Sprintf("- [ ] R%d-01 阻塞 issue%d", round, round)) || !strings.Contains(got.Ext, "blocked") {
-				t.Fatal(got)
-			}
+		last := failures[len(failures)-1]
+		if !strings.Contains(last.Body, fmt.Sprintf("Multiline reproduction for round %d.", round)) || !strings.Contains(last.Ext, "test_runs") {
+			t.Fatalf("lost failure evidence %s", last.Body)
 		}
-		ids = nil
-		for _, comment := range failures {
-			ids = append(ids, comment.ID)
+		refs := regexp.MustCompile(`/api/v1/attachments/([0-9a-f]{32})`).FindStringSubmatch(last.Body)
+		if len(refs) != 2 {
+			t.Fatal("lost attachment reference", last.Body)
 		}
-	}
-	if calls != len(attempts) {
-		t.Fatalf("digest calls=%d want %v", calls, attempts)
+		item, data, err := core.GetAttachment(ctx, refs[1])
+		if err != nil || item.BoardID != board.ID || !bytes.Equal(data, png) {
+			t.Fatalf("lost attachment bytes %v", err)
+		}
+		report, err := core.CardTestRuns(ctx, card.ID)
+		if err != nil || len(report.Runs) != round {
+			t.Fatalf("lost test record: %d %v", len(report.Runs), err)
+		}
 	}
 }
 

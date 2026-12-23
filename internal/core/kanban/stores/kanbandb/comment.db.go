@@ -69,3 +69,15 @@ func (d Comment) DeleteByCard(ctx context.Context, cardID int64) error {
 func (d Comment) DeleteByBoard(ctx context.Context, boardID int64) error {
 	return d.db.WithContext(ctx).Where("board_id = ?", boardID).Delete(&kanban.Comment{}).Error
 }
+
+// UpdateColumn bypasses timestamps: folding is not a change to the original evidence.
+func (d Comment) FoldReports(ctx context.Context, cardID int64, ids []int64, target int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return d.db.WithContext(ctx).Model(&kanban.Comment{}).Where("card_id = ? AND id IN ? AND id < ? AND author_kind = ? AND report_archived_by = 0", cardID, ids, target, string(kanban.ActorAgent)).UpdateColumn("report_archived_by", target).Error
+}
+
+func (d Comment) UnfoldReports(ctx context.Context, cardID, target int64) error {
+	return d.db.WithContext(ctx).Model(&kanban.Comment{}).Where("card_id = ? AND report_archived_by = ?", cardID, target).UpdateColumn("report_archived_by", 0).Error
+}

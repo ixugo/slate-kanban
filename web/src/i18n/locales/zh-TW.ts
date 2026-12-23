@@ -947,6 +947,10 @@ export const zhTW: Messages = {
     deleteTitle: '刪除這個任務？',
     deleteBody: '此操作無法復原，評論也會一併刪除。',
     timeline: {
+      reportArchive: "歷史報告與審查證據（{{count}}）",
+      commentId: "評論 ID {{id}}",
+      archivedBy: "已合併至評論 ID {{id}}",
+
       title: '留言和活動',
       showDetails: '顯示詳情',
       hideDetails: '隱藏詳情',

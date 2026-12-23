@@ -156,7 +156,11 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 			card.PendingAcceptance = true
 		}
 	}
-	if _, _, err := u.addComment(ctx, actor, card, summary, ext); err != nil {
+	reportKind := ""
+	if actor.IsAgent() && checkReplies && developmentToReview(from, to) {
+		reportKind = "development_handoff"
+	}
+	if _, _, err := u.addComment(ctx, actor, card, summary, ext, reportKind); err != nil {
 		return err
 	}
 	if err := u.recordLinks(ctx, actor, card, in); err != nil {

@@ -77,7 +77,7 @@ func indexRows(raw json.RawMessage) (map[int64]fingerprint, []int64, []json.RawM
 var skillVersion = fmt.Sprintf("%x", sha256.Sum256([]byte(skills.SlateKanban())))
 
 // The result is a shallow patch. Missing optional fields are explicitly cleared.
-// Comments are append-only except for deletion, which invalidates the prefix.
+// Archive or deletion of an earlier comment invalidates the projected prefix.
 func (a API) difference(actor kanban.Actor, object, cursor string, source any, live []string, comments []commentInfo) (map[string]any, error) {
 	data, err := json.Marshal(source)
 	if err != nil {

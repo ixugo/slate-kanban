@@ -2,8 +2,8 @@
 // 按时间从新到旧排在一起；「显示详情」可以收起事件，只看评论。Ctrl/Cmd+Enter 发送评论。
 
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
-import { BotIcon, UserIcon, ZapIcon } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { BotIcon, ChevronDownIcon, UserIcon, ZapIcon } from 'lucide-react'
 import { useTranslation } from '@/i18n/react'
 import { useLanguage } from '@/i18n/useLanguage'
 import { addComment, deleteComment } from '@/lib/api/endpoints'
@@ -20,7 +20,7 @@ import { useErrorToast } from '@/lib/useErrorToast'
 import { formatDateTime, formatRelative, parseTime } from '@/lib/format'
 import { useCardActivity } from './useCardActivity'
 import { decisionIndex } from './decisionIndex'
-import { buildTimeline } from './timeline'
+import { buildTimeline, reportArchiveTarget, splitReportArchive, type TimelineItem } from './timeline'
 
 interface CardTimelineProps {
   cardId: number
@@ -29,7 +29,7 @@ interface CardTimelineProps {
   engineers: readonly Engineer[]
   renderCardReference: CardReferenceRenderer
   readOnly?: boolean
-  focusComment?: number
+  focusComment?: { id: number }
 }
 
 const ACTOR_ICONS: Record<ActorKind, typeof UserIcon> = { human: UserIcon, agent: BotIcon, system: ZapIcon }
@@ -86,15 +86,31 @@ export function CardTimeline({ cardId, boardId, comments, engineers, renderCardR
   const { lang } = useLanguage()
   const [body, setBody] = useState<LiveEditorDraft>({ value: '' })
   const [showDetails, setShowDetails] = useState(true)
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const [focus, setFocus] = useState<{ id: number }>()
+  const lastScrolled = useRef<{ id: number }>(undefined)
   const queryClient = useQueryClient()
   const toastError = useErrorToast()
   const activity = useCardActivity(boardId, cardId, showDetails)
   const { locked } = decisionIndex(comments ?? [])
-  const items = useMemo(() => buildTimeline(comments ?? [], activity.data?.events ?? [], showDetails), [comments, activity.data, showDetails])
+  const { active, archived } = useMemo(() => splitReportArchive(buildTimeline(comments ?? [], activity.data?.events ?? [], showDetails)), [comments, activity.data, showDetails])
+  const archivedIds = useMemo(() => new Set(archived.map(item => item.id)), [archived])
+  const referencedIds = useMemo(() => new Set(archived.map(item => reportArchiveTarget(item.comment))), [archived])
+  const commentIds = useMemo(() => new Set((comments ?? []).filter(comment => comment.body.trim()).map(comment => comment.id)), [comments])
 
+  // A raw evidence link may target an archived comment, including one whose
+  // consolidation was itself archived in a later round. Open the history
+  // before locating the original; don't reopen it after the user closes it.
+  useEffect(() => { if (focusComment) setFocus(focusComment) }, [focusComment])
   useEffect(() => {
-    if (focusComment) document.getElementById(`card-comment-${cardId}-${focusComment}`)?.scrollIntoView?.({block:'center'})
-  }, [cardId,focusComment,comments])
+    if (!focus || lastScrolled.current === focus) return
+    if (archivedIds.has(focus.id) && !archiveOpen) { setArchiveOpen(true); return }
+    const target = document.getElementById(`card-comment-${cardId}-${focus.id}`)
+    if (target) {
+      target.scrollIntoView?.({ block: 'center' })
+      lastScrolled.current = focus
+    }
+  }, [cardId, focus, archivedIds, archiveOpen, active])
 
   const send = useMutation({
     mutationFn: (value: string) => addComment(cardId, value.trim().slice(0, COMMENT_MAX)),
@@ -117,6 +133,29 @@ export function CardTimeline({ cardId, boardId, comments, engineers, renderCardR
 
   /** 作者类型的叫法：人写的叫"我"，系统消息叫"系统"，agent 叫 Agent */
   const kindLabel = (kind: Comment['author_kind']) => t(`card.comment.${kind}` as 'card.comment.human')
+
+  // Archived evidence uses the same Markdown renderer, so screenshots,
+  // checklists, code and task references remain intact when expanded.
+  const commentLine = (item: Extract<TimelineItem, { kind: 'comment' }>) => {
+    const target = reportArchiveTarget(item.comment)
+    return <li id={`card-comment-${cardId}-${item.id}`} key={`c${item.id}`} className={`rounded-2xl bg-secondary/60 p-3.5 ${focus?.id === item.id ? 'ring-2 ring-primary/60' : ''}`}>
+      <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <span className="font-medium text-foreground">
+          {item.comment.author_kind === 'agent' ? agentDisplayName(item.comment.author, engineers) : kindLabel(item.comment.author_kind)}
+        </span>
+        {item.comment.author_kind === 'agent' && <span>{kindLabel(item.comment.author_kind)}</span>}
+        <CommentTime createdAt={item.comment.created_at} lang={lang} justNow={t('card.comment.justNow')} />
+        {(target !== undefined || referencedIds.has(item.id)) && <span className="font-mono">{t('card.timeline.commentId', { id: item.id })}</span>}
+        {!readOnly && !locked.has(item.comment.id) && target === undefined && <Button type="button" variant="ghost" size="xs" className="ml-auto" onClick={() => remove.mutate(item.comment.id)}>
+          {t('common.delete')}
+        </Button>}
+      </div>
+      {target !== undefined && <div className="mb-2 text-xs text-muted-foreground">
+        {commentIds.has(target) ? <button type="button" className="text-primary underline underline-offset-2" onClick={() => setFocus({ id: target })}>{t('card.timeline.archivedBy', { id: target })}</button> : t('card.timeline.archivedBy', { id: target })}
+      </div>}
+      <Markdown source={item.comment.body} renderCardReference={renderCardReference} />
+    </li>
+  }
 
   return (
     <section className="space-y-3">
@@ -143,28 +182,21 @@ export function CardTimeline({ cardId, boardId, comments, engineers, renderCardR
           {t('card.comment.send')}
         </Button>
       )}
-      {items.length === 0 && <p className="text-sm text-muted-foreground">{t('card.comment.empty')}</p>}
+      {active.length === 0 && archived.length === 0 && <p className="text-sm text-muted-foreground">{t('card.comment.empty')}</p>}
       <ul className="space-y-3">
-        {items.map((item) =>
-          item.kind === 'event' ? (
-            <EventLine key={`e${item.id}`} event={item.event} engineers={engineers} renderCardReference={renderCardReference} />
-          ) : (
-            <li id={`card-comment-${cardId}-${item.id}`} key={`c${item.id}`} className={`rounded-2xl bg-secondary/60 p-3.5 ${focusComment===item.id?'ring-2 ring-primary/60':''}`}>
-              <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span className="font-medium text-foreground">
-                  {item.comment.author_kind === 'agent' ? agentDisplayName(item.comment.author, engineers) : kindLabel(item.comment.author_kind)}
-                </span>
-                {item.comment.author_kind === 'agent' && <span>{kindLabel(item.comment.author_kind)}</span>}
-                <CommentTime createdAt={item.comment.created_at} lang={lang} justNow={t('card.comment.justNow')} />
-                {!readOnly && !locked.has(item.comment.id) && <Button type="button" variant="ghost" size="xs" className="ml-auto" onClick={() => remove.mutate(item.comment.id)}>
-                  {t('common.delete')}
-                </Button>}
-              </div>
-              <Markdown source={item.comment.body} renderCardReference={renderCardReference} />
-            </li>
-          ),
-        )}
+        {active.map((item) => item.kind === 'event'
+          ? <EventLine key={`e${item.id}`} event={item.event} engineers={engineers} renderCardReference={renderCardReference} />
+          : commentLine(item))}
       </ul>
+      {!!archived.length && <div className="rounded-2xl border border-border/70">
+        <button type="button" aria-expanded={archiveOpen} aria-controls={`report-archive-${cardId}`} className="flex w-full items-center justify-between gap-2 rounded-2xl px-3.5 py-3 text-start text-ui font-medium outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setArchiveOpen(open => !open)}>
+          {t('card.timeline.reportArchive', { count: archived.length })}
+          <ChevronDownIcon aria-hidden className={`size-4 shrink-0 text-muted-foreground motion-safe:transition-transform ${archiveOpen ? 'rotate-180' : ''}`} />
+        </button>
+        <div id={`report-archive-${cardId}`} hidden={!archiveOpen}>
+          {archiveOpen && <ul className="space-y-3 px-2 pb-2">{archived.map(commentLine)}</ul>}
+        </div>
+      </div>}
     </section>
   )
 }

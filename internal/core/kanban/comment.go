@@ -24,6 +24,8 @@ type CommentStorer interface {
 	WithTx(orm.Tx) CommentStorer
 	// Create 新增一条评论。
 	Create(context.Context, *Comment) error
+	FoldReports(context.Context, int64, []int64, int64) error
+	UnfoldReports(context.Context, int64, int64) error
 	// Delete 按主键删除，幂等：评论不存在也返回成功。
 	Delete(context.Context, *Comment) error
 	// GetByID 按主键读取，不存在时返回可用 orm.IsErrRecordNotFound 判断的错误。
@@ -150,7 +152,7 @@ func checkCommentExt(ext string) error {
 
 // addComment 在事务里保存评论并追加 comment.added 事件，事件里只放评论的摘要。
 // 正文为空的评论只是内部标识，不写事件，免得活动里出现一条没有内容的“评论了”。
-func (u *unit) addComment(ctx context.Context, actor Actor, card *Card, body, ext string) (*Comment, int64, error) {
+func (u *unit) addComment(ctx context.Context, actor Actor, card *Card, body, ext string, reportKind ...string) (*Comment, int64, error) {
 	if err := checkCardUnarchived(card); err != nil {
 		return nil, 0, err
 	}
@@ -161,6 +163,13 @@ func (u *unit) addComment(ctx context.Context, actor Actor, card *Card, body, ex
 	if err != nil {
 		return nil, 0, err
 	}
+	// The optional presentation marker cannot consume the evidence budget
+	// or block an otherwise valid handoff.
+	if len(reportKind) > 0 && reportKind[0] != "" {
+		if marked, err := markReportKind(ext, reportKind[0]); err == nil {
+			ext = marked
+		}
+	}
 	now := u.now()
 	comment := &Comment{
 		BoardID: card.BoardID, CardID: card.ID, AuthorKind: string(actor.Kind), Author: actor.Name,
@@ -168,6 +177,9 @@ func (u *unit) addComment(ctx context.Context, actor Actor, card *Card, body, ex
 	}
 	if err := u.comment.Create(ctx, comment); err != nil {
 		return nil, 0, wrapDB("保存评论", err)
+	}
+	if err := u.foldSupersededReports(ctx, comment); err != nil {
+		return nil, 0, err
 	}
 	if body == "" {
 		return comment, 0, nil
@@ -233,6 +245,9 @@ func (c Core) DeleteComment(ctx context.Context, actor Actor, commentID int64) e
 
 // 调用方在同一事务中确认删除权限和决策引用后，统一清理资源并发布删除事件。
 func (u *unit) removeComment(ctx context.Context, actor Actor, card *Card, current *Comment) error {
+	if err := u.comment.UnfoldReports(ctx, current.CardID, current.ID); err != nil {
+		return wrapDB("恢复历史评论", err)
+	}
 	if err := u.comment.Delete(ctx, current); err != nil {
 		return wrapDB("删除评论", err)
 	}

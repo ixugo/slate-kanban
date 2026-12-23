@@ -127,6 +127,15 @@ func readRework(comments []*Comment) (map[string]bool, map[string]bool, error) {
 	return pending, used, nil
 }
 
+// PendingReworkIDs uses the exact same replay as the real handoff gate.
+func PendingReworkIDs(comments []*Comment) ([]string, error) {
+	pending, _, err := readRework(comments)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Sorted(maps.Keys(pending)), nil
+}
+
 // ValidateDevelopmentReworkReplies is a read-only preflight for a desktop
 // host's ready result. FinishCard still repeats this validation atomically
 // using the current comments; this preflight never writes a comment.

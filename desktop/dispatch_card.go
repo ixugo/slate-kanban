@@ -238,19 +238,12 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 			}
 		}
 		if final.Outcome == "failed" {
-			var history string
-			if round, batch := kanban.ReviewBatch(latest.Comments); len(batch) > 0 {
-				history = d.reviewDigest(ctx, job, latest, workDir, final.Summary, text.dispatchOutputLanguage, round, batch)
-				if err := checkoutUnchanged(ctx, workDir, before); err != nil {
-					return d.recordDispatchFailure(ctx, job, errUnconfirmedRun, text, &failureBaseline)
-				}
-			}
 			reason := returnKind(final.Summary)
 			if reason == "" {
 				reason = "other"
 			}
 			move := kanban.MoveCardInput{ColumnID: job.flow.dev, Top: true, ExpectedVersion: &latest.Version, ReturnReason: reason,
-				FailedReview: &kanban.FailedReview{Summary: final.Summary, History: history, DesktopMarker: completedReview}}
+				FailedReview: &kanban.FailedReview{Summary: final.Summary, DesktopMarker: completedReview}}
 			if move.ReturnReason == "correction" {
 				move.Correction = correctionEvidence(ctx, job.project, latest, 0)
 				if move.Correction != nil && move.Correction.Head != before {
@@ -640,23 +633,29 @@ func deliveredTaskItems(items string) bool {
 	return found
 }
 
-// dispatchCardDataForHost 把任务详情编成给宿主看的 JSON，描述和全部评论都保留，评论按 id 升序排列。
+// dispatchCardDataForHost 仅压缩模型输入中可证实被替代的历史长文；卡片原评论和校验数据保持完整。
 func dispatchCardDataForHost(card *kanban.CardDetail) ([]byte, error) {
 	ordered := append([]*kanban.Comment(nil), card.Comments...)
 	slices.SortFunc(ordered, func(a, b *kanban.Comment) int { return cmp.Compare(a.ID, b.ID) })
 	// Operational data (lease, UI counters and dispatch metadata) stays in Go.
-	task := historyCardOf(card.CardView, ordered)
+	pendingIDs, pendingErr := kanban.PendingReworkIDs(ordered)
+	promptComments := ordered
+	if pendingErr == nil {
+		promptComments = dispatchPromptComments(ordered, pendingIDs)
+	}
+	task := historyCardOf(card.CardView, promptComments)
 	return json.Marshal(struct {
 		historyCard
-		Pending      map[int64]string  `json:"pending_decisions,omitempty"`
-		ID           int64             `json:"id"`
-		Dependencies []*kanban.CardRef `json:"dependencies"`
-		Instruction  string            `json:"column_instruction"`
-		URL          string            `json:"url,omitempty"`
-		Target       string            `json:"target_branch,omitempty"`
-		Base         string            `json:"base_sha,omitempty"`
-		EvidenceType string            `json:"evidence_type"`
-	}{task, kanban.DecisionHistory(ordered), card.ID, card.Dependencies, card.ColumnInstruction, card.URL, card.TargetBranch, card.BaseSHA, card.EvidenceType})
+		Pending       map[int64]string  `json:"pending_decisions,omitempty"`
+		PendingRework []string          `json:"pending_rework_ids,omitempty"`
+		ID            int64             `json:"id"`
+		Dependencies  []*kanban.CardRef `json:"dependencies"`
+		Instruction   string            `json:"column_instruction"`
+		URL           string            `json:"url,omitempty"`
+		Target        string            `json:"target_branch,omitempty"`
+		Base          string            `json:"base_sha,omitempty"`
+		EvidenceType  string            `json:"evidence_type"`
+	}{task, kanban.DecisionHistory(ordered), pendingIDs, card.ID, card.Dependencies, card.ColumnInstruction, card.URL, card.TargetBranch, card.BaseSHA, card.EvidenceType})
 }
 
 // dispatchUnconfirmedRetries 是正式执行里 Agent 没给出可确认结果时自动重跑的次数上限，

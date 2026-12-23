@@ -214,6 +214,8 @@ export interface DecisionAction { action: 'confirm' | 'complete' | 'revoke'; ref
 
 export interface Comment {
   ext?: string
+  /** Original report evidence was consolidated into this comment; the original remains readable. */
+  report_archived_by?: number
   id: number
   board_id: number
   card_id: number

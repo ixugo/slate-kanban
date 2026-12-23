@@ -950,6 +950,10 @@ export const en = {
     deleteTitle: 'Delete this task?',
     deleteBody: 'This cannot be undone. Comments are deleted too.',
     timeline: {
+      reportArchive: "Previous reports and review evidence ({{count}})",
+      commentId: "Comment ID {{id}}",
+      archivedBy: "Consolidated into comment ID {{id}}",
+
       title: 'Comments and activity',
       showDetails: 'Show details',
       hideDetails: 'Hide details',
