@@ -1423,6 +1423,44 @@ func TestDispatchCommitCommitsPendingChanges(t *testing.T) {
 	}
 }
 
+func TestDispatchReadyCommitRejectsUnprovenSavedWork(t *testing.T) {
+	ctx := t.Context()
+	repo := t.TempDir()
+	t.Setenv("HOME", repo)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	git := func(args ...string) string {
+		t.Helper()
+		got, err := gitOutput(ctx, repo, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	git("init", "-b", "task")
+	git("-c", "user.name=T", "-c", "user.email=t@e.l", "commit", "--allow-empty", "-m", "Initial")
+	base := git("rev-parse", "HEAD")
+	git("-c", "user.name=T", "-c", "user.email=t@e.l", "commit", "--allow-empty", "-m", "Empty")
+	empty := git("rev-parse", "HEAD")
+	if _, err := dispatchReadyCommit(ctx, repo, "task", empty, empty, base, "No change"); err == nil {
+		t.Fatal("empty historical commit cannot hand off")
+	}
+	if err := os.WriteFile(filepath.Join(repo, "feature.txt"), []byte("done"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	head, err := dispatchCommit(ctx, repo, "task", empty, "feature")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ branch, baseline string }{{"other", base}, {"task", ""}, {"task", head}, {"task", "missing"}} {
+		if _, err := dispatchReadyCommit(ctx, repo, tc.branch, head, head, tc.baseline, "No change"); err == nil {
+			t.Fatalf("unproven saved work was accepted: %+v", tc)
+		}
+	}
+	if got, err := dispatchReadyCommit(ctx, repo, "task", head, head, base, "No change"); err != nil || got != head {
+		t.Fatalf("confirmed saved work was rejected: %q %v", got, err)
+	}
+}
+
 // 宿主声明任务不需要改仓库时，分支、提交和工作树都原样不动才算数；任何一项变了都不能当作无改动交付。
 func TestDispatchUnchanged(t *testing.T) {
 	ctx := t.Context()
@@ -2216,6 +2254,51 @@ func TestDesktopDispatchReadyWithoutCommitStaysInDev(t *testing.T) {
 	got, err := core.GetCardDetail(ctx, card.ID)
 	if err != nil || got.ColumnID != flow.dev || got.ClaimActive || lastDesktopComment(got) != desktopTexts["zh-CN"].dispatchUndelivered {
 		t.Fatalf("ready without commit must stay in dev: err=%v card=%+v", err, got)
+	}
+}
+
+// 已失败的研发轮次可能已实现功能；续领时 WIP 被保存，新的 Agent 只需复验。
+func TestDesktopDispatchReadyWithSavedWork(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := newDispatchTestBoard(t)
+	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Resume existing implementation", ColumnID: flow.dev})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attempts int
+	run := dispatchRun{core: core, sessions: t.TempDir(), text: func() desktopText { return desktopTexts["zh-CN"] }}
+	run.host = func(ctx context.Context, _ dispatchProfile, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+		if readOnly {
+			return dispatchReply{Outcome: "keywords", Summary: "[]"}, nil
+		}
+		attempts++
+		if attempts == 1 {
+			if err := os.WriteFile(filepath.Join(dir, "feature.txt"), []byte("implemented"), 0o600); err != nil {
+				return dispatchReply{}, err
+			}
+			return dispatchReply{Outcome: "blocked", Summary: "Only independent verification was missing"}, nil
+		}
+		if status, err := gitOutput(ctx, dir, "status", "--porcelain"); err != nil || status != "" {
+			t.Fatalf("saved work must be clean: %q %v", status, err)
+		}
+		if got, err := os.ReadFile(filepath.Join(dir, "feature.txt")); err != nil || string(got) != "implemented" {
+			t.Fatalf("saved feature missing: %q %v", got, err)
+		}
+		return dispatchReply{Outcome: outcomeReady, Summary: "Verified existing implementation", Items: "- [x] Implementation"}, nil
+	}
+	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
+	if err := run.handle(ctx, job, nil); !errors.Is(err, errDispatchBlocked) {
+		t.Fatalf("first run must be blocked: %v", err)
+	}
+	if err := run.handle(ctx, job, nil); err != nil {
+		t.Fatalf("verified existing implementation must hand off: %v", err)
+	}
+	got, err := core.GetCardDetail(ctx, card.ID)
+	if err != nil || got.ColumnID != flow.review || lastDesktopMarker(got) != completedDevelopment {
+		t.Fatalf("resumed card did not enter review: %v %+v", err, got)
+	}
+	if count, err := gitOutput(ctx, board.ProjectPath, "rev-list", "--count", got.BaseSHA+".."+got.Branch); err != nil || count != "1" {
+		t.Fatalf("handoff should not manufacture a second commit: %q %v", count, err)
 	}
 }
 
