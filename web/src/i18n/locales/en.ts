@@ -32,7 +32,7 @@ export const en = {
     accountingHint: "Input includes its reported cache and uncached components; reasoning may be included in output. Do not add these again. Tool token attribution is unavailable. Calls and serialized input/output byte counts are observations, not token estimates, network traffic, or billing bytes. Missing reports are not zero.",
     breakdown: "By phase and provider",
     auxiliary: "Auxiliary",
-    stageModel: "Phase / provider / model",
+    stageModel: "Phase / CLI host / configured model",
     daily: "Daily usage",
     date: "Date",
     from: "Start date",

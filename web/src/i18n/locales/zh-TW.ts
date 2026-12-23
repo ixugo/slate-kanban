@@ -29,7 +29,7 @@ export const zhTW: Messages = {
     accountingHint: "輸入包含已回報的快取及非快取組成量；推理可能已包含在輸出中，不再重複相加。無法精確歸因工具 Token。呼叫數及序列化輸入/輸出位元組是觀察值，並非 Token 估算、底層傳輸量或計費位元組。未回報不等於零。",
     breakdown: "依階段與供應商統計",
     auxiliary: "輔助",
-    stageModel: "階段 / 供應商 / 模型",
+    stageModel: "階段 / CLI 宿主 / 設定模型",
     daily: "每日用量",
     date: "日期",
     from: "開始日期",

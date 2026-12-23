@@ -35,7 +35,7 @@ type TokenUsageRun struct {
 	CardID     int64     `gorm:"not null;index:idx_usage_card_time,priority:1"`
 	Phase      string    `gorm:"size:32;not null"`
 	Host       string    `gorm:"size:32;not null"`
-	Model      string    `gorm:"size:128"`
+	Model      string    `gorm:"size:256"`
 	StartedAt  time.Time `gorm:"not null;index;index:idx_usage_board_time,priority:2;index:idx_usage_card_time,priority:2"`
 	Revision   int64     `gorm:"not null"`
 	TokenUsage `gorm:"embedded"`
