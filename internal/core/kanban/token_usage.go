@@ -11,18 +11,19 @@ import (
 // Input includes cache read/write; output includes reasoning where reported by
 // the provider. A nil field is unknown, which differs from a reported zero.
 type TokenUsage struct {
-	InputTokens      *int64 `json:"input_tokens"`
-	OutputTokens     *int64 `json:"output_tokens"`
-	CacheReadTokens  *int64 `json:"cache_read_tokens"`
-	CacheWriteTokens *int64 `json:"cache_write_tokens"`
-	ReasoningTokens  *int64 `json:"reasoning_tokens"`
-	ToolCalls        *int64 `json:"tool_calls"`
-	MCPCalls         *int64 `json:"mcp_calls"`
-	CommandCalls     *int64 `json:"command_calls"`
-	OtherToolCalls   *int64 `json:"other_tool_calls"`
-	ToolInputBytes   *int64 `json:"tool_input_bytes"`
-	ToolOutputBytes  *int64 `json:"tool_output_bytes"`
-	Source           string `json:"source,omitempty" gorm:"size:64"`
+	UncachedInputTokens *int64 `json:"uncached_input_tokens"`
+	InputTokens         *int64 `json:"input_tokens"`
+	OutputTokens        *int64 `json:"output_tokens"`
+	CacheReadTokens     *int64 `json:"cache_read_tokens"`
+	CacheWriteTokens    *int64 `json:"cache_write_tokens"`
+	ReasoningTokens     *int64 `json:"reasoning_tokens"`
+	ToolCalls           *int64 `json:"tool_calls"`
+	MCPCalls            *int64 `json:"mcp_calls"`
+	CommandCalls        *int64 `json:"command_calls"`
+	OtherToolCalls      *int64 `json:"other_tool_calls"`
+	ToolInputBytes      *int64 `json:"tool_input_bytes"`
+	ToolOutputBytes     *int64 `json:"tool_output_bytes"`
+	Source              string `json:"source,omitempty" gorm:"size:64"`
 }
 
 // TokenUsageRun is one native CLI invocation, including retries. UUIDs are
@@ -106,7 +107,7 @@ func addKnown(dst **int64, src *int64) {
 
 func (t *UsageTotals) add(u TokenUsage) {
 	t.Runs++
-	if u.InputTokens != nil || u.OutputTokens != nil {
+	if u.InputTokens != nil || u.UncachedInputTokens != nil || u.OutputTokens != nil || u.CacheReadTokens != nil || u.CacheWriteTokens != nil || u.ReasoningTokens != nil {
 		t.KnownRuns++
 	}
 	if t.Reported == nil {
@@ -126,6 +127,7 @@ func (t *UsageTotals) add(u TokenUsage) {
 		src  *int64
 	}{
 		{"input_tokens", &t.InputTokens, u.InputTokens},
+		{"uncached_input_tokens", &t.UncachedInputTokens, u.UncachedInputTokens},
 		{"output_tokens", &t.OutputTokens, u.OutputTokens},
 		{"cache_read_tokens", &t.CacheReadTokens, u.CacheReadTokens},
 		{"cache_write_tokens", &t.CacheWriteTokens, u.CacheWriteTokens},

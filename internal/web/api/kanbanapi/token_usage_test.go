@@ -12,8 +12,8 @@ import (
 
 func TestTokenUsageRESTSummary(t *testing.T) {
 	s := newStack(t)
-	b1 := s.newBoard(t, "usage-one")
-	b2 := s.newBoard(t, "usage-two")
+	b1 := s.newBoard(t, "USAGEONE")
+	b2 := s.newBoard(t, "USAGETWO")
 	c1 := s.newCard(t, b1, b1.pickup(t).ID, "One")
 	c2 := s.newCard(t, b2, b2.pickup(t).ID, "Two")
 	ctx := t.Context()

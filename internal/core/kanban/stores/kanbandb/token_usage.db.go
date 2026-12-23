@@ -14,7 +14,7 @@ func (d TokenUsage) SaveSnapshot(ctx context.Context, row *kanban.TokenUsageRun)
 	// The conflict guard also fixes the immutable invocation identity.
 	return d.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"revision", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "tool_calls", "mcp_calls", "command_calls", "other_tool_calls", "tool_input_bytes", "tool_output_bytes", "source"}),
+		DoUpdates: clause.AssignmentColumns([]string{"revision", "uncached_input_tokens", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "tool_calls", "mcp_calls", "command_calls", "other_tool_calls", "tool_input_bytes", "tool_output_bytes", "source"}),
 		Where:     clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "token_usage_runs.revision < excluded.revision"}}},
 	}).Create(row).Error
 }
