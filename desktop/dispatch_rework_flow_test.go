@@ -328,3 +328,97 @@ func TestDesktopDispatchExternalFeedbackDuringFormalExecution(t *testing.T) {
 		})
 	}
 }
+
+func TestDesktopDispatchReworkFormatCorrectionRetries(t *testing.T) {
+	for _, scenario := range []string{"two-invalid-then-good", "exhausted", "blocked"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			core, human, board, flow := setupMergeTest(t)
+			card, source := newMergeTestCard(t, core, human, board, flow)
+			mergeTestCommit(t, source, "feature.txt", "initial\n")
+			reviewRun := dispatchRun{core: core, sessions: t.TempDir(), host: func(_ context.Context, _ dispatchProfile, _, _ string, ro bool, _ dispatchSession) (dispatchReply, error) {
+				if ro {
+					return dispatchReply{Outcome: "keywords", Summary: "[]"}, nil
+				}
+				return dispatchReply{Outcome: "failed", Summary: "- [ ] R1-01 阻塞 补齐边界证据\nSlate return: defect"}, nil
+			}}
+			review := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
+			if err := reviewRun.handle(ctx, review, nil); err != nil {
+				t.Fatal(err)
+			}
+			before, err := core.GetCardDetail(ctx, card.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var attempts atomic.Int32
+			var firstSession string
+			run := dispatchRun{core: core, sessions: t.TempDir(), host: func(_ context.Context, _ dispatchProfile, dir, prompt string, ro bool, session dispatchSession) (dispatchReply, error) {
+				if ro {
+					return dispatchReply{Outcome: "keywords", Summary: "[]"}, nil
+				}
+				n := attempts.Add(1)
+				if n == 1 {
+					firstSession = session.dir
+					if err := os.WriteFile(filepath.Join(dir, "feature.txt"), []byte("fixed\n"), 0600); err != nil {
+						return dispatchReply{}, err
+					}
+				} else {
+					if session.dir != firstSession || !strings.Contains(prompt, "replies") || !strings.Contains(prompt, "FORMAT CORRECTION") || !session.receiptOnly {
+						return dispatchReply{}, errors.New("missing same-session correction instructions")
+					}
+					if scenario == "blocked" {
+						return dispatchReply{Outcome: "blocked", Summary: "Unable to verify actual boundary evidence"}, nil
+					}
+				}
+				if scenario == "two-invalid-then-good" && n == 3 {
+					return dispatchReply{Outcome: outcomeReady, Summary: "Verified boundary regression passes", Items: "- [x] Implementation", Replies: []kanban.ReworkItem{{ID: "R1-01", Text: "Verified boundary regression passes"}}, DeliveryScope: &kanban.DeliveryScope{Kind: "full"}}, nil
+				}
+				if scenario == "two-invalid-then-good" && n == 1 {
+					return parseDispatchReply([]byte(`{"outcome":"ready","summary":"verified","items":"- [x] Implementation","replies":"R1-01","delivery_scope":{"kind":"full"}}`))
+				}
+				if n%2 == 0 {
+					return dispatchReply{Outcome: outcomeReady, Summary: "Verified evidence for user", Items: "- [x] Implementation", Replies: []kanban.ReworkItem{{ID: "R1-01", Text: "（评论 ID 42）"}}, DeliveryScope: &kanban.DeliveryScope{Kind: "full"}}, nil
+				}
+				return dispatchReply{Outcome: outcomeReady, Summary: "Wrongly formatted evidence", Items: "- [x] Implementation"}, nil
+			}}
+			dev := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
+			// Exercise the actual dispatcher and worker, not a parser-only unit.
+			if scenario == "two-invalid-then-good" {
+				run.config = dispatchConfig{Profiles: testDispatchProfiles(map[int64]string{board.Engineers[0].ID: "codex"})}
+				run.installed = testInstalledHosts
+				run.update = func(int64, engineerStatus) {}
+				startDispatchRunFixture(t, &run)
+				waitDesktopCheck(t, func() bool {
+					d, err := core.GetCardDetail(ctx, card.ID)
+					return err == nil && d.ColumnID == flow.review && !d.ClaimActive
+				})
+			} else {
+				err = run.handle(ctx, dev, nil)
+				if scenario == "blocked" && !errors.Is(err, errDispatchBlocked) {
+					t.Fatalf("expected genuine blocked: %v", err)
+				}
+				if scenario == "exhausted" && !errors.Is(err, kanban.ErrInvalidInput) {
+					t.Fatalf("expected concrete rework rejection: %v", err)
+				}
+			}
+			got, err := core.GetCardDetail(ctx, card.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "two-invalid-then-good":
+				if attempts.Load() != 3 || got.ColumnID != flow.review || strings.Count(got.Description, "## Task items") != 1 || got.DeliveryScope == nil || got.DeliveryScope.Kind != "full" || !strings.Contains(lastDesktopComment(got), "- [x] R1-01 Verified boundary regression passes") {
+					t.Fatalf("correction did not hand off once: attempts=%d col=%d description=%q", attempts.Load(), got.ColumnID, got.Description)
+				}
+			case "exhausted":
+				if attempts.Load() != 4 || got.ColumnID != flow.dev || got.ClaimActive || got.Description != before.Description || !strings.Contains(lastDesktopComment(got), "R1-01") || !strings.Contains(lastDesktopComment(got), "format corrections: 3/3") {
+					t.Fatalf("invalid result must stop visibly: attempts=%d comment=%q", attempts.Load(), lastDesktopComment(got))
+				}
+			case "blocked":
+				if attempts.Load() != 2 || got.ColumnID != flow.dev || got.ClaimActive || !strings.Contains(lastDesktopComment(got), "Unable to verify") {
+					t.Fatalf("genuine blocked outcome lost: attempts=%d comment=%q", attempts.Load(), lastDesktopComment(got))
+				}
+			}
+		})
+	}
+}

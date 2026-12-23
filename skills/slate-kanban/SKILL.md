@@ -251,6 +251,8 @@ Go 黑盒测试涉及独立进程时，核对测试实际启动的二进制路�
 
 工具支持时，建后续卡用 `create_card.delivery_scope` 的 `follow_up_of`（后续）、`regression_of`（回归）或 `verifies`（补验）关联同板已有任务的数字 ID 数组。不改原卡，关联不代替 `waits_on`。研发交接时在 `submit_for_review.delivery_scope` 填写 `kind`，可选 `prototype`（原型）、`full`（完整）、`limited`（受限）、`integration`（待联验）。每个未验项写入 `unverified` 数组，使用 `item` 和 `owner` 说明内容及负责人或承接卡。完整交付不能留未验项，受限和待联验必须有归属。必要门禁失败仍不得通过。
 
+新版研发交接使用单个结构化 JSON 对象，`outcome`、`summary`、`items` 为字符串；`replies` 为返工回应数组，例如 `[{"id":"R1-01","text":"实际修复内容；本轮命令、断言和实测结果"}]`，每个本轮阻塞编号恰好一条，无待回应则省略或为 null；`delivery_scope` 为对象，例如 `{"kind":"full","unverified":[],"follow_up_of":null,"regression_of":null,"verifies":null}`，受限范围中的未验项须标注责任人；真实 blocked 时两字段为 null。summary 仅给人阅读，已有 `replies` 时不能再写返工回应清单，也不能把 `delivery_scope` 再嵌入 summary。核心提交事务会确定性地生成可见回复清单。仅旧回执兼容围栏外独立行 `- [x] R1-01 修复与新证据` 和旧 Slate scope 末行，不能与新参数同时使用。不要只写评论引用、占位符、标点、重复编号或照抄旧证据。交接前格式校验失败时桌面将实际错误反馈给同一会话，仅纠正回执，最多重试 3 次，不重做已完成的实现与测试，不编造证据；仍不合规时在原任务评论明确错误、次数、成果保留情况和恢复方法，释放领取并留在进行中。手动使用 MCP 时若 `submit_for_review` 同步返回格式校验错误，按具体错误更正并重调，最多 3 次；不要删除已成功的历史评论。确有实现或实测证据缺口时按真实阻塞处理，不能以格式修正假装完成。
+
 研发交接和每次返工后的 `submit_for_review.summary` 必须按顺序写以下五段。每个标识单独占一行，下一行直接写正文。段内用加粗标签，避免嵌套 Markdown 标题切断解析。
 
 1. `<!-- slate-delivery:result -->` 实际结果。用 Markdown 数字列表（1. 2. 3. …），一项一句，只写本轮用户能看到的变化。按实际项数列，尽量不超过四项，不凑数。同一变化只写一次，不写提交号、文件名、实现过程、测试记录或“已完成”等套话。例如“1. 点击文件卡片可预览 TXT。2. 窗口标题跟随语言切换。”每项单独一行。

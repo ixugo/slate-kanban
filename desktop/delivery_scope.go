@@ -6,21 +6,38 @@ import (
 	"slate-kanban/internal/core/kanban"
 )
 
-// checkHostScope 在正式宿主返回时拒绝缺报，避免提交或更新任务后才发现范围无效。
+// Resolve the new typed object directly. Only legacy replies use the old
+// trailing Markdown JSON marker; reject ambiguous dual inputs.
+func resolveHostScope(reply dispatchReply) (string, *kanban.DeliveryScope, error) {
+	summary, legacy, err := kanban.SplitDeliveryScope(reply.Summary)
+	if err != nil {
+		return "", nil, err
+	}
+	if reply.DeliveryScope != nil {
+		if legacy != nil {
+			return "", nil, kanban.ErrInvalidInput.WithMsg("请勿同时提供 delivery_scope 和 summary 中的 Slate scope")
+		}
+		if err := kanban.ValidateDeliveryScopeCoverage(reply.DeliveryScope); err != nil {
+			return "", nil, err
+		}
+		return summary, reply.DeliveryScope, nil
+	}
+	return summary, legacy, nil
+}
+
 func checkHostScope(reply dispatchReply, required bool) error {
 	if !required || (reply.Outcome != outcomeReady && reply.Outcome != outcomeReported) {
 		return nil
 	}
-	_, scope, err := kanban.SplitDeliveryScope(reply.Summary)
+	_, scope, err := resolveHostScope(reply)
 	if err != nil {
-		return errors.Join(errUnconfirmedRun, err)
+		return errors.Join(errUnconfirmedRun, errReceiptScope, err)
 	}
 	if scope == nil {
-		return errors.Join(errUnconfirmedRun, errors.New("研发交接缺少 Slate scope 末行"))
+		return errors.Join(errUnconfirmedRun, errReceiptScope, errors.New("研发交接缺少 delivery_scope 对象"))
 	}
 	return nil
 }
 
-// 范围仅针对本次研发交接，审核结论继续独立记录。
 const scopeInstructions = `
-Required for ready and reported. End the development summary with one standalone line Slate scope: {"kind":"full"} using prototype, full, limited or integration. For deferred checks include "unverified":[{"item":"check","owner":"responsible person or task"}]. Full permits none; limited and integration require one or more. Optional follow_up_of, regression_of and verifies are arrays of existing same-board numeric task IDs. For development-only missing UI runtime evidence follow the runtime screenshot instructions: limited, item starting with 运行截图：, owner 独立审查. Never defer required safety or correctness checks.`
+For ready and reported, provide the top-level JSON field "delivery_scope", an object with kind (prototype, full, limited or integration). Example: {"kind":"full","unverified":[],"follow_up_of":null,"regression_of":null,"verifies":null}. For deferred checks include "unverified":[{"item":"check","owner":"responsible person or task"}]. Full permits none; limited and integration require one or more. Optional follow_up_of, regression_of and verifies are arrays of existing same-board numeric task IDs (null preserves prior links). For development-only missing UI runtime evidence use limited, an item starting with 运行截图：, and owner 独立审查. Do not embed Slate scope JSON in summary when using the top-level object. Older receipts with a standalone Slate scope: {"kind":"full"} line are compatible; do not combine both. Never defer required safety or correctness checks. For blocked, delivery_scope is null.`

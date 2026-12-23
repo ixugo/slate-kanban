@@ -127,6 +127,14 @@ func readRework(comments []*Comment) (map[string]bool, map[string]bool, error) {
 	return pending, used, nil
 }
 
+// ValidateDevelopmentReworkReplies is a read-only preflight for a desktop
+// host's ready result. FinishCard still repeats this validation atomically
+// using the current comments; this preflight never writes a comment.
+func ValidateDevelopmentReworkReplies(comments []*Comment, summary string, replies []ReworkItem) error {
+	_, _, err := checkRework(comments, summary, "", replies)
+	return err
+}
+
 // checkRework 对照已存的编号逐项验收，拒绝漏答、换号照抄和无关的结构化回应。
 func checkRework(comments []*Comment, summary, ext string, replies []ReworkItem) (string, string, error) {
 	pending, used, err := readRework(comments)
