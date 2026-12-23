@@ -1,0 +1,91 @@
+package desktop
+
+import (
+	"errors"
+	"fmt"
+
+	"slate-kanban/internal/core/kanban"
+)
+
+// dispatchReplyFormatError is intentionally limited to the model's receipt
+// shape and rework syntax. Invalid permissions, persistence, Git, and actual
+// failed checks never become automatic format corrections.
+type dispatchReplyFormatError struct {
+	cause       error
+	problem     string
+	corrections int
+}
+
+func (e *dispatchReplyFormatError) Error() string { return e.GetMessage() }
+func (e *dispatchReplyFormatError) Unwrap() error { return e.cause }
+func (e *dispatchReplyFormatError) GetMessage() string {
+	return fmt.Sprintf("%s (format corrections: %d/%d). Keep existing work; correct the indicated receipt fields or supply actual missing evidence before resuming", e.problem, e.corrections, dispatchFormatCorrections)
+}
+
+func correctionProblem(err error) string {
+	var readable interface{ GetMessage() string }
+	if errors.As(err, &readable) {
+		return readable.GetMessage()
+	}
+	return err.Error()
+}
+
+func newFormatError(err error) *dispatchReplyFormatError {
+	return &dispatchReplyFormatError{cause: err, problem: correctionProblem(err)}
+}
+
+func developmentFormatError(err error) *dispatchReplyFormatError {
+	if err == nil {
+		return nil
+	}
+	var format *dispatchReplyFormatError
+	if errors.As(err, &format) {
+		return format
+	}
+	if errors.Is(err, errReceiptJSON) || errors.Is(err, errReceiptFields) || errors.Is(err, errReceiptSize) || errors.Is(err, errReceiptScope) {
+		return newFormatError(err)
+	}
+	return nil
+}
+
+func validateDevelopmentReceipt(reply dispatchReply, comments []*kanban.Comment) error {
+	switch reply.Outcome {
+	case "blocked":
+		return nil
+	case outcomeReady, outcomeReported:
+	default:
+		return newFormatError(fmt.Errorf("%w: outcome must be ready, reported or blocked", errReceiptFields))
+	}
+	if !validTaskItems(reply.Items) {
+		return newFormatError(fmt.Errorf("%w: items must be standalone Markdown checklist lines", errReceiptFields))
+	}
+	if !deliveredTaskItems(reply.Items) {
+		// A checked/unchecked list is structurally valid. Unfinished work is
+		// a real delivery issue, not something syntax can repair.
+		return nil
+	}
+	summary, _, err := resolveHostScope(reply)
+	if err != nil {
+		if errors.Is(err, kanban.ErrInvalidInput) {
+			return newFormatError(err)
+		}
+		return err
+	}
+	if err := kanban.ValidateDevelopmentReworkReplies(comments, summary, reply.Replies); err != nil {
+		if errors.Is(err, kanban.ErrInvalidInput) {
+			return newFormatError(err)
+		}
+		return err
+	}
+	return nil
+}
+
+func formatCorrectionPrompt(failure *dispatchReplyFormatError, attempt int, requireScope bool) string {
+	prompt := fmt.Sprintf(`FORMAT CORRECTION %d/%d — previous handoff rejected: %s.
+Correct only the final receipt formatting in this same task session. Existing implementation and worktree are preserved. Do not edit files, rerun the completed test suite, change the card or invent evidence. Reuse only verified evidence already obtained for this task. If real implementation or evidence is absent, return outcome "blocked", explain the missing check and leave items empty, replies and delivery_scope null.
+Return one JSON object with top-level "outcome", "summary", "items" (strings), "replies" (array of {"id":"R1-01","text":"修复与新证据"} or null), and "delivery_scope" (object or null), with no prose or fence. Outcome is ready, reported or blocked. A ready/reported summary retains the five delivery markers and actual evidence for the reader, but MUST NOT contain numbered rework checkboxes or a Slate scope row when using typed fields. "replies" contains exactly one object per currently pending rework ID, with the actual fix, assertion and observed result, not a reference alone, placeholder, punctuation, duplicate or copied prior evidence. Use null if no pending blockers. "items" contains only checked Markdown lines for completed implementation items. Preserve previously verified screenshot references and actual test evidence; do not repeat work.`, attempt, dispatchFormatCorrections, failure.problem)
+	if requireScope {
+		prompt += "\n" + scopeInstructions
+	}
+	return prompt
+}

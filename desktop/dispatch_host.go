@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slate-kanban/internal/core/kanban"
 	"slices"
 	"strconv"
 	"strings"
@@ -129,10 +130,12 @@ func homebrewNodeBin(opt string) string {
 }
 
 type dispatchReply struct {
-	deferred bool
-	Outcome  string `json:"outcome"`
-	Summary  string `json:"summary"`
-	Items    string `json:"items"`
+	deferred      bool
+	Outcome       string                `json:"outcome"`
+	Summary       string                `json:"summary"`
+	Items         string                `json:"items"`
+	Replies       []kanban.ReworkItem   `json:"replies,omitempty"`
+	DeliveryScope *kanban.DeliveryScope `json:"delivery_scope,omitempty"`
 }
 
 type dispatchHost func(ctx context.Context, profile dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error)
@@ -141,6 +144,8 @@ var (
 	errEnvelope        = errors.New("missing or invalid result envelope")
 	errReceiptSize     = errors.New("receipt exceeds limit")
 	errReceiptFields   = errors.New("invalid receipt fields")
+	errReceiptJSON     = errors.New("invalid receipt JSON")
+	errReceiptScope    = errors.New("invalid receipt delivery scope")
 	errHostStart       = errors.New("could not start host")
 	errHostExit        = errors.New("host exited unsuccessfully")
 	errHostReported    = errors.New("provider returned an error")
@@ -168,6 +173,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		return dispatchReply{}, errHostUnavailable
 	}
 	host := profile.Host
+	readOnly = readOnly || session.receiptOnly
 	// Never immediately retry a persistent task by opening a new conversation
 	// when the previous CLI failed before establishing a resumable one.
 	defer func() {
@@ -207,6 +213,11 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		finalFile = filepath.Join(tmp, "last-message")
 		schema := filepath.Join(tmp, "receipt.json")
 		receiptSchema := `{"type":"object","properties":{"outcome":{"type":"string"},"summary":{"type":"string"},"items":{"type":"string"}},"required":["outcome","summary","items"],"additionalProperties":false}`
+		if session.requireScope {
+			receiptSchema = `
+{"type":"object","properties":{"outcome":{"type":"string"},"summary":{"type":"string"},"items":{"type":"string"},"replies":{"type":["array","null"],"items":{"type":"object","properties":{"id":{"type":"string"},"text":{"type":"string"}},"required":["id","text"],"additionalProperties":false}},"delivery_scope":{"type":["object","null"],"properties":{"kind":{"type":"string","enum":["prototype","full","limited","integration"]},"unverified":{"type":["array","null"],"items":{"type":"object","properties":{"item":{"type":"string"},"owner":{"type":"string"}},"required":["item","owner"],"additionalProperties":false}},"follow_up_of":{"type":["array","null"],"items":{"type":"integer"}},"regression_of":{"type":["array","null"],"items":{"type":"integer"}},"verifies":{"type":["array","null"],"items":{"type":"integer"}}},"required":["kind","unverified","follow_up_of","regression_of","verifies"],"additionalProperties":false}},"required":["outcome","summary","items","replies","delivery_scope"],"additionalProperties":false}
+`
+		}
 		if err := os.WriteFile(schema, []byte(receiptSchema), 0o600); err != nil {
 			return dispatchReply{}, err
 		}
@@ -429,9 +440,11 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 // 其余类型（对象、非字符串元素）仍视为不合格。
 func parseDispatchReply(raw []byte) (dispatchReply, error) {
 	var wire struct {
-		Outcome string `json:"outcome"`
-		Summary string `json:"summary"`
-		Items   any    `json:"items"`
+		Outcome       string                `json:"outcome"`
+		Summary       string                `json:"summary"`
+		Items         any                   `json:"items"`
+		Replies       []kanban.ReworkItem   `json:"replies"`
+		DeliveryScope *kanban.DeliveryScope `json:"delivery_scope"`
 	}
 	raw = bytes.TrimSpace(raw)
 	raw = bytes.TrimPrefix(raw, []byte("\x60\x60\x60json\n"))
@@ -439,17 +452,23 @@ func parseDispatchReply(raw []byte) (dispatchReply, error) {
 	if len(raw) > 64*1024 {
 		return dispatchReply{}, errors.Join(errUnconfirmedRun, errReceiptSize)
 	}
-	if json.Unmarshal(raw, &wire, json.RejectUnknownMembers(true)) != nil {
-		return dispatchReply{}, errUnconfirmedRun
+	if err := json.Unmarshal(raw, &wire, json.RejectUnknownMembers(true)); err != nil {
+		return dispatchReply{}, errors.Join(errUnconfirmedRun, errReceiptJSON, err)
 	}
 	items, ok := replyItems(wire.Items)
 	if len([]rune(wire.Summary)) > 14000 || len([]rune(items)) > 6000 {
 		return dispatchReply{}, errors.Join(errUnconfirmedRun, errReceiptSize)
 	}
-	if !ok || strings.TrimSpace(wire.Summary) == "" {
-		return dispatchReply{}, errors.Join(errUnconfirmedRun, errReceiptFields)
+	if !ok {
+		return dispatchReply{}, errors.Join(errUnconfirmedRun, errReceiptFields, errors.New("items must be a Markdown checklist string"))
 	}
-	return dispatchReply{Outcome: wire.Outcome, Summary: wire.Summary, Items: items}, nil
+	if strings.TrimSpace(wire.Summary) == "" {
+		return dispatchReply{}, errors.Join(errUnconfirmedRun, errReceiptFields, errors.New("summary is required and must not be empty"))
+	}
+	if strings.TrimSpace(wire.Outcome) == "" {
+		return dispatchReply{}, errors.Join(errUnconfirmedRun, errReceiptFields, errors.New("outcome is required"))
+	}
+	return dispatchReply{Outcome: wire.Outcome, Summary: wire.Summary, Items: items, Replies: wire.Replies, DeliveryScope: wire.DeliveryScope}, nil
 }
 
 // replyItems 把回执里的 items 统一成字符串：缺省或 null 为空，字符串原样，字符串数组按行拼接；

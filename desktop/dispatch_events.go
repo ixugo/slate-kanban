@@ -20,6 +20,7 @@ type dispatchCardChange struct {
 	toColumn int64
 	moveSeq  int64
 	humanSeq int64
+	agentSeq map[string]int64 // latest substantive comment of each distinct agent
 }
 
 type dispatchCardChanges map[int64]dispatchCardChange
@@ -36,6 +37,12 @@ func (o *dispatchBoardObserver) notify(changes dispatchCardChanges) {
 				previous.moveSeq, previous.toColumn = change.moveSeq, change.toColumn
 			}
 			previous.humanSeq = max(previous.humanSeq, change.humanSeq)
+			for actor, seq := range change.agentSeq {
+				if previous.agentSeq == nil {
+					previous.agentSeq = make(map[string]int64)
+				}
+				previous.agentSeq[actor] = max(previous.agentSeq[actor], seq)
+			}
 			o.pending[id] = previous
 		}
 		return
@@ -89,7 +96,7 @@ func (d *dispatchRun) readBoardChanges(ctx context.Context, boardID, seq int64, 
 				continue
 			}
 			seq = ev.ID
-			if ev.Type == kanban.EventCommentAdded && ev.ActorKind != string(kanban.ActorHuman) {
+			if ev.Type == kanban.EventCommentAdded && ev.ActorKind != string(kanban.ActorHuman) && ev.ActorKind != string(kanban.ActorAgent) {
 				continue
 			}
 			refresh = true
@@ -121,6 +128,13 @@ func (changes dispatchCardChanges) record(ev *kanban.Event) {
 			return
 		}
 		change.toColumn, change.moveSeq = move.ToID, ev.ID
+	} else if ev.Type == kanban.EventCommentAdded && ev.ActorKind == string(kanban.ActorAgent) && ev.Actor != "" {
+		// The core emits this event only for nonempty comments; empty operational
+		// markers do not wake blocked work.
+		if change.agentSeq == nil {
+			change.agentSeq = make(map[string]int64)
+		}
+		change.agentSeq[ev.Actor] = max(change.agentSeq[ev.Actor], ev.ID)
 	} else if !human {
 		return
 	}
@@ -130,12 +144,21 @@ func (changes dispatchCardChanges) record(ev *kanban.Event) {
 	changes[ev.CardID] = change
 }
 
-// recheckSeq 返回触发重新派发的最近人工操作或研发列移入事件。
-func (change dispatchCardChange) recheckSeq(flow dispatchFlow) int64 {
+// recheckSeq 取人工操作、研发移入事件及其他 Agent 的新反馈。
+// 同一失败宿主自己的说明和进度绝不作为重新派发原因。
+func (change dispatchCardChange) recheckSeq(flow dispatchFlow, worker string) int64 {
+	seq := change.humanSeq
 	if change.toColumn == flow.dev || change.toColumn == flow.todo {
-		return max(change.humanSeq, change.moveSeq)
+		seq = max(seq, change.moveSeq)
 	}
-	return change.humanSeq
+	if worker != "" {
+		for actor, eventSeq := range change.agentSeq {
+			if actor != worker {
+				seq = max(seq, eventSeq)
+			}
+		}
+	}
+	return seq
 }
 
 // supersededBy 判断变化是否发生在故障之后，避免旧移列或旧评论重复启动任务。
@@ -158,17 +181,17 @@ func blockRetries(block *dispatchBlock) int {
 
 // apply 解除已结束任务的屏蔽，并保留活跃任务的新变化供完成通知核对。
 // 处理开销与活跃任务数及本批变化涉及的任务数成正比。
-func (changes dispatchCardChanges) apply(flow dispatchFlow, active, activeChangeSeq map[int64]int64, blocked map[int64]*dispatchBlock) {
+func (changes dispatchCardChanges) apply(flow dispatchFlow, active map[int64]int64, names map[int64]string, activeChangeSeq map[int64]int64, blocked map[int64]*dispatchBlock) {
 	if len(changes) == 0 {
 		return
 	}
-	for _, id := range active {
-		if seq := changes[id].recheckSeq(flow); seq > activeChangeSeq[id] {
+	for engineerID, id := range active {
+		if seq := changes[id].recheckSeq(flow, names[engineerID]); seq > activeChangeSeq[id] {
 			activeChangeSeq[id] = seq
 		}
 	}
 	for id, change := range changes {
-		if block := blocked[id]; block != nil && block.supersededBy(change.recheckSeq(flow)) {
+		if block := blocked[id]; block != nil && block.supersededBy(change.recheckSeq(flow, block.actor)) {
 			delete(blocked, id)
 		}
 	}

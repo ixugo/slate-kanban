@@ -149,6 +149,7 @@ type dispatchJob struct {
 // retryAt 非零表示这是宿主进程故障造成的屏蔽，到点后自动放行一次；retries 是已经放行的次数。
 // 两者都为零的屏蔽只能由任务的新变化解除。
 type dispatchBlock struct {
+	actor   string // blocked worker; its own progress/comments do not wake the card.
 	version int64
 	seq     int64
 	retryAt time.Time
@@ -371,7 +372,13 @@ func (s *dispatchSchedule) applyBoardChanges(changes dispatchCardChanges) {
 		}
 	}
 	for boardID, subset := range byBoard {
-		subset.apply(s.flows[boardID], s.active, s.activeChangeSeq, s.blocked)
+		names := make(map[int64]string)
+		if snapshot := s.snapshots[boardID]; snapshot != nil {
+			for _, engineer := range snapshot.Engineers {
+				names[engineer.ID] = engineer.Name
+			}
+		}
+		subset.apply(s.flows[boardID], s.active, names, s.activeChangeSeq, s.blocked)
 	}
 }
 
@@ -473,7 +480,7 @@ func (d *dispatchRun) stampFailureBaseline(eventSeq int64, baseline **dispatchBl
 
 // bindFailureBaseline 把留言事务的事件序号与租约释放事务的版本拼成屏蔽基准。
 // 详情暂时读不到时保留已有字段，留给 fillDispatchBlocks 用下一次快照补齐。
-func (d *dispatchRun) bindFailureBaseline(ctx context.Context, job dispatchJob, baseline *dispatchBlock, snap kanban.ReleaseCardSnapshot) *dispatchBlock {
+func (d *dispatchRun) bindFailureBaseline(ctx context.Context, job dispatchJob, baseline *dispatchBlock, snap kanban.ReleaseCardSnapshot, formalInput *kanban.CardDetail, formalSeq int64) *dispatchBlock {
 	block := baseline
 	if block == nil {
 		block = new(dispatchBlock)
@@ -481,6 +488,7 @@ func (d *dispatchRun) bindFailureBaseline(ctx context.Context, job dispatchJob, 
 			block.seq = snap.EventSeq
 		}
 	}
+	block.actor = job.actor().Name
 	if snap.Changed {
 		block.version = snap.Version
 	}
@@ -489,7 +497,16 @@ func (d *dispatchRun) bindFailureBaseline(ctx context.Context, job dispatchJob, 
 	}
 	card, err := d.core.GetCardDetail(ctx, job.id)
 	if err != nil {
+		// The failure note may have committed after actionable feedback.
+		// Keep the earlier formal-input cursor on a transient read failure
+		// so the observer can replay an unseen external event.
+		if formalInput != nil && formalSeq > 0 {
+			block.seq = min(cmp.Or(block.seq, formalSeq), formalSeq)
+		}
 		return block
+	}
+	if formalInput != nil && !sameDispatchFeedback(formalInput.Comments, card.Comments, job.actor().Name) {
+		return nil
 	}
 	if !job.matches(card) {
 		return nil

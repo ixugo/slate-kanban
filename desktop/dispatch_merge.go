@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -76,18 +79,42 @@ func approvalProof(c *kanban.CardDetail, base, head string) string {
 }
 
 // validApproval 只解码审批标记和凭证，让同一评论中的测试记录等其他类型不影响合并。
-func validApproval(c *kanban.CardDetail, id int64, base, head string) bool {
+type reviewApprovalFields struct {
+	Marker   string `json:"desktop_marker,case:strict"`
+	Proof    string `json:"proof,case:strict"`
+	Feedback string `json:"dispatch_feedback,case:strict"`
+}
+
+func approvalFields(c *kanban.CardDetail, id int64) (reviewApprovalFields, *kanban.Comment) {
 	for _, comment := range c.Comments {
 		if comment.ID != id {
 			continue
 		}
-		var fields struct {
-			Marker string `json:"desktop_marker,case:strict"`
-			Proof  string `json:"proof,case:strict"`
+		var fields reviewApprovalFields
+		if json.Unmarshal([]byte(comment.Ext), &fields) == nil {
+			return fields, comment
 		}
-		return json.Unmarshal([]byte(comment.Ext), &fields) == nil && fields.Marker == reviewApproved && fields.Proof == approvalProof(c, base, head)
+		break
 	}
-	return false
+	return reviewApprovalFields{}, nil
+}
+
+// Merge-blocked notices are operational and may be written by a different
+// reviewer when recovering a durable receipt. They do not change requirements.
+func approvalFeedback(c *kanban.CardDetail, reviewer string) string {
+	var meaningful []*kanban.Comment
+	for _, comment := range c.Comments {
+		if commentMarker(comment) != mergeBlocked {
+			meaningful = append(meaningful, comment)
+		}
+	}
+	return kanban.DispatchFeedbackDigest(meaningful, reviewer)
+}
+
+func validApproval(c *kanban.CardDetail, id int64, base, head string) bool {
+	fields, comment := approvalFields(c, id)
+	return comment != nil && fields.Marker == reviewApproved && fields.Proof == approvalProof(c, base, head) &&
+		(fields.Feedback == "" || fields.Feedback == approvalFeedback(c, comment.Author))
 }
 
 // pendingApproval 找出还没合并的审查通过评论。从最新的评论往回找：
@@ -161,10 +188,15 @@ func (d *dispatchRun) completeReviewPassed(ctx context.Context, job dispatchJob,
 		// Finish clears our lease before reading the result. A heartbeat in
 		// that gap would cancel the read after a successful handoff.
 		stopRenew()
-		_, err := d.core.FinishCardWithExt(ctx, job.actor(), job.id, kanban.FinishCardInput{NoCode: true, Summary: summary, Version: &card.Version, HumanDigest: kanban.HumanDigest(card.Comments)}, markerExt(completedReview))
+		_, err := d.core.FinishCardWithExt(ctx, job.actor(), job.id, kanban.FinishCardInput{NoCode: true, Summary: summary, Version: &card.Version, HumanDigest: kanban.HumanDigest(card.Comments), DispatchFeedbackDigest: kanban.DispatchFeedbackDigest(card.Comments, job.actor().Name)}, markerExt(completedReview))
+		if err != nil {
+			if current, changed := d.changedDuringRun(ctx, job, card); changed {
+				return d.supersedeFormalRun(ctx, job, "", "", "", "", current, text)
+			}
+		}
 		return err
 	}
-	comment, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, summary+"\n\n"+approvalLine(base, head), fmt.Sprintf(`{%q:%q,"proof":%q}`, markerExtKey, reviewApproved, approvalProof(card, base, head)))
+	comment, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, summary+"\n\n"+approvalLine(base, head), fmt.Sprintf(`{%q:%q,"proof":%q,"dispatch_feedback":%q}`, markerExtKey, reviewApproved, approvalProof(card, base, head), approvalFeedback(card, job.actor().Name)))
 	if err != nil {
 		return err
 	}
@@ -194,7 +226,64 @@ func (d *dispatchRun) resumeApproved(ctx context.Context, job dispatchJob, card 
 	if err != nil || !strings.HasPrefix(base, base6) || !validApproval(card, id, base, head) {
 		return false, nil
 	}
+	// An old approval has no feedback fence. A squash/rebase can publish
+	// the approved changes without making the original task HEAD an ancestor
+	// of the target; use the durable receipt, not merge-base, to distinguish
+	// that case from unpublished work.
+	if fields, _ := approvalFields(card, id); fields.Feedback == "" {
+		published, err := legacyPublishedReceipt(ctx, job.project, card, id, base, head)
+		if err != nil {
+			return true, d.recordMergeFailure(ctx, job, err, text)
+		}
+		if !published {
+			return false, nil
+		}
+		// The script repeats the receipt check under its repository lock.
+		// Losing or changing the receipt between these checks must never
+		// turn recovery into a new publication.
+		ctx = context.WithValue(ctx, publishedReceiptOnlyKey{}, true)
+	}
 	return true, d.integrateApproved(ctx, job, id, base, head, text, card)
+}
+
+// legacyPublishedReceipt is only a preflight for choosing recovery versus
+// re-review. integrate.py remains the authoritative, locked receipt validator.
+func legacyPublishedReceipt(ctx context.Context, project string, card *kanban.CardDetail, approval int64, base, head string) (bool, error) {
+	common, err := gitOutput(ctx, project, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return false, err
+	}
+	path := filepath.Join(common, "slate-integrations", fmt.Sprintf("%d-%d.json", card.ID, approval))
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var receipt struct {
+		CardID       int64  `json:"card_id"`
+		Approval     int64  `json:"approval"`
+		Key          string `json:"key"`
+		Branch       string `json:"branch"`
+		Base         string `json:"base"`
+		ReviewedHead string `json:"reviewed_head"`
+		TargetRef    string `json:"target_ref"`
+		Head         string `json:"head"`
+	}
+	if err := json.Unmarshal(raw, &receipt); err != nil {
+		return false, fmt.Errorf("invalid saved integration receipt: %w", err)
+	}
+	if receipt.CardID != card.ID || receipt.Approval != approval || receipt.Key != card.Key ||
+		receipt.Branch != card.Branch || receipt.Base != base || receipt.ReviewedHead != head ||
+		receipt.TargetRef != "refs/heads/"+card.TargetBranch || !fullGitID.MatchString(receipt.Head) {
+		return false, errors.New("saved integration belongs to different review evidence")
+	}
+	_, err = gitOutput(ctx, project, "merge-base", "--is-ancestor", receipt.Head, receipt.TargetRef)
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // integrateApproved 用内置脚本把审查过的提交合入原目标，再记录合并并等待用户验收。
@@ -206,8 +295,8 @@ func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, ap
 	if err != nil {
 		return err
 	}
-	if expected.Version != card.Version || !sameHumanComments(expected.Comments, card.Comments) {
-		return errDispatchSuperseded
+	if expected.Version != card.Version || !sameDispatchFeedback(expected.Comments, card.Comments, job.actor().Name) {
+		return d.supersedeFormalRun(ctx, job, "", "", "", "", card, text)
 	}
 	if err := checkIntegrationTarget(ctx, job.project, card); err != nil {
 		return d.recordMergeFailure(ctx, job, err, text)
@@ -228,6 +317,12 @@ func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, ap
 	}
 	output, err := d.checkedApply(ctx, job.project, card, mcpapi.MergeRequest{Approval: approval, Base: base, Head: head}, recheck)
 	if err != nil {
+		if errors.Is(err, errDispatchSuperseded) {
+			if latest, checkErr := d.checkJob(ctx, job); checkErr == nil {
+				return d.supersedeFormalRun(ctx, job, "", "", "", "", latest, text)
+			}
+			return err
+		}
 		return d.recordMergeFailure(ctx, job, err, text)
 	}
 	var receipt integrationReceipt
@@ -240,14 +335,18 @@ func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, ap
 			return ctx.Err()
 		}
 		if errors.Is(err, errDispatchSuperseded) {
-			return err
+			// Publication already happened. Preserve the merge receipt and
+			// open a repair iteration for the new feedback, not a stale delivery.
+			repair = true
+			verification = "合并后收到新的任务反馈，原审查结论不再覆盖，开启修正迭代。"
+		} else {
+			if _, checkErr := d.checkJob(ctx, job); checkErr != nil {
+				return checkErr
+			}
+			body := text.dispatchMerged + "\n\n合并后验证中断，暂停交付。请检查脚本设置，修复后重启调度。\n\n" + err.Error()
+			_, writeErr := d.core.AddCommentWithExt(ctx, job.actor(), job.id, body, markerExt(mergeBlocked))
+			return errors.Join(err, writeErr)
 		}
-		if _, checkErr := d.checkJob(ctx, job); checkErr != nil {
-			return checkErr
-		}
-		body := text.dispatchMerged + "\n\n合并后验证中断，暂停交付。请检查脚本设置，修复后重启调度。\n\n" + err.Error()
-		_, writeErr := d.core.AddCommentWithExt(ctx, job.actor(), job.id, body, markerExt(mergeBlocked))
-		return errors.Join(err, writeErr)
 	}
 	// Once Git integration succeeds, finish recording its receipt even if the
 	// dispatcher was stopped. Cancellation after the transaction must not prevent
@@ -255,7 +354,7 @@ func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, ap
 	finalize, stopFinalize := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer stopFinalize()
 	input := kanban.FinishCardInput{
-		HumanDigest: kanban.HumanDigest(card.Comments), Summary: text.dispatchMerged + "\n\n" + verification, MergedCommits: receipt.MergedCommits, Version: &card.Version,
+		HumanDigest: kanban.HumanDigest(card.Comments), DispatchFeedbackDigest: kanban.DispatchFeedbackDigest(card.Comments, job.actor().Name), Summary: text.dispatchMerged + "\n\n" + verification, MergedCommits: receipt.MergedCommits, Version: &card.Version,
 	}
 	if len(receipt.SharedPaths) > 0 {
 		input.Summary += fmt.Sprintf("\n\n目标分支与任务共同修改的文件（最多十项，已变基）%q", receipt.SharedPaths)
@@ -270,8 +369,24 @@ func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, ap
 		marker = verificationFailed
 	}
 	merged, err := d.core.FinishCardWithExt(finalize, job.actor(), job.id, input, markerExt(marker))
+	if errors.Is(err, kanban.ErrCardVersionConflict) {
+		current, checkErr := d.checkJob(finalize, job)
+		if checkErr == nil && current.Branch == card.Branch && current.TargetBranch == card.TargetBranch && current.BaseSHA == card.BaseSHA && current.Iteration == card.Iteration &&
+			(current.Version != card.Version || !sameDispatchFeedback(card.Comments, current.Comments, job.actor().Name)) {
+			// A new comment or requirement landed after the reviewed Git
+			// publication. Do not undo the Git commit or falsely deliver.
+			// Atomically record the actual receipt and restart development.
+			repair = true
+			input.Version = &current.Version
+			input.HumanDigest = kanban.HumanDigest(current.Comments)
+			input.DispatchFeedbackDigest = kanban.DispatchFeedbackDigest(current.Comments, job.actor().Name)
+			input.VerificationRepairColumn = job.flow.dev
+			input.Summary += "\n\n合并后新增任务反馈，保留已合入提交并开启修正迭代，不判交付。"
+			merged, err = d.core.FinishCardWithExt(finalize, job.actor(), job.id, input, markerExt(verificationFailed))
+		}
+	}
 	if err != nil {
-		return err
+		return d.recordMergeFailure(finalize, job, fmt.Errorf("integrated Git commit but handoff rejected: %w", err), text)
 	}
 	if repair {
 		// Keep the original branch. Only free an unchanged, clean checkout.

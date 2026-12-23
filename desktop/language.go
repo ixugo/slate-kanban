@@ -27,8 +27,8 @@ type desktopText struct {
 	dispatchNode, dispatchBlocked, dispatchCanceled, dispatchSession, dispatchWorktree string
 	dispatchConnection                                                                 string
 
-	dispatchOutputLanguage, dispatchProjectPath                                                     string
-	dispatchInterrupted, dispatchUndelivered, dispatchCommit, dispatchTaskItems, dispatchSuperseded string
+	dispatchOutputLanguage, dispatchProjectPath                                                                              string
+	dispatchInterrupted, dispatchUndelivered, dispatchCommit, dispatchTaskItems, dispatchSuperseded, dispatchHandoffRejected string
 
 	dispatchMerged, dispatchMergeBlocked, dispatchMergeConflict string
 }
@@ -49,11 +49,12 @@ var desktopTexts = map[string]desktopText{
 		dispatchSession:    "Slate could not prepare the local task session. Check write access to the Slate configuration directory, then retry dispatch.",
 		dispatchWorktree:   "Slate could not prepare the task worktree. Check the board's Git project path, task branch and worktree changes before retrying dispatch.",
 
-		dispatchOutputLanguage: "English",
-		dispatchProjectPath:    "Desktop dispatch needs this board's absolute local project path.",
-		dispatchInterrupted:    "Fault: the agent ended without a confirmed result, so the task was not handed off and its column did not change. Changes it left in the task worktree are kept and saved as a WIP commit when development resumes. Dispatch is paused for this task until it changes, for example with a comment from a person.",
-		dispatchUndelivered:    "The agent reported completion, but the desktop could not confirm a handoff: no new commit for a code task, the worktree changed, or required task items are still unchecked. The task stays in In Progress; finish the work, then hand off again.",
-		dispatchCommit:         "Commit: `%s`.", dispatchTaskItems: "Task items",
+		dispatchOutputLanguage:  "English",
+		dispatchProjectPath:     "Desktop dispatch needs this board's absolute local project path.",
+		dispatchInterrupted:     "Fault: the agent ended without a confirmed result, so the task was not handed off and its column did not change. Changes it left in the task worktree are kept and saved as a WIP commit when development resumes. Dispatch is paused for this task until it changes, for example with a comment from a person.",
+		dispatchUndelivered:     "The agent reported completion, but the desktop could not confirm a handoff: no new commit for a code task, the worktree changed, or required task items are still unchecked. The task stays in In Progress; finish the work, then hand off again.",
+		dispatchHandoffRejected: "Desktop could not hand off the ready result: %s. Work is preserved; the card stays In Progress until the missing evidence or input is corrected.",
+		dispatchCommit:          "Commit: `%s`.", dispatchTaskItems: "Task items",
 		dispatchSuperseded: "The task changed while the agent was running, so this result was not handed off. Work already done is kept in the task worktree, and the task will run again with the latest content.",
 
 		dispatchMerged:        "Slate desktop integrated the reviewed commits into the project's current branch.",
@@ -75,11 +76,12 @@ var desktopTexts = map[string]desktopText{
 		dispatchSession:    "Slate 无法准备本地任务会话。请检查 Slate 配置目录的写入权限，再重试派发。",
 		dispatchWorktree:   "Slate 无法准备任务工作树。请检查看板的 Git 项目路径、任务分支和工作树改动，再重试派发。",
 
-		dispatchOutputLanguage: "Simplified Chinese (简体中文)",
-		dispatchProjectPath:    "桌面派发需要此看板配置本地项目的绝对路径。",
-		dispatchInterrupted:    "故障：Agent 结束时没有给出可确认的结果，任务没有交接，所在列也没有变化。它留在任务工作树里的改动会保留，下次研发开始时存成 WIP 提交再续做。这张任务暂停派发，等有新变化（例如人留一条评论）后再继续。",
-		dispatchUndelivered:    "Agent 声称已交付，但桌面端无法确认交接：代码任务没有新提交、工作树有改动，或任务项未全部勾选完成。任务留在进行中，请做完后再交接。",
-		dispatchCommit:         "提交：`%s`。", dispatchTaskItems: "任务项",
+		dispatchOutputLanguage:  "Simplified Chinese (简体中文)",
+		dispatchProjectPath:     "桌面派发需要此看板配置本地项目的绝对路径。",
+		dispatchInterrupted:     "故障：Agent 结束时没有给出可确认的结果，任务没有交接，所在列也没有变化。它留在任务工作树里的改动会保留，下次研发开始时存成 WIP 提交再续做。这张任务暂停派发，等有新变化（例如人留一条评论）后再继续。",
+		dispatchUndelivered:     "Agent 声称已交付，但桌面端无法确认交接：代码任务没有新提交、工作树有改动，或任务项未全部勾选完成。任务留在进行中，请做完后再交接。",
+		dispatchHandoffRejected: "桌面端拒绝本次交审：%s。已保存研发成果，任务留在进行中，补齐证据或更正后继续。",
+		dispatchCommit:          "提交：`%s`。", dispatchTaskItems: "任务项",
 		dispatchSuperseded: "Agent 执行期间任务内容有变化，本次结果没有交接。已完成的改动保留在任务工作树里，任务会按最新内容重新执行。",
 
 		dispatchMerged:        "Slate 桌面端已把审查通过的提交合入项目当前分支。",
@@ -101,11 +103,12 @@ var desktopTexts = map[string]desktopText{
 		dispatchSession:    "Slate 無法準備本機任務工作階段。請檢查 Slate 設定目錄的寫入權限，再重試派發。",
 		dispatchWorktree:   "Slate 無法準備任務工作樹。請檢查看板的 Git 專案路徑、任務分支和工作樹變更，再重試派發。",
 
-		dispatchOutputLanguage: "Traditional Chinese (繁體中文)",
-		dispatchProjectPath:    "桌面派發需要此看板設定本機專案的絕對路徑。",
-		dispatchInterrupted:    "故障：Agent 結束時沒有給出可確認的結果，任務沒有交接，所在列也沒有變化。它留在任務工作樹裡的改動會保留，下次研發開始時存成 WIP 提交再續做。這張任務暫停派發，等有新變化（例如人留一則評論）後再繼續。",
-		dispatchUndelivered:    "Agent 聲稱已交付，但桌面端無法確認交接：程式碼任務沒有新提交、工作樹有改動，或任務項未全部勾選完成。任務留在進行中，請做完後再交接。",
-		dispatchCommit:         "提交：`%s`。", dispatchTaskItems: "任務項",
+		dispatchOutputLanguage:  "Traditional Chinese (繁體中文)",
+		dispatchProjectPath:     "桌面派發需要此看板設定本機專案的絕對路徑。",
+		dispatchInterrupted:     "故障：Agent 結束時沒有給出可確認的結果，任務沒有交接，所在列也沒有變化。它留在任務工作樹裡的改動會保留，下次研發開始時存成 WIP 提交再續做。這張任務暫停派發，等有新變化（例如人留一則評論）後再繼續。",
+		dispatchUndelivered:     "Agent 聲稱已交付，但桌面端無法確認交接：程式碼任務沒有新提交、工作樹有改動，或任務項未全部勾選完成。任務留在進行中，請做完後再交接。",
+		dispatchHandoffRejected: "桌面端拒絕本次交審：%s。已保存研發成果，任務留在進行中，補齊證據或更正後繼續。",
+		dispatchCommit:          "提交：`%s`。", dispatchTaskItems: "任務項",
 		dispatchSuperseded: "Agent 執行期間任務內容有變化，本次結果沒有交接。已完成的改動保留在任務工作樹裡，任務會依最新內容重新執行。",
 
 		dispatchMerged:        "Slate 桌面端已將審查通過的提交合入專案目前分支。",
@@ -127,11 +130,12 @@ var desktopTexts = map[string]desktopText{
 		dispatchSession:    "Slate はローカルのタスクセッションを準備できませんでした。設定ディレクトリの書き込み権限を確認してから再試行してください。",
 		dispatchWorktree:   "Slate はタスクの作業ツリーを準備できませんでした。ボードの Git プロジェクトパス、タスクブランチ、作業ツリーの変更を確認してから再試行してください。",
 
-		dispatchOutputLanguage: "Japanese (日本語)",
-		dispatchProjectPath:    "デスクトップからタスクを割り当てるには、ボードのローカルプロジェクトの絶対パスが必要です。",
-		dispatchInterrupted:    "障害：エージェントは確認できる結果を返さずに終了したため、タスクは引き継がれず、列も変わっていません。作業ツリーに残った変更は保持され、次の開発開始時に WIP コミットとして保存されます。このタスクにコメントなどの変更があるまで割り当てを停止します。",
-		dispatchUndelivered:    "エージェントは完了を報告しましたが、デスクトップは引き継ぎを確認できませんでした。コードタスクに新しいコミットがない、作業ツリーが変わった、またはタスク項目が未チェックのままです。タスクは進行中のままです。仕上げてから再度引き継いでください。",
-		dispatchCommit:         "コミット：`%s`。", dispatchTaskItems: "タスク項目",
+		dispatchOutputLanguage:  "Japanese (日本語)",
+		dispatchProjectPath:     "デスクトップからタスクを割り当てるには、ボードのローカルプロジェクトの絶対パスが必要です。",
+		dispatchInterrupted:     "障害：エージェントは確認できる結果を返さずに終了したため、タスクは引き継がれず、列も変わっていません。作業ツリーに残った変更は保持され、次の開発開始時に WIP コミットとして保存されます。このタスクにコメントなどの変更があるまで割り当てを停止します。",
+		dispatchUndelivered:     "エージェントは完了を報告しましたが、デスクトップは引き継ぎを確認できませんでした。コードタスクに新しいコミットがない、作業ツリーが変わった、またはタスク項目が未チェックのままです。タスクは進行中のままです。仕上げてから再度引き継いでください。",
+		dispatchHandoffRejected: "デスクトップは引き継ぎを拒否しました：%s。成果は保存され、証拠を補うか修正するまでタスクは進行中です。",
+		dispatchCommit:          "コミット：`%s`。", dispatchTaskItems: "タスク項目",
 		dispatchSuperseded: "エージェントの実行中にタスクが変更されたため、今回の結果は引き継ぎませんでした。完了済みの変更はタスクのワークツリーに残り、最新の内容で再実行されます。",
 
 		dispatchMerged:        "Slate デスクトップが、レビュー済みのコミットをプロジェクトの現在のブランチに統合しました。",

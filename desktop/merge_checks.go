@@ -16,6 +16,9 @@ import (
 // 候选检查仅随本次集成命令传递，不能通过 MCP 参数指定。
 type candidateCheckKey struct{}
 
+// Legacy approval recovery may consume only an already published receipt.
+type publishedReceiptOnlyKey struct{}
+
 // checkedApply 在发布前验证隔离快照，并在最后一次审批复核时检查策略是否改变。
 func (d *dispatchRun) checkedApply(ctx context.Context, project string, card *kanban.CardDetail, in mcpapi.MergeRequest, recheck func() error) ([]byte, error) {
 	if len(kanban.DecisionHistory(card.Comments)) > 0 {
@@ -62,7 +65,11 @@ func (d *dispatchRun) checkedApply(ctx context.Context, project string, card *ka
 		}
 		return recheck()
 	}
-	return runIntegrateChecked(run, project, card, in.Approval, check, "apply", "--base", in.Base, "--reviewed-head", in.Head)
+	args := []string{"apply", "--base", in.Base, "--reviewed-head", in.Head}
+	if recoverOnly, _ := ctx.Value(publishedReceiptOnlyKey{}).(bool); recoverOnly {
+		args = append(args, "--recover-only")
+	}
+	return runIntegrateChecked(run, project, card, in.Approval, check, args...)
 }
 
 // localProof 绑定已通过的脚本配置、批准评论和任务版本，防止伪造短哈希直接交付。

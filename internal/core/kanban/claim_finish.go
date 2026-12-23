@@ -75,12 +75,18 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 	if in.Replies != nil && !checkReplies {
 		return invalidf("仅研发交审时可提交返工回应")
 	}
-	if in.HumanDigest != "" || actor.IsAgent() || from.ID != to.ID {
+	if in.Description != nil && (!checkReplies || !developmentToReview(from, to)) {
+		return invalidf("仅研发交审时可同时更新任务项")
+	}
+	if in.HumanDigest != "" || in.DispatchFeedbackDigest != "" || actor.IsAgent() || from.ID != to.ID {
 		comments, err := u.comment.ListByCard(ctx, card.ID)
 		if err != nil {
 			return err
 		}
 		if in.HumanDigest != "" && HumanDigest(comments) != in.HumanDigest {
+			return ErrCardVersionConflict
+		}
+		if in.DispatchFeedbackDigest != "" && DispatchFeedbackDigest(comments, actor.Name) != in.DispatchFeedbackDigest {
 			return ErrCardVersionConflict
 		}
 		if from.ID != to.ID {
@@ -233,10 +239,10 @@ func (u *unit) finishTarget(ctx context.Context, card *Card, columnID int64) (fr
 	return from, to, nil
 }
 
-// recordLinks 把交接时给出的分支和链接写到任务上，并按字段追加 card.updated 事件。
+// recordLinks 把交接时给出的分支、链接和任务项写到任务上，并按字段追加 card.updated 事件。
 // 这里只改内存里的任务，随后的 handOver 会统一保存并涨一次版本号。
 func (u *unit) recordLinks(ctx context.Context, actor Actor, card *Card, in FinishCardInput) error {
-	var patch UpdateCardInput
+	patch := UpdateCardInput{Description: in.Description}
 	if in.Branch != "" {
 		patch.Branch = &in.Branch
 	}
@@ -248,7 +254,7 @@ func (u *unit) recordLinks(ctx context.Context, actor Actor, card *Card, in Fini
 	if err != nil || len(changed) == 0 {
 		return err
 	}
-	return u.emitCardUpdates(ctx, actor, card, changed, 0, &before)
+	return u.finishCardUpdate(ctx, actor, card, changed, &before)
 }
 
 // handOver 把任务放到目标列的指定位置（默认列尾，in.Top 为真时列头）并清除领取。换了列时 card.moved 已经表达了"领取结束"，

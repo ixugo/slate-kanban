@@ -156,6 +156,21 @@ func (c *Card) dropScopeLink(id int64) bool {
 	return false
 }
 
+// ValidateDeliveryScopeCoverage is the desktop receipt's read-only shape
+// check. The authoritative setScope transaction still verifies board links.
+func ValidateDeliveryScopeCoverage(scope *DeliveryScope) error {
+	if scope == nil {
+		return nil
+	}
+	if scope.RelatedIDs != nil {
+		return invalidf("自动关联由调度器维护")
+	}
+	if len(scope.FollowUpOf)+len(scope.RegressionOf)+len(scope.Verifies) > maxScopeLinks {
+		return invalidf("请核对关联任务，最多 %d 张", maxScopeLinks)
+	}
+	return scope.checkCoverage()
+}
+
 // SplitDeliveryScope 线性扫描宿主的交付摘要，只读取围栏外最后一行，不把正文示例写入卡片。
 func SplitDeliveryScope(summary string) (string, *DeliveryScope, error) {
 	const marker = "Slate scope:"

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // 限制一次提交的条目数和单条长度，避免挤占评论正文和扩展字段。
@@ -27,8 +28,42 @@ type ReworkItem struct {
 var (
 	reworkID       = regexp.MustCompile(`^R[1-9][0-9]{0,7}-[0-9]{2,8}$`)
 	suspectBlocker = regexp.MustCompile(`(?m)^[ \t]*[-*+] \[ \][ \t]+(R[0-9][^ \t\r\n]*)[ \t]*阻塞([^\r\n]*)`)
-	replyLine      = regexp.MustCompile(`(?m)^[ \t]*[-*+] \[[xX]\][ \t]+(R[1-9][0-9]*-[0-9]{2,})[ \t]+([^\r\n]+)`)
+	replyLine      = regexp.MustCompile(`(?m)^[ \t]*[-*+] \[[xX]\][ \t]+(R[1-9][0-9]*-[0-9]{2,})([ \t]+|[:：][ \t]*|[（(])([^\r\n]*)`)
 )
+
+// Strip only syntactically recognized leading comment citations, never an
+// arbitrary parenthesized assertion. Delimiter choice is presentation, not
+// fresh evidence.
+var leadingReplyReference = regexp.MustCompile(`(?i)^(?:\([ \t]*(?:评论[ \t]*ID|comment[ \t]+ID)[ \t]+[0-9]+[ \t]*\)|（[ \t]*(?:评论[ \t]*ID|comment[ \t]+ID)[ \t]+[0-9]+[ \t]*）)`)
+
+func canonicalReplyEvidence(text string) string {
+	text = strings.TrimLeftFunc(text, func(r rune) bool {
+		return unicode.IsSpace(r) || r == ':' || r == '：'
+	})
+	for {
+		match := leadingReplyReference.FindStringIndex(text)
+		if match == nil {
+			break
+		}
+		text = strings.TrimLeftFunc(text[match[1]:], func(r rune) bool {
+			return unicode.IsSpace(r) || r == ':' || r == '：'
+		})
+	}
+	text = strings.Join(strings.Fields(text), " ")
+	if !strings.ContainsFunc(text, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) {
+		return ""
+	}
+	return text
+}
+
+// localizedReplyText keeps an attached comment reference as part of the
+// evidence, while treating ordinary whitespace and colons as delimiters.
+func localizedReplyText(match []string) string {
+	if match[2] == "（" || match[2] == "(" {
+		return match[2] + match[3]
+	}
+	return match[3]
+}
 
 // reworkMeta 用问题编号和证据摘要保留交接依据，完整文字只在正文显示一次。
 type reworkMeta struct {
@@ -56,13 +91,25 @@ func readRework(comments []*Comment) (map[string]bool, map[string]bool, error) {
 		switch meta.State {
 		case "accepted":
 			clear(pending)
-			if meta.Items == nil {
-				for _, reply := range replyLine.FindAllStringSubmatch(reworkText(c.Body), -1) {
-					used[evidenceKey(reply[2])] = true
-				}
-			}
 			for _, hash := range meta.Items {
 				used[hash] = true
+			}
+			// Historical hashes used the exact old delimiters/citations. Retain
+			// those hashes and reconstruct canonical evidence only for actual
+			// accepted lines bound to the stored ID and evidence hash.
+			for _, reply := range replyLine.FindAllStringSubmatch(reworkText(c.Body), -1) {
+				raw := localizedReplyText(reply)
+				canonical := canonicalReplyEvidence(raw)
+				if meta.Items != nil {
+					stored, ok := meta.Items[reply[1]]
+					if !ok || (stored != evidenceKey(raw) && stored != evidenceKey(canonical)) {
+						continue
+					}
+				}
+				used[evidenceKey(raw)] = true
+				if canonical != "" {
+					used[evidenceKey(canonical)] = true
+				}
 			}
 		case "blocked":
 			if meta.Items == nil {
@@ -78,6 +125,14 @@ func readRework(comments []*Comment) (map[string]bool, map[string]bool, error) {
 		}
 	}
 	return pending, used, nil
+}
+
+// ValidateDevelopmentReworkReplies is a read-only preflight for a desktop
+// host's ready result. FinishCard still repeats this validation atomically
+// using the current comments; this preflight never writes a comment.
+func ValidateDevelopmentReworkReplies(comments []*Comment, summary string, replies []ReworkItem) error {
+	_, _, err := checkRework(comments, summary, "", replies)
+	return err
 }
 
 // checkRework 对照已存的编号逐项验收，拒绝漏答、换号照抄和无关的结构化回应。
@@ -98,7 +153,7 @@ func checkRework(comments []*Comment, summary, ext string, replies []ReworkItem)
 	}
 	if replies == nil {
 		for _, m := range matches {
-			replies = append(replies, ReworkItem{m[1], m[2]})
+			replies = append(replies, ReworkItem{m[1], localizedReplyText(m)})
 		}
 	} else {
 		summary, err = renderRework(summary, replies, "- [x] ", " ")
@@ -108,8 +163,9 @@ func checkRework(comments []*Comment, summary, ext string, replies []ReworkItem)
 	}
 	items := map[string]string{}
 	for _, r := range replies {
-		hash := evidenceKey(r.Text)
-		if !pending[r.ID] || strings.TrimSpace(r.Text) == "" || strings.TrimSpace(r.Text) == "处理结果和新证据" || used[hash] {
+		evidence := canonicalReplyEvidence(r.Text)
+		hash := evidenceKey(evidence)
+		if !pending[r.ID] || evidence == "" || evidence == "处理结果和新证据" || used[hash] || used[evidenceKey(r.Text)] {
 			return "", "", invalidf("请核对返工编号和新证据，回应无效或重复：%s", r.ID)
 		}
 		delete(pending, r.ID)

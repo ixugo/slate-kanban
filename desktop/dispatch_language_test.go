@@ -57,7 +57,7 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 				}
 				for _, want := range []string{
 					"Use " + tt.language + ` for all human-facing text in "summary" and "items"`,
-					`Return only a final JSON object with string properties "outcome", "summary" and "items".`,
+					`Return only a final JSON object. Its "outcome", "summary" and "items" properties are strings; follow the role-specific schema below.`,
 					"Outcome must be " + outcomes[calls] + ".",
 					"Keep JSON field names and outcome values unchanged.",
 				} {
@@ -90,7 +90,7 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 			if want := tt.summary + "\n\n" + fmt.Sprintf(tt.commitFormat, head[:6]); lastDesktopComment(got) != want {
 				t.Errorf("handoff comment = %q, want %q", lastDesktopComment(got), want)
 			}
-			if want := description + "\n\n## " + tt.heading + "\n\n" + items; got.Description != want {
+			if want := description + "\n\n<!-- slate-delivered-task-items:start -->\n## " + tt.heading + "\n\n" + items + "\n<!-- slate-delivered-task-items:end -->"; got.Description != want {
 				t.Errorf("description = %q, want %q", got.Description, want)
 			}
 			if got.ColumnID != flow.review || len(got.Comments) < 3 || got.Comments[0].Body != historicalComment {
