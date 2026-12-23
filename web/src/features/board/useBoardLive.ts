@@ -74,7 +74,7 @@ export function useBoardLive({ boardId, onGone }: LiveOptions): LiveHandle {
     // 合并刷新：一小段时间内的多条事件只刷新一次；看板本身变了（改名、删除）列表页也要刷新
     let refreshReviews = false
     const refresh = (type: string) => {
-      if (type.startsWith('column.') || /^card\.(created|updated|moved|archived|restored|deleted|finished)$/.test(type)) refreshReviews = true
+      if (!type || type.startsWith('column.') || /^card\.(created|updated|moved|archived|restored|deleted|finished)$/.test(type)) refreshReviews = true
       if (type.startsWith('board.')) void queryClient.invalidateQueries({ queryKey: queryKeys.boards })
       if (refreshTimer) return
       refreshTimer = setTimeout(() => {
@@ -118,6 +118,7 @@ export function useBoardLive({ boardId, onGone }: LiveOptions): LiveHandle {
     // 续传位置失效：关掉旧连接，刷新后重新连（新连接从最新位置开始）
     source.addEventListener('reset', () => {
       source.close()
+      void queryClient.invalidateQueries({ queryKey: queryKeys.boards })
       flush()
       setEpoch((n) => n + 1)
     })

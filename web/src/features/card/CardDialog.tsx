@@ -246,6 +246,7 @@ function CardDialogStack({
         toastError(error)
       } finally {
         void queryClient.invalidateQueries({ queryKey: queryKeys.card(cardId) })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.boards })
         await queryClient.invalidateQueries({ queryKey: queryKeys.board(boardId) })
       }
     })

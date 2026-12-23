@@ -75,6 +75,17 @@ afterEach(() => {
 })
 
 describe('useBoardLive', () => {
+  it.each(['card.archived', 'card.restored', 'ready'])('%s 同步刷新待审核角标和列表', type => {
+    const { invalidate } = setup(1)
+    act(() => {
+      if (type === 'ready') last().emit('ready', { latest: 6 })
+      else last().emit('board', { type })
+      vi.advanceTimersByTime(REFRESH_COALESCE_MS)
+    })
+    expect(invalidated(invalidate, queryKeys.boards)).toBe(true)
+    expect(invalidated(invalidate, queryKeys.board(1))).toBe(true)
+  })
+
   it('连接到这块看板的实时流，收到 ready 后状态变成已连接', () => {
     const { result } = setup(1)
     expect(last().url).toBe('/api/v1/boards/1/stream')

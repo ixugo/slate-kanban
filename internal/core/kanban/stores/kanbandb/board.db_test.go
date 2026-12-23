@@ -221,5 +221,18 @@ func TestReviewCount(t *testing.T) {
 		if err != nil || len(boards) != 1 || boards[0].ReviewCount != 4 {
 			t.Fatalf("review count: %+v %v", boards, err)
 		}
+		for _, step := range []struct {
+			at    *time.Time
+			count int
+		}{{&now, 3}, {nil, 4}} {
+			cards[2].ArchivedAt = step.at
+			if err := db.Card().Save(ctx, cards[2]); err != nil {
+				t.Fatal(err)
+			}
+			boards, err := db.Board().List(ctx)
+			if err != nil || len(boards) != 1 || boards[0].ReviewCount != step.count {
+				t.Fatalf("review count after archive transition: %+v %v", boards, err)
+			}
+		}
 	})
 }

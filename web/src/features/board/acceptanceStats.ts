@@ -9,7 +9,7 @@ export function summarize(cards: CardView[]) {
   }
   for (const card of cards) {
     const scope = card.delivery_scope
-    if (scope?.follow_up_of?.length || scope?.regression_of?.length || scope?.verifies?.length) {
+    if (scope?.related_ids?.length || scope?.follow_up_of?.length || scope?.regression_of?.length || scope?.verifies?.length) {
       stats.linked++
       if (card.done) stats.linkedDone++
       else stats.open.push(card)
@@ -17,7 +17,7 @@ export function summarize(cards: CardView[]) {
     if (!card.done) continue
     stats.delivered++
     if (card.delivery_approved) stats.approved++
-    else if (card.pending_acceptance) stats.pending++
+    else if (!card.archived_at && card.pending_acceptance) stats.pending++
     stats.kinds[scope?.kind ?? 'unknown']++
     if (scope?.unverified?.length) {
       stats.checks += scope.unverified.length

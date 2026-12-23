@@ -50,3 +50,10 @@ it('separates incomplete reporting from explicitly clear deliveries', () => {
   renderApp(<AcceptanceOverview cards={[makeCard({ id: 2, done: true, delivery_scope: { kind: 'full' } })]} open onOpenChange={vi.fn()} />)
   expect(screen.getByText(en.overview.clear)).toBeVisible()
 })
+
+it('excludes archived reviews without changing the delivery record', () => {
+  const pending = makeCard({ id: 8, done: true, pending_acceptance: true })
+  const archived = { ...pending, archived_at: '2026-12-15T00:00:00Z' }
+  expect(summarize([archived])).toMatchObject({ pending: 0, delivered: 1 })
+  expect(summarize([{ ...archived, archived_at: undefined }]).pending).toBe(1)
+})
