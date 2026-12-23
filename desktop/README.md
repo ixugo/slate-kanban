@@ -40,7 +40,7 @@ Go 读取登记的 project_path。可在用户评论、任务描述、列指令�
 - `make desktop/build` 构建本机程序到 `build/desktop/<系统>_<架构>/`。
 - `make desktop/asset/linux_arm64 TAG=v1.2.3` 打包单个平台。可将目标替换为 `linux_amd64`、`windows_amd64`、`darwin_amd64` 或 `darwin_arm64`。
 - 在 macOS 上运行 `make desktop/assets TAG=v1.2.3`，一次生成五个安装包与 SHA-256 清单，输出到 `dist/desktop/`。打包需要 Go、Node.js 和 Python 3.9+。macOS DMG 使用系统打包工具，Windows 和 Linux 可用 `UPX_BIN=` 跳过 UPX。
-- Windows 解压 ZIP 并启动 `slate_desktop.exe`，界面依赖系统 WebView2。Linux 解压 tar.gz 并运行 `./slate_desktop`，界面依赖 GTK4 和 WebKitGTK 6.0。macOS 打开 DMG，将 Slate 拖到「应用程序」。本地构建默认使用临时签名，可设置 `SLATE_DESKTOP_SIGN_IDENTITY` 选用已配置的签名身份。
+- Windows 解压 ZIP 并启动 `slate_desktop.exe`，界面依赖系统 WebView2。Linux 解压 tar.gz 并运行 `./slate_desktop`，界面依赖 GTK4 和 WebKitGTK 6.0。macOS 打开 DMG，将 Slate 拖到「应用程序」。本地构建默认使用临时签名；若本人在钥匙串中创建并明确授权固定代码签名证书，可将其 SHA-1 指纹（不含冒号）保存在 `~/.slate-kanban/signing/identity.sha1`，后续本机打包自动使用同一身份（本地签名不请求 Apple 时间戳）。显式 `SLATE_DESKTOP_SIGN_IDENTITY` 优先；Developer ID 默认启用 hardened runtime 及时间戳，自签名环境显式指定 `SLATE_DESKTOP_SIGN_MODE=local`。不能静默回退临时签名。对于仅由本机管理的专用签名钥匙串，配置目录中的 dedicated-identity.sha1 与签名指纹一致时使用 slate-local.keychain-db 和仅本人可读的 slate-local.keychain-pass 解锁专用钥匙串，不使用登录钥匙串；切勿将该目录上传或提交。自签名不等于 Apple 公证，仅适用信任该证书的本机；其他构建机或 CI 必须由用户安全配置同一私钥，绝不能提交私钥或密码到仓库。
 - 更新入口在「设置 → 关于」。Windows 和 Linux 校验安装包后替换程序并重启。macOS 校验后打开 DMG，退出 Slate 后在 Finder 中安装新版本。应用数据保存在配置目录。
 - Windows 图标和清单资源随源码提交。更新网页图标后运行 `go generate -tags slate_desktop,embed_web ./cmd/desktop` 重新生成 Windows 资源。
 

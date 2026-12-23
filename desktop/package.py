@@ -53,6 +53,75 @@ def build(target, binary, version, host="wails"):
     )
 
 
+def mac_signing(env=None, home=None):
+    """Select explicit distribution signing or the owner's persistent local identity."""
+    env = os.environ if env is None else env
+    home = Path.home() if home is None else home
+    identity = env.get("SLATE_DESKTOP_SIGN_IDENTITY", "").strip()
+    mode = env.get("SLATE_DESKTOP_SIGN_MODE", "").strip()
+    if not identity:
+        local_file = home / ".slate-kanban/signing/identity.sha1"
+        if local_file.exists():
+            identity = local_file.read_text().strip()
+            if not re.fullmatch(r"[0-9A-Fa-f]{40}", identity):
+                raise ValueError("Invalid Slate local signing certificate fingerprint")
+            mode = mode or "local"
+        else:
+            identity = "-"
+    if identity == "-":
+        if mode:
+            raise ValueError("A signing mode requires a real signing identity")
+        return identity, []
+    if mode in ("", "developer-id"):
+        return identity, ["--options", "runtime", "--timestamp"]
+    if mode == "local":
+        options = ["--timestamp=none"]
+        signing_dir = home / ".slate-kanban/signing"
+        dedicated = signing_dir / "dedicated-identity.sha1"
+        if dedicated.exists() and dedicated.read_text().strip().lower() == identity.lower():
+            keychain = signing_dir / "slate-local.keychain-db"
+            if not keychain.is_file():
+                raise ValueError("Slate dedicated signing keychain is missing")
+            options += ["--keychain", str(keychain)]
+        return identity, options
+    raise ValueError("Unknown SLATE_DESKTOP_SIGN_MODE: " + mode)
+
+
+def unlock_dedicated_signing_keychain(options):
+    if "--keychain" not in options:
+        return
+    keychain = Path(options[options.index("--keychain") + 1])
+    password = keychain.with_name("slate-local.keychain-pass")
+    if password.is_symlink() or not password.is_file() or password.stat().st_mode & 0o077:
+        raise ValueError("Slate dedicated keychain password file must be a private regular file")
+    # Do not use the login keychain or pass a secret in subprocess argv/tracebacks.
+    unlock_keychain(keychain, password.read_bytes().strip())
+
+
+def unlock_keychain(keychain, password):
+    import ctypes
+    security = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")
+    foundation = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    security.SecKeychainOpen.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
+    security.SecKeychainOpen.restype = ctypes.c_int32
+    security.SecKeychainUnlock.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_ubyte]
+    security.SecKeychainUnlock.restype = ctypes.c_int32
+    foundation.CFRelease.argtypes = [ctypes.c_void_p]
+    foundation.CFRelease.restype = None
+    ref = ctypes.c_void_p()
+    status = security.SecKeychainOpen(os.fsencode(keychain), ctypes.byref(ref))
+    if status:
+        raise RuntimeError(f"Slate dedicated keychain could not be opened (OSStatus {status})")
+    buf = ctypes.create_string_buffer(password)
+    try:
+        status = security.SecKeychainUnlock(ref, len(password), ctypes.cast(buf, ctypes.c_void_p), 1)
+        if status:
+            raise RuntimeError(f"Slate dedicated keychain unlock failed (OSStatus {status})")
+    finally:
+        ctypes.memset(ctypes.addressof(buf), 0, len(buf))
+        foundation.CFRelease(ref)
+
+
 def mac_app(binary, stage, version):
     volume = stage / "volume"
     app = volume / "Slate.app"
@@ -85,8 +154,8 @@ def mac_app(binary, stage, version):
             run("sips", "-z", str(pixels), str(pixels), ICON, "--out",
                 iconset / f"icon_{size}x{size}{suffix}.png", stdout=subprocess.DEVNULL)
     run("iconutil", "--convert", "icns", "--output", resources / "Slate.icns", iconset)
-    identity = os.environ.get("SLATE_DESKTOP_SIGN_IDENTITY", "-")
-    sign_options = ["--options", "runtime", "--timestamp"] if identity != "-" else []
+    identity, sign_options = mac_signing()
+    unlock_dedicated_signing_keychain(sign_options)
     run("codesign", "--force", "--sign", identity, *sign_options, app)
     run("codesign", "--verify", "--strict", app)
     (volume / "Applications").symlink_to("/Applications")
