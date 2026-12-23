@@ -9,6 +9,7 @@ export type UsageTotals = Record<UsageField, number | null> & {
   known_runs: number
   reported?: Partial<Record<UsageField, number>>
   sources?: Record<string, number>
+  cache_eligible_runs?: number
   cache_eligible_input_tokens?: number | null
   cache_eligible_read_tokens?: number | null
 }
@@ -49,6 +50,11 @@ export function tokenTotal(usage: UsageTotals) {
 }
 export function totalPartial(usage: UsageTotals) {
   return usage.input_tokens == null || usage.output_tokens == null || partial(usage, 'input_tokens') || partial(usage, 'output_tokens')
+}
+export function nonHitInput(usage: UsageTotals) {
+  const input = usage.cache_eligible_input_tokens
+  const read = usage.cache_eligible_read_tokens
+  return input != null && read != null && read >= 0 && read <= input ? input - read : null
 }
 export function cacheRate(usage: UsageTotals) {
   const input = usage.cache_eligible_input_tokens

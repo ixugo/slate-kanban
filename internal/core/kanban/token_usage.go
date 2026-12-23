@@ -23,7 +23,7 @@ type TokenUsage struct {
 	OtherToolCalls      *int64 `json:"other_tool_calls"`
 	ToolInputBytes      *int64 `json:"tool_input_bytes"`
 	ToolOutputBytes     *int64 `json:"tool_output_bytes"`
-	Source              string `json:"source,omitempty" gorm:"size:64"`
+	Source              string `json:"source,omitempty" gorm:"size:64;not null;default:''"`
 }
 
 // TokenUsageRun is one native CLI invocation, including retries. UUIDs are
@@ -35,7 +35,7 @@ type TokenUsageRun struct {
 	CardID     int64     `gorm:"not null;index:idx_usage_card_time,priority:1"`
 	Phase      string    `gorm:"size:32;not null"`
 	Host       string    `gorm:"size:32;not null"`
-	Model      string    `gorm:"size:256"`
+	Model      string    `gorm:"size:256;not null;default:''"`
 	StartedAt  time.Time `gorm:"not null;index;index:idx_usage_board_time,priority:2;index:idx_usage_card_time,priority:2"`
 	Revision   int64     `gorm:"not null"`
 	TokenUsage `gorm:"embedded"`
@@ -72,6 +72,7 @@ type UsageTotals struct {
 	KnownRuns                int64            `json:"known_runs"`
 	Reported                 map[string]int64 `json:"reported"`
 	Sources                  map[string]int64 `json:"sources"`
+	CacheEligibleRuns        int64            `json:"cache_eligible_runs"`
 	CacheEligibleInputTokens *int64           `json:"cache_eligible_input_tokens"`
 	CacheEligibleReadTokens  *int64           `json:"cache_eligible_read_tokens"`
 }
@@ -145,6 +146,7 @@ func (t *UsageTotals) add(u TokenUsage) {
 		}
 	}
 	if u.InputTokens != nil && u.CacheReadTokens != nil && *u.CacheReadTokens >= 0 && *u.CacheReadTokens <= *u.InputTokens {
+		t.CacheEligibleRuns++
 		addKnown(&t.CacheEligibleInputTokens, u.InputTokens)
 		addKnown(&t.CacheEligibleReadTokens, u.CacheReadTokens)
 	}

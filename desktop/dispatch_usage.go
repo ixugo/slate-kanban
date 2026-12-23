@@ -286,6 +286,12 @@ func (c *dispatchUsageCollector) codexEvent(e usageJSONObject) {
 		c.tool(item.str("id"), "command", item["command"], item["aggregated_output"])
 	case "mcp_tool_call":
 		c.tool(item.str("id"), "mcp", item["arguments"], item["result"])
+	case "file_change":
+		// Changes are metadata, not the original apply_patch input/output.
+		c.tool(item.str("id"), "other", nil, nil)
+	case "tool_call":
+		// Codex generic calls expose a tool name, never the raw payload.
+		c.tool(item.str("id"), classifyUsageTool(item.str("tool")), nil, nil)
 	case "web_search", "dynamic_tool_call", "collab_tool_call":
 		c.tool(item.str("id"), "other", item["arguments"], item["result"])
 	}

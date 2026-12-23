@@ -47,7 +47,7 @@ func TestTokenUsageRESTSummary(t *testing.T) {
 		return decode[kanban.TokenUsageSummary](t, s.human(t, http.MethodGet, path, nil))
 	}
 	got := read("/usage?all=1&to=2026-01-11")
-	if got.Total.Runs != 4 || got.Total.KnownRuns != 3 || *got.Total.InputTokens != 140 || *got.Total.OutputTokens != 32 || *got.Total.CacheReadTokens != 50 || *got.Total.CacheWriteTokens != 10 || *got.Total.ReasoningTokens != 10 || *got.Total.CacheEligibleInputTokens != 140 || got.Total.Reported["reasoning_tokens"] != 1 || len(got.Days) != 2 || got.Days[0].Day != "2026-01-10" || got.Days[0].Usage.Runs != 1 || got.Days[1].Usage.Runs != 3 || len(got.Groups) != 4 {
+	if got.Total.Runs != 4 || got.Total.KnownRuns != 3 || *got.Total.InputTokens != 140 || *got.Total.OutputTokens != 32 || *got.Total.CacheReadTokens != 50 || *got.Total.CacheWriteTokens != 10 || *got.Total.ReasoningTokens != 10 || *got.Total.CacheEligibleInputTokens != 140 || got.Total.CacheEligibleRuns != 3 || got.Total.Reported["reasoning_tokens"] != 1 || len(got.Days) != 2 || got.Days[0].Day != "2026-01-10" || got.Days[0].Usage.Runs != 1 || got.Days[1].Usage.Runs != 3 || len(got.Groups) != 4 {
 		t.Fatalf("bad summary: %+v / %+v / %+v", got.Total, got.Days, got.Groups)
 	}
 	card := read("/usage?card_id=" + id(c1.ID) + "&to=2026-01-11")

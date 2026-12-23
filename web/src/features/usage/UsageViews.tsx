@@ -1,6 +1,6 @@
 import { useTranslation } from '@/i18n/react'
 import type { TFunction } from '@/i18n/types'
-import { cacheRate, partial, tokenTotal, totalPartial, type UsageField, type UsageSummary, type UsageTotals } from './usageApi'
+import { cacheRate, nonHitInput, partial, tokenTotal, totalPartial, type UsageField, type UsageSummary, type UsageTotals } from './usageApi'
 
 const labels = {
   input_tokens: 'usage.input', uncached_input_tokens: 'usage.uncachedInput', output_tokens: 'usage.output', cache_read_tokens: 'usage.cacheRead',
@@ -39,6 +39,7 @@ export function UsageMetrics({ usage, compact = false }: { usage: UsageTotals; c
     </dl>
     <p className="text-xs text-muted-foreground">{t('usage.coverage', { known: usage.known_runs, runs: usage.runs })} · {t('usage.cacheRateHint')}</p>
     <dl className={`grid grid-cols-2 gap-x-4 gap-y-2 rounded-xl border px-3 py-3 text-ui ${compact ? '' : 'sm:grid-cols-3'}`}>
+      <div className="min-w-0"><dt className="text-xs text-muted-foreground">{t('usage.nonHitInput')}</dt><dd className="mt-0.5 font-medium"><UsageNumber value={nonHitInput(usage)} incomplete={(usage.cache_eligible_runs ?? 0) < usage.runs} /></dd></div>
       {(['uncached_input_tokens', 'cache_read_tokens', 'cache_write_tokens', 'reasoning_tokens', 'tool_calls', 'mcp_calls', 'command_calls', 'other_tool_calls', 'tool_input_bytes', 'tool_output_bytes'] as const).map(field => <div key={field} className="min-w-0"><dt className="text-xs text-muted-foreground">{t(labels[field])}</dt><dd className="mt-0.5 font-medium"><FieldValue usage={usage} field={field} /></dd></div>)}
     </dl>
     <p className="text-xs leading-relaxed text-muted-foreground">{t('usage.accountingHint')}</p>

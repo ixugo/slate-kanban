@@ -243,3 +243,25 @@ func TestUsageOversizeCannotClaimNoTools(t *testing.T) {
 		t.Fatalf("oversized line must not claim exact tool count: %+v", got)
 	}
 }
+
+func TestCodexUsageCountsFileChangesAndGenericToolsOnce(t *testing.T) {
+	c := newDispatchUsageCollector("codex", nil)
+	usageFeed(t, c,
+		`{"type":"item.started","item":{"type":"file_change","id":"patch","changes":[{"path":"src/file","kind":"update"}]}}`,
+		`{"type":"item.completed","item":{"type":"file_change","id":"patch","changes":[{"path":"src/file","kind":"update"}]}}`,
+		`{"type":"item.started","item":{"type":"tool_call","id":"file-read","tool":"read_file"}}`,
+		`{"type":"item.completed","item":{"type":"tool_call","id":"file-read","tool":"read_file"}}`,
+		`{"type":"item.started","item":{"type":"tool_call","id":"exec","tool":"exec_command"}}`,
+		`{"type":"item.completed","item":{"type":"tool_call","id":"exec","tool":"exec_command"}}`,
+		`{"type":"item.completed","item":{"type":"tool_call","id":"mcp","tool":"mcp__slate__get_card"}}`,
+		`{"type":"item.completed","item":{"type":"function_call_output","id":"output","call_id":"file-read","output":"contents"}}`,
+		`{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":4}}`)
+	got := c.Finish()
+	usageWant(t, got.ToolCalls, 4)
+	usageWant(t, got.CommandCalls, 1)
+	usageWant(t, got.MCPCalls, 1)
+	usageWant(t, got.OtherToolCalls, 2)
+	if got.ToolInputBytes != nil || got.ToolOutputBytes != nil {
+		t.Fatal("file change/MCP incomplete parameters are unknown")
+	}
+}

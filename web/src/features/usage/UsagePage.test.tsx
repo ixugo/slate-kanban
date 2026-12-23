@@ -7,14 +7,14 @@ import { makeBoard } from '@/test/factories'
 import { en } from '@/i18n/locales/en'
 import { CardUsage } from './CardUsage'
 import UsagePage from './UsagePage'
-import { cacheRate, partial, tokenTotal, totalPartial, type UsageSummary, type UsageTotals } from './usageApi'
+import { cacheRate, nonHitInput, partial, tokenTotal, totalPartial, type UsageSummary, type UsageTotals } from './usageApi'
 
 const totals: UsageTotals = {
   runs: 3, known_runs: 2,
   input_tokens: 1300, uncached_input_tokens: 800, output_tokens: 100, reasoning_tokens: 40, cache_read_tokens: 500, cache_write_tokens: null,
   tool_calls: 0, mcp_calls: 0, command_calls: 0, other_tool_calls: 0, tool_input_bytes: 0, tool_output_bytes: 0,
   reported: { input_tokens: 2, output_tokens: 2, cache_read_tokens: 1, reasoning_tokens: 1, tool_calls: 3 },
-  cache_eligible_input_tokens: 1000, cache_eligible_read_tokens: 500,
+  cache_eligible_runs: 1, cache_eligible_input_tokens: 1000, cache_eligible_read_tokens: 500,
   sources: { 'claude.result_top_level': 1, 'pi.message_end_observed': 1, unknown: 1 },
 }
 const summary: UsageSummary = {
@@ -28,6 +28,9 @@ describe('usage accounting', () => {
     expect(tokenTotal(totals)).toBe(1400)
     expect(totalPartial(totals)).toBe(true)
     expect(cacheRate(totals)).toBe(.5)
+    expect(nonHitInput(totals)).toBe(500)
+    expect(nonHitInput({ ...totals, cache_eligible_read_tokens: null })).toBeNull()
+    expect(nonHitInput({ ...totals, cache_eligible_read_tokens: 1000 })).toBe(0)
     expect(partial(totals, 'tool_calls')).toBe(false) // observed zero is real zero
     expect(cacheRate({ ...totals, cache_eligible_input_tokens: null })).toBeNull()
     expect(cacheRate({ ...totals, cache_eligible_read_tokens: 0 })).toBe(0)
@@ -44,6 +47,7 @@ describe('usage accounting', () => {
     expect(screen.getAllByText('1,400', { exact: false }).length).toBeGreaterThan(0)
     expect(screen.getAllByText(en.usage.unknown).length).toBeGreaterThan(0)
     expect(screen.getAllByText(en.usage.partial).length).toBeGreaterThan(0)
+    expect(screen.getByText(en.usage.nonHitInput)).toBeInTheDocument()
     expect(screen.getByText('2026-12-23', {selector:'th'})).toBeInTheDocument()
     expect(screen.getByText('claude.result_top_level')).toBeInTheDocument()
     expect(screen.getByText('Asia/Shanghai', {exact:false})).toBeInTheDocument()

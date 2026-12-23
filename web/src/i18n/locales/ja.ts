@@ -3,9 +3,10 @@ import type { Messages } from './en'
 
 export const ja: Messages = {
   usage: {
-    uncachedInput: "非キャッシュ入力トークン",
+    uncachedInput: "提供元の非キャッシュ入力トークン",
+    nonHitInput: "キャッシュ未命中入力（書込込み）",
     sources: "使用量の報告元",
-    sourceHint: "Claude の result は主エージェントのみを対象とし、内部サブエージェントを含みません。Claude assistant と Pi message の観測値は不完全な場合があります。unknown は有効な使用量報告がないことを示します。非公開の使用量は確認できません。",
+    sourceHint: "Claude の result は主エージェントのみを対象とし、内部サブエージェントを含みません。Claude assistant と Pi message の観測値は不完全な場合があります。unknown は有効な使用量報告がないことを示します。非公開の使用量は確認できません。 Slate の自動スケジューラで起動した CLI のみ計測し、手動 Agent、外部 MCP セッション、旧履歴の使用量は不明です。",
     title: "トークン使用量",
     subtitle: "Slate がディスパッチしたエージェントの報告使用量です。プロジェクトや日付で絞り込めます。",
     total: "報告トークン合計",
@@ -27,7 +28,7 @@ export const ja: Messages = {
     partialHint: "報告された値のみの合計。一部の実行ではこの値が報告されていません。",
     coverage: "トークン報告範囲：{{known}} / {{runs}} 回",
     accountingHint: "入力には報告済みのキャッシュ及び非キャッシュ内訳を含みます。推論は出力に含まれる場合があり重複加算しません。ツールのトークン内訳は不明です。呼び出し数とシリアライズされた入出力バイト数は観測値であり、トークン推定値、ネットワーク転送量、課金バイト数ではありません。未報告はゼロではありません。",
-    breakdown: "段階・プロバイダー別",
+    breakdown: "段階・CLI ホスト別",
     auxiliary: "補助",
     stageModel: "段階 / CLI ホスト / 設定モデル",
     daily: "日別使用量",

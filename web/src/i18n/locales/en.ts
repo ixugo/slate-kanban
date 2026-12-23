@@ -6,9 +6,10 @@ type Widen<T> = { [K in keyof T]: T[K] extends string ? string : Widen<T[K]> }
 
 export const en = {
   usage: {
-    uncachedInput: "Uncached input tokens",
+    uncachedInput: "Provider-reported uncached input tokens",
+    nonHitInput: "Cache-miss input (including writes)",
     sources: "Usage report sources",
-    sourceHint: "Claude result only covers top-level usage, not internal subagents. Claude assistant and Pi message observations may be incomplete. Unknown means no valid usage report. Hidden provider usage cannot be verified.",
+    sourceHint: "Claude result only covers top-level usage, not internal subagents. Claude assistant and Pi message observations may be incomplete. Unknown means no valid usage report. Hidden provider usage cannot be verified. Only CLIs launched by the Slate automatic scheduler are measured; manually launched agents, external MCP sessions and older history are unknown.",
     title: "Token usage",
     subtitle: "Reported usage from Slate-dispatched Agent runs. Filter by project and date.",
     total: "Reported tokens",
@@ -30,7 +31,7 @@ export const en = {
     partialHint: "Sum of reported fields; some runs did not report this value.",
     coverage: "Token reporting: {{known}} / {{runs}} runs",
     accountingHint: "Input includes its reported cache and uncached components; reasoning may be included in output. Do not add these again. Tool token attribution is unavailable. Calls and serialized input/output byte counts are observations, not token estimates, network traffic, or billing bytes. Missing reports are not zero.",
-    breakdown: "By phase and provider",
+    breakdown: "By phase and CLI host",
     auxiliary: "Auxiliary",
     stageModel: "Phase / CLI host / configured model",
     daily: "Daily usage",
