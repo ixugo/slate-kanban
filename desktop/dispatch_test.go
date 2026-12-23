@@ -2002,6 +2002,27 @@ func TestDispatchValidationPlan(t *testing.T) {
 
 // 提示词要把结果怎么回到看板讲清楚：摘要会被桌面端发成评论、不改仓库的任务回 reported、
 // 实时信息自己用命令取、评审遇到无改动交接时去卡片上核对。
+func TestDispatchPromptIdentifiesMainWorkspaceForMissingLocalConfig(t *testing.T) {
+	card := &kanban.CardDetail{CardView: &kanban.CardView{Card: &kanban.Card{Key: "DISP-1", Title: "Verify UI"}}}
+	project := filepath.Join(t.TempDir(), "main workspace")
+	for _, review := range []bool{false, true} {
+		prompt := dispatchPrompt(dispatchJob{project: project, review: review}, card, "", "English")
+		for _, want := range []string{
+			fmt.Sprintf("Main project workspace: %q.", project),
+			"Never modify the main project workspace",
+			"copy only the required missing file",
+			"git check-ignore",
+			"Do not overwrite existing files",
+			"Do not commit or disclose credentials",
+			"Review: remove only local files you copied",
+		} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("review=%v: prompt missing %q", review, want)
+			}
+		}
+	}
+}
+
 // TestDispatchPromptExplainsHowResultsReachTheBoard 核对各阶段提示，确保交付和审查都要求实际运行截图。
 func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 	engineer := kanban.Engineer{Name: "Atlas", Prompt: "Be careful."}
