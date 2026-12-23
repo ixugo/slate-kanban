@@ -322,6 +322,17 @@ test('native chat persists a conversation and resumes the same thread after relo
   await page.reload()
   await expect(toolOutput).toHaveCount(1)
   await expect(toolOutput.locator('pre')).toBeHidden()
+  await prompt.fill('Fixture steer')
+  await send.click()
+  await expect(page.getByText('Waiting for direction')).toBeVisible()
+  await prompt.fill('first guidance')
+  await page.getByRole('button',{name:en.chat.steer,exact:true}).click()
+  await expect(page.getByText('First direction applied')).toBeVisible()
+  await prompt.fill('second guidance')
+  await prompt.press('Enter')
+  await expect(page.getByText('Both directions applied')).toBeVisible()
+  await expect(send).toBeVisible()
+  expect(new URL(page.url()).searchParams.get('session')).toBe(session)
 })
 
 test('first project chat creates in To do and returns to the live board', async ({page,request})=>{

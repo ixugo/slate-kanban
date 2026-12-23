@@ -196,7 +196,6 @@ export function ChatComposer(p: Props) {
           <Button type="button" variant="ghost" size="icon-sm" disabled={p.busy}
             aria-label={t('chat.removeFile', {name: file.name})} onClick={() => p.setFiles(p.files.filter((_, j) => j !== i))}><XIcon/></Button>
         </div>)}</div>
-      <p className="text-xs text-muted-foreground">{t('chat.fileHint')}</p>
     </div>}
     <div className="relative">
       {names.length > 0 && <div ref={mirror} aria-hidden className="pointer-events-none absolute inset-0 z-10 overflow-hidden px-2 pt-1.5 pb-2 text-base whitespace-pre-wrap text-transparent [overflow-wrap:break-word] md:text-ui">
@@ -211,12 +210,12 @@ export function ChatComposer(p: Props) {
           attach(event.clipboardData.files)
         }
       }} rows={2} className="max-h-48 min-h-14 resize-none border-0 bg-transparent px-2 pt-1.5 shadow-none focus-visible:ring-0"
-      placeholder={t('chat.prompt')} aria-label={t('chat.prompt')} value={p.prompt} disabled={p.busy}
+      placeholder={t(p.busy ? 'chat.steer' : 'chat.prompt')} aria-label={t('chat.prompt')} value={p.prompt}
       aria-controls={showSkills ? listId : undefined} aria-activedescendant={showSkills && matches.length && p.skills.length < 4 ? listId+'-'+activeIndex : undefined}
       onSelect={event => setCaret(event.currentTarget.selectionStart)}
       onChange={event => {
         const value = event.target.value
-        if (names.length) {
+        if (!p.busy && names.length) {
           const tokens = skillParts(value, names).filter((_, i) => i % 2)
           const selected = p.skills.filter(skill => tokens.includes('/' + skill.name))
           if (selected.length !== names.length) p.setSkills(selected)
@@ -344,8 +343,9 @@ export function ChatComposer(p: Props) {
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
-        {p.busy
-          ? <Button size="icon" variant="secondary" type="button" className="size-9 rounded-full" aria-label={t('chat.stop')} onClick={p.stop}><SquareIcon /></Button>
+        {p.busy && <Button size="icon" variant="secondary" type="button" className="size-9 rounded-full" aria-label={t('chat.stop')} onClick={p.stop}><SquareIcon /></Button>}
+        {p.busy ? <Button type="submit" size="sm" className="h-9 rounded-full bg-[#1677ff] text-white hover:bg-[#0067f5]"
+          disabled={!p.canSend || !p.prompt.trim()}>{t('chat.steer')}</Button>
           : <Button size="icon" type="submit" className="size-9 rounded-full bg-[#1677ff] text-white hover:bg-[#0067f5] disabled:bg-[#549bff] disabled:opacity-100"
             aria-label={t('chat.send')} disabled={!p.canSend || (!p.prompt.trim() && !p.files.length)}><ArrowUpIcon /></Button>}
       </div>

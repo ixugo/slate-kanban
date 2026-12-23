@@ -13,6 +13,12 @@ const root = process.env.SLATE_DESKTOP_E2E_ROOT
 // The native chat CLI omits the dispatch receipt flag.
 if (!args.includes('--output-last-message')) {
   const id=args.includes('resume') ? args.at(-2) : randomUUID()
+  if (prompt.startsWith('Fixture steer') && !prompt.includes('second guidance')) {
+    const text = prompt.includes('first guidance') ? 'First direction applied' : 'Waiting for direction'
+    console.log(JSON.stringify({type:'item.completed', item:{type:'agent_message',text}}))
+    await new Promise(resolve => setTimeout(resolve,30000))
+    process.exit(1)
+  }
   if (prompt.startsWith('Fixture quick background')) {
     console.log(JSON.stringify({type:'item.completed', item:{type:'agent_message',text:'Background turn started'}}))
     for (let i=0; i<600 && !fs.existsSync(path.join(root,'quick-continue')); i++) {
@@ -50,6 +56,7 @@ if (!args.includes('--output-last-message')) {
   let reply=prompt.includes('Based on our discussion, propose practical Slate task drafts')
     ? JSON.stringify([{title:'Fixture reviewed draft',description:'From local chat',acceptance:['Check result'],risk:'medium'}])
     : 'Fixture native chat answer'
+  if (prompt.startsWith('Fixture steer') && prompt.includes('first guidance') && prompt.includes('second guidance') && args.includes('resume')) reply = 'Both directions applied'
   if (prompt.startsWith('Fixture first card')) {
     const turn = /"turn":"([^"]+)"/.exec(prompt)?.[1]
     if (!turn) throw new Error('Missing task context')

@@ -133,6 +133,7 @@ func (c *chatHistoryRecord) add(role, text string) {
 	}
 	if role == "user" {
 		text, _, _ = strings.Cut(text, chatContextMarker)
+		text = strings.ReplaceAll(text, chatGuidanceMarker, "\n\n")
 	}
 	if role == "assistant" && strings.Contains(text, "```slate-task") {
 		prose, payload := splitChatTaskReply(text)

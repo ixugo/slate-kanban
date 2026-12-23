@@ -43,6 +43,7 @@ type chatBridge struct {
 	indexed          time.Time
 	indexCache       map[string]chatIndexEntry
 	running          bool
+	steering         *chatSteering
 }
 
 func newChatBridge(ctx context.Context, config string, core dispatchCore) *chatBridge {
@@ -99,6 +100,7 @@ func chatPageOffset(r *http.Request) int {
 }
 
 type chatTurn struct {
+	TurnID      string `json:"turn_id,omitempty"`
 	emit        func(string)
 	activity    func(chatMessage)
 	files       []chatAttachment
@@ -233,7 +235,8 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 	}
 	b.running = true
 	b.mu.Unlock()
-	defer func() { b.mu.Lock(); b.running = false; b.indexed = time.Time{}; b.mu.Unlock() }()
+	defer func() { b.mu.Lock(); b.running = false; b.steering = nil; b.indexed = time.Time{}; b.mu.Unlock() }()
+	originalPrompt := input.Prompt
 	var source *chatHistoryItem
 	dir := input.Directory
 	localContext, err := chatSkillContext(input.Skills, chatHomeDir())
@@ -321,6 +324,13 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 	if automatic && source != nil {
 		input.Profile.Effort = b.recoveredEfforts[chatEffortKey{source.NativeID, input.Profile.Model}]
 	}
+	// Print-mode tools read stdin only once. Interrupt the old process and
+	// reissue the amended request before any task payload can be applied.
+	guidance := &chatSteering{key: input.TurnID, remaining: (256 << 10) - len(input.Prompt)}
+	suffix := input.Prompt[len(originalPrompt):]
+	b.mu.Lock()
+	b.steering = guidance
+	b.mu.Unlock()
 	var out *dispatchOutput
 	var detail, id, reply string
 	for {
@@ -328,7 +338,14 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		if err != nil {
 			return chatTurnResult{}, err
 		}
-		cmd := exec.CommandContext(ctx, exe, args...)
+		attempt, interrupt := context.WithCancel(ctx)
+		b.mu.Lock()
+		guidance.cancel = interrupt
+		if len(guidance.pending) > 0 {
+			interrupt()
+		}
+		b.mu.Unlock()
+		cmd := exec.CommandContext(attempt, exe, args...)
 		configureDispatchProcess(cmd)
 		cmd.Dir = dir
 		cmd.Env = append(cmd.Environ(), "PATH="+desktopHostPath(exe))
@@ -343,6 +360,48 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		}
 		cmd.Stderr = stderr
 		err = cmd.Run()
+		interrupt()
+		b.mu.Lock()
+		extra := guidance.pending
+		guidance.pending = nil
+		guidance.cancel = nil
+		if len(extra) == 0 {
+			b.steering = nil
+		}
+		b.mu.Unlock()
+		if ctx.Err() != nil {
+			return chatTurnResult{}, ctx.Err()
+		}
+		if len(extra) > 0 {
+			originalPrompt += strings.Join(extra, "")
+			input.Prompt = originalPrompt + suffix
+			if piDir != "" || input.Profile.Host == "pi" || input.Profile.Host == "on-my-pi" {
+				if err := os.WriteFile(promptFile, []byte(input.Prompt), 0600); err != nil {
+					return chatTurnResult{}, err
+				}
+			}
+			if source == nil {
+				// Resume only a persisted session belonging to this tool and project.
+				native := codexThreadID(out.first.String())
+				if input.Profile.Host == "claude" {
+					native = args[len(args)-1]
+				}
+				if piDir != "" {
+					if items := discoverChatHistory([]chatSourceRoot{{input.Profile.Host, piDir}}); len(items) > 0 {
+						native = items[0].NativeID
+					}
+				}
+				if native != "" {
+					for _, item := range b.history(true) {
+						if item.NativeID == native && item.Host == input.Profile.Host && item.Resumable && filepath.Clean(item.Directory) == filepath.Clean(dir) {
+							source = &item
+							break
+						}
+					}
+				}
+			}
+			continue
+		}
 		live.flush()
 		if err == nil {
 			id, reply = chatReply(input.Profile.Host, out.Bytes())
@@ -357,6 +416,9 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		}
 		if ctx.Err() == nil && automatic && input.Profile.Effort == "" && fallback != "" {
 			input.Profile.Effort = fallback
+			b.mu.Lock()
+			b.steering = guidance
+			b.mu.Unlock()
 			continue
 		}
 		return chatTurnResult{}, chatRunError(ctx, input, err, detail)
@@ -507,6 +569,10 @@ func (b *chatBridge) wrap(origin string, next http.Handler) http.Handler {
 				http.NotFound(w, r)
 			}
 		case http.MethodPost:
+			if q.Get("action") == "steer" {
+				b.steer(w, r)
+				return
+			}
 			if q.Get("action") != "" {
 				http.NotFound(w, r)
 				return

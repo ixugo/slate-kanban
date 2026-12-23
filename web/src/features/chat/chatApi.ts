@@ -89,7 +89,10 @@ export const chatHistory = (bridge: string, host: string, search: string, offset
   request<ChatHistoryPage>(bridge, { action: 'history', host, search, offset: String(offset), directory, refresh:refresh?'1':'0' }, signal)
 export const chatMessages = (bridge: string, id: string, offset: number, signal?: AbortSignal) =>
   request<ChatMessagesPage>(bridge, { action: 'messages', id, offset: String(offset) }, signal)
-export const chatTurn = async (bridge: string, profile: DispatchProfile, source_id: string, directory: string, prompt: string, signal: AbortSignal, options?: { skills?: string[]; task_board_id?: number }, files: File[] = [], output?: (text: string, role?: ChatMessage['role'], event?: ChatMessage) => void) => {
+export const steerChat = (bridge: string, turn_id: string, text: string, signal: AbortSignal) =>
+  request<boolean>(bridge, { action: 'steer' }, signal, { turn_id, text })
+
+export const chatTurn = async (bridge: string, profile: DispatchProfile, source_id: string, directory: string, prompt: string, signal: AbortSignal, options?: { turn_id?: string; skills?: string[]; task_board_id?: number }, files: File[] = [], output?: (text: string, role?: ChatMessage['role'], event?: ChatMessage) => void) => {
   const turn = {profile,source_id,directory,prompt,...options}
   const body = files.length ? attachmentBody(turn, files) : turn
   return request<ChatTurnResult>(bridge, {}, signal, body, 'POST', output)

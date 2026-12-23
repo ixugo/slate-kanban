@@ -332,3 +332,29 @@ func TestChatRequiresBoardBeforeOpeningStream(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
+
+func TestSteerBoundToCurrentTurn(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	b := &chatBridge{path: "/chat", steering: &chatSteering{key: "current", remaining: 256, cancel: cancel}}
+	handler := b.wrap("http://localhost", http.NotFoundHandler())
+	post := func(key string) int {
+		r := httptest.NewRequest(http.MethodPost, "http://localhost/chat?action=steer", strings.NewReader(`{"turn_id":"`+key+`","text":"adjust scope"}`))
+		r.RemoteAddr = "127.0.0.1:12345"
+		r.Header.Set("Origin", "http://localhost")
+		r.Header.Set("X-Slate-Desktop", "chat")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w.Code
+	}
+	if status := post("stale"); status != 409 || ctx.Err() != nil {
+		t.Fatal(status, ctx.Err())
+	}
+	if status := post("current"); status != 200 || ctx.Err() == nil || len(b.steering.pending) != 1 {
+		t.Fatal(status, ctx.Err())
+	}
+	b.steering = nil
+	if status := post("current"); status != 409 {
+		t.Fatal(status)
+	}
+}
