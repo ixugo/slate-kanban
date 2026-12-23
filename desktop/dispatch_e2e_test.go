@@ -36,7 +36,7 @@ emit() {
 }
 case "$prompt" in
   *"Slate preparation only."*) exit 0 ;;
-  *"Outcome must be passed, failed or waiting."*) stage=review ;;
+  *"Outcome must be passed, failed, waiting or continue."*) stage=review ;;
   *) stage=develop ;;
 esac
 printf '%s|%s|%s|%s\n' "$stage" "$mode" "$(pwd -P)" "$session" >> "$FAKE_CLAUDE_LOG"

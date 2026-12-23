@@ -130,12 +130,13 @@ func homebrewNodeBin(opt string) string {
 }
 
 type dispatchReply struct {
-	deferred      bool
-	Outcome       string                `json:"outcome"`
-	Summary       string                `json:"summary"`
-	Items         string                `json:"items"`
-	Replies       []kanban.ReworkItem   `json:"replies,omitempty"`
-	DeliveryScope *kanban.DeliveryScope `json:"delivery_scope,omitempty"`
+	deferred              bool
+	continuationExhausted bool
+	Outcome               string                `json:"outcome"`
+	Summary               string                `json:"summary"`
+	Items                 string                `json:"items"`
+	Replies               []kanban.ReworkItem   `json:"replies,omitempty"`
+	DeliveryScope         *kanban.DeliveryScope `json:"delivery_scope,omitempty"`
 }
 
 type dispatchHost func(ctx context.Context, profile dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error)
@@ -193,6 +194,9 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	if err != nil {
 		return dispatchReply{}, err
 	}
+	if session.mustResume && (session.dir == "" || !session.hasConversation(host) || ((host == "codex" || host == "claude") && threadID == "")) {
+		return dispatchReply{}, errors.Join(errUnconfirmedRun, errHostNoSession)
+	}
 	if session.name != "" {
 		prompt = "Slate task session: " + session.name + "\n\n" + prompt
 	}
@@ -215,8 +219,11 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		receiptSchema := `{"type":"object","properties":{"outcome":{"type":"string"},"summary":{"type":"string"},"items":{"type":"string"}},"required":["outcome","summary","items"],"additionalProperties":false}`
 		if session.requireScope {
 			receiptSchema = `
-{"type":"object","properties":{"outcome":{"type":"string"},"summary":{"type":"string"},"items":{"type":"string"},"replies":{"type":["array","null"],"items":{"type":"object","properties":{"id":{"type":"string"},"text":{"type":"string"}},"required":["id","text"],"additionalProperties":false}},"delivery_scope":{"type":["object","null"],"properties":{"kind":{"type":"string","enum":["prototype","full","limited","integration"]},"unverified":{"type":["array","null"],"items":{"type":"object","properties":{"item":{"type":"string"},"owner":{"type":"string"}},"required":["item","owner"],"additionalProperties":false}},"follow_up_of":{"type":["array","null"],"items":{"type":"integer"}},"regression_of":{"type":["array","null"],"items":{"type":"integer"}},"verifies":{"type":["array","null"],"items":{"type":"integer"}}},"required":["kind","unverified","follow_up_of","regression_of","verifies"],"additionalProperties":false}},"required":["outcome","summary","items","replies","delivery_scope"],"additionalProperties":false}
+{"type":"object","properties":{"outcome":{"type":"string","enum":["ready","reported","blocked","continue"]},"summary":{"type":"string"},"items":{"type":"string"},"replies":{"type":["array","null"],"items":{"type":"object","properties":{"id":{"type":"string"},"text":{"type":"string"}},"required":["id","text"],"additionalProperties":false}},"delivery_scope":{"type":["object","null"],"properties":{"kind":{"type":"string","enum":["prototype","full","limited","integration"]},"unverified":{"type":["array","null"],"items":{"type":"object","properties":{"item":{"type":"string"},"owner":{"type":"string"}},"required":["item","owner"],"additionalProperties":false}},"follow_up_of":{"type":["array","null"],"items":{"type":"integer"}},"regression_of":{"type":["array","null"],"items":{"type":"integer"}},"verifies":{"type":["array","null"],"items":{"type":"integer"}}},"required":["kind","unverified","follow_up_of","regression_of","verifies"],"additionalProperties":false}},"required":["outcome","summary","items","replies","delivery_scope"],"additionalProperties":false}
 `
+		}
+		if session.reviewURL != "" {
+			receiptSchema = `{"type":"object","properties":{"outcome":{"type":"string","enum":["passed","failed","waiting","blocked","continue"]},"summary":{"type":"string"},"items":{"type":"string"}},"required":["outcome","summary","items"],"additionalProperties":false}`
 		}
 		if err := os.WriteFile(schema, []byte(receiptSchema), 0o600); err != nil {
 			return dispatchReply{}, err

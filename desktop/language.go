@@ -25,7 +25,7 @@ type desktopText struct {
 	edit, undo, redo, cut, copy, paste, selectAll                                      string
 	about, settings, hide, hideOthers, showAll                                         string
 	dispatchNode, dispatchBlocked, dispatchCanceled, dispatchSession, dispatchWorktree string
-	dispatchConnection                                                                 string
+	dispatchConnection, dispatchContinueLimit                                          string
 
 	dispatchOutputLanguage, dispatchProjectPath                                                                              string
 	dispatchInterrupted, dispatchUndelivered, dispatchCommit, dispatchTaskItems, dispatchSuperseded, dispatchHandoffRejected string
@@ -42,12 +42,13 @@ var desktopTexts = map[string]desktopText{
 		listenUnavailable: "Slate could not listen on %s. Check the listening address and port in config.toml. If the port is in use, quit the program using it before reopening Slate.",
 		edit:              "Edit", undo: "Undo", redo: "Redo", cut: "Cut", copy: "Copy", paste: "Paste", selectAll: "Select All",
 		about: "About Slate", settings: "Settings…", hide: "Hide Slate", hideOthers: "Hide Others", showAll: "Show All",
-		dispatchNode:       "The desktop agent launcher could not find Node.js. Install Node.js or make it available to Slate, then retry dispatch.",
-		dispatchConnection: "The agent CLI could not complete the request. Dispatch has stopped; check the execution terminal and CLI network/account configuration. Host failures are retried with a delay.",
-		dispatchBlocked:    "Agent blocked. Dispatch paused without handoff.",
-		dispatchCanceled:   "Execution canceled. No handoff was made. Changes in the task worktree are preserved.",
-		dispatchSession:    "Slate could not prepare the local task session. Check write access to the Slate configuration directory, then retry dispatch.",
-		dispatchWorktree:   "Slate could not prepare the task worktree. Check the board's Git project path, task branch and worktree changes before retrying dispatch.",
+		dispatchNode:          "The desktop agent launcher could not find Node.js. Install Node.js or make it available to Slate, then retry dispatch.",
+		dispatchConnection:    "The agent CLI could not complete the request. Dispatch has stopped; check the execution terminal and CLI network/account configuration. Host failures are retried with a delay.",
+		dispatchBlocked:       "Agent blocked. Dispatch paused without handoff.",
+		dispatchContinueLimit: "Automatic continuations exhausted (%d/%d). Existing work is preserved; resolve the remaining step below before resuming.",
+		dispatchCanceled:      "Execution canceled. No handoff was made. Changes in the task worktree are preserved.",
+		dispatchSession:       "Slate could not prepare the local task session. Check write access to the Slate configuration directory, then retry dispatch.",
+		dispatchWorktree:      "Slate could not prepare the task worktree. Check the board's Git project path, task branch and worktree changes before retrying dispatch.",
 
 		dispatchOutputLanguage:  "English",
 		dispatchProjectPath:     "Desktop dispatch needs this board's absolute local project path.",
@@ -69,12 +70,13 @@ var desktopTexts = map[string]desktopText{
 		listenUnavailable: "Slate 无法监听 %s。请检查 config.toml 中的监听地址和端口。如果端口已被占用，请退出占用该端口的程序，再打开 Slate。",
 		edit:              "编辑", undo: "撤销", redo: "重做", cut: "剪切", copy: "复制", paste: "粘贴", selectAll: "全选",
 		about: "关于 Slate", settings: "设置…", hide: "隐藏 Slate", hideOthers: "隐藏其他", showAll: "显示全部",
-		dispatchNode:       "桌面 Agent 启动时找不到 Node.js。请安装 Node.js 或让 Slate 能找到它，再重试派发。",
-		dispatchConnection: "Agent 命令行未能完成请求，已暂停本次派发。请查看执行终端并检查 CLI 的网络及账号配置；宿主故障将按退避间隔重试。",
-		dispatchBlocked:    "Agent 执行受阻，未交接。派发已暂停，任务更新后继续。",
-		dispatchCanceled:   "本次执行已取消，未交接。任务工作树中的改动已保留。",
-		dispatchSession:    "Slate 无法准备本地任务会话。请检查 Slate 配置目录的写入权限，再重试派发。",
-		dispatchWorktree:   "Slate 无法准备任务工作树。请检查看板的 Git 项目路径、任务分支和工作树改动，再重试派发。",
+		dispatchNode:          "桌面 Agent 启动时找不到 Node.js。请安装 Node.js 或让 Slate 能找到它，再重试派发。",
+		dispatchConnection:    "Agent 命令行未能完成请求，已暂停本次派发。请查看执行终端并检查 CLI 的网络及账号配置；宿主故障将按退避间隔重试。",
+		dispatchBlocked:       "Agent 执行受阻，未交接。派发已暂停，任务更新后继续。",
+		dispatchContinueLimit: "自动继续次数已用尽（%d/%d）。现有成果已保留，请处理下方剩余步骤后恢复。",
+		dispatchCanceled:      "本次执行已取消，未交接。任务工作树中的改动已保留。",
+		dispatchSession:       "Slate 无法准备本地任务会话。请检查 Slate 配置目录的写入权限，再重试派发。",
+		dispatchWorktree:      "Slate 无法准备任务工作树。请检查看板的 Git 项目路径、任务分支和工作树改动，再重试派发。",
 
 		dispatchOutputLanguage:  "Simplified Chinese (简体中文)",
 		dispatchProjectPath:     "桌面派发需要此看板配置本地项目的绝对路径。",
@@ -96,12 +98,13 @@ var desktopTexts = map[string]desktopText{
 		listenUnavailable: "Slate 無法監聽 %s。請檢查 config.toml 中的監聽位址和連接埠。如果連接埠已被占用，請結束占用該連接埠的程式，再開啟 Slate。",
 		edit:              "編輯", undo: "復原", redo: "重做", cut: "剪下", copy: "複製", paste: "貼上", selectAll: "全選",
 		about: "關於 Slate", settings: "設定…", hide: "隱藏 Slate", hideOthers: "隱藏其他", showAll: "顯示全部",
-		dispatchNode:       "桌面 Agent 啟動時找不到 Node.js。請安裝 Node.js 或讓 Slate 能找到它，再重試派發。",
-		dispatchConnection: "Agent 命令列未能完成請求，已暫停本次派發。請查看執行終端並檢查 CLI 的網路及帳號設定；宿主故障將按退避間隔重試。",
-		dispatchBlocked:    "Agent 執行受阻，未交接。派發已暫停，任務更新後繼續。",
-		dispatchCanceled:   "本次執行已取消，未交接。任務工作樹中的變更已保留。",
-		dispatchSession:    "Slate 無法準備本機任務工作階段。請檢查 Slate 設定目錄的寫入權限，再重試派發。",
-		dispatchWorktree:   "Slate 無法準備任務工作樹。請檢查看板的 Git 專案路徑、任務分支和工作樹變更，再重試派發。",
+		dispatchNode:          "桌面 Agent 啟動時找不到 Node.js。請安裝 Node.js 或讓 Slate 能找到它，再重試派發。",
+		dispatchConnection:    "Agent 命令列未能完成請求，已暫停本次派發。請查看執行終端並檢查 CLI 的網路及帳號設定；宿主故障將按退避間隔重試。",
+		dispatchBlocked:       "Agent 執行受阻，未交接。派發已暫停，任務更新後繼續。",
+		dispatchContinueLimit: "自動繼續次數已用盡（%d/%d）。現有成果已保留，請處理下方剩餘步驟後恢復。",
+		dispatchCanceled:      "本次執行已取消，未交接。任務工作樹中的變更已保留。",
+		dispatchSession:       "Slate 無法準備本機任務工作階段。請檢查 Slate 設定目錄的寫入權限，再重試派發。",
+		dispatchWorktree:      "Slate 無法準備任務工作樹。請檢查看板的 Git 專案路徑、任務分支和工作樹變更，再重試派發。",
 
 		dispatchOutputLanguage:  "Traditional Chinese (繁體中文)",
 		dispatchProjectPath:     "桌面派發需要此看板設定本機專案的絕對路徑。",
@@ -123,12 +126,13 @@ var desktopTexts = map[string]desktopText{
 		listenUnavailable: "Slate は %s で待ち受けできませんでした。config.toml の待ち受けアドレスとポートを確認してください。ポートが使用中の場合は、そのアプリを終了してから Slate を開き直してください。",
 		edit:              "編集", undo: "取り消す", redo: "やり直す", cut: "切り取り", copy: "コピー", paste: "貼り付け", selectAll: "すべてを選択",
 		about: "Slate について", settings: "設定…", hide: "Slate を隠す", hideOthers: "ほかを隠す", showAll: "すべてを表示",
-		dispatchNode:       "デスクトップエージェントの起動時に Node.js が見つかりません。Node.js をインストールするか、Slate が見つけられるようにしてから再試行してください。",
-		dispatchConnection: "エージェント CLI がリクエストを完了できませんでした。実行ターミナルと CLI のネットワーク・アカウント設定を確認してください。ホスト障害時は間隔を空けて再試行します。",
-		dispatchBlocked:    "エージェントが作業を続行できず、引き継ぎを保留しました。",
-		dispatchCanceled:   "実行をキャンセルしました。引き継ぎは行わず、作業ツリーの変更を保持しました。",
-		dispatchSession:    "Slate はローカルのタスクセッションを準備できませんでした。設定ディレクトリの書き込み権限を確認してから再試行してください。",
-		dispatchWorktree:   "Slate はタスクの作業ツリーを準備できませんでした。ボードの Git プロジェクトパス、タスクブランチ、作業ツリーの変更を確認してから再試行してください。",
+		dispatchNode:          "デスクトップエージェントの起動時に Node.js が見つかりません。Node.js をインストールするか、Slate が見つけられるようにしてから再試行してください。",
+		dispatchConnection:    "エージェント CLI がリクエストを完了できませんでした。実行ターミナルと CLI のネットワーク・アカウント設定を確認してください。ホスト障害時は間隔を空けて再試行します。",
+		dispatchBlocked:       "エージェントが作業を続行できず、引き継ぎを保留しました。",
+		dispatchContinueLimit: "自動継続の上限に達しました（%d/%d）。成果は保持されています。以下の残作業を確認して再開してください。",
+		dispatchCanceled:      "実行をキャンセルしました。引き継ぎは行わず、作業ツリーの変更を保持しました。",
+		dispatchSession:       "Slate はローカルのタスクセッションを準備できませんでした。設定ディレクトリの書き込み権限を確認してから再試行してください。",
+		dispatchWorktree:      "Slate はタスクの作業ツリーを準備できませんでした。ボードの Git プロジェクトパス、タスクブランチ、作業ツリーの変更を確認してから再試行してください。",
 
 		dispatchOutputLanguage:  "Japanese (日本語)",
 		dispatchProjectPath:     "デスクトップからタスクを割り当てるには、ボードのローカルプロジェクトの絶対パスが必要です。",
