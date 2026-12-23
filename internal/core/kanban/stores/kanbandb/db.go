@@ -46,6 +46,8 @@ func (d DB) CardChange() kanban.CardChangeStorer {
 	return CardChange(d)
 }
 
+func (d DB) TokenUsage() kanban.TokenUsageStorer { return TokenUsage(d) }
+
 // Comment 返回任务评论存储。
 func (d DB) Comment() kanban.CommentStorer {
 	return Comment(d)
@@ -108,7 +110,7 @@ func (d DB) AutoMigrate(ok bool) DB {
 	if err := d.db.AutoMigrate(
 		new(kanban.TimedTest), new(kanban.Board), new(kanban.Column), new(kanban.Card), new(kanban.CardChange), new(kanban.Comment),
 		new(kanban.Rule), new(kanban.Event), new(kanban.AgentCursor), new(kanban.Attachment), new(kanban.Tag), new(kanban.Engineer), new(kanban.BoardEngineer),
-		new(kanban.ProjectTemplate), new(kanban.Webhook), new(kanban.Skill),
+		new(kanban.ProjectTemplate), new(kanban.Webhook), new(kanban.Skill), new(kanban.TokenUsageRun),
 	); err != nil {
 		panic(err)
 	}

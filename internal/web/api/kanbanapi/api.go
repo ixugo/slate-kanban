@@ -32,6 +32,7 @@ func Register(r gin.IRouter, a API) {
 	a.boardRoutes(r)
 	a.columnRoutes(r)
 	a.cardRoutes(r)
+	r.GET("/usage", route(a.tokenUsage))
 	a.claimRoutes(r)
 	a.ruleRoutes(r)
 	a.eventRoutes(r)
