@@ -2016,7 +2016,7 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 			job: dispatchJob{engineer: engineer},
 			want: []string{
 				"Outcome must be ready, reported or blocked.", "posts your summary on the card as a comment",
-				"a shell command like date", "Return " + outcomeReported, "ready or reported result, items has one Markdown checkbox",
+				"a shell command like date", "Return " + outcomeReported, "ready or reported result, items has one checked Markdown checkbox",
 				"<!-- slate-delivery:solution -->", "precise programming terminology", "root cause", "一项一句", "Figma MCP",
 				"for the desktop to commit", "Do not return " + outcomeReady, "proposal without implementation",
 				"运行截图", "Figma", "slate-upload:shot.png",

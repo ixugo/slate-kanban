@@ -29,6 +29,8 @@ type FinishCardInput struct {
 	DeliveryScope *DeliveryScope `json:"delivery_scope,omitempty"`
 
 	Replies []ReworkItem `json:"-"` // MCP 的逐项返工证据。
+	// Description is an internal, atomic development handoff checklist update.
+	Description *string `json:"-"`
 
 	VerificationRepairColumn int64  `json:"-"` // 本机合并后验证失败，直接开启修正迭代
 	NoCode                   bool   `json:"-"`

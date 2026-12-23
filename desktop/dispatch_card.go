@@ -278,7 +278,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	}
 	summary, scope, err := kanban.SplitDeliveryScope(final.Summary)
 	if err != nil {
-		return err
+		return d.recordHandoffRejected(ctx, job, err, text, &failureBaseline)
 	}
 	if final.Outcome == outcomeReported {
 		if err := dispatchUnchanged(ctx, workDir, branch, before); err != nil {
@@ -301,18 +301,20 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		}
 		summary += "\n\n" + fmt.Sprintf(text.dispatchCommit, head[:6])
 	}
-	if final.Items != "" {
-		desc := latest.Description + "\n\n## " + text.dispatchTaskItems + "\n\n" + final.Items
-		updated, err := d.core.UpdateCard(ctx, job.actor(), job.id, kanban.UpdateCardInput{Description: &desc, Version: &latest.Version})
-		if err != nil {
-			return err
-		}
-		latest.Version = updated.Version
-	}
-	// 交接会释放领取。先等待续租退出，避免它把正常释放当作丢失租约，取消交接后的读取。
+	desc := withDeliveredTaskItems(latest.Description, text.dispatchTaskItems, final.Items)
+	// 交接校验、任务项更新、总结及移列同一事务，避免校验失败只留下重复任务项。
 	stopRenew()
-	_, err = d.core.FinishCardWithExt(ctx, job.actor(), job.id, kanban.FinishCardInput{HumanDigest: kanban.HumanDigest(latest.Comments), Summary: summary, DeliveryScope: scope, ColumnID: job.flow.review, Branch: branch, Version: &latest.Version, Top: true}, markerExt(completedDevelopment))
-	return err
+	_, err = d.core.FinishCardWithExt(ctx, job.actor(), job.id, kanban.FinishCardInput{
+		HumanDigest: kanban.HumanDigest(latest.Comments), Summary: summary, DeliveryScope: scope,
+		Description: &desc, ColumnID: job.flow.review, Branch: branch, Version: &latest.Version, Top: true,
+	}, markerExt(completedDevelopment))
+	if err != nil {
+		if current, changed := d.changedDuringRun(ctx, job, latest); changed {
+			return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, current, text)
+		}
+		return d.recordHandoffRejected(ctx, job, err, text, &failureBaseline)
+	}
+	return nil
 }
 
 // scheduleHostRetry 给宿主进程故障造成的屏蔽排一次自动放行。
@@ -557,6 +559,32 @@ func (d *dispatchRun) recordDispatchFailure(ctx context.Context, job dispatchJob
 	return errors.Join(cause, err)
 }
 
+// Rework updates the trailing generated checklist rather than appending a new
+// section each round. Preserve other sections, including manually written prose.
+func withDeliveredTaskItems(description, heading, items string) string {
+	prefix := "\n\n## " + heading + "\n\n"
+	for {
+		i := strings.LastIndex(description, prefix)
+		if i < 0 || !validTaskItems(description[i+len(prefix):]) {
+			break
+		}
+		description = description[:i]
+	}
+	return description + prefix + items
+}
+
+// A ready host result is not a successful handoff. Keep the committed work,
+// make a validation rejection visible and park the card at that precise event.
+func (d *dispatchRun) recordHandoffRejected(ctx context.Context, job dispatchJob, cause error, text desktopText, baseline **dispatchBlock) error {
+	var userFacing interface{ GetMessage() string }
+	reason := text.dispatchInterrupted
+	if errors.As(cause, &userFacing) {
+		reason = userFacing.GetMessage()
+	}
+	slog.Warn("desktop handoff rejected", "card", job.cardKey, "error", cause)
+	return d.recordDispatchPreparationFailure(ctx, job, cause, fmt.Sprintf(text.dispatchHandoffRejected, reason), baseline)
+}
+
 func validTaskItems(items string) bool {
 	if strings.TrimSpace(items) == "" {
 		return false
@@ -769,7 +797,7 @@ const developmentSummaryInstructions = `Put verification and limitations in summ
 <!-- slate-delivery:solution -->
 Use precise programming terminology. In one or two sentences explain the root cause or design constraint and the key mechanism. Keep essential symbols, label hypotheses, and avoid file inventories or repeating the result.
 <!-- slate-delivery:evidence -->
-Report key tests, assertions and outcomes once. Keep detailed logs in the verification comment. For fixes reproduce before editing and rerun the same path afterward. Preserve each applicable human return as a regression with comment ID, trigger and assertion. Document environment gaps; an always-green check cannot prove a fix. For rework include a separate evidence line per latest blocker, e.g. "- [x] R1-01 fix and fresh evidence" using the actual ID, change and observed result. Do not resubmit unresolved work.
+Report key tests, assertions and outcomes once. Keep detailed logs in the verification comment. For fixes reproduce before editing and rerun the same path afterward. Preserve each applicable human return as a regression with comment ID, trigger and assertion. Document environment gaps; an always-green check cannot prove a fix. For rework include a separate evidence line per latest blocker, e.g. "- [x] R1-01 fix and fresh evidence" using the actual ID, change and observed result. Put a space after the ID before any comment reference. Do not resubmit unresolved work.
 <!-- slate-delivery:risks -->
 State remaining risks and unverified cases or explicitly state none identified.
 <!-- slate-delivery:preview -->

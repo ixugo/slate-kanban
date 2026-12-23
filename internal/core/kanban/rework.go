@@ -27,8 +27,17 @@ type ReworkItem struct {
 var (
 	reworkID       = regexp.MustCompile(`^R[1-9][0-9]{0,7}-[0-9]{2,8}$`)
 	suspectBlocker = regexp.MustCompile(`(?m)^[ \t]*[-*+] \[ \][ \t]+(R[0-9][^ \t\r\n]*)[ \t]*阻塞([^\r\n]*)`)
-	replyLine      = regexp.MustCompile(`(?m)^[ \t]*[-*+] \[[xX]\][ \t]+(R[1-9][0-9]*-[0-9]{2,})[ \t]+([^\r\n]+)`)
+	replyLine      = regexp.MustCompile(`(?m)^[ \t]*[-*+] \[[xX]\][ \t]+(R[1-9][0-9]*-[0-9]{2,})([ \t]+|[:：][ \t]*|[（(])([^\r\n]+)`)
 )
+
+// localizedReplyText keeps an attached comment reference as part of the
+// evidence, while treating ordinary whitespace and colons as delimiters.
+func localizedReplyText(match []string) string {
+	if match[2] == "（" || match[2] == "(" {
+		return match[2] + match[3]
+	}
+	return match[3]
+}
 
 // reworkMeta 用问题编号和证据摘要保留交接依据，完整文字只在正文显示一次。
 type reworkMeta struct {
@@ -58,7 +67,7 @@ func readRework(comments []*Comment) (map[string]bool, map[string]bool, error) {
 			clear(pending)
 			if meta.Items == nil {
 				for _, reply := range replyLine.FindAllStringSubmatch(reworkText(c.Body), -1) {
-					used[evidenceKey(reply[2])] = true
+					used[evidenceKey(localizedReplyText(reply))] = true
 				}
 			}
 			for _, hash := range meta.Items {
@@ -98,7 +107,7 @@ func checkRework(comments []*Comment, summary, ext string, replies []ReworkItem)
 	}
 	if replies == nil {
 		for _, m := range matches {
-			replies = append(replies, ReworkItem{m[1], m[2]})
+			replies = append(replies, ReworkItem{m[1], localizedReplyText(m)})
 		}
 	} else {
 		summary, err = renderRework(summary, replies, "- [x] ", " ")

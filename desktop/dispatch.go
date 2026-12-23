@@ -149,6 +149,7 @@ type dispatchJob struct {
 // retryAt 非零表示这是宿主进程故障造成的屏蔽，到点后自动放行一次；retries 是已经放行的次数。
 // 两者都为零的屏蔽只能由任务的新变化解除。
 type dispatchBlock struct {
+	actor   string // blocked worker; its own progress/comments do not wake the card.
 	version int64
 	seq     int64
 	retryAt time.Time
@@ -371,7 +372,13 @@ func (s *dispatchSchedule) applyBoardChanges(changes dispatchCardChanges) {
 		}
 	}
 	for boardID, subset := range byBoard {
-		subset.apply(s.flows[boardID], s.active, s.activeChangeSeq, s.blocked)
+		names := make(map[int64]string)
+		if snapshot := s.snapshots[boardID]; snapshot != nil {
+			for _, engineer := range snapshot.Engineers {
+				names[engineer.ID] = engineer.Name
+			}
+		}
+		subset.apply(s.flows[boardID], s.active, names, s.activeChangeSeq, s.blocked)
 	}
 }
 
@@ -481,6 +488,7 @@ func (d *dispatchRun) bindFailureBaseline(ctx context.Context, job dispatchJob, 
 			block.seq = snap.EventSeq
 		}
 	}
+	block.actor = job.actor().Name
 	if snap.Changed {
 		block.version = snap.Version
 	}

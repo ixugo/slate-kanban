@@ -25,3 +25,27 @@ func TestReworkHistory(t *testing.T) {
 		t.Fatal("跨轮照抄了旧证据")
 	}
 }
+
+// Review replies from localized agents commonly put a comment reference
+// immediately after the issue ID. Accept those separators without relaxing
+// unique issue IDs, required evidence, or fenced-code protections.
+func TestReworkReplyLocalizedSeparators(t *testing.T) {
+	comments := []*Comment{{AuthorKind: string(ActorAgent), Ext: `{"rework_state":"blocked","rework_items":{"R1-01":"","R1-02":""}}`}}
+	for _, sep := range []string{" ", "（评论 ID 42）：", "(comment ID 42): ", "：", ": "} {
+		summary := "- [x] R1-01" + sep + "Boundary verified\n- [x] R1-02" + sep + "Regression verified"
+		if _, ext, err := checkRework(comments, summary, "", nil); err != nil || !strings.Contains(ext, `"rework_state":"accepted"`) {
+			t.Fatalf("separator %q: %v %s", sep, err, ext)
+		}
+	}
+	for _, summary := range []string{
+		"- [x] R1-01（评论 ID 42）：Boundary verified",
+		"- [x] R1-01（评论 ID 42）：Boundary verified\n- [x] R1-03：Unknown",
+		"- [x] R1-01：Boundary verified\n- [x] R1-01：Duplicate\n- [x] R1-02：Regression verified",
+		"- [x] R1-01：Boundary verified\n~~~\n- [x] R1-02：Example\n~~~",
+		"- [x] R1-01：\n- [x] R1-02：Regression verified",
+	} {
+		if _, _, err := checkRework(comments, summary, "", nil); err == nil {
+			t.Fatalf("invalid reply accepted: %q", summary)
+		}
+	}
+}
