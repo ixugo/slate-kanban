@@ -69,16 +69,17 @@ func usageAdd(values ...*int64) *int64 {
 }
 
 func usageHasTokens(v dispatchUsage) bool {
-	return v.InputTokens != nil || v.OutputTokens != nil || v.CacheReadTokens != nil || v.CacheWriteTokens != nil || v.ReasoningTokens != nil
+	return v.InputTokens != nil || v.UncachedInputTokens != nil || v.OutputTokens != nil || v.CacheReadTokens != nil || v.CacheWriteTokens != nil || v.ReasoningTokens != nil
 }
 
 func sumUsage(a, b dispatchUsage) dispatchUsage {
 	return dispatchUsage{
-		InputTokens:      usageAdd(a.InputTokens, b.InputTokens),
-		OutputTokens:     usageAdd(a.OutputTokens, b.OutputTokens),
-		CacheReadTokens:  usageAdd(a.CacheReadTokens, b.CacheReadTokens),
-		CacheWriteTokens: usageAdd(a.CacheWriteTokens, b.CacheWriteTokens),
-		ReasoningTokens:  usageAdd(a.ReasoningTokens, b.ReasoningTokens),
+		InputTokens:         usageAdd(a.InputTokens, b.InputTokens),
+		UncachedInputTokens: usageAdd(a.UncachedInputTokens, b.UncachedInputTokens),
+		OutputTokens:        usageAdd(a.OutputTokens, b.OutputTokens),
+		CacheReadTokens:     usageAdd(a.CacheReadTokens, b.CacheReadTokens),
+		CacheWriteTokens:    usageAdd(a.CacheWriteTokens, b.CacheWriteTokens),
+		ReasoningTokens:     usageAdd(a.ReasoningTokens, b.ReasoningTokens),
 	}
 }
 
@@ -104,7 +105,7 @@ func separateInputUsage(input, output, read, write, reasoning, total *int64) dis
 		n := *total - *output
 		fullInput = &n
 	}
-	return dispatchUsage{InputTokens: fullInput, OutputTokens: output, CacheReadTokens: read, CacheWriteTokens: write, ReasoningTokens: reasoning}
+	return dispatchUsage{InputTokens: fullInput, UncachedInputTokens: input, OutputTokens: output, CacheReadTokens: read, CacheWriteTokens: write, ReasoningTokens: reasoning}
 }
 
 func claudeReportedUsage(o usageJSONObject, result bool) dispatchUsage {

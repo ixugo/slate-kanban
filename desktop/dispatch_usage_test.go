@@ -209,3 +209,27 @@ func TestDispatchUsageObservedToolSerializedBytes(t *testing.T) {
 		}
 	})
 }
+
+func TestDispatchUsageUncachedInputIsIndependent(t *testing.T) {
+	claude := newDispatchUsageCollector("claude", nil)
+	usageFeed(t, claude, `{"type":"result","usage":{"input_tokens":12,"output_tokens":4,"cache_read_input_tokens":3}}`)
+	v := claude.Finish()
+	usageWant(t, v.UncachedInputTokens, 12)
+	if v.InputTokens != nil {
+		t.Fatal("missing cache write means full input is unknown")
+	}
+	pi := newDispatchUsageCollector("pi", nil)
+	usageFeed(t, pi,
+		`{"type":"message_end","message":{"role":"assistant","timestamp":1,"usage":{"input":10,"output":2,"cacheRead":3,"cacheWrite":4}}}`,
+		`{"type":"message_end","message":{"role":"assistant","timestamp":2,"usage":{"input":5,"output":1,"cacheRead":2,"cacheWrite":0}}}`)
+	v = pi.Finish()
+	usageWant(t, v.UncachedInputTokens, 15)
+	usageWant(t, v.InputTokens, 24)
+	codex := newDispatchUsageCollector("codex", nil)
+	usageFeed(t, codex, `{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":3,"output_tokens":2}}`)
+	v = codex.Finish()
+	usageWant(t, v.InputTokens, 10)
+	if v.UncachedInputTokens != nil {
+		t.Fatal("Codex uncached input not explicitly reported")
+	}
+}
