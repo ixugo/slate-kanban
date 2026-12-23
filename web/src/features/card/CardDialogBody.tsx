@@ -21,6 +21,7 @@ import { DecisionPanel } from './DecisionPanel'
 import { CardMeta } from './CardMeta'
 import { ArchivedCardMeta } from './ArchivedCardMeta'
 import { CardTimeMeta } from './CardTimeMeta'
+import { CardUsage } from '@/features/usage/CardUsage'
 import { DescriptionEditor } from './DescriptionEditor'
 import { CardTimeline } from './CardTimeline'
 import { CardEvidence } from './CardEvidence'
@@ -142,6 +143,7 @@ export function CardDialogBody({ card, depOptions, lang, boardId, onPatch, onSav
         {scheduleRun && <Button asChild variant="outline" size="sm"><Link to={`/schedules?run=${scheduleRun}`}>{t('schedules.viewRun',{id:scheduleRun})}</Link></Button>}
         <TaskSessionLinks key="task-sessions" card={card}/>
         {!delivery&&<CardEvidence key="task-evidence" card={card}/>}
+        <CardUsage key={card.id} boardId={boardId} cardId={card.id} />
         <CardTimeMeta card={card} lang={lang} />
       </div>
       <aside className="min-w-0 border-t border-border/60 bg-secondary/50 px-5 py-5 @[48rem]:w-[21rem] @[64rem]:w-[24rem] @[48rem]:shrink-0 @[48rem]:overflow-y-auto @[48rem]:border-t-0 @[48rem]:border-l">

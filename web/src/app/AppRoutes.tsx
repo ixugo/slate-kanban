@@ -31,6 +31,7 @@ const SettingsPage = lazy(() => import('@/features/settings/SettingsPage'))
 const SchedulesPage = desktopRoute(() => import('@/features/schedules/SchedulesPage'))
 const ReviewPage = desktopRoute(() => import('@/features/review/ReviewPage'))
 const ChatPage = desktopRoute(() => import('@/features/chat/ChatPage'))
+const UsagePage = lazy(() => import('@/features/usage/UsagePage'))
 const AgentsPage = lazy(() => import('@/features/agents/AgentsPage'))
 
 // Both routes share the board underneath the graph, including on history back.
@@ -101,6 +102,7 @@ export function AppRoutes() {
         <Route path="b/:boardId/settings" element={<SettingsPage />} />
         <Route path="schedules" element={<SchedulesPage />} />
         <Route path="review" element={<ReviewPage />} />
+        <Route path="usage" element={<UsagePage />} />
         <Route path="chat" element={<ChatPage />} />
         <Route path="agents" element={desktop ? <></> : <AgentsPage />} />
         <Route path="*" element={<NotFoundPage />} />

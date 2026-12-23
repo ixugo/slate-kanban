@@ -1,6 +1,6 @@
 // The desktop shell embeds the same rounded Slate SVGs from web/icons.
 const files = import.meta.glob<string>('../../icons/*.svg', { eager: true, query: '?url', import: 'default' })
-type Glyph = 'sidebar' | 'chat' | 'review' | 'projects' | 'folder' | 'agents' | 'schedules' | 'plus' | 'settings' | 'update'
+type Glyph = 'sidebar' | 'chat' | 'review' | 'projects' | 'folder' | 'agents' | 'schedules' | 'usage' | 'plus' | 'settings' | 'update'
 
 export function MenuIcon({ name, small = false }: { name: Glyph; small?: boolean }) {
   const mask = `url("${files[`../../icons/${name}.svg`]}") center / contain no-repeat`

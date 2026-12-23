@@ -17,6 +17,7 @@ type Storer interface {
 	Column() ColumnStorer
 	Card() CardStorer
 	CardChange() CardChangeStorer
+	TokenUsage() TokenUsageStorer
 	Comment() CommentStorer
 	TimedTest() TimedTestStorer
 	Rule() RuleStorer

@@ -38,6 +38,7 @@ describe('native desktop shell', () => {
       'GET /api/v1/auth/status': { required: false, authenticated: true },
       'GET /api/v1/templates': [],
       'GET /api/v1/skills': [],
+      'GET /api/v1/usage': { from: '2026-11-24', to: '2026-12-23', timezone: 'UTC', total: { runs: 0, known_runs: 0 }, days: [], groups: [] },
     })
     renderApp(<><AppRoutes /><LocationProbe /></>)
     await waitFor(() => expect(call).toHaveBeenCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({
@@ -45,6 +46,7 @@ describe('native desktop shell', () => {
       settingsOpen: false,
     })))
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+    expect(call).toHaveBeenCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({ labels: expect.objectContaining({ usage: en.usage.title }) }))
     act(() => listener?.({ kind: 'moveProject', value: '2:1' }))
     await waitFor(() => expect(call).toHaveBeenLastCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({
       boards: [{ id: 2, name: 'Website' }, { id: 1, name: 'Slate' }],
@@ -67,6 +69,8 @@ describe('native desktop shell', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: en.common.close }))
     await waitFor(() => expect(call).toHaveBeenCalledWith('NativeShellBridge.Snapshot', expect.objectContaining({ settingsOpen: false })))
     expect(screen.queryByRole('dialog', { name: en.nav.settings })).not.toBeInTheDocument()
+    act(() => listener?.({ kind: 'navigate', value: '/usage' }))
+    await waitFor(() => expect(screen.getByTestId('native-location')).toHaveTextContent('/usage'))
     act(() => listener?.({ kind: 'navigate', value: '/review' }))
     await waitFor(() => expect(screen.getByTestId('native-location')).toHaveTextContent('/review'))
     act(() => listener?.({ kind: 'create' }))

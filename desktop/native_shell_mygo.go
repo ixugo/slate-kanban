@@ -170,7 +170,7 @@ var (
 
 var nativeIcons = func() map[string]*ui.SVG {
 	result := make(map[string]*ui.SVG)
-	for _, name := range []string{"chat", "review", "projects", "folder", "agents", "schedules", "settings", "sidebar", "plus", "update"} {
+	for _, name := range []string{"chat", "review", "projects", "folder", "agents", "schedules", "usage", "settings", "sidebar", "plus", "update"} {
 		raw, err := icons.Files.ReadFile(name + ".svg")
 		if err != nil {
 			panic(err)
@@ -329,6 +329,7 @@ func (a *nativeShell) navigation() {
 	}, func(data nativeSnapshot) {
 		label := data.text
 		nativeNavButton("agents", label("agents", "Agents"), data.Route == "/agents", func() { a.navigate("/agents" + data.AgentsSearch) })
+		nativeNavButton("usage", label("usage", "Token usage"), data.Route == "/usage", func() { a.navigate("/usage") })
 		nativeNavButton("schedules", label("schedules", "Scheduled tasks"), data.Route == "/schedules", func() { a.navigate("/schedules") })
 	})
 	ui.Spacer()

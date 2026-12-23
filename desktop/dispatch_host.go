@@ -325,6 +325,10 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		claude.status = "missing"
 		outWriter = io.MultiWriter(outWriter, &claude)
 	}
+	if url == "" {
+		toolNames = nil
+	}
+	outWriter, finishUsage := meteredDispatchOutput(ctx, outWriter, profile, toolNames)
 	cmd.Stdout, cmd.Stderr = outWriter, errWriter
 	runErr := cmd.Start()
 	if runErr == nil {
@@ -332,6 +336,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		runErr = cmd.Wait()
 		untrack()
 	}
+	finishUsage()
 	claude.flush()
 	if entry, ok := ctx.Value(dispatchTranscriptContextKey{}).(*dispatchTranscript); ok {
 		proc := &dispatchProcessMetric{Envelope: claude.status, Started: cmd.Process != nil, Persistent: session.dir != "", StdoutBytes: stdout.size, StderrBytes: stderr.size}

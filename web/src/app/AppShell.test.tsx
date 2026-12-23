@@ -65,6 +65,13 @@ async function openSettings() {
 }
 
 describe('AppShell', () => {
+  it('opens the global token usage route from the sidebar', async () => {
+    const api = setup('/')
+    api.set('GET /api/v1/usage', { from: '2026-11-24', to: '2026-12-23', timezone: 'UTC', total: { runs: 0, known_runs: 0 }, days: [], groups: [] })
+    await userEvent.click(await screen.findByRole('link', { name: en.usage.title }))
+    expect(await screen.findByRole('heading', { name: en.usage.title })).toBeInTheDocument()
+    expect(screen.getByTestId('location')).toHaveTextContent('/usage')
+  })
   it('待审核合计所有项目的实际数量，零项隐藏', async () => {
     setup('/', undefined, boards.map((board,i)=>({...board,review_count:i+5})))
     const nav = within(await screen.findByRole('navigation'))
