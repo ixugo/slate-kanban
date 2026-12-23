@@ -460,3 +460,12 @@ html:lang(ja) {
   .hire-count { animation: hire-roll 280ms ease-out both; }
   @keyframes hire-roll { from { transform: translateY(0); } to { transform: translateY(-50%); } }
 }
+
+@media (min-width: 40rem) {
+  :root.dark[data-slate-mac]:not([data-slate-mygo]) [data-inline-titlebar="true"] {
+    & .chat-history,
+    &:has(.chat-history) .app-header[data-sidebar-open="false"] {
+      background: #1a1b1b;
+    }
+  }
+}

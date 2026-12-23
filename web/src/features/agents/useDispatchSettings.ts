@@ -44,7 +44,7 @@ export interface VerificationPolicy {
 
 export interface DispatchState {
   members?: DispatchStatus[]
-  config: { verification?: Record<number, VerificationPolicy>; setup?: { step: number; ids: number[]; board?: number }; profiles: Record<string, DispatchProfile>; enabled: boolean }
+  config: { disabled_projects?: Record<number, boolean>; verification?: Record<number, VerificationPolicy>; setup?: { step: number; ids: number[]; board?: number }; profiles: Record<string, DispatchProfile>; enabled: boolean }
   hosts: DispatchHost[]
   status: Record<string, DispatchStatus>
   engineers: Engineer[]
@@ -81,9 +81,10 @@ export function useDispatchSettings(bridge?: string) {
   const pending = useIsMutating({ mutationKey: key }) > 0
   const save = useMutation({
     mutationKey: key,
-    mutationFn: (change: SetupAction | { board: number; verification: VerificationPolicy } | { enabled: boolean } | { id: number; profile: DispatchProfile }) =>
+    mutationFn: (change: SetupAction | { board: number; verification: VerificationPolicy } | { enabled: boolean; project?: number } | { id: number; profile: DispatchProfile }) =>
       'step' in change ? dispatchRequest<DispatchState>(bridge ?? '', { method: 'POST', body: JSON.stringify(change) }) :
       'verification' in change ? dispatchRequest<DispatchState>(`${bridge}?verification=${change.board}`, { method: 'PATCH', body: JSON.stringify(change.verification) }) :
+      'project' in change ? dispatchRequest<DispatchState>(`${bridge}?project=${change.project}`, { method: 'PATCH', body: JSON.stringify({ enabled: change.enabled }) }) :
       'id' in change
         ? dispatchRequest<DispatchState>(`${bridge}?engineer_id=${change.id}`, { method: 'PATCH', body: JSON.stringify(change.profile) })
         : dispatchRequest<DispatchState>(bridge ?? '', { method: 'PUT', body: JSON.stringify(change) }),
@@ -97,6 +98,7 @@ export function useDispatchSettings(bridge?: string) {
     error: query.isError,
     pending,
     advance: (action: SetupAction) => save.mutateAsync(action),
+    toggleProject: (project: number, enabled: boolean) => save.mutateAsync({ project, enabled }),
     toggle: (enabled: boolean) => save.mutateAsync({ enabled }),
     saveVerification: (board: number, verification: VerificationPolicy) => save.mutateAsync({ board, verification }),
     saveProfile: (id: number, profile: DispatchProfile) => save.mutateAsync({ id, profile }),

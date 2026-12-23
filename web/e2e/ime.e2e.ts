@@ -101,3 +101,30 @@ test.describe('Chromium 真实 IME 事件', () => {
     await expect(editor.locator('[data-task="0"]')).toHaveCount(2)
   })
 })
+test('Markdown renders Chinese Mermaid flowcharts and preserves invalid diagrams as code', async ({page}) => {
+  const chart = `flowchart TD
+    A["用户：打开单聊或群聊"] --> B{"用户要进行什么操作"}
+    B -->|引用回复| C["用户：在会话中发送引用回复"]
+    C --> D["系统：将回复归入最初原消息的话题"]
+    B -->|查看话题| E["用户：点击引用预览或回复数"]
+    D --> E
+    E --> F["系统：打开底部话题面板"]
+    F --> G["系统：展示原消息状态和已有回复"]
+    G --> H{"用户要进行什么操作"}
+    H -->|发起新回复| J{"话题原消息是否可用"}
+    J -->|原消息可用| K["系统：发送话题回复"]
+    J -->|原消息已撤回、删除或不可用| I["系统：拦截发送、提示原因并保留草稿"]
+    H -->|点击定位原消息| P{"话题原消息是否可定位"}
+    P -->|原消息可定位| L["系统：关闭底部话题面板"]
+    L --> M["系统：滚动并高亮原消息"]
+    P -->|原消息不可定位| Q["系统：提示原因并保留当前话题"]`
+  const markdown = ['```mermaid', chart, '```', '```mermaid', 'bad chart', '```', '```ts', 'const a = 1', '```'].join('\n')
+  await page.goto(HARNESS + '?description=' + encodeURIComponent(markdown))
+  const image = page.getByAltText('Mermaid')
+  await expect(image).toBeVisible({ timeout: 20000 })
+  await image.evaluate(el => (el as HTMLImageElement).decode())
+  const svg = await image.evaluate(el => fetch((el as HTMLImageElement).src).then(r => r.text()).then(xml => new DOMParser().parseFromString(xml, "image/svg+xml").documentElement.textContent))
+  expect(svg).toContain('打开单聊或群聊')
+  expect(svg).toContain('提示原因并保留当前话题')
+  await expect(page.locator('pre code')).toHaveText(['bad chart', 'const a = 1'])
+})

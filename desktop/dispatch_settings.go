@@ -84,12 +84,13 @@ func loadDispatchConfig(file string) (dispatchConfig, error) {
 		return cfg, err
 	}
 	var stored struct {
-		Verification map[int64]verificationPolicy `json:"verification,omitempty"`
-		Setup        *setupProgress               `json:"setup,omitempty"`
-		Profiles     map[int64]dispatchProfile    `json:"profiles"`
-		Enabled      bool                         `json:"enabled"`
-		BoardID      int64                        `json:"board_id"`
-		Hosts        map[int64]string             `json:"hosts"`
+		DisabledProjects map[int64]bool               `json:"disabled_projects,omitempty"`
+		Verification     map[int64]verificationPolicy `json:"verification,omitempty"`
+		Setup            *setupProgress               `json:"setup,omitempty"`
+		Profiles         map[int64]dispatchProfile    `json:"profiles"`
+		Enabled          bool                         `json:"enabled"`
+		BoardID          int64                        `json:"board_id"`
+		Hosts            map[int64]string             `json:"hosts"`
 	}
 	if err := json.Unmarshal(raw, &stored, json.RejectUnknownMembers(true)); err != nil {
 		return cfg, err
@@ -103,6 +104,7 @@ func loadDispatchConfig(file string) (dispatchConfig, error) {
 	if stored.Profiles != nil {
 		cfg.Profiles = stored.Profiles
 	}
+	cfg.DisabledProjects = stored.DisabledProjects
 	cfg.Verification = stored.Verification
 	cfg.Setup = stored.Setup
 	cfg.Enabled = stored.Enabled
@@ -137,6 +139,35 @@ func desktopHostAvailability() map[string]bool {
 		installed[host.id] = err == nil
 	}
 	return installed
+}
+
+// A missing entry means enabled, including projects created before this setting.
+func (d *desktopDispatch) toggleProject(ctx context.Context, id int64, enabled bool) error {
+	d.control.Lock()
+	defer d.control.Unlock()
+	if d.closed {
+		return errors.New("desktop dispatch is shutting down")
+	}
+	boards, err := d.core.ListBoards(ctx)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(boards, func(b *kanban.Board) bool { return b.ID == id }) {
+		return &dispatchSettingsError{"profile", "unknown project"}
+	}
+	d.mu.Lock()
+	cfg := d.config
+	d.mu.Unlock()
+	cfg.DisabledProjects = maps.Clone(cfg.DisabledProjects)
+	if enabled {
+		delete(cfg.DisabledProjects, id)
+	} else {
+		if cfg.DisabledProjects == nil {
+			cfg.DisabledProjects = make(map[int64]bool)
+		}
+		cfg.DisabledProjects[id] = true
+	}
+	return d.applyConfig(cfg)
 }
 
 // toggle 启停全局调度。启用时至少有一位可用工程师，不再要求选择看板。
@@ -192,7 +223,7 @@ func (d *desktopDispatch) setProfile(ctx context.Context, id int64, profile disp
 // applyConfig 在控制锁内原子保存配置，再更新内存状态与调度循环。配置 map 发布后不再修改。
 func (d *desktopDispatch) applyConfig(cfg dispatchConfig) error {
 	d.mu.Lock()
-	same := maps.Equal(cfg.Verification, d.config.Verification) && cfg.Setup == d.config.Setup && cfg.Enabled == d.config.Enabled && maps.Equal(cfg.Profiles, d.config.Profiles) && d.failure == ""
+	same := maps.Equal(cfg.DisabledProjects, d.config.DisabledProjects) && maps.Equal(cfg.Verification, d.config.Verification) && cfg.Setup == d.config.Setup && cfg.Enabled == d.config.Enabled && maps.Equal(cfg.Profiles, d.config.Profiles) && d.failure == ""
 	d.mu.Unlock()
 	if same {
 		return nil
@@ -408,6 +439,18 @@ func (d *desktopDispatch) wrap(origin string, next http.Handler) http.Handler {
 			}
 			d.writeSettingsResult(w, req, d.toggle(req.Context(), *input.Enabled))
 		case http.MethodPatch:
+			if req.URL.Query().Has("project") {
+				id, err := strconv.ParseInt(req.URL.Query().Get("project"), 10, 64)
+				var input struct {
+					Enabled *bool `json:"enabled"`
+				}
+				if err != nil || id <= 0 || json.UnmarshalRead(http.MaxBytesReader(w, req.Body, 4096), &input, json.RejectUnknownMembers(true)) != nil || input.Enabled == nil {
+					http.Error(w, "Invalid project settings", 400)
+					return
+				}
+				d.writeSettingsResult(w, req, d.toggleProject(req.Context(), id, *input.Enabled))
+				return
+			}
 			if req.URL.Query().Has("verification") {
 				id, err := strconv.ParseInt(req.URL.Query().Get("verification"), 10, 64)
 				var policy verificationPolicy

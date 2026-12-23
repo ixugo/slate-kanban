@@ -46,3 +46,28 @@ export function DispatchToggle({settings}: {settings: DispatchSettings}) {
     {(problem || settings.error || state?.failure) && <p role="alert" className="px-3 text-xs text-destructive">{problem || label.error}</p>}
   </>
 }
+
+// The switch reflects the saved preference even while global dispatch is paused.
+export function ProjectDispatchToggle({ settings, id, name, showName, compact }: {
+  settings: DispatchSettings; id: number; name?: string; showName?: boolean; compact?: boolean
+}) {
+  const { t } = useTranslation()
+  const label = useDispatchLabels()
+  const [problem, setProblem] = useState('')
+  if (!settings.bridge) return null
+  const title = t('agents.methods.desktop')
+  return <>
+    <label className="flex items-center justify-between gap-2 text-ui" title={t('agents.methods.dispatchHint')}>
+      <span className="truncate">{showName ? name : compact ? 'Agent' : title}</span>
+      <Switch size="sm" aria-label={name ? `${name} · ${title}` : title}
+        disabled={!settings.state || settings.pending}
+        checked={!!settings.state && !settings.state.config.disabled_projects?.[id]}
+        onCheckedChange={async enabled => {
+          setProblem('')
+          try { await settings.toggleProject(id, enabled) }
+          catch (error) { setProblem(dispatchErrorText(error, label)) }
+        }} />
+    </label>
+    {problem && <span role="alert" className="text-xs text-destructive">{problem}</span>}
+  </>
+}

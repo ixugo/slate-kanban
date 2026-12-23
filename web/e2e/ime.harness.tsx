@@ -37,7 +37,7 @@ function CommentHarness() {
 }
 
 function HarnessApp() {
-  const [desc, setDesc] = useState('- [ ] ')
+  const [desc, setDesc] = useState(new URLSearchParams(location.search).get('description') ?? '- [ ] ')
   return (
     <main className="mx-auto max-w-xl space-y-10 p-6 font-sans">
       <section data-testid="desc-section">

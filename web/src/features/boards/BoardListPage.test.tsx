@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppRoutes } from '@/app/AppRoutes'
 import { en } from '@/i18n/locales/en'
 import { ja } from '@/i18n/locales/ja'
-import { installFakeApi } from '@/test/fakeApi'
+import { installFakeApi, type FakeCall } from '@/test/fakeApi'
 import { makeBoard, makeSnapshot } from '@/test/factories'
 import { renderApp } from '@/test/renderApp'
 
@@ -348,4 +348,27 @@ describe('新建项目', () => {
     await userEvent.click(within(screen.getByRole('main')).getByRole('button', { name: en.boards.new }))
     expect(within(await screen.findByRole('dialog')).getByLabelText(en.boards.create.name)).toHaveValue('')
   })
+})
+
+
+it('项目快速开关在总开关关闭时也可保存，不跳转且不影响其他项目', async () => {
+  vi.stubGlobal('slateDesktopDispatch', '/dispatch')
+  const config = { enabled: false, profiles: {}, disabled_projects: {} as Record<number, boolean> }
+  const state = { config, hosts: [], engineers: [], status: {} }
+  installFakeApi({
+    'GET /api/v1/boards': [makeBoard({id: 1, name: 'Alpha'}), makeBoard({id: 2, name: 'Beta'})],
+    'GET /dispatch': () => ({body: state}),
+    'PATCH /dispatch': (call: FakeCall) => {
+      expect(call.query.get('project')).toBe('1')
+      expect(call.body).toEqual({enabled: false})
+      config.disabled_projects[1] = true
+      return {body: state}
+    },
+  })
+  renderPage()
+  const toggle = await screen.findByRole('switch', {name: /Alpha/, checked: true})
+  await userEvent.click(toggle)
+  await waitFor(() => expect(toggle).not.toBeChecked())
+  expect(screen.getByRole('switch', {name: /Beta/})).toBeChecked()
+  expect(screen.getByTestId('location')).not.toHaveTextContent('/b/1')
 })

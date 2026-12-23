@@ -7,6 +7,7 @@ import { parseBlocks, type Block, type ListItem } from '@/lib/md/blocks'
 import { parseInline, type Inline } from '@/lib/md/inline'
 import { cn } from '@/lib/utils'
 import { MarkdownImage } from './MarkdownImage'
+import { MermaidDiagram } from './MermaidDiagram'
 import { parseId } from '@/lib/route'
 
 /** 各级标题的字号字重（下标就是级别，0 不用） */
@@ -150,6 +151,7 @@ function renderTable(block: Extract<Block, { kind: 'table' }>, key: string, ctx:
 function renderBlock(block: Block, key: string, ctx: Ctx): ReactNode {
   switch (block.kind) {
     case 'code':
+      if (block.info.toLowerCase() === 'mermaid') return <MermaidDiagram key={key} source={block.text} />
       return (
         <pre key={key} className="overflow-x-auto rounded-xl bg-secondary/70 p-3.5 font-mono text-xs">
           <code>{block.text}</code>

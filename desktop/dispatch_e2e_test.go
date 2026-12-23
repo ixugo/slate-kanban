@@ -354,3 +354,57 @@ func TestDesktopDispatchRealClaudeRunsFullFlowThroughMerge(t *testing.T) {
 		t.Logf("[%s] %.200s", comment.AuthorKind, strings.ReplaceAll(comment.Body, "\n", " "))
 	}
 }
+
+func TestProjectDispatchRequiresBothSwitches(t *testing.T) {
+	log := installFakeClaude(t)
+	ctx := t.Context()
+	core, human, board, flow := setupMergeTest(t)
+	dir := t.TempDir()
+	d := newDesktopDispatch(core, dir, nil)
+	t.Cleanup(d.close)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Add feature file", ColumnID: flow.todo})
+	must(err)
+	for _, e := range []*kanban.Engineer{board.Engineers[0], board.Engineers[2]} {
+		id := e.RoleID
+		if id == 0 {
+			id = e.ID
+		}
+		must(d.setProfile(ctx, id, dispatchProfile{Host: "claude", Model: "sonnet", Effort: "high"}))
+	}
+	if d.config.DisabledProjects[board.ID] || d.cancel != nil {
+		t.Fatal("expected project on, global off")
+	}
+	must(d.toggleProject(ctx, board.ID, false))
+	if d.cancel != nil {
+		t.Fatal("project switch started global dispatcher")
+	}
+	must(d.toggle(ctx, true))
+	d.close()
+	restored := newDesktopDispatch(core, dir, nil)
+	t.Cleanup(restored.close)
+	if !restored.config.Enabled || !restored.config.DisabledProjects[board.ID] {
+		t.Fatal("switches not restored")
+	}
+	other, err := core.CreateBoard(ctx, human, kanban.CreateBoardInput{Name: "Other", Slug: "OTHER"})
+	must(err)
+	if restored.config.DisabledProjects[other.ID] {
+		t.Fatal("new project disabled")
+	}
+	must(restored.toggleProject(ctx, other.ID, false))
+	detail, err := core.GetCardDetail(ctx, card.ID)
+	must(err)
+	if _, statErr := os.Stat(log); detail.ClaimActive || detail.ColumnID != flow.todo || !os.IsNotExist(statErr) {
+		t.Fatal("paused project ran")
+	}
+	must(restored.toggleProject(ctx, board.ID, true))
+	waitCardColumn(t, core, card.ID, 0, 30*time.Second)
+	if !restored.config.DisabledProjects[other.ID] {
+		t.Fatal("other switch overwritten")
+	}
+}

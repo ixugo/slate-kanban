@@ -1223,7 +1223,7 @@ export const zhTW: Messages = {
       number: '方法 {{number}}',
       prompt: 'MCP 連接',
       manual: '手動命令',
-      dispatchHint: '啟用後，Slate 會自動領取專案中符合條件的任務，呼叫工程師設定的本機工具完成開發、審查和交付。',
+      dispatchHint: '總開關與專案開關同時開啟時，Slate 會自動領取專案中符合條件的任務，呼叫工程師設定的本機工具完成開發、審查和交付。',
       desktop: 'Agent 調度',
     },
     cultivate: {

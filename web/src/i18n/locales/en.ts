@@ -1225,7 +1225,7 @@ export const en = {
       number: 'Method {{number}}',
       prompt: 'MCP connection',
       manual: 'Manual commands',
-      dispatchHint: 'Slate automatically claims eligible project tasks and runs the local tools configured for your engineers to implement, review and deliver them.',
+      dispatchHint: 'When both global and project switches are on, Slate automatically claims eligible project tasks and runs the local tools configured for your engineers to implement, review and deliver them.',
       desktop: 'Agent dispatch',
     },
     cultivate: {

@@ -1222,7 +1222,7 @@ export const zhCN: Messages = {
       number: '方法 {{number}}',
       prompt: 'MCP 接入',
       manual: '手动命令',
-      dispatchHint: '开启后，Slate 会自动领取项目中符合条件的任务，调用工程师配置的本机工具完成研发、审查和交付。',
+      dispatchHint: '总开关与项目开关同时开启时，Slate 会自动领取项目中符合条件的任务，调用工程师配置的本机工具完成研发、审查和交付。',
       desktop: 'Agent 调度',
     },
     cultivate: {

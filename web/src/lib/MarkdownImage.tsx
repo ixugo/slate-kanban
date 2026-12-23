@@ -17,18 +17,18 @@ function galleryFor(trigger: HTMLButtonElement): Gallery {
   return { images, index: nodes.findIndex(node => trigger.contains(node)) }
 }
 
-export function MarkdownImage({ src, alt }: Picture) {
+export function MarkdownImage({ src, alt, diagram }: Picture & { diagram?: boolean }) {
   const { t } = useTranslation()
   const [gallery, setGallery] = useState<Gallery | null>(null)
   return (
     <Dialog.Root open={!!gallery} onOpenChange={open => { if (!open) setGallery(null) }}>
       <Dialog.Trigger type="button" aria-label={alt || t('delivery.openPreview')} title={t('delivery.openPreview')}
-        className="inline-block max-w-full cursor-zoom-in rounded-lg align-bottom focus-visible:ring-2 focus-visible:ring-ring"
+        className={`inline-block max-w-full cursor-zoom-in rounded-lg align-bottom focus-visible:ring-2 focus-visible:ring-ring ${diagram ? 'w-full' : ''}`}
         onClick={event => {
           event.stopPropagation()
           setGallery(galleryFor(event.currentTarget))
         }}>
-        <img data-preview="" src={src} alt={alt} loading="lazy" className="max-h-96 max-w-full rounded-lg object-contain" />
+        <img data-preview="" src={src} alt={alt} loading="lazy" className={diagram ? 'w-full rounded-lg object-contain' : 'max-h-96 max-w-full rounded-lg object-contain'} />
       </Dialog.Trigger>
       {gallery && <Preview gallery={gallery} close={() => setGallery(null)} />}
     </Dialog.Root>

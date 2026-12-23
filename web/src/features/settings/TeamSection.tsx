@@ -8,6 +8,7 @@ import { useTranslation } from '@/i18n/react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { ProjectDispatchToggle } from '@/features/agents/DesktopDispatch'
 import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
 import { useDispatchSettings, type DispatchProfile } from '@/features/agents/useDispatchSettings'
 import { EngineerCard } from '@/features/engineers/EngineerCard'
@@ -26,7 +27,8 @@ interface Props {
 export function TeamSection({ boardId, team }: Props) {
   const { t } = useTranslation()
   const bridge = useDesktopDispatch()
-  const profiles = useDispatchSettings(bridge).state?.config.profiles
+  const settings = useDispatchSettings(bridge)
+  const profiles = settings.state?.config.profiles
   const { recruit, unbind } = useTeamMutations(boardId)
   const [recruiting, setRecruiting] = useState(false)
   const [unbinding, setUnbinding] = useState<Engineer | null>(null)
@@ -35,10 +37,13 @@ export function TeamSection({ boardId, team }: Props) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-ui text-muted-foreground">{t('settings.team.subtitle')}</p>
-        <Button size="sm" onClick={() => setRecruiting(true)}>
-          <PlusIcon />
-          {t('settings.team.recruit')}
-        </Button>
+        <div className="flex items-center gap-4">
+          <ProjectDispatchToggle settings={settings} id={boardId} />
+          <Button size="sm" onClick={() => setRecruiting(true)}>
+            <PlusIcon />
+            {t('settings.team.recruit')}
+          </Button>
+        </div>
       </div>
       {team.length === 0 ? (
         <div className="flex flex-col items-center gap-3 rounded-2xl bg-card px-4 py-10 text-center shadow-card">

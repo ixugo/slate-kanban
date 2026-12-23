@@ -26,10 +26,11 @@ const (
 
 // dispatchConfig 是桌面端的全局调度设置，工程师可以被多个看板招募。
 type dispatchConfig struct {
-	Verification map[int64]verificationPolicy `json:"verification,omitempty"`
-	Setup        *setupProgress               `json:"setup,omitempty"`
-	Profiles     map[int64]dispatchProfile    `json:"profiles"`
-	Enabled      bool                         `json:"enabled"`
+	DisabledProjects map[int64]bool               `json:"disabled_projects,omitempty"`
+	Verification     map[int64]verificationPolicy `json:"verification,omitempty"`
+	Setup            *setupProgress               `json:"setup,omitempty"`
+	Profiles         map[int64]dispatchProfile    `json:"profiles"`
+	Enabled          bool                         `json:"enabled"`
 }
 
 type dispatchFlow struct {
@@ -383,6 +384,13 @@ func (d *dispatchRun) refresh(ctx context.Context, schedule *dispatchSchedule, w
 	boards, err := d.core.ListBoards(ctx)
 	if err != nil {
 		return
+	}
+	// The global switch owns this run. Remove disabled projects before both
+	// worker reconciliation and candidate selection, including review jobs.
+	if len(d.config.DisabledProjects) > 0 {
+		boards = slices.DeleteFunc(slices.Clone(boards), func(b *kanban.Board) bool {
+			return d.config.DisabledProjects[b.ID]
+		})
 	}
 	d.refreshWorkers(ctx, schedule, workers, boards)
 	seen := make(map[int64]bool)

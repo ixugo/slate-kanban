@@ -1226,7 +1226,7 @@ export const ja: Messages = {
       number: '方法 {{number}}',
       prompt: 'MCP 接続',
       manual: '手動コマンド',
-      dispatchHint: '有効にすると、Slate が対象のタスクを自動取得し、エンジニアに設定されたローカルツールで開発・レビュー・納品を行います。',
+      dispatchHint: '全体とプロジェクトの両方が有効な場合、Slate が対象のタスクを自動取得し、エンジニアに設定されたローカルツールで開発・レビュー・納品を行います。',
       desktop: 'Agent 割り当て',
     },
     cultivate: {

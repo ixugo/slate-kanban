@@ -16,24 +16,32 @@ const CreateBoardDialog = lazy(() =>
   import('./CreateBoardDialog').then((m) => ({ default: m.CreateBoardDialog })),
 )
 import { projectDrag } from './projectOrder'
+import { ProjectDispatchToggle } from '@/features/agents/DesktopDispatch'
+import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
+import { useDispatchSettings, type DispatchSettings } from '@/features/agents/useDispatchSettings'
 import { useBoards } from './useBoards'
 
 /** 列表里的一张项目卡片：名称、说明、最近活动时间；工作目录在项目设置中展示。 */
-function BoardCard({ board, boards }: { board: Board; boards: Board[] }) {
+function BoardCard({ board, boards, settings }: { settings: DispatchSettings; board: Board; boards: Board[] }) {
   const { t } = useTranslation()
   const { lang } = useLanguage()
   return (
-    <Link
-      {...projectDrag(boards, board.id)}
-      to={`/b/${board.id}`}
-      className="group flex min-h-36 flex-col gap-2.5 rounded-[1.25rem] bg-card p-5 shadow-card transition-[box-shadow,translate] duration-300 ease-spring outline-none hover:-translate-y-0.5 hover:shadow-card-hover focus-visible:ring-[3px] focus-visible:ring-ring/50 active:translate-y-0 active:duration-100"
-    >
-      <h2 className="truncate text-[1.0625rem] leading-6 font-semibold tracking-tight">{board.name}</h2>
-      {board.description && <p className="line-clamp-2 text-ui text-muted-foreground">{board.description}</p>}
-      <span className="mt-auto font-mono text-xs text-muted-foreground">
-        {t('boards.updated', { time: formatRelative(board.last_activity_at, lang) })}
-      </span>
-    </Link>
+    <div className="relative">
+      <Link
+        {...projectDrag(boards, board.id)}
+        to={`/b/${board.id}`}
+        className="group flex h-full min-h-36 flex-col gap-2.5 rounded-[1.25rem] bg-card p-5 shadow-card transition-[box-shadow,translate] duration-300 ease-spring outline-none hover:-translate-y-0.5 hover:shadow-card-hover focus-visible:ring-[3px] focus-visible:ring-ring/50 active:translate-y-0 active:duration-100"
+      >
+        <h2 className="truncate text-[1.0625rem] leading-6 font-semibold tracking-tight">{board.name}</h2>
+        {board.description && <p className="line-clamp-2 text-ui text-muted-foreground">{board.description}</p>}
+        <span className={`mt-auto truncate font-mono text-xs text-muted-foreground ${settings.bridge ? 'pr-24' : ''}`}>
+          {t('boards.updated', { time: formatRelative(board.last_activity_at, lang) })}
+        </span>
+      </Link>
+      {settings.bridge && <div className="absolute right-5 bottom-4">
+        <ProjectDispatchToggle settings={settings} id={board.id} name={board.name} compact />
+      </div>}
+    </div>
   )
 }
 
@@ -58,6 +66,7 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
 export function BoardListPage() {
   const { t } = useTranslation()
   const { data: boards, error, isPending, refetch } = useBoards()
+  const settings = useDispatchSettings(useDesktopDispatch())
   const [creating, setCreating] = useState(false)
   useDocumentTitle(t('boards.title'))
 
@@ -97,7 +106,7 @@ export function BoardListPage() {
       {boards && boards.length > 0 && (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {boards.map((board) => (
-            <BoardCard key={board.id} board={board} boards={boards} />
+            <BoardCard settings={settings} key={board.id} board={board} boards={boards} />
           ))}
         </div>
       )}

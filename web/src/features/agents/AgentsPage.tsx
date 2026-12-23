@@ -13,7 +13,7 @@ import { describeError } from '@/lib/errors'
 import { useDocumentTitle } from '@/lib/useDocumentTitle'
 import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
 import { copyWithToast } from './copyText'
-import { DispatchToggle } from './DesktopDispatch'
+import { DispatchToggle, ProjectDispatchToggle } from './DesktopDispatch'
 import { SnippetCard } from './SnippetCard'
 import { useConnectGuide } from './useConnectGuide'
 import { parseAgentsProjectParam } from '@/lib/agentsProject'
@@ -121,6 +121,11 @@ export default function AgentsPage() {
         {desktopBridge && <TabsContent value="desktop" className="rounded-2xl bg-card p-5 shadow-card">
           <DispatchToggle settings={dispatch}/>
           <p className="px-3 text-ui text-muted-foreground">{t('agents.methods.dispatchHint')}</p>
+          <div className="mt-3 divide-y border-t">
+            {boards?.map(b => <div className="px-3 py-2" key={b.id}>
+              <ProjectDispatchToggle settings={dispatch} id={b.id} name={b.name} showName />
+            </div>)}
+          </div>
         </TabsContent>}
         <TabsContent value="prompt" className="space-y-4">
           <section className="space-y-2.5 rounded-2xl bg-card p-5 shadow-card">
