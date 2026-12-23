@@ -207,6 +207,9 @@ func (c Core) TokenUsageSummary(ctx context.Context, actor Actor, in TokenUsageF
 		return nil, ErrInvalidInput.WithMsg("from 不能晚于 to")
 	}
 	out := &TokenUsageSummary{To: end.Format(usageDate), Timezone: time.Local.String(), Days: []UsageDay{}, Groups: []UsageGroup{}}
+	if out.Timezone == "Local" {
+		out.Timezone = now.Format("MST (Z07:00)")
+	}
 	out.Total.Reported = map[string]int64{}
 	out.Total.Sources = map[string]int64{}
 	if !start.IsZero() {

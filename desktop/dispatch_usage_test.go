@@ -233,3 +233,13 @@ func TestDispatchUsageUncachedInputIsIndependent(t *testing.T) {
 		t.Fatal("Codex uncached input not explicitly reported")
 	}
 }
+
+func TestUsageOversizeCannotClaimNoTools(t *testing.T) {
+	c := newDispatchUsageCollector("codex", nil)
+	_, _ = c.Write([]byte("{\"type\":\"item.completed\",\"item\":{\"type\":\"command_execution\",\"aggregated_output\":\"" + strings.Repeat("x", usageLineLimit) + "\"}}\n"))
+	_, _ = c.Write([]byte("{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}\n"))
+	got := c.Finish()
+	if got.InputTokens == nil || *got.InputTokens != 10 || got.ToolCalls != nil || got.MCPCalls != nil {
+		t.Fatalf("oversized line must not claim exact tool count: %+v", got)
+	}
+}

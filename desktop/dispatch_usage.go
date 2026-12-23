@@ -242,6 +242,7 @@ func (c *dispatchUsageCollector) flushLocked() {
 	if c.discard {
 		c.discard = false
 		c.piPartial = true
+		c.toolOverflow = true // a skipped line may contain an unobserved tool
 		c.pending = nil
 		return
 	}

@@ -1,0 +1,129 @@
+openapi: "3.1.0"
+info:
+  title: Token 用量
+  version: "1.0.0"
+servers:
+  - url: "http://127.0.0.1:7070"
+security:
+  - {}
+  - bearerAuth: []
+  - cookieAuth: []
+paths:
+  /api/v1/usage:
+    get:
+      tags: [admin/用量统计]
+      operationId: getTokenUsage
+      summary: 查询任务、项目或全部用量
+      description: 只读统计已观察 CLI 用量，按运行起始日（服务端本地自然日）归属；跨日单次 CLI 累计无法按底层模型请求拆分。历史及未报告字段未知，不推算工具 token；配置宿主和模型并不代表所有内部子代理实际模型。
+      parameters:
+        - name: board_id
+          in: query
+          schema: {type: integer}
+        - name: card_id
+          in: query
+          schema: {type: integer}
+        - name: from
+          in: query
+          schema: {type: string, format: date}
+        - name: to
+          in: query
+          schema: {type: string, format: date}
+        - name: all
+          in: query
+          description: 1 表示不设置开始日；卡片默认全历史，其余默认末日往前30天（含首尾）。
+          schema: {type: integer, enum: [1]}
+      responses:
+        "200":
+          description: 统计结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsageSummary"
+        "400":
+          description: 日期或参数非法
+        "401":
+          description: 访问口令校验失败
+        "404":
+          description: 指定卡片/看板不存在或不匹配
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer}
+    cookieAuth: {type: apiKey, in: cookie, name: slate_session}
+  schemas:
+    UsageTotals:
+      type: object
+      description: 每字段仅汇总收到的报告，null 为未知，reported 记录各字段报告的运行数，用于标明部分覆盖。
+      properties:
+        runs: {type: integer}
+        known_runs: {type: integer, description: 至少上报一个 token 分项的运行数量}
+        reported: {type: object, additionalProperties: {type: integer}}
+        sources: {type: object, additionalProperties: {type: integer}}
+        input_tokens:
+          type: [integer, "null"]
+          description: 总输入（包含已报告缓存读取/写入），不是各字段相加
+        uncached_input_tokens:
+          type: [integer, "null"]
+          description: 提供商独立上报的未缓存输入，属于输入总量组成部分
+        output_tokens:
+          type: [integer, "null"]
+          description: 输出总量（包含提供商上报的推理 token）
+        cache_read_tokens:
+          type: [integer, "null"]
+          description: 缓存命中/读取 token
+        cache_write_tokens:
+          type: [integer, "null"]
+          description: 缓存创建/写入 token
+        reasoning_tokens:
+          type: [integer, "null"]
+          description: 推理 token，输出组成部分
+        tool_calls:
+          type: [integer, "null"]
+          description: 观察到的工具调用总次数
+        mcp_calls:
+          type: [integer, "null"]
+          description: 观察到的 MCP 调用次数
+        command_calls:
+          type: [integer, "null"]
+          description: 观察到的命令调用次数
+        other_tool_calls:
+          type: [integer, "null"]
+          description: 观察到的其他工具调用次数
+        tool_input_bytes:
+          type: [integer, "null"]
+          description: 已观察序列化输入字节，不是计费流量或 token
+        tool_output_bytes:
+          type: [integer, "null"]
+          description: 已观察序列化输出字节，不是计费流量或 token
+        cache_eligible_input_tokens:
+          type: [integer, "null"]
+          description: 同时上报缓存命中与完整输入的运行的输入总量（命中率分母）
+        cache_eligible_read_tokens:
+          type: [integer, "null"]
+          description: 同一批运行的缓存命中总量（命中率分子）
+    UsageSummary:
+      type: object
+      properties:
+        from: {type: string, description: 空值表示不限制开始日}
+        to: {type: string, format: date}
+        timezone: {type: string}
+        total:
+          $ref: "#/components/schemas/UsageTotals"
+        days:
+          type: array
+          items:
+            type: object
+            properties:
+              day: {type: string, format: date}
+              usage:
+                $ref: "#/components/schemas/UsageTotals"
+        groups:
+          type: array
+          items:
+            type: object
+            properties:
+              board_id: {type: integer}
+              phase: {type: string}
+              host: {type: string}
+              model: {type: string}
+              usage:
+                $ref: "#/components/schemas/UsageTotals"
