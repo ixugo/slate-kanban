@@ -65,7 +65,7 @@ export function NativeShellBridge({ reviewCount, boards, boardId, agentsSearch, 
     boards: (boards ?? []).map(({ id, name }) => ({ id, name })),
     theme, settingsOpen, modalDepth: modalDepth === 'card' ? 0 : modalDepth, cardOpen: modalDepth === 'card', update: Boolean(update.data?.has_update), labels: {
       chat: t('nav.chat'), review: t('nav.review'), projects: t('nav.boards'), newProject: t('boards.new'), newSession: t('chat.new'),
-      projectSettings: t('board.settings'), agents: t('nav.agents'), schedules: t('nav.schedules'),
+      projectSettings: t('board.settings'), agents: t('nav.agents'), schedules: t('nav.schedules'), usage: t('usage.title'),
       settings: t('nav.settings'), collapse: t('nav.collapseSidebar'), expand: t('nav.expandSidebar'),
       checkUpdate: t('update.check'), dispatch: t('agents.methods.desktop'), start: label.start, stop: label.stop,
       enabled: label.active, disabled: label.ready, configure: label.configure,
@@ -87,7 +87,7 @@ export function NativeShellBridge({ reviewCount, boards, boardId, agentsSearch, 
     switch (action.kind) {
       case 'navigate': {
         const value = action.value ?? ''
-        if (/^\/(?:chat(?:\?board=\d+)?|review|agents(?:\?[^#]*)?|schedules|b\/\d+(?:\/settings|\?card=\d+)?)?$/.test(value)) navigate(value)
+        if (/^\/(?:chat(?:\?board=\d+)?|review|agents(?:\?[^#]*)?|schedules|usage|b\/\d+(?:\/settings|\?card=\d+)?)?$/.test(value)) navigate(value)
         break
       }
       case 'moveProject': {

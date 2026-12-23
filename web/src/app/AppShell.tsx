@@ -179,6 +179,10 @@ export function AppShell({ agents, switchingTo }: { agents?: ReactElement; switc
               <MenuIcon name="agents" />
               {t('nav.agents')}
             </NavLink>
+            <NavLink to="/usage" className={({ isActive }) => cn(navItem, isActive && selected)}>
+              <MenuIcon name="usage" />
+              {t('usage.title')}
+            </NavLink>
             <NavLink to="/schedules" className={({ isActive }) => cn(navItem, isActive && selected)}>
               <MenuIcon name="schedules" />
               {t("nav.schedules")}

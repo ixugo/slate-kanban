@@ -1,0 +1,75 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it } from 'vitest'
+import { renderApp } from '@/test/renderApp'
+import { installFakeApi } from '@/test/fakeApi'
+import { makeBoard } from '@/test/factories'
+import { en } from '@/i18n/locales/en'
+import { CardUsage } from './CardUsage'
+import UsagePage from './UsagePage'
+import { cacheRate, partial, tokenTotal, totalPartial, type UsageSummary, type UsageTotals } from './usageApi'
+
+const totals: UsageTotals = {
+  runs: 3, known_runs: 2,
+  input_tokens: 1300, output_tokens: 100, reasoning_tokens: 40, cache_read_tokens: 500, cache_write_tokens: null,
+  tool_calls: 0, mcp_calls: 0, command_calls: 0, other_tool_calls: 0, tool_input_bytes: 0, tool_output_bytes: 0,
+  reported: { input_tokens: 2, output_tokens: 2, cache_read_tokens: 1, reasoning_tokens: 1, tool_calls: 3 },
+  cache_eligible_input_tokens: 1000, cache_eligible_read_tokens: 500,
+  sources: { 'claude.result_top_level': 1, 'pi.message_end_observed': 1, unknown: 1 },
+}
+const summary: UsageSummary = {
+  from: '2026-11-24', to: '2026-12-23', timezone: 'Asia/Shanghai', total: totals,
+  days: [{ day: '2026-12-23', usage: totals }],
+  groups: [{ board_id: 8, host: 'codex', model: 'sol', phase: 'development', usage: totals }],
+}
+
+describe('usage accounting', () => {
+  it('adds only input and output, and uses same-coverage inputs for cache rate', () => {
+    expect(tokenTotal(totals)).toBe(1400)
+    expect(totalPartial(totals)).toBe(true)
+    expect(cacheRate(totals)).toBe(.5)
+    expect(partial(totals, 'tool_calls')).toBe(false) // observed zero is real zero
+    expect(cacheRate({ ...totals, cache_eligible_input_tokens: null })).toBeNull()
+    expect(cacheRate({ ...totals, cache_eligible_read_tokens: 0 })).toBe(0)
+    expect(tokenTotal({ ...totals, input_tokens: null, output_tokens: null })).toBeNull()
+  })
+  it('shows observed tokens, missing values, dates and filter-specific results', async () => {
+    const api = installFakeApi({
+      'GET /api/v1/boards': [makeBoard({ id: 8, name: 'Slate' })],
+      'GET /api/v1/usage': summary,
+    })
+    renderApp(<UsagePage />)
+    expect(await screen.findByRole('heading', { name: en.usage.title })).toBeInTheDocument()
+    expect(await screen.findByText('50%')).toBeInTheDocument()
+    expect(screen.getAllByText('1,400', { exact: false }).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(en.usage.unknown).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(en.usage.partial).length).toBeGreaterThan(0)
+    expect(screen.getByText('2026-12-23', {selector:'th'})).toBeInTheDocument()
+    expect(screen.getByText('claude.result_top_level')).toBeInTheDocument()
+    expect(screen.getByText('Asia/Shanghai', {exact:false})).toBeInTheDocument()
+    expect(screen.getByText(en.usage.dailyHint,{exact:false})).toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByLabelText(en.nav.boards), '8')
+    await waitFor(() => expect(api.calls.some(call => call.path === '/api/v1/usage' && call.query.get('board_id') === '8')).toBe(true))
+    fireEvent.change(screen.getByLabelText(en.usage.from), { target: { value: '2026-12-01' } })
+    fireEvent.change(screen.getByLabelText(en.usage.to), { target: { value: '2026-12-15' } })
+    await userEvent.click(screen.getByRole('button', { name: en.usage.apply }))
+    await waitFor(() => expect(api.calls.some(call => call.query.get('from') === '2026-12-01' && call.query.get('to') === '2026-12-15' && call.query.get('board_id') === '8')).toBe(true))
+    await userEvent.click(screen.getByRole('button', { name: en.usage.allTime }))
+    await waitFor(() => expect(api.calls.some(call => call.query.get('all') === '1' && !call.query.has('from'))).toBe(true))
+    expect(screen.getByRole('button', { name: en.usage.allTime })).toHaveAttribute('aria-pressed', 'true')
+    api.expectNoUnmatched()
+  })
+  it('queries only the opened card and does not substitute zero for unknown usage', async () => {
+    const empty = { ...summary, from: '', total: { ...totals, runs: 0, known_runs: 0, input_tokens: null, output_tokens: null }, days: [], groups: [] }
+    const api = installFakeApi({ 'GET /api/v1/usage': empty })
+    renderApp(<CardUsage boardId={8} cardId={12} />)
+    expect(api.count('GET /api/v1/usage')).toBe(0)
+    await userEvent.click(screen.getByText(en.usage.title))
+    expect(await screen.findByText(en.usage.empty)).toBeInTheDocument()
+    expect(api.calls[0]?.query.get('board_id')).toBe('8')
+    expect(api.calls[0]?.query.get('card_id')).toBe('12')
+    expect(api.calls[0]?.query.has('from')).toBe(false)
+    expect(within(screen.getByRole('link', { name: en.usage.viewAll }).parentElement!).getByRole('link')).toHaveAttribute('href', '/usage?board=8')
+    api.expectNoUnmatched()
+  })
+})
