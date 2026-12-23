@@ -232,7 +232,7 @@ func TestSkillsSameSessionUpdateAndLegacy(t *testing.T) {
 	if len(short) >= len(full)/2 || !strings.Contains(full, "slate://skills/slate-kanban") || !strings.Contains(short, skills.URI(skills.WatchName)) {
 		t.Fatalf("未按会话披露守候提示词: %d / %d", len(full), len(short))
 	}
-	for _, want := range []string{"技能验证", "description", "工程师", "进行中优先", "待办", "独立 worktree", "评论确认", "finish_card"} {
+	for _, want := range []string{"技能验证", "description", "工程师", "进行中优先", "待办", "独立 worktree", "先规划再建卡", "finish_card"} {
 		if !strings.Contains(short, want) {
 			t.Errorf("短提示缺少动态信息或必要约束 %q", want)
 		}

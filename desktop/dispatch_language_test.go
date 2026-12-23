@@ -23,12 +23,12 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 	run := dispatchRun{core: core, sessions: t.TempDir(), text: lang.text}
 	for _, tt := range []struct {
 		code, language, heading, commitFormat string
-		plan, summary, review                 string
+		summary, review                       string
 	}{
-		{"en", "English", "Task items", "Commit: `%s`.", "Development plan", "Implemented", "Review passed"},
-		{"zh-CN", "Simplified Chinese (简体中文)", "任务项", "提交：`%s`。", "研发方案", "已实现", "审查通过"},
-		{"zh-TW", "Traditional Chinese (繁體中文)", "任務項", "提交：`%s`。", "研發方案", "已實作", "審查通過"},
-		{"ja", "Japanese (日本語)", "タスク項目", "コミット：`%s`。", "開発計画", "実装済み", "レビュー合格"},
+		{"en", "English", "Task items", "Commit: `%s`.", "Implemented", "Review passed"},
+		{"zh-CN", "Simplified Chinese (简体中文)", "任务项", "提交：`%s`。", "已实现", "审查通过"},
+		{"zh-TW", "Traditional Chinese (繁體中文)", "任務項", "提交：`%s`。", "已實作", "審查通過"},
+		{"ja", "Japanese (日本語)", "タスク項目", "コミット：`%s`。", "実装済み", "レビュー合格"},
 	} {
 		t.Run(tt.code, func(t *testing.T) {
 			ctx := t.Context()
@@ -49,21 +49,11 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 				t.Fatal(err)
 			}
 			items := "- [x] " + tt.summary
-			outcomes := []string{"plan", "ready, reported or blocked", "plan", "passed, failed or waiting"}
+			outcomes := []string{"ready, reported or blocked", "passed, failed or waiting"}
 			calls := 0
 			run.host = func(_ context.Context, _ dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error) {
-				if strings.Contains(prompt, historyPromptRules) {
-					return historyIDs(), nil
-				}
 				if calls >= len(outcomes) {
 					t.Fatal("unexpected extra host call")
-				}
-				if readOnly {
-					if outcomes[calls] != "plan" || !strings.Contains(prompt, "in "+tt.language) || strings.Contains(prompt, "Outcome must be") {
-						t.Fatal("incorrect advisory planning prompt")
-					}
-					calls++
-					return dispatchReply{}, postPlanForTest(session.planURL, card.ID, tt.plan)
 				}
 				for _, want := range []string{
 					"Use " + tt.language + ` for all human-facing text in "summary" and "items"`,
@@ -77,7 +67,7 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 				}
 				calls++
 
-				if calls == 2 {
+				if calls == 1 {
 					if err := os.WriteFile(filepath.Join(dir, "feature.txt"), []byte("implementation "+tt.code), 0o600); err != nil {
 						return dispatchReply{}, err
 					}
@@ -103,8 +93,8 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 			if want := description + "\n\n## " + tt.heading + "\n\n" + items; got.Description != want {
 				t.Errorf("description = %q, want %q", got.Description, want)
 			}
-			if got.ColumnID != flow.review || len(got.Comments) < 3 || got.Comments[0].Body != historicalComment || got.Comments[2].Body != tt.plan {
-				t.Fatal("development must hand off without altering previous comments or the host's plan")
+			if got.ColumnID != flow.review || len(got.Comments) < 3 || got.Comments[0].Body != historicalComment {
+				t.Fatal("development must hand off without altering previous comments")
 			}
 
 			job.review, job.engineer = true, *board.Engineers[2]

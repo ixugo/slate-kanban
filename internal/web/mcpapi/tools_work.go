@@ -81,7 +81,7 @@ type createCardIn struct {
 	WaitsOn     []int64  `json:"waits_on,omitempty" jsonschema:"依赖的任务编号（数字 id）；依赖没完成之前这个任务处于等待状态"`
 	BoardID     int64    `json:"board_id" jsonschema:"看板编号，来自 list_boards"`
 	Title       string   `json:"title" jsonschema:"标题，1 到 200 字，单行"`
-	Description string   `json:"description,omitempty" jsonschema:"详细描述，最多 20000 字；写清要做什么和验收标准"`
+	Description string   `json:"description,omitempty" jsonschema:"详细描述，最多 20000 字；建卡前写清实施方案和可执行的验证项"`
 	ColumnID    int64    `json:"column_id,omitempty" jsonschema:"放进哪一列；不填放进第一列；新任务放在该列最顶部"`
 	Tags        []string `json:"tags,omitempty" jsonschema:"标签文字，最多 10 个，每个 1 到 30 字；看板标签库里没有的文字会新建一个没有颜色的标签，agent 不要这样新建，只贴已有的标签，优先用 tag_ids；和 tag_ids 只填一个"`
 	TagIDs      []int64  `json:"tag_ids,omitempty" jsonschema:"标签主键，来自 get_board 的 tags；agent 只能贴这里已有的标签；可以选没有文字的标签；和 tags 只填一个"`

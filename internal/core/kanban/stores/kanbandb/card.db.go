@@ -2,6 +2,7 @@ package kanbandb
 
 import (
 	"context"
+	"strings"
 
 	"github.com/ixugo/goddd/pkg/orm"
 	"gorm.io/gorm"
@@ -155,4 +156,25 @@ func normalizeCards(items []*kanban.Card) {
 	for _, c := range items {
 		c.Normalize()
 	}
+}
+
+// A single bounded candidate set. Escape LIKE wildcards as literal keyword characters.
+func (d Card) SearchPreparation(ctx context.Context, boardID, id int64, words []string) ([]kanban.PreparationHit, error) {
+	db := d.db.WithContext(ctx).Model(&kanban.Card{}).Where("board_id = ? AND id <> ? AND archived_at IS NULL", boardID, id)
+	escape := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
+	var clauses []string
+	var args []any
+	for _, word := range words {
+		pattern := "%" + escape.Replace(word) + "%"
+		clauses = append(clauses, "(title LIKE ? ESCAPE '!' OR description LIKE ? ESCAPE '!')")
+		args = append(args, pattern, pattern)
+	}
+	hits := []kanban.PreparationHit{}
+	err := db.Select("id", "key", "title", "description", "column_id").Where("("+strings.Join(clauses, " OR ")+")", args...).Order("id DESC").Find(&hits).Error
+	for i := range hits {
+		if r := []rune(hits[i].Description); len(r) > 800 {
+			hits[i].Description = string(r[:800]) + "…"
+		}
+	}
+	return hits, err
 }

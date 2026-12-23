@@ -52,7 +52,7 @@ func TestGetCardDetail(t *testing.T) {
 	}
 }
 
-// TestGetCardDetailEmptyAndDangling 验证没有依赖和评论时返回空数组；依赖指向已经不存在的任务时跳过，也不算等待。
+// TestGetCardDetailEmptyAndDangling 验证没有依赖和评论时返回空数组；悬空依赖不能误判为已交付。
 func TestGetCardDetailEmptyAndDangling(t *testing.T) {
 	ctx := context.Background()
 	e := newCardEnv(t)
@@ -69,8 +69,11 @@ func TestGetCardDetailEmptyAndDangling(t *testing.T) {
 		t.Fatalf("制造悬空依赖失败: %v", err)
 	}
 	d, err = e.core.GetCardDetail(ctx, c.ID)
-	if err != nil || len(d.Dependencies) != 0 || d.Waiting {
-		t.Fatalf("悬空依赖应该被跳过且不算等待: %+v %v", d, err)
+	if err != nil || len(d.Dependencies) != 0 || !d.Waiting {
+		t.Fatalf("悬空依赖必须继续等待: %+v %v", d, err)
+	}
+	if _, err := e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{}); !errors.Is(err, kanban.ErrCardWaiting) {
+		t.Fatalf("dangling dependency allowed claim: %v", err)
 	}
 }
 

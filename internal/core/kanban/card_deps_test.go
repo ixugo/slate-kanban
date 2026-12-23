@@ -97,7 +97,7 @@ func TestValidateWaitsOnLongChain(t *testing.T) {
 }
 
 // TestUnfinishedDeps 验证等待判断：依赖在完成列里就算做完，不在完成列里就算没完成，
-// 依赖的任务已经不存在则忽略。
+// 悬空依赖阻止领取。
 func TestUnfinishedDeps(t *testing.T) {
 	const todo, done int64 = 1, 2
 	cards := []*Card{depCard(10, todo, 11, 12, 13, 99), depCard(11, todo), depCard(12, done), depCard(13, todo)}
@@ -106,12 +106,13 @@ func TestUnfinishedDeps(t *testing.T) {
 		byID[c.ID] = c
 	}
 	got := unfinishedDeps(cards[0], byID, map[int64]bool{done: true})
-	if len(got) != 2 || got[0].ID != 11 || got[1].ID != 13 {
-		t.Fatalf("应该还在等 11 和 13，实际 %+v", got)
+	if len(got) != 3 || got[0].ID != 11 || got[1].ID != 13 || got[2].ID != 99 {
+		t.Fatalf("应该还在等 11、13 和 99，实际 %+v", got)
 	}
 	if got := unfinishedDeps(cards[1], byID, map[int64]bool{done: true}); len(got) != 0 {
 		t.Fatalf("没有依赖就不在等待: %+v", got)
 	}
+	byID[99] = depCard(99, done)
 	if got := unfinishedDeps(cards[0], byID, map[int64]bool{todo: true, done: true}); len(got) != 0 {
 		t.Fatalf("所有依赖都在完成列就不在等待: %+v", got)
 	}

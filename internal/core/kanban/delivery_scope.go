@@ -17,7 +17,7 @@ const (
 
 // DeliveryScope 区分交付范围和验收结论。建卡时可以只关联已有卡。
 type DeliveryScope struct {
-	// RelatedIDs 只由本机检索写入，不能用它替代依赖、验收或回归归属。
+	// RelatedIDs 兼容旧版本的本机关联数据，不能用它替代依赖、验收或回归归属。
 	RelatedIDs   []int64     `json:"related_ids,omitempty"`
 	Kind         string      `json:"kind,omitempty" jsonschema:"交接时选 prototype、full、limited 或 integration"`
 	FollowUpOf   []int64     `json:"follow_up_of,omitempty"`
@@ -176,63 +176,4 @@ func SplitDeliveryScope(summary string) (string, *DeliveryScope, error) {
 
 func (s DeliveryScope) typedLink(id int64) bool {
 	return slices.Contains(s.FollowUpOf, id) || slices.Contains(s.RegressionOf, id) || slices.Contains(s.Verifies, id)
-}
-
-// LinkRelatedCards merges the selected snapshot IDs with live, same-board cards.
-// The actor must still hold the same lease and task inputs must be unchanged.
-func (c Core) LinkRelatedCards(ctx context.Context, actor Actor, expected *CardDetail, ids []int64) (*Card, error) {
-	if err := requireAgent(actor); err != nil {
-		return nil, err
-	}
-	var saved *Card
-	err := c.run(ctx, expected.BoardID, func(u *unit) error {
-		card, err := u.loadCard(ctx, expected.BoardID, expected.ID)
-		if err != nil {
-			return err
-		}
-		if err = u.checkCardWritable(actor, card); err != nil {
-			return err
-		}
-		if card.ClaimEngineerID != expected.ClaimEngineerID || card.Version != expected.Version || card.ColumnID != expected.ColumnID {
-			return ErrCardVersionConflict
-		}
-		comments, err := u.comment.ListByCard(ctx, card.ID)
-		if err != nil {
-			return wrapDB("读取任务评论", err)
-		}
-		if !slices.EqualFunc(comments, expected.Comments, func(a, b *Comment) bool { return a.ID == b.ID && a.Body == b.Body }) {
-			return ErrCardVersionConflict
-		}
-		all, err := u.card.ListByBoard(ctx, card.BoardID)
-		if err != nil {
-			return wrapDB("读取关联任务", err)
-		}
-		available := make(map[int64]bool, len(all))
-		for _, other := range all {
-			if other.BoardID == card.BoardID && other.ID != card.ID && other.ArchivedAt == nil {
-				available[other.ID] = true
-			}
-		}
-		var scope DeliveryScope
-		if card.DeliveryScope != nil {
-			scope = *card.DeliveryScope
-		}
-		for _, id := range scope.RelatedIDs {
-			delete(available, id)
-		}
-		before := len(scope.RelatedIDs)
-		for _, id := range ids {
-			if available[id] && !scope.typedLink(id) {
-				scope.RelatedIDs = append(scope.RelatedIDs, id)
-				delete(available, id)
-			}
-		}
-		saved = card
-		if len(scope.RelatedIDs) == before {
-			return nil
-		}
-		card.DeliveryScope = &scope
-		return u.saveCardChange(ctx, actor, card, EventCardUpdated, map[string]any{"fields": []string{"delivery_scope"}})
-	})
-	return saved, err
 }

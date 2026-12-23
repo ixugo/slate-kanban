@@ -207,7 +207,7 @@ func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, ap
 		return err
 	}
 	if expected.Version != card.Version || !sameHumanComments(expected.Comments, card.Comments) {
-		return errDispatchPlanSuperseded
+		return errDispatchSuperseded
 	}
 	if err := checkIntegrationTarget(ctx, job.project, card); err != nil {
 		return d.recordMergeFailure(ctx, job, err, text)
@@ -219,10 +219,10 @@ func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, ap
 			return err
 		}
 		if latest.Version != card.Version || !validApproval(latest, approval, base, head) {
-			return errDispatchPlanSuperseded
+			return errDispatchSuperseded
 		}
 		if current, _, _, ok := pendingApproval(latest); !ok || current != approval {
-			return errDispatchPlanSuperseded
+			return errDispatchSuperseded
 		}
 		return nil
 	}
@@ -239,7 +239,7 @@ func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, ap
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if errors.Is(err, errDispatchPlanSuperseded) {
+		if errors.Is(err, errDispatchSuperseded) {
 			return err
 		}
 		if _, checkErr := d.checkJob(ctx, job); checkErr != nil {

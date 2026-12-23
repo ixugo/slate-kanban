@@ -11,6 +11,7 @@ import (
 // CardStorer 是任务的数据持久化接口。读出的任务都已经调用过 Normalize。
 // 任务的修改都发生在已经锁住看板行的事务里，所以更新直接用 Save，不再重复加行锁。
 type CardStorer interface {
+	SearchPreparation(context.Context, int64, int64, []string) ([]PreparationHit, error)
 	// WithTx 返回绑定到事务的副本，事务内的所有读写都必须用它。
 	WithTx(orm.Tx) CardStorer
 	// Create 新增一个任务。Key 重复时返回可用 orm.IsDuplicatedKey 判断的错误。

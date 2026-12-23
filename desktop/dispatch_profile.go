@@ -4,6 +4,8 @@ import (
 	"context"
 	"regexp"
 	"slices"
+
+	"slate-kanban/internal/core/kanban"
 )
 
 // dispatchProfile 是一位工程师在本机执行任务时使用的工具、模型和推理档位。
@@ -114,7 +116,9 @@ func (p dispatchProfile) forPhase(ctx context.Context, phase string) dispatchPro
 	}
 	var effort string
 	switch phase {
-	case "plan", "review":
+	case "prepare":
+		effort = "low"
+	case "review":
 		effort = "high"
 	case "development":
 		effort = "medium"
@@ -125,4 +129,11 @@ func (p dispatchProfile) forPhase(ctx context.Context, phase string) dispatchPro
 		p.Effort = effort
 	}
 	return p
+}
+
+func (job dispatchJob) formalProfile(ctx context.Context, phase string) dispatchProfile {
+	if job.engineer.Kind == kanban.EngineerReview && phase == "development" {
+		phase = "review"
+	}
+	return job.profile.forPhase(ctx, phase)
 }

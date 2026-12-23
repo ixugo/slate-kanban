@@ -4,7 +4,7 @@ import "slate-kanban/skills"
 
 // 初始化只下发入口和交接约束。按需从 skill 资源获取完整流程。
 const agentInstructions = `首次完整读 slate://skills/slate-kanban。用 whoami、list_boards、get_board 核对。能力不符先刷新。用 delta=true 和 context_cursor。
-子 agent 先只读拟定方案，评论成功后开工。研发用 submit_for_review，审批用 finish_card。仅合原目标，人工独立验收。
+先规划再建卡，领取后直接执行。研发用 submit_for_review，审批用 finish_card。仅合原目标，人工独立验收。
 守候用 Python 监听脚本 ` + skills.WatchURI + `，配置见看板的 watch_prompt。由监听器触发的一轮调度不重复等待。
 仅用户明确要求管理时用 enable_management。`
 
@@ -24,6 +24,6 @@ func skillInstructionsFor(v view) string {
 		return "仅按用户授权管理。先用 get_board 核对当前配置，按需加载 " + skills.URI(skills.ManagementName) + "。调度工作见 " + skills.URI(skills.CoreName) + "。" + writing
 	}
 	return "开始调度前加载 " + skills.URI(skills.CoreName) + "，用 whoami、list_boards、get_board 核对身份、路径、列规则和名册。" +
-		"能力不符先刷新。研发与审查名额分开，研发有空位先查进行中再查待办。子 agent 先只读拟定方案，评论成功才开工；任务澄清、路径确认走看板。研发用 submit_for_review，审批用 finish_card。" +
+		"能力不符先刷新。研发与审查名额分开，研发有空位先查进行中再查待办。先规划再建卡，领取后直接执行；任务澄清、路径确认走看板。研发用 submit_for_review，审批用 finish_card。" +
 		"长期守候按 watch_prompt 及 " + skills.URI(skills.WatchName) + "，监听器触发的一轮调度不等待。仅在用户明确要求管理时加载 " + skills.URI(skills.ManagementName) + "、调用 enable_management。" + writing
 }

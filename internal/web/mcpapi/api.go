@@ -168,20 +168,44 @@ func (a API) serverFor(r *http.Request) *mcp.Server {
 	return s
 }
 
-// PlanningComments reuses the comment_card wire format and compact result.
-// There is no board discovery, decision, handoff or other tool on this server.
-func PlanningComments(post func(int64, string) (*kanban.CommentWriteResult, error)) http.Handler {
+// Preparation exposes only missing fields for a single claimed card.
+func Preparation(search func([]string) ([]kanban.PreparationHit, error), update func([]int64, []string) error) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "slate", Version: "1"}, nil)
-	type input struct {
-		CardID int64  `json:"card_id"`
-		Body   string `json:"body"`
-	}
-	mcp.AddTool(s, &mcp.Tool{Name: commentCardTool, Description: "Post one advisory plan on the assigned Slate card."}, func(_ context.Context, _ *mcp.CallToolRequest, in input) (*mcp.CallToolResult, any, error) {
-		written, err := post(in.CardID, in.Body)
-		if err != nil {
-			return nil, nil, err
+	if search != nil {
+		type query struct {
+			Keywords []string `json:"keywords"`
 		}
-		return nil, compactComment(in.CardID, written), nil
+		mcp.AddTool(s, &mcp.Tool{Name: "search_cards", Description: "Search this board once by 1–8 literal keywords in title or description."}, func(_ context.Context, _ *mcp.CallToolRequest, in query) (*mcp.CallToolResult, any, error) {
+			hits, err := search(in.Keywords)
+			return nil, hits, err
+		})
+	}
+	type patch struct {
+		WaitsOn []int64  `json:"waits_on,omitempty"`
+		Tags    []string `json:"tags,omitempty"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "update_card", Description: "Fill missing waits_on (candidate IDs) or tags (names) on the assigned card only."}, func(_ context.Context, _ *mcp.CallToolRequest, in patch) (*mcp.CallToolResult, any, error) {
+		return nil, map[string]bool{"saved": true}, update(in.WaitsOn, in.Tags)
+	})
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+}
+
+// ReviewTools cannot approve, deliver, edit arbitrary cards or choose column IDs.
+func ReviewTools(search func([]string) ([]kanban.PreparationHit, error), block func(kanban.ReviewDeferral) ([]string, error)) http.Handler {
+	s := mcp.NewServer(&mcp.Implementation{Name: "slate", Version: "1"}, nil)
+	type query struct {
+		Keywords []string `json:"keywords"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "search_cards", Description: "Find existing prerequisites on this board by title or description."}, func(_ context.Context, _ *mcp.CallToolRequest, in query) (*mcp.CallToolResult, any, error) {
+		if len(in.Keywords) == 0 {
+			return nil, nil, kanban.ErrInvalidInput
+		}
+		hits, err := search(in.Keywords)
+		return nil, hits, err
+	})
+	mcp.AddTool(s, &mcp.Tool{Name: "defer_review", Description: "Atomically reuse existing_ids, create necessary todos, append dependencies and evidence, and pause this review. Resume must be review or development."}, func(_ context.Context, _ *mcp.CallToolRequest, in kanban.ReviewDeferral) (*mcp.CallToolResult, any, error) {
+		keys, err := block(in)
+		return nil, map[string]any{"waiting_for": keys}, err
 	})
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 }

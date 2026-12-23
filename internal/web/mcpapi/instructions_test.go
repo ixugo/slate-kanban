@@ -41,7 +41,7 @@ func TestInstructions(t *testing.T) {
 		},
 	}
 	for _, want := range []string{
-		"先只读拟定方案", "评论成功后", "用户明确要求", "由监听器触发的一轮调度",
+		"先规划再建卡", "领取后直接执行", "用户明确要求", "由监听器触发的一轮调度",
 		"Python 监听脚本 slate://scripts/slate-watch.py", "看板的 watch_prompt",
 	} {
 		if !strings.Contains(agent, want) {

@@ -48,7 +48,7 @@ type chatCreatedTask struct {
 // chatTaskContext 说明两类依赖，避免模型把看板编号当成本批序号。
 func chatTaskContext(boardID int64, project, dir string) (string, string) {
 	nonce := rand.Text()
-	example, _ := json.Marshal([]chatTaskRequest{{Turn: nonce, Title: "…", Description: "…", Acceptance: []string{"…"}, Risk: "medium", After: []int{}, ExistingKeys: []string{}}})
+	example, _ := json.Marshal([]chatTaskRequest{{Turn: nonce, Title: "…", Description: "目标与边界…\n实施方案…\n依赖和风险…", Acceptance: []string{"初始条件…，操作…，预期…"}, Risk: "medium", After: []int{}, ExistingKeys: []string{}}})
 	location := "工作目录就是目标项目根目录，请实际读取相关项目文件。"
 	if dir == "" {
 		location = "此看板未绑定项目目录。当前聊天工作区不能作为项目源码依据。"

@@ -80,15 +80,13 @@ func TestRegressionReviewBeforeIntegration(t *testing.T) {
 				t.Fatal(err)
 			}
 			card, source := newMergeTestCard(t, core, human, board, flow)
+			ids := []int64{old.ID}
+			if _, err := core.UpdateCard(t.Context(), human, card.ID, kanban.UpdateCardInput{WaitsOn: &ids}); err != nil {
+				t.Fatal(err)
+			}
 			mergeTestCommit(t, source, "shared.cfg", tc.value+"\nnew-setting\n")
 			ran := false
 			host := func(ctx context.Context, _ dispatchProfile, dir, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
-				if strings.Contains(prompt, historyPromptRules) {
-					return historyIDs(old.ID), nil
-				}
-				if strings.Contains(prompt, "Slate advisory planning only.") {
-					return dispatchReply{Outcome: "plan", Summary: "Inspect changes"}, nil
-				}
 				if !strings.Contains(prompt, old.Key) || !strings.Contains(prompt, "验收记录 verify.sh") {
 					t.Fatal("missing related acceptance evidence")
 				}

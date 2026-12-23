@@ -69,9 +69,9 @@ func TestGetBoard(t *testing.T) {
 	if !strings.Contains(prompt, "最多同时做 1 个研发任务、同时审 1 个审查任务") || !strings.Contains(prompt, "一个任务新开一个子 agent") {
 		t.Errorf("watch_prompt 应该按名册写明并发名额，并要求一个任务一个新子 agent: %q", prompt)
 	}
-	if !strings.Contains(prompt, "先只读拟定方案") || !strings.Contains(prompt, "comment_card") ||
-		!strings.Contains(prompt, "评论成功后") {
-		t.Errorf("watch_prompt 应该要求调度者先记录方案再让子 agent 开工: %q", prompt)
+	if !strings.Contains(prompt, "先规划再建卡") || !strings.Contains(prompt, "comment_card") ||
+		!strings.Contains(prompt, "领取后直接执行") {
+		t.Errorf("watch_prompt 应该要求调度者在建卡前规划: %q", prompt)
 	}
 	for _, want := range []string{"只能从 get_board 返回的 tags 里挑已有的标签", "不要新建标签", "「任务项」清单"} {
 		if !strings.Contains(prompt, want) {

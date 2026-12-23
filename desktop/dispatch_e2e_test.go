@@ -35,13 +35,12 @@ emit() {
   printf '{"is_error":false,"session_id":"%s","result":"{\\"outcome\\":\\"%s\\",\\"summary\\":\\"%s\\",\\"items\\":\\"%s\\"}"}' "$session" "$1" "$2" "$3"
 }
 case "$prompt" in
-  *"Slate advisory planning only."*) stage=plan ;;
+  *"Slate preparation only."*) exit 0 ;;
   *"Outcome must be passed, failed or waiting."*) stage=review ;;
   *) stage=develop ;;
 esac
 printf '%s|%s|%s|%s\n' "$stage" "$mode" "$(pwd -P)" "$session" >> "$FAKE_CLAUDE_LOG"
 case "$stage" in
-  plan) emit plan "Plan from claude" "" ;;
   develop)
     printf '%s\n' "${FAKE_CLAUDE_CONTENT:-from claude}" > feature.txt
     if [ -n "$FAKE_CLAUDE_FAIL" ]; then exit 1; fi
@@ -172,8 +171,8 @@ func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
 	}
 
 	calls := readClaudeCalls(t, log)
-	wantStages := []string{"plan", "develop", "plan", "review"}
-	wantModes := []string{"dontAsk", "dangerously-skip-permissions", "dontAsk", "dangerously-skip-permissions"}
+	wantStages := []string{"develop", "review"}
+	wantModes := []string{"dangerously-skip-permissions", "dangerously-skip-permissions"}
 	if len(calls) != len(wantStages) {
 		t.Fatalf("want %d claude invocations, got %+v", len(wantStages), calls)
 	}
@@ -182,14 +181,14 @@ func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
 			t.Errorf("call %d: want %s/%s, got %s/%s", i, wantStages[i], wantModes[i], call.stage, call.mode)
 		}
 	}
-	if calls[1].dir != worktree {
-		t.Errorf("development must run in the task worktree %q, ran in %q", worktree, calls[1].dir)
+	if calls[0].dir != worktree {
+		t.Errorf("development must run in the task worktree %q, ran in %q", worktree, calls[0].dir)
 	}
-	if calls[3].dir == worktree || calls[3].dir == board.ProjectPath {
-		t.Errorf("review must run in a disposable checkout, ran in %q", calls[3].dir)
+	if calls[1].dir == worktree || calls[1].dir == board.ProjectPath {
+		t.Errorf("review must run in a disposable checkout, ran in %q", calls[1].dir)
 	}
-	if calls[1].session == "" || calls[3].session == "" || calls[0].session != "" {
-		t.Errorf("formal runs need a persisted session and planning must not have one: %+v", calls)
+	if calls[0].session == "" || calls[1].session == "" {
+		t.Errorf("formal runs need a persisted session: %+v", calls)
 	}
 }
 
@@ -226,7 +225,7 @@ func TestDesktopDispatchClaudeCrashResumesFromLeftoverWork(t *testing.T) {
 		t.Fatalf("the crashed host's changes must stay in the worktree, status %q", status)
 	}
 
-	if calls := readClaudeCalls(t, log); len(calls) != 2 || calls[0].stage != "plan" || calls[1].stage != "develop" {
+	if calls := readClaudeCalls(t, log); len(calls) != 1 || calls[0].stage != "develop" {
 		t.Fatalf("a crash before a resumable session exists must not open extra conversations: %+v", calls)
 	}
 	t.Setenv("FAKE_CLAUDE_FAIL", "")
@@ -244,8 +243,8 @@ func TestDesktopDispatchClaudeCrashResumesFromLeftoverWork(t *testing.T) {
 	if content := mergeTestGit(t, board.ProjectPath, "show", got.Branch+":feature.txt"); content != "fixed by claude" {
 		t.Fatalf("the resumed run must build on the leftover work, got %q", content)
 	}
-	if calls := readClaudeCalls(t, log); len(calls) != 3 || calls[2].stage != "develop" {
-		t.Errorf("want one reusable plan and two development runs (one per dispatch), got %+v", calls)
+	if calls := readClaudeCalls(t, log); len(calls) != 2 || calls[1].stage != "develop" {
+		t.Errorf("want two development runs (one per dispatch), got %+v", calls)
 	}
 }
 

@@ -58,3 +58,26 @@ func TestReviewAndDependencyRules(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanningBeforeCreation(t *testing.T) {
+	for _, name := range []string{CoreName, WritingName, DevelopmentName, ReviewName, WatchName} {
+		doc, ok := Builtin(name)
+		if !ok || strings.Contains(doc.Body, "等你确认方案已写入评论") || strings.Contains(doc.Body, "评论成功才通知原子 agent") {
+			t.Fatal(name)
+		}
+		if name == CoreName || name == ReviewName {
+			for _, rule := range []string{"defer_review", "保留已有人工依赖", "待办或等价可调度列"} {
+				if !strings.Contains(doc.Body, rule) || !strings.Contains(SlateKanban(), rule) {
+					t.Error(name, rule)
+				}
+			}
+		}
+		if name == WritingName || name == CoreName {
+			for _, rule := range []string{"先规划再建卡", "实施方案", "可执行的验证项"} {
+				if !strings.Contains(doc.Body, rule) || !strings.Contains(SlateKanban(), rule) {
+					t.Error(name, rule)
+				}
+			}
+		}
+	}
+}

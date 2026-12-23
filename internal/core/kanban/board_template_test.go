@@ -94,20 +94,14 @@ func TestDoingInstructionConcurrencyByRoster(t *testing.T) {
 	}
 }
 
-// TestPlanCommentInTemplate 确认每种语言的研发和审查列都指定先记录方案再开始执行。
-func TestPlanCommentInTemplate(t *testing.T) {
-	afterComment := map[string]string{
-		"zh-CN": "评论成功后",
-		"zh-TW": "留言成功後",
-		"en":    "only after the comment is saved",
-		"ja":    "保存されたことを確認してから",
-	}
+func TestDirectExecutionInTemplate(t *testing.T) {
 	for _, locale := range supportedLocales {
 		for _, kind := range []textKind{textDoing, textReview} {
 			instruction := textsFor(locale).Columns[kind].Instruction
-			_, after, found := strings.Cut(instruction, "comment_card")
-			if !found || !strings.Contains(after, afterComment[locale]) {
-				t.Errorf("%s 的列 %d 没有要求先用 comment_card 记录方案再开始执行", locale, kind)
+			for _, old := range []string{"评论成功后", "留言成功後", "only after the comment is saved", "保存されたことを確認してから"} {
+				if strings.Contains(instruction, old) {
+					t.Error(locale, kind, old)
+				}
 			}
 		}
 	}

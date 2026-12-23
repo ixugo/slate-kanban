@@ -81,9 +81,6 @@ func TestDispatchBlockedKeepsWorkAndStops(t *testing.T) {
 	var path string
 	calls := 0
 	run := dispatchRun{core: core, sessions: t.TempDir(), host: func(_ context.Context, _ dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error) {
-		if session.history {
-			return historyIDs(), nil
-		}
 		if readOnly {
 			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
 		}

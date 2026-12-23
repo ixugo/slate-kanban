@@ -233,13 +233,27 @@ func TestDispatchAutomaticEffort(t *testing.T) {
 	installFakeCodexCatalog(t, bundledLunaNoNone)
 	t.Setenv("CODEX_HOME", t.TempDir())
 	auto := dispatchProfile{Host: "codex", Model: "fixture-model"}
-	for phase, want := range map[string]string{"plan": "high", "development": "medium", "review": "high", "keywords": "", "context": ""} {
+	for phase, want := range map[string]string{"prepare": "low", "development": "medium", "review": "high", "keywords": "", "context": ""} {
 		if got := auto.forPhase(t.Context(), phase); got.Effort != want {
 			t.Errorf("%s got %q, want %q", phase, got.Effort, want)
 		}
 		fixed := testDispatchProfile("codex")
 		if fixed.forPhase(t.Context(), phase) != fixed {
 			t.Errorf("%s changed explicit effort", phase)
+		}
+	}
+}
+
+func TestTesterAutomaticEffort(t *testing.T) {
+	for _, host := range []string{"claude", "codex", "pi", "on-my-pi"} {
+		job := dispatchJob{profile: dispatchProfile{Host: host, Model: "fixture-model"}}
+		job.engineer.Kind = "review"
+		if got := job.formalProfile(t.Context(), "development"); got.Effort != "high" {
+			t.Error(got)
+		}
+		job.profile.Effort = "low"
+		if got := job.formalProfile(t.Context(), "review"); got.Effort != "low" {
+			t.Error(got)
 		}
 	}
 }

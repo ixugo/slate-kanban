@@ -122,6 +122,9 @@ func loadDependencies(ctx context.Context, cards CardStorer, card *Card) ([]*Car
 		if err != nil {
 			return nil, wrapDB("读取依赖的任务", err)
 		}
+		if dep.BoardID != card.BoardID {
+			continue
+		}
 		deps = append(deps, dep)
 	}
 	return deps, nil

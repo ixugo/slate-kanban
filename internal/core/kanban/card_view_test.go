@@ -30,7 +30,7 @@ func viewFixture() (*boardIndex, map[string]*Card) {
 }
 
 // TestBoardIndexView 验证视图里的派生字段：列名、是否完成、是否在等别的卡、领取是否有效。
-// 依赖指向已完成的卡、或者指向不存在的卡，都不算等待。
+// 已交付的依赖不等待，缺失的依赖保持等待。
 func TestBoardIndexView(t *testing.T) {
 	ix, cards := viewFixture()
 	cases := []struct {
@@ -43,7 +43,7 @@ func TestBoardIndexView(t *testing.T) {
 		{"onOpen", "进行中", false, true, false},
 		{"onDone", "进行中", false, false, false},
 		{"onBoth", "待办", false, true, false},
-		{"onMissing", "待办", false, false, false},
+		{"onMissing", "待办", false, true, false},
 		{"claimed", "进行中", false, false, true},
 		{"expired", "进行中", false, false, false},
 	}

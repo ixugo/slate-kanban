@@ -272,7 +272,7 @@ func (d *desktopDispatch) start(cfg dispatchConfig) {
 	d.settings = make(chan dispatchSettingsUpdate)
 	run := &dispatchRun{
 		verification: d.verificationForBoard,
-		core:         d.core, config: cfg, host: d.host, text: d.text, settings: d.settings,
+		core:         d.core, config: cfg, host: d.host, prepareHost: d.host, text: d.text, settings: d.settings,
 		sessions:    filepath.Join(filepath.Dir(d.file), "desktop-dispatch-sessions"),
 		transcripts: &d.transcripts,
 		update: func(id int64, status engineerStatus) {

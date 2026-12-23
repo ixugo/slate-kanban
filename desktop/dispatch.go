@@ -94,8 +94,8 @@ func templateFlow(columns []*kanban.Column) (dispatchFlow, error) {
 var errDispatchTemplate = errors.New("desktop dispatch requires a development board template")
 
 type dispatchCore interface {
-	AddPlanningComment(context.Context, kanban.Actor, *kanban.CardDetail, string, string) (*kanban.CommentWriteResult, error)
-	LinkRelatedCards(context.Context, kanban.Actor, *kanban.CardDetail, []int64) (*kanban.Card, error)
+	PrepareDispatch(context.Context, kanban.Actor, *kanban.CardDetail, kanban.DispatchPreparation) (*kanban.Card, []kanban.PreparationHit, error)
+	DeferReview(context.Context, kanban.Actor, *kanban.CardDetail, int64, int64, kanban.ReviewDeferral) ([]string, error)
 	LastCorrection(context.Context, *kanban.CardDetail) (*kanban.CorrectionProof, error)
 	StartTestRun(context.Context, kanban.Actor, kanban.StartTestInput) (kanban.TestRun, error)
 	FinishTestRun(context.Context, kanban.Actor, kanban.FinishTestInput) (kanban.TestRun, error)
@@ -107,7 +107,6 @@ type dispatchCore interface {
 	ListEngineers(context.Context) ([]*kanban.Engineer, error)
 	LatestSeq(context.Context, int64) (int64, error)
 	BoardSnapshot(context.Context, int64) (*kanban.Snapshot, error)
-	ExportBoard(context.Context, kanban.Actor, int64) (*kanban.BoardExport, error)
 	ListEvents(context.Context, int64, int64, int) (*kanban.EventPage, error)
 	SubscribeAll() (<-chan struct{}, func())
 	GetCardDetail(context.Context, int64) (*kanban.CardDetail, error)
@@ -222,7 +221,7 @@ func (s *dispatchSchedule) storeEventSeq(id, seq int64) {
 
 type dispatchRun struct {
 	verification func(int64) verificationPolicy
-	history      *historyIndex
+	prepareHost  dispatchHost
 	core         dispatchCore
 	config       dispatchConfig
 	host         dispatchHost
@@ -249,7 +248,6 @@ type dispatchRun struct {
 // 订阅信号只能由观察者读取：信号通道容量为 1，主循环若也读，会抢走信号，
 // 观察者就要等到下一次定时轮询才发现移列。主循环只响应观察者合并后的唤醒和定时刷新。
 func (d *dispatchRun) run(ctx context.Context) {
-	d.history = &historyIndex{boards: make(map[int64]*kanban.BoardExport)}
 	ctx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	defer workers.Wait()
@@ -718,7 +716,7 @@ func (d *dispatchRun) worker(ctx context.Context, workCh chan<- dispatchWorkRequ
 		err := d.handle(ctx, job, &block)
 		result := dispatchCompletion{job: job, block: block, cancelled: ctx.Done()}
 		status := engineerStatus{State: "idle"}
-		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, errDispatchPlanSuperseded) {
+		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, errDispatchSuperseded) {
 			status = job.blockedStatus(block)
 		}
 		d.update(job.engineer.ID, status)

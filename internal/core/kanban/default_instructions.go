@@ -8,6 +8,26 @@ import (
 // UpdatedInstruction matches byte-identical built-ins only. User edits win.
 func UpdatedInstruction(text string) string {
 	switch fmt.Sprintf("%x", sha256.Sum256([]byte(text))) {
+	case "398295d00947ccc16d1d4b0f6cc5da7ad48ec3917f92239d5dac6d793e53591e":
+		return textsFor("ja").Columns[textReview].Instruction
+	case "69b43c731a79db0eabe77b24054f3bcc9b886d97e6d97a58173e0bf4bc862386":
+		return textsFor("ja").Columns[textDoing].Instruction
+	case "274368168bf69d3ba455de1b378dd317f0a59a865f4cd6646a6132ff2552a881":
+		return textsFor("en").Columns[textReview].Instruction
+	case "2c555ac6509d0dc6a21f9f16cf2d8d32a3d96ec854188ce52f620949fbc72805":
+		return textsFor("en").Columns[textDoing].Instruction
+	case "7c86536d94f571dd89b65d0b0939e638f8fc02d8038dbfa4bec18403cca38436":
+		return textsFor("zh-TW").Columns[textReview].Instruction
+	case "6cdea7db10c5a685686659054a23838021145b28efeab0f60bf9ff5c58272af7":
+		return textsFor("zh-TW").Columns[textDoing].Instruction
+	case "d8f0c14e9602df10945c8a3a485ea27571e5ca6f137a3eaf365f3deb973be1e4":
+		return textsFor("zh-CN").Columns[textReview].Instruction
+	case "1598756ba52f8aa52e45e2d24dd7404f3b4f37c58fd24db38ae2d551a160dcef":
+		return textsFor("zh-CN").Columns[textDoing].Instruction
+	case "1f49cb3833bfea65f624169668c8701924c9c710aed5ae639b08d890141807ae":
+		return seedDevPrompt
+	case "eb1b85a632e6c7b9a39352bc2db662c112038eb03517e193c86a8c85816ae69e":
+		return seedEngineerTexts[seedReview].Prompt
 	case "bfa00aeecb5162231d67eadc36d57f4704d6fbe04cb7457e9c155c7052a07768":
 		return textsFor("zh-CN").Columns[textTodo].Instruction
 	case "75ee03e9a7d3dc782e28602f5f8b04e81ba80431102fd61d7510eff81292d42d":

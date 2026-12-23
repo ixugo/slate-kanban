@@ -135,7 +135,7 @@ func (d *dispatchRun) verifyIntegration(ctx context.Context, job dispatchJob, ca
 			return "", false, err
 		}
 		if current.Version != card.Version || !sameHumanComments(current.Comments, card.Comments) {
-			return "", false, errDispatchPlanSuperseded
+			return "", false, errDispatchSuperseded
 		}
 	}
 	return d.postCheck(ctx, job.project, card, r, reviewed, p)

@@ -42,7 +42,7 @@ func TestChatSkillsPreferAgentsAndLoadOnlySelected(t *testing.T) {
 
 func TestChatTaskCreatesInSelectedBoardThroughMCP(t *testing.T) {
 	core, _, board, flow := newDispatchTestBoard(t)
-	request := chatTaskRequest{Turn: "current-turn", Title: "Navigation", Description: "Keep the sidebar visible.", Acceptance: []string{"Given a project, opening it shows its board."}, Risk: "high"}
+	request := chatTaskRequest{Turn: "current-turn", Title: "Navigation", Description: "实施方案：Keep the sidebar mounted across navigation.", Acceptance: []string{"Given a project, opening it shows its board."}, Risk: "high"}
 	raw, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func TestChatTaskCreatesInSelectedBoardThroughMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	if detail.BoardID != board.ID || detail.ColumnID != flow.todo || detail.ColumnID == flow.dev ||
-		!detail.HumanOnly || detail.Risk != "high" || !strings.Contains(detail.Description, "- [ ] Given a project") ||
+		len(detail.Comments) != 0 || !strings.Contains(detail.Description, "实施方案：Keep the sidebar mounted") || !detail.HumanOnly || detail.Risk != "high" || !strings.Contains(detail.Description, "- [ ] Given a project") ||
 		!strings.Contains(detail.Description, "Slate chat: codex/session") || len(snapshot.Cards) != 1 {
 		t.Fatalf("unexpected persisted card: %+v", detail)
 	}
@@ -84,7 +84,7 @@ func TestChatTaskBatch(t *testing.T) {
 	if !strings.Contains(prompt, "实际使用可用的只读工具") || !strings.Contains(prompt, "独立验收") || strings.Contains(prompt, "一次只创建一张") {
 		t.Fatal("missing task planning rules")
 	}
-	for _, rule := range []string{"真实调用方", "最终结果", "时间边界", "不可延期", "最小可用链路", "数据正确性", "直接依赖", "联验", "不按技术层"} {
+	for _, rule := range []string{"先规划再建卡", "实施方案", "可执行的验证项", "初始条件", "可观察的预期结果", "真实调用方", "最终结果", "时间边界", "不可延期", "最小可用链路", "数据正确性", "直接依赖", "联验", "不按技术层"} {
 		if !strings.Contains(prompt, rule) {
 			t.Errorf("建卡提示缺少 %q", rule)
 		}

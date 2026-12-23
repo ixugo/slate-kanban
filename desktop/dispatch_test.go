@@ -138,12 +138,6 @@ func TestDesktopDispatchRunsDevelopmentThenReview(t *testing.T) {
 		if !strings.Contains(prompt, `"title":"Implement"`) {
 			t.Error("unexpected card dispatched")
 		}
-		if strings.Contains(prompt, "Slate advisory planning only.") {
-			if !readOnly {
-				t.Error("planning host was given write capability")
-			}
-			return dispatchReply{Outcome: "plan", Summary: "Isolated plan"}, nil
-		}
 		if id.Host == "pi" {
 			if readOnly {
 				t.Error("formal review host cannot build or test in its disposable checkout")
@@ -179,7 +173,7 @@ func TestDesktopDispatchRunsDevelopmentThenReview(t *testing.T) {
 		return err == nil && got.PendingAcceptance && got.Done && !got.ClaimActive &&
 			strings.Contains(got.Description, "- [x] Implementation") && lastDesktopMarker(got) == completedReview
 	})
-	if got := calls.Load(); got != 4 {
+	if got := calls.Load(); got != 2 {
 		t.Fatalf("wanted the development and review phases only, got %d host calls", got)
 	}
 	finished, err := core.GetCardDetail(ctx, card.ID)
@@ -1106,60 +1100,6 @@ printf '{"outcome":"ready","summary":"%s","items":""}' "$resume"
 	}
 }
 
-// TestDesktopDispatchRechecksHumanCommentAfterPlanning 验证人工评论使旧方案失效，调度重新读任务。
-func TestDesktopDispatchRechecksHumanCommentAfterPlanning(t *testing.T) {
-	ctx := t.Context()
-	core, human, board, flow := newDispatchTestBoard(t)
-	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Plan change", ColumnID: flow.dev})
-	if err != nil {
-		t.Fatal(err)
-	}
-	const latestComment = "Account for the new requirement."
-	watched := watchDispatchHumanComment(core, card.ID)
-	seen := watched.seen
-	var count atomic.Int32
-	host := func(ctx context.Context, _ dispatchProfile, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
-		if !readOnly {
-			if !strings.Contains(prompt, latestComment) || strings.Contains(prompt, "Stale plan") {
-				t.Error("a stale plan reached execution")
-			}
-			return dispatchReply{Outcome: "reported", Summary: "Report", Items: "- [x] Report"}, nil
-		}
-		if count.Add(1) > 1 {
-			if !strings.Contains(prompt, latestComment) {
-				t.Error("replanning omitted the new human comment")
-			}
-			return dispatchReply{Outcome: "plan", Summary: "Updated plan"}, nil
-		}
-		if _, err := core.AddComment(ctx, human, card.ID, latestComment); err != nil {
-			return dispatchReply{}, err
-		}
-		select {
-		case <-seen:
-		case <-ctx.Done():
-			return dispatchReply{}, ctx.Err()
-		}
-		return dispatchReply{Outcome: "plan", Summary: "Stale plan"}, nil
-	}
-	startDispatchFixture(t, watched, board, host)
-	waitDesktopCheck(t, func() bool {
-		current, err := core.GetCardDetail(ctx, card.ID)
-		return err == nil && current.ColumnID == flow.review && !current.ClaimActive
-	})
-	current, err := core.GetCardDetail(ctx, card.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, comment := range current.Comments {
-		if strings.Contains(comment.Body, "Stale plan") {
-			t.Fatal("stale plan was published")
-		}
-	}
-	if count.Load() != 1 {
-		t.Fatalf("expected one planning attempt, got %d host calls", count.Load())
-	}
-}
-
 // 宿主执行期间人评论了任务，随后宿主出错：宿主没看到新评论，所以按"人改了任务"立即重排，
 // 不留需要人确认的状态；正常停止时只留一条说明，写在人工评论之后。
 func TestDesktopDispatchHumanCommentDuringFailedRunRequeuesOrLeavesNote(t *testing.T) {
@@ -1191,7 +1131,7 @@ func verifyFailedRunAfterHumanComment(t *testing.T, stopAfterComment bool) {
 		if readOnly {
 			return dispatchReply{Outcome: "plan", Summary: "Prepared plan"}, nil
 		}
-		if attempt == 2 {
+		if attempt == 1 {
 			if _, err := core.AddComment(ctx, human, card.ID, "Follow-up while the host is executing."); err != nil {
 				return dispatchReply{}, err
 			}
@@ -1224,8 +1164,8 @@ func verifyFailedRunAfterHumanComment(t *testing.T, stopAfterComment bool) {
 			current, err := core.GetCardDetail(ctx, card.ID)
 			return err == nil && !current.ClaimActive && lastDesktopComment(current) == desktopTexts["en"].dispatchCanceled
 		})
-		if count.Load() != 2 {
-			t.Fatalf("expected one plan and one execution, got %d host calls", count.Load())
+		if count.Load() != 1 {
+			t.Fatalf("expected one execution, got %d host calls", count.Load())
 		}
 		return
 	}
@@ -1233,8 +1173,8 @@ func verifyFailedRunAfterHumanComment(t *testing.T, stopAfterComment bool) {
 		current, err := core.GetCardDetail(ctx, card.ID)
 		return err == nil && current.ColumnID == flow.review && !current.ClaimActive && lastDesktopMarker(current) == completedDevelopment
 	})
-	if count.Load() != 3 {
-		t.Fatalf("expected no replan and a second execution after the follow-up, got %d host calls", count.Load())
+	if count.Load() != 2 {
+		t.Fatalf("expected a second execution after the follow-up, got %d host calls", count.Load())
 	}
 }
 
@@ -1378,14 +1318,14 @@ func TestDesktopDispatchCrashedExecutionResumesWithoutConfirmation(t *testing.T)
 	}
 	waitDesktopCheck(t, interrupted)
 	time.Sleep(100 * time.Millisecond)
-	// 一次规划，加上第一次执行和用完次数的自动重跑。
-	if want := int32(1 + 1 + dispatchUnconfirmedRetries); calls.Load() != want {
-		t.Fatalf("expected one plan and %d failed executions, got %d host calls", 1+dispatchUnconfirmedRetries, calls.Load())
+	// 第一次执行和用完次数的自动重跑。
+	if want := int32(1 + dispatchUnconfirmedRetries); calls.Load() != want {
+		t.Fatalf("expected %d failed executions, got %d host calls", 1+dispatchUnconfirmedRetries, calls.Load())
 	}
 	if _, err := core.AddComment(ctx, human, card.ID, "Please try again."); err != nil {
 		t.Fatal(err)
 	}
-	waitDesktopCheck(t, func() bool { return calls.Load() == 1+2*int32(1+dispatchUnconfirmedRetries) })
+	waitDesktopCheck(t, func() bool { return calls.Load() == 2*int32(1+dispatchUnconfirmedRetries) })
 }
 
 func TestDesktopDispatchProviderRefusalLeavesNoteOnlyWhenWorktreeChanged(t *testing.T) {
@@ -1658,23 +1598,14 @@ func TestDesktopDispatchReviewOutcomeMovesCard(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			host := func(_ context.Context, _ dispatchProfile, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
-				if !readOnly {
-					t.Error("review planning host was given write capability")
-				}
-				return dispatchReply{Outcome: "plan", Summary: "Review plan"}, nil
-			}
 			formal := false
 			run := dispatchRun{core: core, sessions: t.TempDir()}
 			run.host = func(ctx context.Context, id dispatchProfile, dir, prompt string, readOnly bool, s dispatchSession) (dispatchReply, error) {
-				if !strings.Contains(prompt, "Slate advisory planning only.") {
-					formal = true
-					if readOnly {
-						t.Error("review host cannot build or test in its disposable checkout")
-					}
-					return dispatchReply{Outcome: tt.outcome, Summary: "Evidence"}, nil
+				formal = true
+				if readOnly {
+					t.Error("review host cannot build or test in its disposable checkout")
 				}
-				return host(ctx, id, dir, prompt, readOnly, s)
+				return dispatchReply{Outcome: tt.outcome, Summary: "Evidence"}, nil
 			}
 			job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
 			if err := run.handle(ctx, job, nil); err != nil {
@@ -1689,17 +1620,11 @@ func TestDesktopDispatchReviewOutcomeMovesCard(t *testing.T) {
 	}
 }
 
-// newReviewHost 返回审查用的假宿主：规划阶段回 plan，正式审查阶段按顺序回放 outcomes
+// newReviewHost 返回审查用的假宿主：正式审查阶段按顺序回放 outcomes
 // （用完后一直回最后一个），同时记下正式审查被调用的次数，用来核对任务有没有被（重新）审查。
 func newReviewHost(outcomes ...string) (dispatchHost, *atomic.Int32) {
 	var formal atomic.Int32
 	host := func(_ context.Context, _ dispatchProfile, _, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
-		if strings.Contains(prompt, historyPromptRules) {
-			return historyIDs(), nil
-		}
-		if strings.Contains(prompt, "Slate advisory planning only.") {
-			return dispatchReply{Outcome: "plan", Summary: "Review plan"}, nil
-		}
 		n := int(formal.Add(1))
 		return dispatchReply{Outcome: outcomes[min(n, len(outcomes))-1], Items: "Regression N/A: text fixture only", Summary: "Evidence"}, nil
 	}
@@ -1844,11 +1769,8 @@ func TestDesktopDispatchRenewsLeaseWhileProjectAccessIsBlocked(t *testing.T) {
 	counting := &renewCountingCore{dispatchCore: core}
 	run := dispatchRun{core: counting, sessions: t.TempDir(), renewEvery: 20 * time.Millisecond}
 	run.host = func(_ context.Context, _ dispatchProfile, _, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
-		if strings.Contains(prompt, "Slate advisory planning only.") {
-			if counting.renewals.Load() == 0 {
-				t.Error("lease was not renewed while the first project access was blocked")
-			}
-			return dispatchReply{Outcome: "plan", Summary: "Review plan"}, nil
+		if counting.renewals.Load() == 0 {
+			t.Error("lease was not renewed while the first project access was blocked")
 		}
 		return dispatchReply{Outcome: "passed", Items: "Regression N/A: text fixture only", Summary: "Evidence"}, nil
 	}
@@ -1858,9 +1780,9 @@ func TestDesktopDispatchRenewsLeaseWhileProjectAccessIsBlocked(t *testing.T) {
 	}
 }
 
-// 规划阶段的检查碰上上下文已取消（例如租约失效，后台续租中止了本次派发）时，
-// 按「任务在规划期间变了」处理，调度器会马上重新安排；否则审查任务会被当成已处理而停放，要人去触发。
-func TestDesktopDispatchPlanCheckTreatsCancelAsSuperseded(t *testing.T) {
+// 开工前的检查碰上上下文已取消（例如租约失效，后台续租中止了本次派发）时，
+// 按「任务在准备期间变了」处理，调度器会马上重新安排；否则审查任务会被当成已处理而停放，要人去触发。
+func TestDesktopDispatchInputCheckTreatsCancelAsSuperseded(t *testing.T) {
 	ctx := t.Context()
 	core, human, board, flow := newDispatchTestBoard(t)
 	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Review me", ColumnID: flow.review})
@@ -1878,7 +1800,7 @@ func TestDesktopDispatchPlanCheckTreatsCancelAsSuperseded(t *testing.T) {
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	run := dispatchRun{core: core}
-	if _, err := run.checkDispatchPlan(canceled, job, planned); !errors.Is(err, errDispatchPlanSuperseded) {
+	if _, err := run.checkDispatchInputs(canceled, job, planned); !errors.Is(err, errDispatchSuperseded) {
 		t.Fatalf("a canceled plan check must count as superseded, got %v", err)
 	}
 }
@@ -1910,9 +1832,6 @@ func TestDesktopDispatchReviewRejectsChangedCheckout(t *testing.T) {
 			}
 			run := dispatchRun{core: core, sessions: t.TempDir()}
 			run.host = func(_ context.Context, _ dispatchProfile, dir, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
-				if strings.Contains(prompt, "Slate advisory planning only.") {
-					return dispatchReply{Outcome: "plan", Summary: "Review plan"}, nil
-				}
 				change(t, dir)
 				return dispatchReply{Outcome: "passed", Items: "Regression N/A: text fixture only", Summary: "Evidence"}, nil
 			}
@@ -2028,15 +1947,15 @@ func TestDesktopDispatchReportedOutcomeRejectsChangedWorktree(t *testing.T) {
 	}
 }
 
-// TestDispatchValidationPlan 覆盖计划和执行两个阶段，避免宿主重复启动已覆盖的长测或跳过独立审核。
+// TestDispatchValidationPlan 覆盖研发和审查两个阶段，避免宿主重复启动已覆盖的长测或跳过独立审核。
 func TestDispatchValidationPlan(t *testing.T) {
 	card := &kanban.CardDetail{CardView: &kanban.CardView{Card: &kanban.Card{Key: "DISP-1"}}}
 	for _, review := range []bool{false, true} {
-		for _, planning := range []bool{false, true} {
-			prompt := dispatchPrompt(dispatchJob{review: review}, card, "", planning, "English")
+		{
+			prompt := dispatchPrompt(dispatchJob{review: review}, card, "", "English")
 			for _, rule := range []string{"actual caller", "final outcome", "time boundaries", "never defer", "shared paths", "stable final revision", "equivalent in-flight", "tested binary", "baseline", "first confirmed blocker", "independent verification"} {
 				if !strings.Contains(prompt, rule) {
-					t.Errorf("review=%t planning=%t missing %q", review, planning, rule)
+					t.Errorf("review=%t missing %q", review, rule)
 				}
 			}
 		}
@@ -2044,16 +1963,16 @@ func TestDispatchValidationPlan(t *testing.T) {
 }
 
 // 提示词要把结果怎么回到看板讲清楚：摘要会被桌面端发成评论、不改仓库的任务回 reported、
-// 实时信息自己用命令取、评审遇到无改动交接时去卡片上核对；规划阶段只允许通过 MCP 写方案。
+// 实时信息自己用命令取、评审遇到无改动交接时去卡片上核对。
 // TestDispatchPromptExplainsHowResultsReachTheBoard 核对各阶段提示，确保交付和审查都要求实际运行截图。
 func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 	engineer := kanban.Engineer{Name: "Atlas", Prompt: "Be careful."}
 	card := &kanban.CardDetail{CardView: &kanban.CardView{Card: &kanban.Card{Key: "DISP-1", Title: "Report time"}}}
 	for name, tt := range map[string]struct {
-		job      dispatchJob
-		planning bool
-		want     []string
-		missing  []string
+		job dispatchJob
+
+		want    []string
+		missing []string
 	}{
 		"development": {
 			job: dispatchJob{engineer: engineer},
@@ -2067,16 +1986,6 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 			},
 			missing: []string{"Slate advisory planning only.", "Regression file:", "related regressions"},
 		},
-		"planning": {
-			job: dispatchJob{engineer: engineer}, planning: true,
-			want:    []string{"Slate advisory planning only.", "comment_card"},
-			missing: []string{"Regression file:", "related regressions", "return reported", "slate-delivery:", "precise programming terminology", "Markdown checkbox"},
-		},
-		"review planning": {
-			job: dispatchJob{engineer: engineer, review: true}, planning: true,
-			want:    []string{"Slate advisory planning only.", "comment_card"},
-			missing: []string{"slate-delivery:", "precise programming terminology", "Markdown checkbox"},
-		},
 		"review": {
 			job: dispatchJob{engineer: engineer, review: true},
 			want: []string{
@@ -2089,7 +1998,7 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 			missing: []string{"Slate advisory planning only.", "return reported", "read-only", "slate-delivery:solution", "slate-delivery:result", "precise programming terminology"},
 		},
 	} {
-		prompt := dispatchPrompt(tt.job, card, "[]", tt.planning, desktopTexts["en"].dispatchOutputLanguage)
+		prompt := dispatchPrompt(tt.job, card, "[]", desktopTexts["en"].dispatchOutputLanguage)
 		for _, want := range []string{"#167", "评论 ID 801"} {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("%s prompt lacks reference format %q", name, want)
@@ -2138,7 +2047,7 @@ func TestDesktopDispatchHumanCommentDuringRunKeepsWorkAndRequeues(t *testing.T) 
 		return dispatchReply{Outcome: outcomeReady, Summary: "Second pass", Items: "- [x] Done"}, nil
 	}
 	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
-	if err := run.handle(ctx, job, nil); !errors.Is(err, errDispatchPlanSuperseded) {
+	if err := run.handle(ctx, job, nil); !errors.Is(err, errDispatchSuperseded) {
 		t.Fatalf("want superseded, got %v", err)
 	}
 	got, err := core.GetCardDetail(ctx, card.ID)
@@ -2200,7 +2109,7 @@ func TestDesktopDispatchResumeSavesLeftoverWork(t *testing.T) {
 					t.Fatalf("a crashed host must be unconfirmed, got %v", err)
 				}
 			} else if tc.crashes == 0 {
-				// 人手动在任务工作树里留下一个未提交文件：先经一次规划建出工作树。
+				// 人手动在任务工作树里留下一个未提交文件：先建出工作树。
 				dir, err := taskWorktreePath(board.ProjectPath, "DISP-1")
 				if err != nil {
 					t.Fatal(err)

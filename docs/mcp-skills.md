@@ -15,7 +15,7 @@
 | --- | --- |
 | `slate-kanban` | 调度入口、项目定位、必要约束 |
 | `slate-watch` | 长期守候、监听或断线恢复 |
-| `slate-development` | 研发派发、方案确认、交接或返工 |
+| `slate-development` | 研发派发、验证、交接或返工 |
 | `slate-review` | 审查、验收证据、本地合并（适用时） |
 | `slate-card-writing` | 卡片及评论写作、列表查询语法、截图 |
 | `slate-management` | 用户明确要求管理时 |

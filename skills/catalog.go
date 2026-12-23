@@ -76,9 +76,9 @@ var builtins = makeBuiltins()
 
 // makeBuiltins 从完整技能中提取共享规则，避免按需读取时漏掉建卡和验收要求。
 func makeBuiltins() []Document {
-	plan := legacySection("### 先把方案写到任务评论", "## 四、派研发")
-	plan = strings.ReplaceAll(plan, "第六节", URI(CoreName)+" 的澄清规则")
-	watch := legacySection("## 三、守候和领取", "### 先把方案写到任务评论")
+	validation := legacySection("### 研发和审查的共同验证要求", "## 四、派研发")
+	validation = strings.ReplaceAll(validation, "第六节", URI(CoreName)+" 的澄清规则")
+	watch := legacySection("## 三、守候和领取", "### 研发和审查的共同验证要求")
 	watch = strings.NewReplacer(
 		"第五节", URI(ReviewName),
 		"第四节", URI(DevelopmentName),
@@ -95,7 +95,7 @@ func makeBuiltins() []Document {
 	return []Document{
 		{
 			Name:        CoreName,
-			Description: "Slate 看板调度入口：定位项目、核对身份与列指令、领取任务、并发名额、独立 worktree、方案确认及研发审查交接。处理 Slate 任务时使用；详细流程按场景加载。",
+			Description: "Slate 看板调度入口：定位项目、核对身份与列指令、领取任务、并发名额、独立 worktree、研发审查交接。处理 Slate 任务时使用；详细流程按场景加载。",
 			Body:        coreBody,
 		},
 		{
@@ -108,20 +108,20 @@ func makeBuiltins() []Document {
 		},
 		{
 			Name:        DevelopmentName,
-			Description: "收到研发任务、准备派发、建独立 worktree、确定研发方案、续租、自测提交、交接或返工时加载。",
+			Description: "收到研发任务、准备派发、建独立 worktree、续租、自测提交、交接或返工时加载。",
 			Body: "# 派发研发\n\n先按 `" + URI(CoreName) + "` 核对身份、路径和列规则。\n\n" +
-				"## 方案确认\n\n" + plan + "\n\n" + dev + delivery + "\n",
+				"## 共同验证要求\n\n" + validation + "\n\n" + dev + delivery + "\n",
 		},
 		{
 			Name:        ReviewName,
 			Description: "审查任务的验收证据、页面截图、逐项结论、返工以及适用的本机专属 Slate 分支合并、记录和清理。准备审查时加载。",
 			Body: "# 审查和合并\n\n先按 `" + URI(CoreName) + "` 核对列规则和任务；附图用 `" + URI(WritingName) + "`。\n\n" +
-				"## 方案确认\n\n" + plan + "\n\n## 审查\n\n" + review + "\n\n## 合并已审查的本地分支\n\n" + merge + "\n",
+				"## 共同验证要求\n\n" + validation + "\n\n## 审查\n\n" + review + "\n\n## 合并已审查的本地分支\n\n" + merge + "\n",
 		},
 		{
 			Name:        WritingName,
 			Description: "编写 Slate 卡片描述、评论与验收清单、查询任务列表语法和读取上传图片时加载。",
-			Body: "# 卡片写作" + CardWritingInstructions + "\n6. 建卡前从需求和验收条件找出必须先交付的任务，用 list_cards 和 get_card 核对同板任务，将其数字 ID 填入 waits_on，不能只写进描述。只有展示编号时先查 ID，不猜测依赖。\n7. 大任务先交付" + legacySection("- 大任务先交付", "- 建卡前从需求") + delivery + "\n\n## 查询任务\n\n列表查询：" + search +
+			Body: "# 卡片写作" + CardWritingInstructions + "\n6. 先规划再建卡。核对项目现状与已有任务，明确目标和边界。在 description 写清实施方案、涉及的入口与状态变化、关键步骤、依赖和风险。列出可执行的验证项，每项包含初始条件、操作或命令、可观察的预期结果，覆盖关键失败路径和受影响的既有行为。建卡前从需求和验收条件找出必须先交付的任务，用 list_cards 和 get_card 核对同板任务，将其数字 ID 填入 waits_on，不能只写进描述。只有展示编号时先查 ID，不猜测依赖。\n7. 大任务先交付" + legacySection("- 大任务先交付", "- 建卡前从需求") + delivery + "\n\n## 查询任务\n\n列表查询：" + search +
 				"\n\n## 图片\n\n" + legacySection("## 七、图片", "## 八、合并已审查的本地分支") + "\n",
 		},
 		{

@@ -129,10 +129,10 @@ func homebrewNodeBin(opt string) string {
 }
 
 type dispatchReply struct {
-	history *historySelection
-	Outcome string `json:"outcome"`
-	Summary string `json:"summary"`
-	Items   string `json:"items"`
+	deferred bool
+	Outcome  string `json:"outcome"`
+	Summary  string `json:"summary"`
+	Items    string `json:"items"`
 }
 
 type dispatchHost func(ctx context.Context, profile dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error)
@@ -159,7 +159,7 @@ var (
 )
 
 // localDispatchHost 在本机启动选定的宿主程序，把提示词交给它，等它回报最终的 JSON 回执。
-// readOnly 为真时宿主只能读（拟定方案）：Codex 仍用只读沙箱，Claude 用 plan 模式。
+// readOnly 为真时宿主只能读（准备任务）：Codex 仍用只读沙箱，Claude 用 plan 模式。
 // 为假时可在 dir 里写文件、构建和跑测试（研发和审查）：Codex 与 Claude 在真机上直接跑，不启用沙箱或逐项审批。
 // 可写运行仍单独配一份放在系统临时目录里的私有 GOCACHE，运行结束就删除，避免把编译缓存写进任务工作树。
 // 宿主异常退出、超时或回执不合格都按"结果未确认"处理，由调用方决定怎么恢复。
@@ -190,6 +190,13 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	if session.name != "" {
 		prompt = "Slate task session: " + session.name + "\n\n" + prompt
 	}
+	url := session.prepareURL
+	toolNames := session.prepareTools
+	if session.reviewURL != "" {
+		url = session.reviewURL
+		toolNames = []string{"search_cards", "defer_review"}
+	}
+	toolList, _ := json.Marshal(toolNames)
 	switch host {
 	case "codex":
 		tmp, err := os.MkdirTemp("", "slate-desktop-receipt-")
@@ -200,27 +207,31 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		finalFile = filepath.Join(tmp, "last-message")
 		schema := filepath.Join(tmp, "receipt.json")
 		receiptSchema := `{"type":"object","properties":{"outcome":{"type":"string"},"summary":{"type":"string"},"items":{"type":"string"}},"required":["outcome","summary","items"],"additionalProperties":false}`
-		if session.history {
-			receiptSchema = historySchema
-		}
 		if err := os.WriteFile(schema, []byte(receiptSchema), 0o600); err != nil {
 			return dispatchReply{}, err
 		}
-		if session.planURL != "" {
-			args = []string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`, "-c", fmt.Sprintf(`mcp_servers={slate={url=%q,enabled_tools=["comment_card"]}}`, session.planURL), "exec"}
+		if session.prepareURL != "" {
+			args = []string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`, "-c", fmt.Sprintf(`mcp_servers={slate={url=%q,enabled_tools=%s}}`, session.prepareURL, toolList), "exec"}
 		} else if readOnly {
 			args = []string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`, "exec"}
 		} else {
-			args = []string{"-C", dir, "--dangerously-bypass-approvals-and-sandbox", "exec"}
+			args = []string{"-C", dir, "--dangerously-bypass-approvals-and-sandbox"}
+			if session.reviewURL != "" {
+				args = append(args, "-c", fmt.Sprintf(`mcp_servers={slate={url=%q,enabled_tools=%s}}`, url, toolList))
+			}
+			args = append(args, "exec")
 		}
 		if threadID != "" {
 			args = append(args, "resume")
 		} else if session.dir == "" {
 			args = append(args, "--ephemeral")
+			if len(session.prepareTools) > 0 {
+				args = append(args, "--skip-git-repo-check")
+			}
 		}
 		args = append(args, profile.modelArgs()...)
 		args = append(args, "--json")
-		if session.planURL == "" {
+		if session.prepareURL == "" {
 			args = append(args, "--output-last-message", finalFile, "--output-schema", schema)
 		}
 		if threadID != "" {
@@ -237,13 +248,16 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		} else {
 			args = append(args, "--session-id", uuid.NewV4().String(), "--name", session.name)
 		}
-		if session.planURL != "" {
-			cfg := fmt.Sprintf(`{"mcpServers":{"slate":{"type":"http","url":%q}}}`, session.planURL)
-			args = append(args, "--permission-mode", "dontAsk", "--strict-mcp-config", "--mcp-config", cfg, "--tools", "Read,Glob,Grep", "--allowedTools", "Read,Glob,Grep,mcp__slate__comment_card")
+		if session.prepareURL != "" {
+			cfg := fmt.Sprintf(`{"mcpServers":{"slate":{"type":"http","url":%q}}}`, session.prepareURL)
+			args = append(args, "--permission-mode", "dontAsk", "--strict-mcp-config", "--mcp-config", cfg, "--tools", "Read,Glob,Grep", "--allowedTools", "Read,Glob,Grep,mcp__slate__"+strings.Join(toolNames, ",mcp__slate__"))
 		} else if readOnly {
 			args = append(args, "--permission-mode", "plan")
 		} else {
 			args = append(args, "--dangerously-skip-permissions")
+			if session.reviewURL != "" {
+				args = append(args, "--strict-mcp-config", "--mcp-config", fmt.Sprintf(`{"mcpServers":{"slate":{"type":"http","url":%q}}}`, url))
+			}
 		}
 	case "pi", "on-my-pi":
 		tmp, err := os.MkdirTemp("", "slate-desktop-task-")
@@ -262,12 +276,15 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			return dispatchReply{}, err
 		}
 		args = append(args, sessionArgs...)
-		if session.planURL != "" {
-			extension := filepath.Join(tmp, "slate-plan.ts")
-			if err := os.WriteFile(extension, []byte(fmt.Sprintf(piPlanningTool, session.planURL)), 0600); err != nil {
+		if url != "" {
+			extension := filepath.Join(tmp, "slate-tools.ts")
+			if err := os.WriteFile(extension, []byte(fmt.Sprintf(piDispatchTool, toolList, url)), 0600); err != nil {
 				return dispatchReply{}, err
 			}
-			args = append(args, "--extension", extension, "--tools", "read,grep,find,ls,comment_card")
+			args = append(args, "--extension", extension)
+			if session.prepareURL != "" {
+				args = append(args, "--tools", "read,grep,find,ls,"+strings.Join(toolNames, ","))
+			}
 		} else if readOnly {
 			args = append(args, "--tools", "read,grep,find,ls")
 		}
@@ -322,7 +339,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	if runErr != nil && cmd.Process == nil {
 		return dispatchReply{}, errors.Join(errHostCrashed, errHostStart)
 	}
-	if session.planURL != "" {
+	if session.prepareURL != "" {
 		if runErr != nil {
 			return dispatchReply{}, errors.Join(errHostCrashed, errHostExit)
 		}
@@ -392,10 +409,6 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return dispatchReply{}, errors.Join(errUnconfirmedRun, errMissingReceipt)
-	}
-	if session.history {
-		selection, err := parseHistorySelection(raw)
-		return dispatchReply{history: selection}, err
 	}
 	reply, err = parseDispatchReply(raw)
 	if err == nil {

@@ -25,7 +25,7 @@ func (e *Engineer) EffectivePrompt() string {
 	if e.Kind == EngineerReview {
 		principles = reviewPrinciples
 	}
-	return strings.TrimSpace(e.Prompt) + "\n\n" + principles
+	return strings.TrimSpace(UpdatedInstruction(e.Prompt)) + "\n\n" + principles
 }
 
 // WithEffectivePrompts 返回一份看板详情的副本，副本里每位工程师的 Prompt 已换成 EffectivePrompt。
