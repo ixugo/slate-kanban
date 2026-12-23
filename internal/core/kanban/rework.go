@@ -235,6 +235,62 @@ func renderRework(body string, items []ReworkItem, prefix, sep string) (string, 
 	return body, checkText("评论内容", body, 1, maxCommentLen)
 }
 
+// parseReviewBlockers is shared between the desktop receipt preflight and
+// the authoritative transaction. This is format validation only.
+func parseReviewBlockers(body string) ([]ReworkItem, error) {
+	var blockers []ReworkItem
+	seen := map[string]bool{}
+	for _, m := range suspectBlocker.FindAllStringSubmatch(reworkText(body), -1) {
+		text := strings.TrimLeft(m[2], " \t。:：，,.；;、")
+		// Parenthetical citations or descriptions immediately following the
+		// label are legitimate delimiters. Keep the punctuation in the evidence.
+		attachedParen := (strings.HasPrefix(text, "（") && strings.Contains(text, "）")) || (strings.HasPrefix(text, "(") && strings.Contains(text, ")"))
+		if !reworkID.MatchString(m[1]) || (text == m[2] && !attachedParen) || canonicalReplyEvidence(text) == "" {
+			return nil, invalidf("阻塞项格式错误，请使用 - [ ] R1-01 阻塞 问题描述")
+		}
+		if seen[m[1]] {
+			return nil, invalidf("阻塞编号重复：%s", m[1])
+		}
+		seen[m[1]] = true
+		blockers = append(blockers, ReworkItem{m[1], text})
+	}
+	return blockers, nil
+}
+
+// ValidateFailedReviewReceipt checks only determinate syntax and evidence
+// fields. Storage, permissions and transitions are still checked atomically.
+func ValidateFailedReviewReceipt(summary string, correction bool) error {
+	if err := checkText("审查退回", strings.TrimSpace(summary), 1, maxCommentLen); err != nil {
+		return err
+	}
+	if reviewLine.MatchString(reworkText(summary)) {
+		return invalidf("审查退回不能附通过凭证")
+	}
+	blockers, err := parseReviewBlockers(summary)
+	if err != nil {
+		return err
+	}
+	if correction && len(blockers) == 0 {
+		return invalidf("补正须附本轮审核阻塞项和独立证据")
+	}
+	n := 0
+	parts := strings.Split(summary, "\n")
+	for _, i := range plainCommentLines(parts) {
+		line := strings.TrimSpace(parts[i])
+		if !strings.HasPrefix(line, testPrefix) {
+			continue
+		}
+		n++
+		if n > maxTestLines {
+			return invalidf("每条评论最多记录 4 个长测，请拆分记录")
+		}
+		if _, err := parseTestRun(strings.TrimSpace(strings.TrimPrefix(line, testPrefix))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // markReviewBlockers 只给有效审查持有者发布的问题打标。旧格式接受中英文标点，疑似错误时列出编号。
 func (u *unit) markReviewBlockers(ctx context.Context, card *Card, body, ext string, blockers []ReworkItem) (string, string, error) {
 	matches := suspectBlocker.FindAllStringSubmatch(reworkText(body), -1)
@@ -255,12 +311,9 @@ func (u *unit) markReviewBlockers(ctx context.Context, card *Card, body, ext str
 		return "", "", invalidf("请勿同时在正文和 blockers 中列出阻塞项")
 	}
 	if blockers == nil {
-		for _, m := range matches {
-			text := strings.TrimLeft(m[2], " \t。:：，,.；;、")
-			if !reworkID.MatchString(m[1]) || text == m[2] || strings.TrimSpace(text) == "" {
-				return "", "", invalidf("阻塞项格式错误，请使用 - [ ] R1-01 阻塞 问题描述")
-			}
-			blockers = append(blockers, ReworkItem{m[1], text})
+		blockers, err = parseReviewBlockers(body)
+		if err != nil {
+			return "", "", err
 		}
 	} else {
 		body, err = renderRework(body, blockers, "- [ ] ", " 阻塞 ")

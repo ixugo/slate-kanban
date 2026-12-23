@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -734,6 +735,7 @@ func (d *dispatchRun) worker(ctx context.Context, workCh chan<- dispatchWorkRequ
 		result := dispatchCompletion{job: job, block: block, cancelled: ctx.Done()}
 		status := engineerStatus{State: "idle"}
 		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, errDispatchSuperseded) {
+			slog.Warn("desktop dispatch did not complete", "card_id", job.id, "board_id", job.boardID, "failure_code", dispatchFailureCode(err), "error", err)
 			status = job.blockedStatus(block)
 		}
 		d.update(job.engineer.ID, status)

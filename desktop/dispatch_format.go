@@ -48,6 +48,18 @@ func developmentFormatError(err error) *dispatchReplyFormatError {
 	return nil
 }
 
+func validateReviewReceipt(reply dispatchReply) error {
+	if reply.Outcome == outcomeContinue {
+		return validateContinuationReceipt(reply)
+	}
+	if reply.Outcome == "failed" {
+		if err := kanban.ValidateFailedReviewReceipt(reply.Summary, returnKind(reply.Summary) == "correction"); err != nil {
+			return newFormatError(err)
+		}
+	}
+	return nil
+}
+
 func validateDevelopmentReceipt(reply dispatchReply, comments []*kanban.Comment) error {
 	switch reply.Outcome {
 	case "blocked":

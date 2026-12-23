@@ -130,13 +130,14 @@ func homebrewNodeBin(opt string) string {
 }
 
 type dispatchReply struct {
-	deferred              bool
-	continuationExhausted bool
-	Outcome               string                `json:"outcome"`
-	Summary               string                `json:"summary"`
-	Items                 string                `json:"items"`
-	Replies               []kanban.ReworkItem   `json:"replies,omitempty"`
-	DeliveryScope         *kanban.DeliveryScope `json:"delivery_scope,omitempty"`
+	deferred                 bool
+	continuationExhausted    bool
+	uploadedScreenshotTokens []string
+	Outcome                  string                `json:"outcome"`
+	Summary                  string                `json:"summary"`
+	Items                    string                `json:"items"`
+	Replies                  []kanban.ReworkItem   `json:"replies,omitempty"`
+	DeliveryScope            *kanban.DeliveryScope `json:"delivery_scope,omitempty"`
 }
 
 type dispatchHost func(ctx context.Context, profile dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error)

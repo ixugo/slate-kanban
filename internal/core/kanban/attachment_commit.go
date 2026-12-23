@@ -50,6 +50,18 @@ func (u *unit) commitImages(ctx context.Context, boardID int64, text string) err
 	return nil
 }
 
+// AttachmentFileError identifies a failed final file write, not a generic
+// database or validation error. The token identifies the staged evidence only.
+type AttachmentFileError struct {
+	Token string
+	cause error
+}
+
+func (e *AttachmentFileError) Error() string {
+	return "The screenshot could not be saved to the board resource directory."
+}
+func (e *AttachmentFileError) Unwrap() error { return e.cause }
+
 // promoteUpload 把一张临时图片写进资源目录、插入记录，并登记提交后删除临时文件。临时目录里没有就什么都不做。
 func (u *unit) promoteUpload(ctx context.Context, board *Board, token string) error {
 	item, data, found, err := u.core.readUpload(token)
@@ -63,7 +75,7 @@ func (u *unit) promoteUpload(ctx context.Context, board *Board, token string) er
 	item.Path = AttachmentFilePath(board.Slug, token, item.ContentType)
 	item.CreatedAt = u.now()
 	if err := u.core.resources.Save(item.Path, data); err != nil {
-		return wrapDB("保存图片文件", err)
+		return &AttachmentFileError{Token: token, cause: wrapDB("保存图片文件", err)}
 	}
 	if err := u.attachment.Create(ctx, item); err != nil {
 		return wrapDB("保存图片", err)

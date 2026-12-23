@@ -193,12 +193,13 @@ func (d *dispatchRun) completeReviewPassed(ctx context.Context, job dispatchJob,
 			if current, changed := d.changedDuringRun(ctx, job, card); changed {
 				return d.supersedeFormalRun(ctx, job, "", "", "", "", current, text)
 			}
+			return d.recordReviewRejected(ctx, job, err, text, baseline)
 		}
-		return err
+		return nil
 	}
 	comment, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, summary+"\n\n"+approvalLine(base, head), fmt.Sprintf(`{%q:%q,"proof":%q,"dispatch_feedback":%q}`, markerExtKey, reviewApproved, approvalProof(card, base, head), approvalFeedback(card, job.actor().Name)))
 	if err != nil {
-		return err
+		return d.recordReviewRejected(ctx, job, err, text, baseline)
 	}
 	return d.integrateApproved(ctx, job, comment.ID, base, head, text, card)
 }

@@ -35,7 +35,7 @@ Return only the role-specific JSON receipt. If work remains independently action
 }
 
 func reviewContinuationCorrectionPrompt(problem string, attempt int) string {
-	return fmt.Sprintf(`FORMAT CORRECTION %d/%d — %s. Correct only the receipt, without changing the checkout or rerunning tests. Return one JSON object with string outcome, summary and items. A continue receipt must have nonempty progress and next-step summary and empty items. Only real evidence may justify passed or failed; use waiting if external evidence is unavailable. If independent work remains, return continue. No replies or delivery_scope.`, attempt, dispatchFormatCorrections, problem)
+	return fmt.Sprintf(`FORMAT CORRECTION %d/%d — %s. Correct only the receipt, without changing the checkout or rerunning tests. Return one JSON object with string outcome, summary and items. A continue receipt must have nonempty progress and next-step summary and empty items. A failed receipt preserves the real verdict and evidence, with each numbered blocker on exactly one standalone line - [ ] R1-01 阻塞 problem, using distinct IDs and nonempty descriptions. Do not include a passing Slate review proof in failed. Keep the actual screenshot references and valid test records; do not invent evidence. Only real evidence may justify passed or failed; use waiting if external evidence is unavailable. If independent work remains, return continue. No replies or delivery_scope.`, attempt, dispatchFormatCorrections, problem)
 }
 
 func blockedMessage(text desktopText, reply dispatchReply) string {

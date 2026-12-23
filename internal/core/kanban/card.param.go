@@ -88,6 +88,7 @@ type MoveCardInput struct {
 	// 桌面从待办移入研发列时，只有持有指定工程师的有效租约且版本一致才移动。
 	KeepClaimForEngineerID int64  `json:"-" form:"-"`
 	ExpectedVersion        *int64 `json:"-" form:"-"`
+	DispatchFeedbackDigest string `json:"-" form:"-"`
 }
 
 // asPatch 把创建入参转成"所有字段都出现"的修改入参，创建和修改因此共用同一套校验和赋值。

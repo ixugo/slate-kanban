@@ -69,6 +69,15 @@ func (u *unit) moveCard(ctx context.Context, actor Actor, card *Card, in MoveCar
 	if in.ExpectedVersion != nil && card.Version != *in.ExpectedVersion {
 		return ErrCardVersionConflict
 	}
+	if in.DispatchFeedbackDigest != "" {
+		comments, err := u.comment.ListByCard(ctx, card.ID)
+		if err != nil {
+			return err
+		}
+		if DispatchFeedbackDigest(comments, actor.Name) != in.DispatchFeedbackDigest {
+			return ErrCardVersionConflict
+		}
+	}
 	from, to, err := u.resolveMove(ctx, card, in.ColumnID)
 	if err != nil {
 		return err

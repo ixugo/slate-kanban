@@ -199,6 +199,9 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	}
 	if err != nil {
 		if !started {
+			if job.review && !errors.Is(err, errDispatchSuperseded) && !errors.Is(err, context.Canceled) {
+				return d.recordReviewRejected(ctx, job, err, text, &failureBaseline)
+			}
 			return err
 		}
 		// 宿主出错的同时人改了任务：宿主没看到新内容，当作"人改了任务"立即重排，不必等下一次变化。
@@ -207,6 +210,9 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		}
 		var formatErr *dispatchReplyFormatError
 		if errors.As(err, &formatErr) {
+			if job.review {
+				return d.recordReviewRejected(ctx, job, formatErr, text, &failureBaseline)
+			}
 			return d.recordHandoffRejected(ctx, job, formatErr, text, &failureBaseline)
 		}
 		return d.recordDispatchFailure(ctx, job, err, text, &failureBaseline)
@@ -242,7 +248,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 			if reason == "" {
 				reason = "other"
 			}
-			move := kanban.MoveCardInput{ColumnID: job.flow.dev, Top: true, ExpectedVersion: &latest.Version, ReturnReason: reason,
+			move := kanban.MoveCardInput{ColumnID: job.flow.dev, Top: true, ExpectedVersion: &latest.Version, ReturnReason: reason, DispatchFeedbackDigest: kanban.DispatchFeedbackDigest(latest.Comments, job.actor().Name),
 				FailedReview: &kanban.FailedReview{Summary: final.Summary, DesktopMarker: completedReview}}
 			if move.ReturnReason == "correction" {
 				move.Correction = correctionEvidence(ctx, job.project, latest, 0)
@@ -251,23 +257,49 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 				}
 			}
 			if _, err := d.checkDispatchContext(ctx, job, latest); err != nil {
-				return err
+				if current, changed := d.changedDuringRun(ctx, job, latest); changed {
+					return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, current, text)
+				}
+				return d.recordReviewRejected(ctx, job, err, text, &failureBaseline)
 			}
 			stopRenew()
 			_, err = d.core.MoveCard(ctx, job.actor(), job.id, move)
-			return err
+			if err != nil {
+				if current, changed := d.changedDuringRun(ctx, job, latest); changed {
+					return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, current, text)
+				}
+				var attachmentErr *kanban.AttachmentFileError
+				if errors.As(err, &attachmentErr) && omitFailedReviewScreenshots(&final, attachmentErr.Token) {
+					move.FailedReview.Summary = final.Summary
+					if _, checkErr := d.checkDispatchContext(ctx, job, latest); checkErr != nil {
+						return d.recordReviewRejected(ctx, job, checkErr, text, &failureBaseline)
+					}
+					_, err = d.core.MoveCard(ctx, job.actor(), job.id, move)
+					if err == nil {
+						return nil
+					}
+					if current, changed := d.changedDuringRun(ctx, job, latest); changed {
+						return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, current, text)
+					}
+				}
+				return d.recordReviewRejected(ctx, job, err, text, &failureBaseline)
+			}
+			return nil
 		}
 		if final.Outcome == "passed" {
 			return d.completeReviewPassed(ctx, job, latest, final.Summary, before, text, &failureBaseline, stopRenew)
 		}
 		if _, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, final.Summary, markerExt(completedReview)); err != nil {
-			return err
+			return d.recordReviewRejected(ctx, job, err, text, &failureBaseline)
 		}
 		// waiting：缺的验证要人来补，交给收件箱。
 		// 人处理完把任务放回审查列，桌面端会重新审查。
 		stopRenew()
-		_, err := d.core.MoveCard(ctx, job.actor(), job.id, kanban.MoveCardInput{ColumnID: job.flow.inbox, ReturnReason: "waiting"})
-		return err
+		_, err := d.core.MoveCard(ctx, job.actor(), job.id, kanban.MoveCardInput{ColumnID: job.flow.inbox, ReturnReason: "waiting", ExpectedVersion: &latest.Version, DispatchFeedbackDigest: kanban.DispatchFeedbackDigest(latest.Comments, job.actor().Name)})
+		if err != nil {
+			return d.recordReviewRejected(ctx, job, err, text, &failureBaseline)
+		}
+		return nil
 	}
 	if (final.Outcome != outcomeReady && final.Outcome != outcomeReported) || !validTaskItems(final.Items) {
 		return d.recordDispatchFailure(ctx, job, errUnconfirmedRun, text, &failureBaseline)
@@ -604,6 +636,33 @@ func (d *dispatchRun) recordHandoffRejected(ctx context.Context, job dispatchJob
 	return d.recordDispatchPreparationFailure(ctx, job, cause, fmt.Sprintf(text.dispatchHandoffRejected, reason), baseline)
 }
 
+// A failed publication is not a failed host. Retain the actual domain
+// reason without replaying the model or publishing unvalidated receipt text.
+func (d *dispatchRun) recordReviewRejected(ctx context.Context, job dispatchJob, cause error, text desktopText, baseline **dispatchBlock) error {
+	if errors.Is(cause, errDispatchSuperseded) {
+		return cause
+	}
+	write, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer stop()
+	reason := text.dispatchInterrupted
+	var readable interface{ GetMessage() string }
+	if errors.As(cause, &readable) {
+		reason = readable.GetMessage()
+	}
+	var attachmentErr *kanban.AttachmentFileError
+	if errors.As(cause, &attachmentErr) {
+		reason = attachmentErr.Error()
+	}
+	// Never turn a multi-line error into a workflow marker or a new
+	// blocker. Preserve a readable reason without publishing raw receipt.
+	reason = strings.Join(strings.Fields(reason), " ")
+	if kanban.CheckLocalImages(reason) != nil || len(reason) > 3000 {
+		reason = text.dispatchInterrupted
+	}
+	slog.Warn("desktop review publication rejected", "card", job.cardKey, "error", cause)
+	return d.recordDispatchPreparationFailure(write, job, cause, fmt.Sprintf(text.dispatchReviewRejected, reason), baseline)
+}
+
 func validTaskItems(items string) bool {
 	if strings.TrimSpace(items) == "" {
 		return false
@@ -678,6 +737,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 	imageCorrections := 0
 	continuations := 0
 	correctingReceipt := false
+	failedVerdict := false
 	var before, staging string
 	var images *os.Root
 	var correctingImages bool
@@ -728,7 +788,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		attemptSession := session
 		attemptSession.receiptOnly = correctingReceipt
 		attemptSession.mustResume = continuations > 0 || correctingReceipt || correctingImages
-		if formal && job.review && phase == "review" && !correctingReceipt {
+		if formal && job.review && phase == "review" && !correctingReceipt && !correctingImages {
 			reply, err = d.reviewWithTools(hostCtx, job, profile, dir, before, prompt, attemptSession, expected)
 			if reply.deferred {
 				recordDispatchOutcome(hostCtx, "waiting")
@@ -740,10 +800,17 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		}
 		var formatErr *dispatchReplyFormatError
 		if formal && job.review {
-			if reply.Outcome == outcomeContinue && err == nil {
-				err = validateContinuationReceipt(reply)
+			if err == nil {
+				if failedVerdict && (correctingReceipt || correctingImages) && reply.Outcome == "passed" {
+					err = newFormatError(fmt.Errorf("%w: a failed review cannot become passed during receipt-only correction; complete a fresh independent review first", errReceiptFields))
+				} else {
+					err = validateReviewReceipt(reply)
+				}
 			}
 			formatErr = developmentFormatError(err)
+			if reply.Outcome == "failed" {
+				failedVerdict = true
+			}
 		}
 		if formal && !job.review {
 			if err == nil {
@@ -773,6 +840,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 					continuations++
 					correctingReceipt = false
 					correctingImages = false
+					failedVerdict = false // the next normal host must perform independent verification
 					prompt = continuationPrompt(reply.Summary, staging, continuations, job.review)
 					attempt--
 					continue
@@ -788,6 +856,9 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 					err = fmt.Errorf("%w: %w", errUnconfirmedRun, imageErr)
 					imageCorrection = true
 					prompt = fmt.Sprintf("Rejected screenshot references. Reason: %s Correct only the screenshot files and references, then return the complete role-specific final JSON under the original requirements. Keep up to 12 PNG/JPEG/GIF/WebP files (5 MiB each) directly in %q. Use ![caption](slate-upload:shot.png) with the actual simple filename; never return local paths. Do not repeat completed work or fabricate screenshots.", imageErr, staging)
+					if job.review && failedVerdict {
+						prompt += " Preserve the failed verdict; do not report passed during screenshot correction."
+					}
 				}
 			}
 		}
@@ -804,6 +875,9 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				correctingImages = false
 				if job.review {
 					prompt = reviewContinuationCorrectionPrompt(formatErr.problem, corrections)
+					if failedVerdict {
+						prompt += " The previous verdict was failed; do not change it to passed during formatting correction. Return continue only for concrete independent checks."
+					}
 				} else {
 					prompt = formatCorrectionPrompt(formatErr, corrections, session.requireScope)
 				}

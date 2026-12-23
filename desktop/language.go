@@ -25,7 +25,7 @@ type desktopText struct {
 	edit, undo, redo, cut, copy, paste, selectAll                                      string
 	about, settings, hide, hideOthers, showAll                                         string
 	dispatchNode, dispatchBlocked, dispatchCanceled, dispatchSession, dispatchWorktree string
-	dispatchConnection, dispatchContinueLimit                                          string
+	dispatchConnection, dispatchContinueLimit, dispatchReviewRejected                  string
 
 	dispatchOutputLanguage, dispatchProjectPath                                                                              string
 	dispatchInterrupted, dispatchUndelivered, dispatchCommit, dispatchTaskItems, dispatchSuperseded, dispatchHandoffRejected string
@@ -51,6 +51,7 @@ var desktopTexts = map[string]desktopText{
 		dispatchWorktree:      "Slate could not prepare the task worktree. Check the board's Git project path, task branch and worktree changes before retrying dispatch.",
 
 		dispatchOutputLanguage:  "English",
+		dispatchReviewRejected:  "Desktop could not record the review result: %s. The review was not confirmed; dispatch is paused until the issue or card is corrected.",
 		dispatchProjectPath:     "Desktop dispatch needs this board's absolute local project path.",
 		dispatchInterrupted:     "Fault: the agent ended without a confirmed result, so the task was not handed off and its column did not change. Changes it left in the task worktree are kept and saved as a WIP commit when development resumes. Dispatch is paused for this task until it changes, for example with a comment from a person.",
 		dispatchUndelivered:     "The agent reported completion, but the desktop could not confirm a handoff: no new commit for a code task, the worktree changed, or required task items are still unchecked. The task stays in In Progress; finish the work, then hand off again.",
@@ -79,6 +80,7 @@ var desktopTexts = map[string]desktopText{
 		dispatchWorktree:      "Slate 无法准备任务工作树。请检查看板的 Git 项目路径、任务分支和工作树改动，再重试派发。",
 
 		dispatchOutputLanguage:  "Simplified Chinese (简体中文)",
+		dispatchReviewRejected:  "桌面端未能保存本次审查结果：%s。审查交接未确认，任务暂停派发，修正故障或任务后再继续。",
 		dispatchProjectPath:     "桌面派发需要此看板配置本地项目的绝对路径。",
 		dispatchInterrupted:     "故障：Agent 结束时没有给出可确认的结果，任务没有交接，所在列也没有变化。它留在任务工作树里的改动会保留，下次研发开始时存成 WIP 提交再续做。这张任务暂停派发，等有新变化（例如人留一条评论）后再继续。",
 		dispatchUndelivered:     "Agent 声称已交付，但桌面端无法确认交接：代码任务没有新提交、工作树有改动，或任务项未全部勾选完成。任务留在进行中，请做完后再交接。",
@@ -107,6 +109,7 @@ var desktopTexts = map[string]desktopText{
 		dispatchWorktree:      "Slate 無法準備任務工作樹。請檢查看板的 Git 專案路徑、任務分支和工作樹變更，再重試派發。",
 
 		dispatchOutputLanguage:  "Traditional Chinese (繁體中文)",
+		dispatchReviewRejected:  "桌面端未能儲存本次審查結果：%s。審查交接未確認，任務暫停派發，修正故障或任務後再繼續。",
 		dispatchProjectPath:     "桌面派發需要此看板設定本機專案的絕對路徑。",
 		dispatchInterrupted:     "故障：Agent 結束時沒有給出可確認的結果，任務沒有交接，所在列也沒有變化。它留在任務工作樹裡的改動會保留，下次研發開始時存成 WIP 提交再續做。這張任務暫停派發，等有新變化（例如人留一則評論）後再繼續。",
 		dispatchUndelivered:     "Agent 聲稱已交付，但桌面端無法確認交接：程式碼任務沒有新提交、工作樹有改動，或任務項未全部勾選完成。任務留在進行中，請做完後再交接。",
@@ -135,6 +138,7 @@ var desktopTexts = map[string]desktopText{
 		dispatchWorktree:      "Slate はタスクの作業ツリーを準備できませんでした。ボードの Git プロジェクトパス、タスクブランチ、作業ツリーの変更を確認してから再試行してください。",
 
 		dispatchOutputLanguage:  "Japanese (日本語)",
+		dispatchReviewRejected:  "デスクトップは審査結果を保存できませんでした：%s。審査の引き継ぎは未確認です。問題を修正するまで割り当てを停止します。",
 		dispatchProjectPath:     "デスクトップからタスクを割り当てるには、ボードのローカルプロジェクトの絶対パスが必要です。",
 		dispatchInterrupted:     "障害：エージェントは確認できる結果を返さずに終了したため、タスクは引き継がれず、列も変わっていません。作業ツリーに残った変更は保持され、次の開発開始時に WIP コミットとして保存されます。このタスクにコメントなどの変更があるまで割り当てを停止します。",
 		dispatchUndelivered:     "エージェントは完了を報告しましたが、デスクトップは引き継ぎを確認できませんでした。コードタスクに新しいコミットがない、作業ツリーが変わった、またはタスク項目が未チェックのままです。タスクは進行中のままです。仕上げてから再度引き継いでください。",

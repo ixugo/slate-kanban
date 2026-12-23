@@ -72,6 +72,7 @@ func (d *dispatchRun) uploadScreenshots(ctx context.Context, job dispatchJob, ro
 				}
 			}
 			urls[name] = "/api/v1/attachments/" + item.Token
+			reply.uploadedScreenshotTokens = append(reply.uploadedScreenshotTokens, item.Token)
 		}
 	}
 	replaceKnown()
@@ -132,5 +133,31 @@ func retainFailedScreenshotReceipt(reply *dispatchReply, cause error) bool {
 	}
 	reply.Summary = summary + "\n\nScreenshot evidence incomplete; the unavailable images were not attached. " + cause.Error()
 	reply.Items = items
+	return true
+}
+
+// If the actual resource-file write failed, retry the failed verdict once
+// without the just-staged evidence. Do not remove historical images or pass.
+func omitFailedReviewScreenshots(reply *dispatchReply, token string) bool {
+	if reply.Outcome != "failed" {
+		return false
+	}
+	found := false
+	for _, t := range reply.uploadedScreenshotTokens {
+		if t == token {
+			found = true
+		}
+	}
+	if !found {
+		return false
+	}
+	for _, t := range reply.uploadedScreenshotTokens {
+		ref := regexp.MustCompile(`!\[[^\]\n]*\]\(/api/v1/attachments/` + regexp.QuoteMeta(t) + `\)`)
+		reply.Summary = ref.ReplaceAllString(reply.Summary, "[screenshot unavailable]")
+	}
+	if kanban.CheckLocalImages(reply.Summary) != nil {
+		return false
+	}
+	reply.Summary += "\n\nScreenshot evidence incomplete: the board resource directory could not save the new screenshots. The failed verdict is preserved; reattach screenshots after fixing storage."
 	return true
 }
