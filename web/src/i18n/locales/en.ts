@@ -6,6 +6,7 @@ type Widen<T> = { [K in keyof T]: T[K] extends string ? string : Widen<T[K]> }
 
 export const en = {
   usage: {
+    uncachedInput: "Uncached input tokens",
     sources: "Usage report sources",
     sourceHint: "Claude result only covers top-level usage, not internal subagents. Claude assistant and Pi message observations may be incomplete. Unknown means no valid usage report. Hidden provider usage cannot be verified.",
     title: "Token usage",
@@ -28,7 +29,7 @@ export const en = {
     partial: "Partial",
     partialHint: "Sum of reported fields; some runs did not report this value.",
     coverage: "Token reporting: {{known}} / {{runs}} runs",
-    accountingHint: "Input includes cache reads/writes when reported as part of input. Reasoning can be included in output; these are not added again. Tool token attribution is unavailable; calls and bytes are observations, not token estimates. Missing reports are not zero.",
+    accountingHint: "Input includes its reported cache and uncached components; reasoning may be included in output. Do not add these again. Tool token attribution is unavailable. Calls and serialized input/output byte counts are observations, not token estimates, network traffic, or billing bytes. Missing reports are not zero.",
     breakdown: "By phase and provider",
     auxiliary: "Auxiliary",
     stageModel: "Phase / provider / model",

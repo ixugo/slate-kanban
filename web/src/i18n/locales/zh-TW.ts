@@ -3,6 +3,7 @@ import type { Messages } from './en'
 
 export const zhTW: Messages = {
   usage: {
+    uncachedInput: "非快取輸入 Token",
     sources: "用量回報來源",
     sourceHint: "Claude 的 result 僅涵蓋主 Agent，不含內部子 Agent；Claude assistant 與 Pi message 觀察值可能不完整。unknown 表示未收到有效用量回報。無法證實供應商未公開的用量。",
     title: "Token 用量",
@@ -25,7 +26,7 @@ export const zhTW: Messages = {
     partial: "部分",
     partialHint: "僅為已回報欄位之和，部分執行未回報此值。",
     coverage: "Token 回報覆蓋：{{known}} / {{runs}} 次執行",
-    accountingHint: "輸入包含已計入輸入的快取讀寫量，推理可能已包含在輸出中，不再重複相加。無法歸因到單一工具的 Token；呼叫數和位元組量是觀察值，並非 Token 估算。未回報不等於零。",
+    accountingHint: "輸入包含已回報的快取及非快取組成量；推理可能已包含在輸出中，不再重複相加。無法精確歸因工具 Token。呼叫數及序列化輸入/輸出位元組是觀察值，並非 Token 估算、底層傳輸量或計費位元組。未回報不等於零。",
     breakdown: "依階段與供應商統計",
     auxiliary: "輔助",
     stageModel: "階段 / 供應商 / 模型",

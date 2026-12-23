@@ -3,6 +3,7 @@ import type { Messages } from './en'
 
 export const ja: Messages = {
   usage: {
+    uncachedInput: "非キャッシュ入力トークン",
     sources: "使用量の報告元",
     sourceHint: "Claude の result は主エージェントのみを対象とし、内部サブエージェントを含みません。Claude assistant と Pi message の観測値は不完全な場合があります。unknown は有効な使用量報告がないことを示します。非公開の使用量は確認できません。",
     title: "トークン使用量",
@@ -25,7 +26,7 @@ export const ja: Messages = {
     partial: "一部",
     partialHint: "報告された値のみの合計。一部の実行ではこの値が報告されていません。",
     coverage: "トークン報告範囲：{{known}} / {{runs}} 回",
-    accountingHint: "入力には入力に含まれるキャッシュ読み書きが計上されます。推論は出力に含まれる場合があり、重複加算しません。ツール個別のトークン内訳は不明です。呼び出し数とバイト数は観測値であり、トークン推定値ではありません。未報告はゼロではありません。",
+    accountingHint: "入力には報告済みのキャッシュ及び非キャッシュ内訳を含みます。推論は出力に含まれる場合があり重複加算しません。ツールのトークン内訳は不明です。呼び出し数とシリアライズされた入出力バイト数は観測値であり、トークン推定値、ネットワーク転送量、課金バイト数ではありません。未報告はゼロではありません。",
     breakdown: "段階・プロバイダー別",
     auxiliary: "補助",
     stageModel: "段階 / プロバイダー / モデル",

@@ -11,7 +11,7 @@ import { cacheRate, partial, tokenTotal, totalPartial, type UsageSummary, type U
 
 const totals: UsageTotals = {
   runs: 3, known_runs: 2,
-  input_tokens: 1300, output_tokens: 100, reasoning_tokens: 40, cache_read_tokens: 500, cache_write_tokens: null,
+  input_tokens: 1300, uncached_input_tokens: 800, output_tokens: 100, reasoning_tokens: 40, cache_read_tokens: 500, cache_write_tokens: null,
   tool_calls: 0, mcp_calls: 0, command_calls: 0, other_tool_calls: 0, tool_input_bytes: 0, tool_output_bytes: 0,
   reported: { input_tokens: 2, output_tokens: 2, cache_read_tokens: 1, reasoning_tokens: 1, tool_calls: 3 },
   cache_eligible_input_tokens: 1000, cache_eligible_read_tokens: 500,

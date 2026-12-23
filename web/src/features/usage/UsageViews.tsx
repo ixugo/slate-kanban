@@ -3,7 +3,7 @@ import type { TFunction } from '@/i18n/types'
 import { cacheRate, partial, tokenTotal, totalPartial, type UsageField, type UsageSummary, type UsageTotals } from './usageApi'
 
 const labels = {
-  input_tokens: 'usage.input', output_tokens: 'usage.output', cache_read_tokens: 'usage.cacheRead',
+  input_tokens: 'usage.input', uncached_input_tokens: 'usage.uncachedInput', output_tokens: 'usage.output', cache_read_tokens: 'usage.cacheRead',
   cache_write_tokens: 'usage.cacheWrite', reasoning_tokens: 'usage.reasoning', tool_calls: 'usage.tools',
   mcp_calls: 'usage.mcp', command_calls: 'usage.commands', other_tool_calls: 'usage.otherTools',
   tool_input_bytes: 'usage.toolInputBytes', tool_output_bytes: 'usage.toolOutputBytes',
@@ -39,7 +39,7 @@ export function UsageMetrics({ usage, compact = false }: { usage: UsageTotals; c
     </dl>
     <p className="text-xs text-muted-foreground">{t('usage.coverage', { known: usage.known_runs, runs: usage.runs })} · {t('usage.cacheRateHint')}</p>
     <dl className={`grid grid-cols-2 gap-x-4 gap-y-2 rounded-xl border px-3 py-3 text-ui ${compact ? '' : 'sm:grid-cols-3'}`}>
-      {(['cache_read_tokens', 'cache_write_tokens', 'reasoning_tokens', 'tool_calls', 'mcp_calls', 'command_calls', 'other_tool_calls', 'tool_input_bytes', 'tool_output_bytes'] as const).map(field => <div key={field} className="min-w-0"><dt className="text-xs text-muted-foreground">{t(labels[field])}</dt><dd className="mt-0.5 font-medium"><FieldValue usage={usage} field={field} /></dd></div>)}
+      {(['uncached_input_tokens', 'cache_read_tokens', 'cache_write_tokens', 'reasoning_tokens', 'tool_calls', 'mcp_calls', 'command_calls', 'other_tool_calls', 'tool_input_bytes', 'tool_output_bytes'] as const).map(field => <div key={field} className="min-w-0"><dt className="text-xs text-muted-foreground">{t(labels[field])}</dt><dd className="mt-0.5 font-medium"><FieldValue usage={usage} field={field} /></dd></div>)}
     </dl>
     <p className="text-xs leading-relaxed text-muted-foreground">{t('usage.accountingHint')}</p>
     {usage.sources && Object.keys(usage.sources).length > 0 && <details className="rounded-lg border px-3 py-2 text-xs text-muted-foreground">
@@ -55,7 +55,7 @@ export function UsageMetrics({ usage, compact = false }: { usage: UsageTotals; c
   </div>
 }
 
-const tableFields = ['input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'reasoning_tokens', 'mcp_calls', 'command_calls', 'other_tool_calls'] as const
+const tableFields = ['input_tokens', 'uncached_input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'reasoning_tokens', 'mcp_calls', 'command_calls', 'other_tool_calls'] as const
 export function UsageGroups({ groups, boards, showBoard = true }: { groups: UsageSummary['groups']; boards?: ReadonlyMap<number, string>; showBoard?: boolean }) {
   const { t } = useTranslation()
   if (!groups.length) return null

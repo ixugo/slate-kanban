@@ -3,6 +3,7 @@ import type { Messages } from './en'
 
 export const zhCN: Messages = {
   usage: {
+    uncachedInput: "非缓存输入 Token",
     sources: "用量报告来源",
     sourceHint: "Claude 的 result 仅覆盖主 Agent，不含内部子 Agent；Claude assistant 和 Pi message 观察值可能不完整。unknown 表示未收到有效的用量报告。无法证实供应商未暴露的用量。",
     title: "Token 用量",
@@ -25,7 +26,7 @@ export const zhCN: Messages = {
     partial: "部分",
     partialHint: "仅为已报告字段之和，部分运行未报告该值。",
     coverage: "Token 报告覆盖：{{known}} / {{runs}} 次运行",
-    accountingHint: "输入包含已计入输入的缓存读写量，推理可能已包含在输出中，不再重复相加。无法归因到单个工具的 Token；调用数和字节量是观察值，不是 Token 估算。未报告不等于零。",
+    accountingHint: "输入包含已报告的缓存及非缓存组成量；推理可能已包含在输出中，不再重复相加。工具 Token 无法精确归因。调用数及序列化输入/输出字节是观察值，不是 Token 估算、底层传输量或计费字节。未报告不等于零。",
     breakdown: "按阶段与供应商统计",
     auxiliary: "辅助",
     stageModel: "阶段 / 供应商 / 模型",

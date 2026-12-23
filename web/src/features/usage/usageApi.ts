@@ -1,7 +1,7 @@
 import { request } from '@/lib/api/client'
 import { useQuery } from '@tanstack/react-query'
 
-export const tokenFields = ['input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'reasoning_tokens'] as const
+export const tokenFields = ['input_tokens', 'uncached_input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'reasoning_tokens'] as const
 export const toolFields = ['tool_calls', 'mcp_calls', 'command_calls', 'other_tool_calls', 'tool_input_bytes', 'tool_output_bytes'] as const
 export type UsageField = typeof tokenFields[number] | typeof toolFields[number]
 export type UsageTotals = Record<UsageField, number | null> & {
