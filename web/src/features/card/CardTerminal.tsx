@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useTranslation } from '@/i18n/react'
+import { Markdown } from '@/lib/markdown'
 import { displayKey } from '@/lib/cardKey'
 import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
 import type { CardDetail } from '@/lib/api/types'
@@ -63,7 +64,7 @@ export function CardTerminal({ card }: { card: Pick<CardDetail, 'id' | 'board_id
           </svg>
         </Button>
       </DialogTrigger>
-      <DialogContent className="flex h-[70dvh] flex-col gap-3 p-4 sm:max-w-3xl">
+      <DialogContent className="flex h-[70dvh] flex-col gap-3 overflow-hidden rounded-xl p-4 sm:max-w-3xl">
         <DialogTitle className="pr-10">{t('card.terminal.title')} · {displayKey(card.key)}</DialogTitle>
         <DialogDescription className="sr-only">{t('card.terminal.description')}</DialogDescription>
         {open && <TerminalOutput data={data} current={current} isError={isError} runId={runId} setRunId={setRunId} />}
@@ -132,7 +133,7 @@ function TerminalOutput({ data, current, isError, runId, setRunId }: ReturnType<
   setRunId: (id: number) => void
 }) {
   const { t } = useTranslation()
-  const output = useRef<HTMLPreElement>(null)
+  const output = useRef<HTMLDivElement>(null)
   const following = useRef(true)
   const selected = current?.runs.find((run) => run.id === current.run_id)
 
@@ -167,23 +168,26 @@ function TerminalOutput({ data, current, isError, runId, setRunId }: ReturnType<
       )}
       {selected?.truncated && <p className="text-muted-foreground">{t('card.terminal.truncated')}</p>}
       {isError && <p className="text-destructive" role="alert">{t('card.terminal.error')}</p>}
-      <pre
-        ref={output}
-        tabIndex={0}
-        aria-label={t('card.terminal.description')}
-        className="min-h-0 flex-1 overflow-auto rounded-2xl border bg-muted/50 p-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap"
-        onScroll={(event) => {
-          const pane = event.currentTarget
-          following.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24
-        }}
-      >
-        {current?.text || (!isError && (
-          !current ? t('card.terminal.loading')
-            : selected ? t('card.terminal.noOutput') : t('card.terminal.empty')
-        ))}
-      </pre>
+      <div className="min-h-0 min-w-0 flex-1 overflow-hidden rounded-lg border bg-muted/50">
+        <div
+          ref={output}
+          role="region"
+          tabIndex={0}
+          aria-label={t('card.terminal.description')}
+          className="h-full overflow-auto overscroll-contain p-3 text-ui"
+          onScroll={(event) => {
+            const pane = event.currentTarget
+            following.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24
+          }}
+        >
+          {current?.text ? <Markdown source={current.text} className="wrap-anywhere [&_pre]:rounded-md" /> : (!isError && (
+            !current ? t('card.terminal.loading')
+              : selected ? t('card.terminal.noOutput') : t('card.terminal.empty')
+          ))}
+        </div>
+      </div>
       {current?.diagnostics && (
-        <details open={!current.text || undefined} className="shrink-0 rounded-2xl border p-2 text-xs">
+        <details open={!current.text || undefined} className="shrink-0 rounded-lg border p-2 text-xs">
           <summary className="cursor-pointer text-muted-foreground">{t('card.terminal.diagnostics')}</summary>
           <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono">{current.diagnostics}</pre>
         </details>

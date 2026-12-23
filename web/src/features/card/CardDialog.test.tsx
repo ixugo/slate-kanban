@@ -222,7 +222,7 @@ describe('CardDialog', () => {
           { id: 70, phase: 'plan', host: 'codex', state: 'finished', truncated: false },
         ],
         run_id: previous ? 70 : 71,
-        text: previous ? 'previous plan' : state === 'running' ? '<b>first card output</b>' : 'first card finished',
+        text: previous ? '## previous plan\n\n**verified** and `code`' : state === 'running' ? '<b>first card output</b>' : 'first card finished',
         diagnostics: previous ? undefined : 'Network diagnostic',
       } }
     })
@@ -246,7 +246,9 @@ describe('CardDialog', () => {
     await terminal().findByText('first card finished', {}, { timeout: 4000 })
     expect(terminal().getByRole('status')).toHaveTextContent(en.card.terminal.finished)
     await user.selectOptions(terminal().getByRole('combobox'), '70')
-    await terminal().findByText('previous plan')
+    await terminal().findByRole('heading', { name: 'previous plan' })
+    expect(terminal().getByText('verified').tagName).toBe('STRONG')
+    expect(terminal().getByText('code').tagName).toBe('CODE')
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog', { name: /Terminal/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '#14' }))

@@ -148,7 +148,7 @@ func (s *dispatchTranscripts) snapshot(key dispatchTranscriptKey, runID uint64, 
 	var newest, selected *dispatchTranscript
 	for i := len(s.runs) - 1; i >= 0; i-- {
 		entry := s.runs[i]
-		if entry.key != key {
+		if entry.key != key || (entry.run.Phase == "context" && entry.run.State == "finished" && entry.buf.Len() == 0) {
 			continue
 		}
 		if newest == nil {

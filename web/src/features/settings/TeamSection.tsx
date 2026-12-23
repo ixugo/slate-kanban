@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ProjectDispatchToggle } from '@/features/agents/DesktopDispatch'
 import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
-import { useDispatchSettings, type DispatchProfile } from '@/features/agents/useDispatchSettings'
+import { useDispatchSettings, type DispatchProfile, type DispatchHost } from '@/features/agents/useDispatchSettings'
 import { EngineerCard } from '@/features/engineers/EngineerCard'
 import { useEngineers, useTeamMutations } from '@/features/engineers/useEngineers'
 import { ENGINEER_KINDS, KIND_META } from './engineerKinds'
@@ -88,19 +88,28 @@ export function TeamSection({ boardId, team }: Props) {
         </ul></section> : null
         })
       )}
-      {recruiting && <RecruitDialog profiles={profiles} team={team} busy={recruit.isPending} onClose={() => setRecruiting(false)} onPick={(engineerId, nickname, onSuccess) => recruit.mutate({ engineerId, nickname }, { onSuccess })} />}
+      {recruiting && <RecruitDialog hosts={settings.state?.hosts} profiles={profiles} team={team} busy={recruit.isPending} onClose={() => setRecruiting(false)} onPick={(engineerId, nickname, onSuccess) => recruit.mutate({ engineerId, nickname }, { onSuccess })} />}
     </div>
   )
 }
 
 /** 招募对话框：同一岗位可重复招募，每次保存新增一名成员 */
-function RecruitDialog({ profiles, team, busy, onClose, onPick }: { profiles?: Record<string, DispatchProfile>; team: Engineer[]; busy: boolean; onClose: () => void; onPick: (id: number, nickname: string, onSuccess: () => void) => void }) {
+function RecruitDialog({ hosts, profiles, team, busy, onClose, onPick }: { hosts?: DispatchHost[]; profiles?: Record<string, DispatchProfile>; team: Engineer[]; busy: boolean; onClose: () => void; onPick: (id: number, nickname: string, onSuccess: () => void) => void }) {
   const { t } = useTranslation()
   const { data, isPending } = useEngineers()
   const [kind, setKind] = useState<EngineerKind | 'all'>('all')
   const [selected, setSelected] = useState<number>()
   const available = data ?? []
-  const candidates = available.filter(e => kind === 'all' || e.kind === kind)
+  const [host, setHost] = useState('')
+  const profileOf = (e: Engineer) => profiles?.[e.role_id || e.id]
+  const tools = [...new Set(available.map(e => profileOf(e)?.host).filter((id): id is string => !!id))]
+  const activeHost = tools.includes(host) ? host : ''
+  const candidates = available.filter(e => (kind === 'all' || e.kind === kind) && (!activeHost || profileOf(e)?.host === activeHost))
+  const counts = new Map<number, number>()
+  for (const member of team) {
+    const role = member.role_id || member.id
+    counts.set(role, (counts.get(role) ?? 0) + 1)
+  }
 
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
@@ -116,6 +125,17 @@ function RecruitDialog({ profiles, team, busy, onClose, onPick }: { profiles?: R
             </Button>
           ))}
         </div>
+        {tools.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t('chat.tool')}>
+            {['', ...tools].map(id => (
+              <Button key={id} size="sm" variant={activeHost === id ? 'secondary' : 'ghost'}
+                className="rounded-full" aria-pressed={activeHost === id} disabled={busy}
+                onClick={() => { setHost(id); setSelected(undefined) }}>
+                {id ? hosts?.find(tool => tool.id === id)?.name ?? id : t('chat.allTools')}
+              </Button>
+            ))}
+          </div>
+        )}
         {isPending ? <Loader2Icon className="mx-auto animate-spin" />
         : !candidates.length && available.length ? (
           <p className="py-4 text-ui text-muted-foreground">{t('settings.team.noKindMatch')}</p>
@@ -129,14 +149,14 @@ function RecruitDialog({ profiles, team, busy, onClose, onPick }: { profiles?: R
               <EngineerCard
                 key={e.id}
                 engineer={e}
-                profile={profiles?.[e.role_id || e.id]}
+                profile={profileOf(e)}
                 details={selected === e.id && <HireNickname team={team} busy={busy}
                   onSave={nickname => onPick(e.id, nickname, () => setSelected(undefined))} />}
                 actions={
                   <Button type="button" size="sm" variant={selected === e.id ? 'ghost' : 'default'} disabled={busy}
                     onClick={() => setSelected(selected === e.id ? undefined : e.id)}>
                     {selected === e.id ? t('common.cancel') : t('settings.team.recruit')}
-                    <HireCount count={team.filter(m => m.kind === e.kind).length} />
+                    <HireCount count={counts.get(e.role_id || e.id) ?? 0} />
                   </Button>
                 }
               />

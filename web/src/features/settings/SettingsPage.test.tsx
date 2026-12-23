@@ -311,13 +311,20 @@ describe('SettingsPage', () => {
   it('招募：显示模型和档位，保留筛选并可连续招募', async () => {
     vi.stubGlobal('slateDesktopDispatch', '/dispatch')
     const all = [member(5, 'Dev A'), member(6, 'Rev B', 'review'), member(7, 'Dev C')]
-    const team = [all[0]]
+    const team: Engineer[] = [{ ...all[0], id: 7, role_id: 5 }]
     const api = installFakeApi({
-      'GET /dispatch': { config: { profiles: { 6: { model: 'GPT-6.2-SOL', effort: 'high', host: 'codex' } } } },
+      'GET /dispatch': {
+        hosts: [{ id: 'codex', name: 'Codex' }, { id: 'claude', name: 'Claude Code' }],
+        config: { profiles: {
+          5: { model: 'Sonnet', effort: 'medium', host: 'claude' },
+          6: { model: 'GPT-6.2-SOL', effort: 'high', host: 'codex' },
+          7: { model: 'GPT-6', effort: 'medium', host: 'codex' },
+        } },
+      },
       'GET /api/v1/boards/:id/snapshot': () => ({ body: makeSnapshot({ engineers: [...team] }) }),
       'GET /api/v1/engineers': all,
       'POST /api/v1/boards/:id/team': () => {
-        team.push(all[team.length])
+        team.push({ ...all[1], id: 100 + team.length, role_id: 6, name: team.length === 1 ? 'Milo' : 'Ivy' })
         return { body: [...team] }
       },
     })
@@ -329,6 +336,15 @@ describe('SettingsPage', () => {
     expect(await dialog.findByText('GPT-6.2-SOL')).toBeVisible()
     expect(dialog.getByText('high')).toBeVisible()
     expect(dialog.getByText('Dev A')).toBeVisible()
+    const hire = (name: string) => within(dialog.getByText(name).closest('li')!).getByRole('button', { name: en.settings.team.recruit })
+    expect(hire('Dev A')).toHaveTextContent('1')
+    expect(hire('Dev C')).toHaveTextContent('0')
+    await userEvent.click(dialog.getByRole('button', { name: 'Claude Code' }))
+    expect(dialog.queryByText('Dev C')).toBeNull()
+    expect(dialog.getByText('Dev A')).toBeVisible()
+    await userEvent.click(dialog.getByRole('button', { name: 'Codex' }))
+    expect(dialog.queryByText('Dev A')).toBeNull()
+    expect(dialog.getByText('Dev C')).toBeVisible()
     const review = dialog.getByRole('button', { name: en.settings.engineers.kindReview })
     await userEvent.click(review)
     expect(dialog.queryByText('Dev C')).toBeNull()
@@ -351,6 +367,8 @@ describe('SettingsPage', () => {
     await userEvent.type(dialog.getByLabelText(en.settings.team.nickname), 'Ivy')
     await userEvent.click(dialog.getByRole('button', { name: en.common.save }))
     await dialog.findByRole('button', { name: en.settings.team.recruit })
+    expect(hire('Rev B')).toHaveTextContent('2')
+    expect(dialog.getByRole('button', { name: 'Codex' })).toHaveAttribute('aria-pressed', 'true')
     expect(api.calls.filter(c => c.method === 'POST').map(c => c.body)).toEqual([{ engineer_id: 6, nickname: 'Milo' }, { engineer_id: 6, nickname: 'Ivy' }])
   })
 

@@ -37,7 +37,9 @@ func terminalDispatchOutput(ctx context.Context, raw io.Writer, diagnostic bool)
 		return raw, func() string { return "" }
 	}
 	var sink io.Writer = entry
-	if diagnostic {
+	if entry.run.Phase == "context" && !diagnostic {
+		sink = io.Discard
+	} else if diagnostic {
 		sink = dispatchDiagnosticWriter{entry}
 	}
 	stream := &dispatchTerminalOutput{sink: sink, diagnostic: diagnostic}
@@ -258,9 +260,6 @@ func (w *dispatchTerminalOutput) progress(id, value string, done bool) {
 func terminalReceipt(text string) string {
 	if reply, err := parseDispatchReply([]byte(text)); err == nil {
 		switch reply.Outcome {
-		case "keywords":
-			words, _ := historyKeywords(reply)
-			return strings.Join(words, " · ")
 		case "related":
 			var findings []historyFinding
 			if json.Unmarshal([]byte(reply.Summary), &findings) != nil {

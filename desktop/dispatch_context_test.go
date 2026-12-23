@@ -207,7 +207,7 @@ func oversizedHistory(t *testing.T, core kanban.Core, human kanban.Actor, id int
 
 // TestDesktopDispatchHistoryFailureStillDispatches 验证关联上下文检索失败时仍能按当前任务派发。
 func TestDesktopDispatchHistoryFailureStillDispatches(t *testing.T) {
-	for _, failure := range []string{"database", "keywords", "filter", "fabricated-source"} {
+	for _, failure := range []string{"database", "filter", "fabricated-source"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx := t.Context()
 			core, human, board, flow := newDispatchTestBoard(t)
@@ -226,13 +226,7 @@ func TestDesktopDispatchHistoryFailureStillDispatches(t *testing.T) {
 						t.Errorf("host prompt missing retrieval diagnostic: %s", prompt)
 					}
 				}
-				if strings.Contains(prompt, "Outcome must be keywords.") {
-					if failure == "keywords" {
-						return dispatchReply{Outcome: "keywords", Summary: "not a JSON array"}, nil
-					}
-					return dispatchReply{Outcome: "keywords", Summary: `["shared"]`}, nil
-				}
-				if strings.Contains(prompt, "Outcome must be related.") && failure != "keywords" {
+				if strings.Contains(prompt, "Outcome must be related.") {
 					if failure == "filter" {
 						return dispatchReply{}, sourceErr
 					}
@@ -330,17 +324,9 @@ func TestDesktopDispatchRequeriesAfterHumanCommentDuringRetrieval(t *testing.T) 
 	const requirement = "改查 NewToken 对应的前序方案。"
 	watched := watchDispatchHumanComment(core, card.ID)
 	seen := watched.seen
-	var keywords, filters, plans, formal atomic.Int32
+	var filters, plans, formal atomic.Int32
 	host := func(ctx context.Context, _ dispatchProfile, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		switch {
-		case strings.Contains(prompt, "Outcome must be keywords."):
-			if keywords.Add(1) == 1 {
-				return dispatchReply{Outcome: "keywords", Summary: `["OldToken"]`}, nil
-			}
-			if !strings.Contains(prompt, requirement) {
-				t.Error("new retrieval did not see the human comment")
-			}
-			return dispatchReply{Outcome: "keywords", Summary: `["NewToken"]`}, nil
 		case strings.Contains(prompt, "Outcome must be related."):
 			got, err := core.GetCardDetail(ctx, card.ID)
 			if err != nil || got.ColumnID != flow.todo {
@@ -357,7 +343,7 @@ func TestDesktopDispatchRequeriesAfterHumanCommentDuringRetrieval(t *testing.T) 
 				}
 				return historyTitleReply(old, "OLD result"), nil
 			}
-			if !strings.Contains(prompt, updated.Title) || strings.Contains(prompt, old.Title) {
+			if !strings.Contains(prompt, updated.Title) || !strings.Contains(prompt, requirement) {
 				t.Error("second recall did not use the new keyword")
 			}
 			return historyTitleReply(updated, "NEW result"), nil
@@ -378,8 +364,8 @@ func TestDesktopDispatchRequeriesAfterHumanCommentDuringRetrieval(t *testing.T) 
 		got, err := core.GetCardDetail(ctx, card.ID)
 		return err == nil && got.ColumnID == flow.review && !got.ClaimActive
 	})
-	if keywords.Load() != 2 || filters.Load() != 2 || plans.Load() != 1 || formal.Load() != 1 {
-		t.Fatalf("expected a discarded retrieval and one successful dispatch, got %d/%d/%d/%d", keywords.Load(), filters.Load(), plans.Load(), formal.Load())
+	if filters.Load() != 2 || plans.Load() != 1 || formal.Load() != 1 {
+		t.Fatalf("expected a discarded retrieval and one successful dispatch, got %d/%d/%d", filters.Load(), plans.Load(), formal.Load())
 	}
 }
 
@@ -469,7 +455,7 @@ func TestDesktopDispatchRenewsLeaseThroughoutHistoryRetrieval(t *testing.T) {
 		})
 		return nil
 	}
-	// 模拟数据库读取和两个只读宿主都被阻塞：在每个阶段都必须能收到后续的真实续租。
+	// 模拟数据库读取和只读分析都被阻塞：在每个阶段都必须能收到后续的真实续租。
 	run := dispatchRun{core: historyExportHookCore{dispatchCore: counting, beforeExport: waitRenewal}, renewEvery: 10 * time.Millisecond}
 	run.host = func(_ context.Context, _ dispatchProfile, _, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
 		if strings.Contains(prompt, "Outcome must be keywords.") || strings.Contains(prompt, "Outcome must be related.") {
@@ -575,20 +561,64 @@ func TestVerifiedHistoryChecksCandidateAndOriginalEvidence(t *testing.T) {
 	}
 }
 
-func TestHistoryBatchesPreserveAllRecalledText(t *testing.T) {
-	// 单张卡也可能有很多评论，长卡应单独成批而不是被截断或者丢掉。
-	large := strings.Repeat("long history ", historyBatchBytes/4)
-	candidates := []historyCandidate{
-		{Card: historyCard{Key: "DISP-1", Description: "first"}},
-		{Card: historyCard{Key: "DISP-2", Comments: []historyComment{{Body: large}}}},
-		{Card: historyCard{Key: "DISP-3", Description: "last"}},
+func TestHistoryUsesOneAnalysisAcrossLargeMatches(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := newDispatchTestBoard(t)
+	var hits []*kanban.Card
+	for _, name := range []string{"first", "middle", "last"} {
+		c := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Shared " + name, ColumnID: flow.done})
+		oversizedHistory(t, core, human, c.ID, "Shared "+name)
+		hits = append(hits, c)
 	}
-	batches, err := historyBatches(candidates)
-	if err != nil || len(batches) != 3 {
-		t.Fatalf("expected all three batches, got %d (%v)", len(batches), err)
+	current := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Shared follow-up", ColumnID: flow.todo})
+	calls := 0
+	run := dispatchRun{core: core, transcripts: &dispatchTranscripts{}, host: func(hostCtx context.Context, _ dispatchProfile, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+		calls++
+		writer, flush := terminalDispatchOutput(hostCtx, &strings.Builder{}, false)
+		fmt.Fprintln(writer, "ignored unrelated card")
+		flush()
+		if !readOnly || !strings.Contains(prompt, "Outcome must be related.") {
+			t.Fatal("expected one read-only analysis")
+		}
+		for _, hit := range hits {
+			if !strings.Contains(prompt, hit.Title+strings.Repeat("x", 17000)) {
+				t.Fatalf("missing evidence for %s", hit.Key)
+			}
+		}
+		return historyTitleReply(hits[2], "Useful context"), nil
+	}}
+	job := dispatchJob{boardID: board.ID, id: current.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
+	card, err := core.ClaimCard(ctx, job.actor(), current.ID, kanban.ClaimCardInput{EngineerID: job.engineer.ID})
+	if err != nil {
+		t.Fatal(err)
 	}
-	flat := slices.Concat(batches...)
-	if len(flat) != len(candidates) || flat[0].Card.Key != candidates[0].Card.Key || flat[1].Card.Comments[0].Body != large || flat[2].Card.Key != candidates[2].Card.Key {
-		t.Fatal("batching lost or reordered evidence")
+	result, err := run.retrieveHistory(ctx, job, card)
+	if err != nil || calls != 1 || strings.Contains(result, hits[0].Title) || !strings.Contains(result, hits[2].Title) {
+		t.Fatalf("analysis calls=%d result=%s err=%v", calls, result, err)
+	}
+	view := run.transcripts.view(dispatchTranscriptKey{board.ID, current.ID}, 0)
+	if len(view.Runs) != 1 || strings.Contains(view.Text, "ignored") || !strings.Contains(view.Text, "Useful context") {
+		t.Fatal(view)
+	}
+	run.host = func(context.Context, dispatchProfile, string, string, bool, dispatchSession) (dispatchReply, error) {
+		return dispatchReply{Outcome: "related", Summary: "[]"}, nil
+	}
+	if empty, err := run.retrieveHistory(ctx, job, card); err != nil || empty != "[]" {
+		t.Fatal(empty, err)
+	}
+	if after := run.transcripts.view(dispatchTranscriptKey{board.ID, current.ID}, 0); len(after.Runs) != 1 || after.RunID != view.RunID {
+		t.Fatal(after)
+	}
+}
+
+func TestLocalHistoryChineseTitle(t *testing.T) {
+	view := func(id int64, title string) *kanban.CardView {
+		return &kanban.CardView{Card: &kanban.Card{ID: id, BoardID: 1, Title: title}}
+	}
+	current := &kanban.CardDetail{CardView: view(1, "修复视频退出全屏闪烁")}
+	cards := []*kanban.ExportCard{{CardView: view(2, "退出全屏后窗口定位")}, {CardView: view(3, "视频上传")}}
+	got := localHistory(current, cards, nil, false)
+	if len(got) != 1 || got[0].Card.Title != cards[0].Title {
+		t.Fatal(got)
 	}
 }
