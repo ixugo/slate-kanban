@@ -125,10 +125,18 @@ type chatTurnResult struct {
 // dispatch job: do not enforce a dispatch receipt, bypass approval, or
 // attach an existing task worktree to a new chat.
 func chatCommand(profile dispatchProfile, source *chatHistoryItem, dir, piDir, promptFile string, files ...chatAttachment) ([]string, error) {
+	return chatCommandWithTask(profile, source, dir, piDir, promptFile, "", "", files...)
+}
+
+func chatCommandWithTask(profile dispatchProfile, source *chatHistoryItem, dir, piDir, promptFile, taskURL, taskExtension string, files ...chatAttachment) ([]string, error) {
 	var args []string
 	switch profile.Host {
 	case "codex":
-		args = []string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`, "-c", `mcp_servers={}`, "exec"}
+		mcpConfig := `mcp_servers={}`
+		if taskURL != "" {
+			mcpConfig = fmt.Sprintf(`mcp_servers={slate={url=%q,enabled_tools=["submit_task_batch"]}}`, taskURL)
+		}
+		args = []string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`, "-c", mcpConfig, "exec"}
 		if source != nil {
 			args = append(args, "resume")
 		}
@@ -147,7 +155,15 @@ func chatCommand(profile dispatchProfile, source *chatHistoryItem, dir, piDir, p
 		}
 		args = append(args, "-")
 	case "claude":
-		args = []string{"--print", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "plan", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`, "--tools", "Read,Glob,Grep"}
+		mode, config := "plan", `{"mcpServers":{}}`
+		if taskURL != "" {
+			mode = "dontAsk"
+			config = fmt.Sprintf(`{"mcpServers":{"slate":{"type":"http","url":%q}}}`, taskURL)
+		}
+		args = []string{"--print", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", mode, "--strict-mcp-config", "--mcp-config", config, "--tools", "Read,Glob,Grep"}
+		if taskURL != "" {
+			args = append(args, "--allowedTools", "Read,Glob,Grep,mcp__slate__submit_task_batch")
+		}
 		if len(files) > 0 {
 			args = append(args, "--add-dir", filepath.Dir(files[0].path))
 		}
@@ -161,7 +177,17 @@ func chatCommand(profile dispatchProfile, source *chatHistoryItem, dir, piDir, p
 			args = append(args, "--session-id", uuid.NewV4().String())
 		}
 	case "pi", "on-my-pi":
-		args = []string{"--print", "--mode", "json", "--tools", "read,grep,find,ls", "--no-extensions"}
+		tools := "read,grep,find,ls"
+		if taskURL != "" {
+			tools += ",submit_task_batch"
+		}
+		args = []string{"--print", "--mode", "json", "--tools", tools, "--no-extensions"}
+		if taskURL != "" {
+			if taskExtension == "" {
+				return nil, errors.New("task tool extension unavailable")
+			}
+			args = append(args, "--extension", taskExtension)
+		}
 		args = append(args, profile.modelArgs()...)
 		if source != nil {
 			args = append(args, "--session", source.path)
@@ -221,6 +247,29 @@ func chatReply(host string, raw []byte) (id, reply string) {
 	return id, reply
 }
 
+// Native CLIs may report the physical path of the working directory, while
+// Slate stores its symlink spelling (notably /var versus /private/var on macOS).
+// Compare directory identity, never accept a different project or arbitrary
+// path merely because its string shares a prefix.
+func sameChatDirectory(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	left, err := os.Stat(a)
+	if err != nil || !left.IsDir() {
+		return false
+	}
+	right, err := os.Stat(b)
+	return err == nil && right.IsDir() && os.SameFile(left, right)
+}
+
+func chatWorkingDirectory(config, dir string) string {
+	if dir == "" {
+		return filepath.Join(config, "chat-workspace")
+	}
+	return dir
+}
+
 func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, error) {
 	if input.Profile.Host == "" || strings.TrimSpace(input.Profile.Model) == "" {
 		return chatTurnResult{}, errors.New("choose a chat tool and model")
@@ -272,8 +321,7 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		if !ok || !item.Resumable || item.Host != input.Profile.Host {
 			return chatTurnResult{}, errors.New("source is not resumable with the selected tool")
 		}
-		if input.TaskBoardID != 0 && item.Directory != "" && filepath.Clean(dir) != filepath.Clean(item.Directory) &&
-			!(dir == "" && filepath.Clean(item.Directory) == filepath.Join(b.config, "chat-workspace")) {
+		if input.TaskBoardID != 0 && item.Directory != "" && !sameChatDirectory(chatWorkingDirectory(b.config, dir), item.Directory) {
 			return chatTurnResult{}, errors.New("start a new chat to create tasks for a different project")
 		}
 		source = &item
@@ -331,14 +379,52 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 	b.mu.Lock()
 	b.steering = guidance
 	b.mu.Unlock()
-	var out *dispatchOutput
-	var detail, id, reply string
-	for {
-		args, err := chatCommand(input.Profile, source, dir, piDir, promptFile, input.files...)
+	var taskStage *chatTaskStage
+	if initial != nil {
+		// Source ID has a stable length; final server-generated link is set
+		// only after the CLI's native session is confirmed.
+		taskStage, err = newChatTaskStage(initial, taskNonce, input.Profile.Host+"/"+strings.Repeat("0", 32))
 		if err != nil {
 			return chatTurnResult{}, err
 		}
+	}
+	var stagedTasks []chatTaskRequest
+	var taskProblem string
+	correctingTask := false
+	var out *dispatchOutput
+	var detail, id, reply string
+	for {
 		attempt, interrupt := context.WithCancel(ctx)
+		var taskEpoch uint64
+		taskURL, extension := "", ""
+		stopTool := func() {}
+		if taskStage != nil {
+			taskStage.begin()
+			taskEpoch = taskStage.epoch
+			taskURL, stopTool, err = serveDispatchTools(taskStage.handler(interrupt))
+			if err != nil {
+				interrupt()
+				return chatTurnResult{}, fmt.Errorf("Slate chat task MCP channel unavailable: %w", err)
+			}
+			if input.Profile.Host == "pi" || input.Profile.Host == "on-my-pi" {
+				extension = filepath.Join(tmp, "slate-chat-task.ts")
+				if err = os.WriteFile(extension, []byte(fmt.Sprintf(chatTaskPiExtension, chatTaskBatchSchema, taskURL)), 0600); err != nil {
+					stopTool()
+					interrupt()
+					return chatTurnResult{}, err
+				}
+			}
+		}
+		attemptFiles := input.files
+		if correctingTask {
+			attemptFiles = nil
+		}
+		args, err := chatCommandWithTask(input.Profile, source, dir, piDir, promptFile, taskURL, extension, attemptFiles...)
+		if err != nil {
+			stopTool()
+			interrupt()
+			return chatTurnResult{}, err
+		}
 		b.mu.Lock()
 		guidance.cancel = interrupt
 		if len(guidance.pending) > 0 {
@@ -354,12 +440,13 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		out = newDispatchOutput()
 		stderr := newDispatchOutput()
 		cmd.Stdout = out
-		live := chatStream{emit: input.emit, activity: input.activity, task: input.TaskBoardID != 0}
+		live := chatStream{emit: input.emit, activity: input.activity}
 		if input.emit != nil {
 			cmd.Stdout = io.MultiWriter(out, &live)
 		}
 		cmd.Stderr = stderr
 		err = cmd.Run()
+		stopTool()
 		interrupt()
 		b.mu.Lock()
 		extra := guidance.pending
@@ -372,7 +459,23 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		if ctx.Err() != nil {
 			return chatTurnResult{}, ctx.Err()
 		}
+		if taskStage != nil {
+			if problem, exhausted := taskStage.exhausted(taskEpoch); exhausted {
+				// This is a format rejection, not provider or user cancellation.
+				// No accepted batch survives the rejection and no writes occurred.
+				taskProblem = problem
+				stagedTasks = nil
+				live.flush()
+				id, reply = chatReply(input.Profile.Host, out.Bytes())
+				id = chatNativeTurnID(input.Profile.Host, id, source, piDir, out)
+				if id == "" {
+					return chatTurnResult{}, fmt.Errorf("%s; no task changes applied", taskProblem)
+				}
+				break
+			}
+		}
 		if len(extra) > 0 {
+			correctingTask = false
 			originalPrompt += strings.Join(extra, "")
 			input.Prompt = originalPrompt + suffix
 			if piDir != "" || input.Profile.Host == "pi" || input.Profile.Host == "on-my-pi" {
@@ -393,7 +496,7 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 				}
 				if native != "" {
 					for _, item := range b.history(true) {
-						if item.NativeID == native && item.Host == input.Profile.Host && item.Resumable && filepath.Clean(item.Directory) == filepath.Clean(dir) {
+						if item.NativeID == native && item.Host == input.Profile.Host && item.Resumable && sameChatDirectory(item.Directory, dir) {
 							source = &item
 							break
 						}
@@ -406,6 +509,40 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		if err == nil {
 			id, reply = chatReply(input.Profile.Host, out.Bytes())
 			if reply != "" {
+				if taskStage != nil {
+					id = chatNativeTurnID(input.Profile.Host, id, source, piDir, out)
+					if id == "" {
+						return chatTurnResult{}, errors.New("task tool did not return a session ID; no task changes applied")
+					}
+					if source != nil && source.NativeID != id {
+						return chatTurnResult{}, errors.New("task tool returned a different session ID; no task changes applied")
+					}
+					var retry bool
+					stagedTasks, taskProblem, retry = taskStage.finish()
+					if taskProblem != "" && retry {
+						// Corrections are new prompts in the exact same native
+						// conversation, never a fresh session or a replay of writes.
+						resumed := chatCorrectionSession(input.Profile.Host, id, dir, piDir, source)
+						if resumed == nil {
+							taskProblem += "; cannot resume the original native session"
+						} else {
+							source = resumed
+							correctingTask = true
+							input.Prompt = chatContextMarker + taskStage.correctionPrompt(taskProblem)
+							if input.Profile.Host == "pi" || input.Profile.Host == "on-my-pi" {
+								if err = os.WriteFile(promptFile, []byte(input.Prompt), 0600); err != nil {
+									return chatTurnResult{}, err
+								}
+							}
+							b.mu.Lock()
+							b.steering = guidance
+							b.mu.Unlock()
+							continue
+						}
+					} else if taskProblem != "" {
+						taskProblem += "; format correction limit exhausted (3/3)"
+					}
+				}
 				break
 			}
 		}
@@ -424,19 +561,8 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		return chatTurnResult{}, chatRunError(ctx, input, err, detail)
 	}
 
-	if id == "" && input.Profile.Host == "codex" {
-		id = codexThreadID(out.first.String())
-	}
-	if source != nil && id == "" {
-		id = source.NativeID
-	}
-	if piDir != "" {
-		items := discoverChatHistory([]chatSourceRoot{{input.Profile.Host, piDir}})
-		if len(items) > 0 {
-			id = items[0].NativeID
-		}
-	}
-	if reply == "" {
+	id = chatNativeTurnID(input.Profile.Host, id, source, piDir, out)
+	if reply == "" && taskProblem == "" {
 		return chatTurnResult{}, chatRunError(ctx, input, errors.New("no assistant message"), detail)
 	}
 	if id == "" {
@@ -453,19 +579,57 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		b.recoveredEfforts[chatEffortKey{id, input.Profile.Model}] = input.Profile.Effort
 		result.RecoveredEffort = input.Profile.Effort
 	}
-	if taskNonce != "" {
-		prose, payload := splitChatTaskReply(reply)
-		result.Reply = prose
-		if payload != "" {
-			result.Tasks, err = applyChatTasks(ctx, b.core, b.createTask, initial, input.Profile.Host+"/"+result.ID, taskNonce, payload)
+	if taskStage != nil {
+		result.TaskError = taskProblem
+		if taskProblem == "" {
+			// All format validation completed in the scoped tool. Live
+			// business failures may be partial: report them, never rerun.
+			result.Tasks, err = applyChatTaskRequests(ctx, b.core, b.createTask, initial, input.Profile.Host+"/"+result.ID, taskNonce, stagedTasks)
 			if err != nil {
 				result.TaskError = err.Error()
 			}
-		} else if prose != reply {
-			result.TaskError = "invalid task request for this turn"
 		}
 	}
 	return result, nil
+}
+
+func chatNativeTurnID(host, id string, source *chatHistoryItem, piDir string, out *dispatchOutput) string {
+	if id == "" && host == "codex" {
+		id = codexThreadID(out.first.String())
+	}
+	if source != nil && id == "" {
+		id = source.NativeID
+	}
+	if piDir != "" {
+		items := discoverChatHistory([]chatSourceRoot{{host, piDir}})
+		if len(items) > 0 {
+			id = items[0].NativeID
+		}
+	}
+	return id
+}
+
+func chatCorrectionSession(host, id, dir, piDir string, source *chatHistoryItem) *chatHistoryItem {
+	if source != nil {
+		if source.NativeID == id && source.Host == host {
+			return source
+		}
+		return nil
+	}
+	if host == "codex" || host == "claude" {
+		if _, err := uuid.Parse(id); err != nil {
+			return nil
+		}
+		return &chatHistoryItem{Host: host, NativeID: id, Directory: dir, Resumable: true}
+	}
+	if piDir != "" {
+		for _, item := range discoverChatHistory([]chatSourceRoot{{host, piDir}}) {
+			if item.NativeID == id && item.Host == host && item.Resumable && sameChatDirectory(item.Directory, dir) {
+				return &item
+			}
+		}
+	}
+	return nil
 }
 
 func (b *chatBridge) wrap(origin string, next http.Handler) http.Handler {

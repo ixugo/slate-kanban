@@ -28,7 +28,8 @@ type FinishCardInput struct {
 	RequireScope  bool           `json:"-"` // 新版研发交审必须明确填写交付范围。
 	DeliveryScope *DeliveryScope `json:"delivery_scope,omitempty"`
 
-	Replies []ReworkItem `json:"-"` // MCP 的逐项返工证据。
+	Replies         []ReworkItem    `json:"-"` // MCP 的逐项返工证据。
+	DecisionReplies []DecisionReply `json:"-"` // Desktop typed decision completion receipt; nil retains legacy Markdown.
 	// Description is an internal, atomic development handoff checklist update.
 	Description *string `json:"-"`
 

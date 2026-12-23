@@ -7,19 +7,25 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slate-kanban/internal/web/mcpapi"
 	"strings"
 	"uuid"
 )
 
 type dispatchSession struct {
-	prepareURL   string // 辅助阶段的单卡 MCP 入口。
-	reviewURL    string
-	prepareTools []string
-	mustResume   bool // continuation cannot start a new native session
-	receiptOnly  bool // 格式纠正阶段沿用同一会话，只读既有证据。
-	requireScope bool // 仅新派发的正式研发会话校验交付范围，历史回执保持兼容。
-	dir          string
-	name         string
+	prepareURL        string // 辅助阶段的单卡 MCP 入口。
+	reviewURL         string
+	resultURL         string
+	resultTool        *mcpapi.ResultTool
+	resultBudget      int
+	structuredReceipt bool
+	reviewReceipt     bool
+	prepareTools      []string
+	mustResume        bool // continuation cannot start a new native session
+	receiptOnly       bool // 格式纠正阶段沿用同一会话，只读既有证据。
+	requireScope      bool // 仅新派发的正式研发会话校验交付范围，历史回执保持兼容。
+	dir               string
+	name              string
 }
 
 // taskDispatchSession 按项目、任务、阶段和工具保存会话，续接时仍由当前工程师配置指定模型和 effort。

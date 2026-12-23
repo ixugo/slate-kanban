@@ -28,6 +28,7 @@ func serveDispatchTools(handler http.Handler) (string, func(), error) {
 // Pi does not provide the same HTTP MCP switch as Codex/Claude. Expose only
 // the assigned tools through its per-run extension API, without enabling shell/write.
 const piDispatchTool = `export default function(pi) {
+ const resultSchema=%s
  const schemas={
  defer_review:{reason:{type:"string"},resume:{enum:["development","review"]},existing_ids:{type:"array",items:{type:"integer"}},create:{type:"array",items:{type:"object",properties:{title:{type:"string"},description:{type:"string"}},required:["title","description"]}}},
 
@@ -35,12 +36,12 @@ const piDispatchTool = `export default function(pi) {
  update_card:{tags:{type:"array",items:{type:"string"}},waits_on:{type:"array",items:{type:"integer"}}}}
  for(const name of %s) pi.registerTool({
   name, label:"Slate", description:"Slate "+name,
-  parameters:{type:"object",properties:schemas[name],required:name==="defer_review"?["reason","resume"]:name==="update_card"?[]:Object.keys(schemas[name]),additionalProperties:false},
+  parameters:name==="submit_result"?resultSchema:{type:"object",properties:schemas[name],required:name==="defer_review"?["reason","resume"]:name==="update_card"?[]:Object.keys(schemas[name]),additionalProperties:false},
   async execute(_id,args,signal) {
    const response=await fetch(%q,{method:"POST",signal,headers:{"Content-Type":"application/json","Accept":"application/json, text/event-stream"},
     body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}})})
    const data=await response.json()
-   if (!response.ok||data.error||data.result?.isError) throw new Error("Slate action rejected")
+   if (!response.ok||data.error||data.result?.isError) throw new Error(data.result?.content?.map(c=>c.text||"").join("\n")||data.error?.message||"Slate action rejected")
    return {content:data.result.content,details:{}}
   }
  })

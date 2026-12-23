@@ -169,7 +169,7 @@ func (a API) serverFor(r *http.Request) *mcp.Server {
 }
 
 // Preparation exposes only missing fields for a single claimed card.
-func Preparation(search func([]string) ([]kanban.PreparationHit, error), update func([]int64, []string) error) http.Handler {
+func Preparation(search func([]string) ([]kanban.PreparationHit, error), update func([]int64, []string) error, results ...*ResultTool) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "slate", Version: "1"}, nil)
 	if search != nil {
 		type query struct {
@@ -187,11 +187,14 @@ func Preparation(search func([]string) ([]kanban.PreparationHit, error), update 
 	mcp.AddTool(s, &mcp.Tool{Name: "update_card", Description: "Fill missing waits_on (candidate IDs) or tags (names) on the assigned card only."}, func(_ context.Context, _ *mcp.CallToolRequest, in patch) (*mcp.CallToolResult, any, error) {
 		return nil, map[string]bool{"saved": true}, update(in.WaitsOn, in.Tags)
 	})
+	for _, result := range results {
+		result.register(s)
+	}
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 }
 
 // ReviewTools cannot approve, deliver, edit arbitrary cards or choose column IDs.
-func ReviewTools(search func([]string) ([]kanban.PreparationHit, error), block func(kanban.ReviewDeferral) ([]string, error)) http.Handler {
+func ReviewTools(search func([]string) ([]kanban.PreparationHit, error), block func(kanban.ReviewDeferral) ([]string, error), results ...*ResultTool) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "slate", Version: "1"}, nil)
 	type query struct {
 		Keywords []string `json:"keywords"`
@@ -207,5 +210,8 @@ func ReviewTools(search func([]string) ([]kanban.PreparationHit, error), block f
 		keys, err := block(in)
 		return nil, map[string]any{"waiting_for": keys}, err
 	})
+	for _, result := range results {
+		result.register(s)
+	}
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 }

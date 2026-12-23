@@ -235,6 +235,31 @@ func renderRework(body string, items []ReworkItem, prefix, sep string) (string, 
 	return body, checkText("评论内容", body, 1, maxCommentLen)
 }
 
+// ValidateReviewBlockerItems validates only the structured receipt. The
+// authoritative transaction still verifies the current reviewer and card.
+func ValidateReviewBlockerItems(items []ReworkItem) error {
+	if len(items) == 0 || len(items) > maxReworkItems {
+		return invalidf("请提供 1 到 %d 条返工项", maxReworkItems)
+	}
+	seen := map[string]bool{}
+	for _, item := range items {
+		if !reworkID.MatchString(item.ID) {
+			return invalidf("返工编号应为 R1-01 这样的格式")
+		}
+		if seen[item.ID] {
+			return invalidf("阻塞编号重复：%s", item.ID)
+		}
+		seen[item.ID] = true
+		if err := checkLine("返工内容", item.Text, 1, maxReworkText); err != nil {
+			return err
+		}
+		if canonicalReplyEvidence(item.Text) == "" {
+			return invalidf("返工内容不能为空或仅引用评论")
+		}
+	}
+	return nil
+}
+
 // parseReviewBlockers is shared between the desktop receipt preflight and
 // the authoritative transaction. This is format validation only.
 func parseReviewBlockers(body string) ([]ReworkItem, error) {
@@ -260,6 +285,13 @@ func parseReviewBlockers(body string) ([]ReworkItem, error) {
 // ValidateFailedReviewReceipt checks only determinate syntax and evidence
 // fields. Storage, permissions and transitions are still checked atomically.
 func ValidateFailedReviewReceipt(summary string, correction bool) error {
+	return ValidateFailedReviewReceiptWithBlockers(summary, correction, nil)
+}
+
+// ValidateFailedReviewReceiptWithBlockers accepts legacy prose OR the
+// structured blockers field. It never changes card state or trusts evidence
+// to be true; the same rules are repeated by the transaction.
+func ValidateFailedReviewReceiptWithBlockers(summary string, correction bool, typed []ReworkItem) error {
 	if err := checkText("审查退回", strings.TrimSpace(summary), 1, maxCommentLen); err != nil {
 		return err
 	}
@@ -270,25 +302,22 @@ func ValidateFailedReviewReceipt(summary string, correction bool) error {
 	if err != nil {
 		return err
 	}
-	if correction && len(blockers) == 0 {
-		return invalidf("补正须附本轮审核阻塞项和独立证据")
-	}
-	n := 0
-	parts := strings.Split(summary, "\n")
-	for _, i := range plainCommentLines(parts) {
-		line := strings.TrimSpace(parts[i])
-		if !strings.HasPrefix(line, testPrefix) {
-			continue
+	if typed != nil {
+		if len(blockers) > 0 {
+			return invalidf("请勿同时在正文和 blockers 中列出阻塞项")
 		}
-		n++
-		if n > maxTestLines {
-			return invalidf("每条评论最多记录 4 个长测，请拆分记录")
+		if err := ValidateReviewBlockerItems(typed); err != nil {
+			return err
 		}
-		if _, err := parseTestRun(strings.TrimSpace(strings.TrimPrefix(line, testPrefix))); err != nil {
+		blockers = typed
+		if _, err := renderRework(summary, typed, "- [ ] ", " 阻塞 "); err != nil {
 			return err
 		}
 	}
-	return nil
+	if correction && len(blockers) == 0 {
+		return invalidf("补正须附本轮审核阻塞项和独立证据")
+	}
+	return ValidateTestReceiptLines(summary)
 }
 
 // markReviewBlockers 只给有效审查持有者发布的问题打标。旧格式接受中英文标点，疑似错误时列出编号。
@@ -316,6 +345,9 @@ func (u *unit) markReviewBlockers(ctx context.Context, card *Card, body, ext str
 			return "", "", err
 		}
 	} else {
+		if err := ValidateReviewBlockerItems(blockers); err != nil {
+			return "", "", err
+		}
 		body, err = renderRework(body, blockers, "- [ ] ", " 阻塞 ")
 		if err != nil {
 			return "", "", err

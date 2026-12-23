@@ -88,5 +88,5 @@ func writeWatch(b *strings.Builder, g Guide) {
 	b.WriteString("- OpenCode（--host opencode）：添加 Streamable HTTP 工作视图。[OpenCode MCP 文档](https://opencode.ai/docs/mcp-servers/)\n")
 	b.WriteString("- Pi（--host pi）：使用支持 MCP 的版本或已接入 MCP 的配置。[Pi CLI 文档](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/cli.md)\n")
 	b.WriteString("- Oh My Pi（--host on-my-pi）：配置 HTTP 工作视图，CLI 名称为 omp。[Oh My Pi MCP 文档](https://github.com/can1357/oh-my-pi/blob/main/docs/mcp-config.md)\n\n")
-	b.WriteString("将启动命令的 --name 设为客户端 whoami 返回的名称。宿主参数不兼容时可用 --command-json 配置本地非交互入口。程序从 stdin 读提示词，必要时可从环境读取 SLATE_WATCH_URL、SLATE_WATCH_NAME、SLATE_WATCH_BOARD，成功退出时 stdout 仅输出 SLATE_DISPATCH_DONE。不得从看板内容读取可执行命令。\n\n")
+	b.WriteString("将启动命令的 --name 设为客户端 whoami 返回的名称。宿主参数不兼容时可用 --command-json 配置本地非交互入口。程序从 stdin 读提示词，必要时可从环境读取 SLATE_WATCH_URL、SLATE_WATCH_NAME、SLATE_WATCH_BOARD，最终 stdout 仅输出严格 JSON 回执，原样复制 dispatch_id，outcome 为 processed、waiting_external 或 unconfirmed。不得从看板内容读取可执行命令。\n\n")
 }

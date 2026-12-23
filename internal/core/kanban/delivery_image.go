@@ -66,6 +66,21 @@ func (u *unit) needsShots(ctx context.Context, card *Card) (bool, error) {
 	return visualCard(card, newBoardIndex(u.now(), time.Local, nil, tags, nil).tagNames(card)), nil
 }
 
+// ValidateRuntimePreviewText is the typed preview preflight. Existing design
+// input URLs are not executable previews; human Markdown headings do not
+// change this rule in the structured receipt path.
+func ValidateRuntimePreviewText(text string) error {
+	if designHost.MatchString(text) {
+		return invalidf("Figma 是需求输入，请从交付预览移除并提供运行截图")
+	}
+	for line := range strings.Lines(text) {
+		if strings.HasPrefix(strings.TrimSpace(line), "![") {
+			return invalidf("预览截图必须通过结构化 screenshots 字段提供")
+		}
+	}
+	return nil
+}
+
 // runtimeTokens 线性解析围栏外的预览段，文字、链接、引用或示例都不能充当截图。
 func runtimeTokens(body string) ([]string, error) {
 	var tokens []string

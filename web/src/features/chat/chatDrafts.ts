@@ -1,4 +1,4 @@
-import { CARD_DESC_MAX, CARD_TITLE_MAX } from '@/lib/limits'
+import { CARD_DESC_MAX } from '@/lib/limits'
 
 export type Risk = 'low' | 'medium' | 'high'
 export interface TaskDraft {
@@ -13,33 +13,6 @@ export interface TaskDraft {
 export const newDraft = (): TaskDraft => ({
   id: crypto.randomUUID(), title: '', description: '', acceptance: '', risk: 'medium', selected: true,
 })
-
-/** Agent proposals are untrusted data; never create tasks directly from a reply. */
-function draftRows(text:string): Omit<TaskDraft,"id"|"selected">[] {
-  const candidate = text.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1] ?? text
-  let value: unknown
-  try { value = JSON.parse(candidate) } catch { return [] }
-  if (!Array.isArray(value)) return []
-  return value.slice(0,20).flatMap((item: unknown) => {
-    if (!item || typeof item !== 'object') return []
-    const row = item as Record<string,unknown>
-    if (typeof row.title !== 'string' || !row.title.trim()) return []
-    const risk = row.risk === 'low' || row.risk === 'high' ? row.risk : 'medium'
-    return [{
-      title: row.title.trim().slice(0,CARD_TITLE_MAX),
-      description: typeof row.description === 'string' ? row.description.slice(0, CARD_DESC_MAX) : '',
-      acceptance: Array.isArray(row.acceptance) ? row.acceptance.filter((v):v is string=>typeof v==='string').join('\n').slice(0,8000)
-        : typeof row.acceptance === 'string' ? row.acceptance.slice(0,8000) : '',
-      risk,
-    }]
-  })
-}
-
-export function parseTaskDrafts(text:string):TaskDraft[] {
-  return draftRows(text).map(row=>({...row,id:crypto.randomUUID(),selected:true}))
-}
-export const taskProposalPrompt = (language: string) =>
-  `Based on our discussion, propose practical Slate task drafts in language ${language}. Do not modify code, create tasks, or execute changes. Return only a JSON array (up to 20) with title, description, acceptance (array of clear verifiable checks), risk ("low", "medium", or "high"). Separate independent work; include scope and non-goals. The human will review the drafts before creation.`
 
 // Opaque source reference only; never include the original chat transcript or local filesystem path.
 export function draftDescription(draft: TaskDraft, source: {id:string;host:string} | null) {

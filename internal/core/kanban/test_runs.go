@@ -90,6 +90,60 @@ func parseTestRun(line string) (TestRun, error) {
 	return TestRun{ID: p[0], Revision: p[1], Environment: p[2], Command: p[3], Scope: p[4], Start: int64(start), End: int64(end), State: p[7], Exit: p[8], Intent: p[9], Evidence: p[10]}, nil
 }
 
+// TestReceipt is the model-facing structured description of one actual
+// observed test checkpoint; no scheduler/identity/proof fields can be supplied.
+type TestReceipt struct {
+	ID          string `json:"id"`
+	Revision    string `json:"revision"`
+	Environment string `json:"environment"`
+	Command     string `json:"command"`
+	Scope       string `json:"scope"`
+	Start       int64  `json:"start"`
+	End         int64  `json:"end"`
+	State       string `json:"state"`
+	Exit        string `json:"exit"`
+	Intent      string `json:"intent"`
+	Evidence    string `json:"evidence"`
+}
+
+// TestReceiptLine renders an exact legacy-compatible line, checked by the
+// authoritative parser. Reject whitespace in individual token fields instead
+// of accidentally allowing adjacent fields to be shifted or injected.
+func TestReceiptLine(r TestReceipt) (string, error) {
+	for _, value := range []string{r.ID, r.Revision, r.Environment, r.Command, r.Scope, r.State, r.Exit, r.Intent, r.Evidence} {
+		if value == "" || len(strings.Fields(value)) != 1 || strings.TrimSpace(value) != value {
+			return "", invalidf("测试字段必须是单个非空标识")
+		}
+	}
+	raw := fmt.Sprintf("%s %s %s %s %s %d %d %s %s %s %s", r.ID, r.Revision, r.Environment, r.Command, r.Scope, r.Start, r.End, r.State, r.Exit, r.Intent, r.Evidence)
+	if _, err := parseTestRun(raw); err != nil {
+		return "", err
+	}
+	return testPrefix + " " + raw, nil
+}
+
+// ValidateTestReceiptLines preflights only the existing textual test contract.
+// Duplicate historical run IDs, real execution evidence and ownership remain
+// authoritative transaction/business checks.
+func ValidateTestReceiptLines(summary string) error {
+	n := 0
+	parts := strings.Split(summary, "\n")
+	for _, i := range plainCommentLines(parts) {
+		line := strings.TrimSpace(parts[i])
+		if !strings.HasPrefix(line, testPrefix) {
+			continue
+		}
+		n++
+		if n > maxTestLines {
+			return invalidf("每条评论最多记录 4 个长测，请拆分记录")
+		}
+		if _, err := parseTestRun(strings.TrimSpace(strings.TrimPrefix(line, testPrefix))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // sameTest 标识相同条件的运行，区分不同提交、测试环境和范围。
 func (r TestRun) sameTest() [4]string {
 	return [4]string{r.Revision, r.Environment, r.Command, r.Scope}

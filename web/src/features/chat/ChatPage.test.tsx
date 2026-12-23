@@ -8,7 +8,7 @@ import { renderApp } from '@/test/renderApp'
 import { installFakeApi, type FakeCall } from '@/test/fakeApi'
 import { makeBoard, makeSnapshot } from '@/test/factories'
 import ChatPage from './ChatPage'
-import { parseTaskDrafts, draftDescription, chatSource } from './chatDrafts'
+import { newDraft, draftDescription, chatSource } from './chatDrafts'
 
 const source = {id:'a'.repeat(32),native_id:'native',host:'codex',title:'Discuss navigation',directory:'/project',updated:'2026-12-03T00:00:00Z',resumable:true}
 const pi = { ...source, id:'b'.repeat(32),host:'pi',title:'Pi history' }
@@ -244,9 +244,8 @@ describe('Chat workspace',()=>{
 })
 
 describe('task draft data',()=>{
-  it('only parses bounded and validated proposals; arbitrary text never creates tasks',()=>{
-    expect(parseTaskDrafts('invalid')).toEqual([])
-    const [draft]=parseTaskDrafts('```json\n[{"title":"Plan","description":"scope","acceptance":["pass"],"risk":"unknown"}]\n```')
+  it('manual drafts keep acceptance and source metadata for human approval',()=>{
+    const draft={...newDraft(),title:'Plan',description:'scope',acceptance:'pass'}
     expect(draft.risk).toBe('medium')
     const description=draftDescription(draft,source)
     expect(description).toContain('- [ ] pass')

@@ -277,6 +277,13 @@ func (w *dispatchTerminalOutput) progress(id, value string, done bool) {
 }
 
 func terminalReceipt(text string) string {
+	if strings.Contains(text, `"version"`) {
+		for _, review := range []bool{false, true} {
+			if reply, err := parseStructuredReceipt([]byte(text), review); err == nil {
+				return strings.TrimSpace(reply.Summary + "\n\n" + reply.Items)
+			}
+		}
+	}
 	if reply, err := parseDispatchReply([]byte(text)); err == nil {
 		return strings.TrimSpace(reply.Summary + "\n\n" + reply.Items)
 	}

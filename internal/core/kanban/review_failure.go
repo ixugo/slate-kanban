@@ -13,9 +13,10 @@ import (
 // FailedReview is written only as part of an actual technical return. Historical
 // comments with no outcome (including old desktop review markers) are ambiguous.
 type FailedReview struct {
-	Summary       string `json:"summary" jsonschema:"本轮失败证据和全部未解决的 - [ ] Rn-01 阻塞 问题"`
-	History       string `json:"history,omitempty" jsonschema:"旧客户端兼容字段；服务自动归档旧报告并保留原证据"`
-	DesktopMarker string `json:"-"`
+	Summary       string       `json:"summary" jsonschema:"本轮失败证据；旧客户端可在正文列出 - [ ] Rn-01 阻塞 问题"`
+	Blockers      []ReworkItem `json:"blockers,omitempty" jsonschema:"结构化阻塞项，不能和正文阻塞行混用"`
+	History       string       `json:"history,omitempty" jsonschema:"旧客户端兼容字段；服务自动归档旧报告并保留原证据"`
+	DesktopMarker string       `json:"-"`
 }
 
 type failureMeta struct {
@@ -102,18 +103,24 @@ func (u *unit) recordFailure(ctx context.Context, actor Actor, card *Card, in *M
 	}
 	round, old := ReviewBatch(rows)
 	body := strings.TrimSpace(f.Summary)
-	if err = checkText("审查退回", body, 1, maxCommentLen); err != nil {
+	if err = ValidateFailedReviewReceiptWithBlockers(body, in.ReturnReason == "correction", f.Blockers); err != nil {
 		return err
 	}
-	if reviewLine.MatchString(reworkText(body)) {
-		return invalidf("审查退回不能附通过凭证")
-	}
 	index := reviewHistoryIndex(rows, old)
-	if index != "" && utf8.RuneCountInString(body+"\n\n"+index) <= maxCommentLen-2000 {
-		body += "\n\n" + index
+	if index != "" {
+		candidate := body + "\n\n" + index
+		rendered := candidate
+		if f.Blockers != nil {
+			// The optional history index may not consume the budget reserved
+			// for actual new structured blockers.
+			rendered, err = renderRework(candidate, f.Blockers, "- [ ] ", " 阻塞 ")
+		}
+		if err == nil && utf8.RuneCountInString(rendered) <= maxCommentLen-2000 {
+			body = candidate
+		}
 	}
 	ext, _ := json.Marshal(failureMeta{round, f.DesktopMarker})
-	body, metadata, err := u.markReviewBlockers(ctx, card, body, string(ext), nil)
+	body, metadata, err := u.markReviewBlockers(ctx, card, body, string(ext), f.Blockers)
 	if err != nil {
 		return err
 	}

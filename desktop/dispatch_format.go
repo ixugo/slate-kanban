@@ -3,6 +3,7 @@ package desktop
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"slate-kanban/internal/core/kanban"
 )
@@ -49,6 +50,22 @@ func developmentFormatError(err error) *dispatchReplyFormatError {
 }
 
 func validateReviewReceipt(reply dispatchReply) error {
+	if err := kanban.ValidateTestReceiptLines(reply.Summary); err != nil {
+		return newFormatError(err)
+	}
+	if reply.DeliveryScope != nil || len(reply.Replies) > 0 {
+		return structuredFormat("review must not include development replies or delivery_scope")
+	}
+	switch reply.Outcome {
+	case "passed", "failed", "waiting", "blocked", outcomeContinue:
+	default:
+		return structuredFormat("invalid review outcome")
+	}
+	if reply.Outcome == "passed" && strings.TrimSpace(reply.Items) != "" {
+		if _, err := parseLegacyRegression(reply.Items); err != nil {
+			return newFormatError(err)
+		}
+	}
 	if reply.Outcome == outcomeContinue {
 		return validateContinuationReceipt(reply)
 	}
@@ -61,6 +78,9 @@ func validateReviewReceipt(reply dispatchReply) error {
 }
 
 func validateDevelopmentReceipt(reply dispatchReply, comments []*kanban.Comment) error {
+	if err := kanban.ValidateTestReceiptLines(reply.Summary); err != nil {
+		return newFormatError(err)
+	}
 	switch reply.Outcome {
 	case "blocked":
 		return nil
@@ -84,6 +104,11 @@ func validateDevelopmentReceipt(reply dispatchReply, comments []*kanban.Comment)
 			return newFormatError(err)
 		}
 		return err
+	}
+	if reply.structured == nil {
+		if err := kanban.ValidateDecisionReceipt(comments, summary, nil); err != nil {
+			return newFormatError(err)
+		}
 	}
 	if err := kanban.ValidateDevelopmentReworkReplies(comments, summary, reply.Replies); err != nil {
 		if errors.Is(err, kanban.ErrInvalidInput) {

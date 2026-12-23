@@ -75,6 +75,9 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 	if in.Replies != nil && !checkReplies {
 		return invalidf("仅研发交审时可提交返工回应")
 	}
+	if in.DecisionReplies != nil && (!checkReplies || !developmentToReview(from, to)) {
+		return invalidf("仅研发交审时可提交结构化决定回应")
+	}
 	if in.Description != nil && (!checkReplies || !developmentToReview(from, to)) {
 		return invalidf("仅研发交审时可同时更新任务项")
 	}
@@ -94,7 +97,7 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 			if checkReplies {
 				proof = summary
 			}
-			if err := u.closeDecisions(ctx, actor, card, comments, proof); err != nil {
+			if err := u.closeDecisions(ctx, actor, card, comments, proof, in.DecisionReplies); err != nil {
 				return err
 			}
 		}

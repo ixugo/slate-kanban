@@ -8,6 +8,7 @@ import argparse
 from contextlib import contextmanager
 import errno
 import hashlib
+import io
 from http.client import HTTPException
 import json
 import os
@@ -27,7 +28,7 @@ from uuid import uuid4
 
 PROTOCOL_VERSION = "2025-06-18"
 PASSCODE_ENV = "SLATE_PASSCODE"
-DONE = "SLATE_DISPATCH_DONE"
+RECEIPT_RETRIES = 3
 RECEIPT_OUTCOMES = ("processed", "waiting_external", "unconfirmed")
 RECOVERY = ("Use the same launch arguments with --status to inspect the saved outcome. "
             "Make sure the previous dispatcher has stopped and verify its work and Slate card state. "
@@ -356,14 +357,10 @@ def command_argv(value):
     return command
 
 
-def dispatch_prompt(args, events, reconcile, dispatch_id=None):
+def dispatch_prompt(args, events, reconcile, dispatch_id):
     changes = [{field: event.get(field) for field in ("id", "type", "card_id")} for event in events]
-    if dispatch_id is None:
-        receipt = f"本轮已处理或无事可做时，最终回复严格使用单独一行 {DONE}。\n" + (
-            "执行失败、无法核实权限或结果、留有未跟进子 agent 时，报告实际情况，且不要输出该成功标记。"
-        )
-    else:
-        receipt = f"""最终回复只填结构化回执，逐字复制本轮 dispatch_id: {dispatch_id}。
+    receipt = f"""最终回复只填 JSON 对象，不要 Markdown、解释或额外字段；逐字复制本轮 dispatch_id: {dispatch_id}。
+格式：{{"dispatch_id":"{dispatch_id}","outcome":"processed"}}
 outcome 选择 processed（本轮已处理或无事可做）、waiting_external（本轮已处理，卡片等待外部条件）或 unconfirmed（执行失败、无法核实权限或结果、还有子 agent 需跟进）。
 失败时按看板规则记录实际情况，最终仍返回 unconfirmed。"""
     return f"""你是 Slate 看板 {args.board} 的事件调度者，身份为 {args.name}。
@@ -380,25 +377,41 @@ outcome 选择 processed（本轮已处理或无事可做）、waiting_external�
 {receipt}"""
 
 
-def dispatch_invocation(host, executable, url, prompt, output, schema=None):
+def dispatch_invocation(host, executable, url, prompt, output, schema, *, session=None, session_dir=None):
+    correcting = session is not None
     if host == "codex":
-        command = [
-            *executable, "exec", "--output-last-message", str(output),
-            "-c", "mcp_servers.slate.url=" + json.dumps(url),
-        ]
+        command = [*executable]
+        if correcting:
+            command.extend(["-a", "never", "-c", 'sandbox_mode="read-only"', "-c", "mcp_servers={}", "-c", "mcp_servers.slate.enabled=false"])
+        else:
+            command.extend(["-c", "mcp_servers.slate.url=" + json.dumps(url)])
+            if os.environ.get(PASSCODE_ENV):
+                command.extend(["-c", f'mcp_servers.slate.bearer_token_env_var="{PASSCODE_ENV}"'])
+        command.append("exec")
+        if correcting:
+            command.append("resume")
+        command.extend(["--json", "--output-last-message", str(output)])
         if schema is not None:
             command.extend(["--output-schema", str(schema)])
-        if os.environ.get(PASSCODE_ENV):
-            command.extend(["-c", f'mcp_servers.slate.bearer_token_env_var="{PASSCODE_ENV}"'])
+        if correcting:
+            command.append(session)
         return [*command, "-"], prompt
     if host == "claude":
-        return [*executable, "--print", "--output-format", "json"], prompt
+        command = [*executable, "--print", "--output-format", "json"]
+        if correcting:
+            command.extend(["--resume", session, "--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}'])
+        return command, prompt
     if host == "cursor":
-        return [*executable, "--print", "--output-format", "stream-json", prompt], None
+        command = [*executable, "--print", "--output-format", "stream-json"]
+        return [*command, prompt], None
     if host == "opencode":
-        return [*executable, "run", "--format", "json", prompt], None
+        command = [*executable, "run", "--format", "json"]
+        return [*command, prompt], None
     if host in ("pi", "on-my-pi"):
-        return [*executable, "--print", "--mode", "text", prompt], None
+        command = [*executable, "--print", "--mode", "text", "--session-dir", str(session_dir)]
+        if correcting:
+            command.extend(["--session", session, "--no-tools", "--no-extensions"])
+        return [*command, prompt], None
     return executable, prompt
 
 
@@ -425,91 +438,102 @@ def unique_json_object(pairs):
 def validate_receipt(output, dispatch_id):
     data = output.read(8193)
     if len(data) > 8192:
-        raise DispatchFailure("receipt_invalid")
+        raise DispatchFailure("receipt_invalid (exceeds 8192 characters)")
     if not data.strip():
         raise DispatchFailure("receipt_missing")
     try:
         reply = json.loads(data, object_pairs_hook=unique_json_object)
     except (ValueError, RecursionError):
-        raise DispatchFailure("receipt_invalid") from None
-    if (not isinstance(reply, dict) or set(reply) != {"dispatch_id", "outcome"} or
-            not isinstance(reply["dispatch_id"], str) or reply["outcome"] not in RECEIPT_OUTCOMES):
-        raise DispatchFailure("receipt_invalid")
+        raise DispatchFailure("receipt_invalid (expected one JSON object with unique keys)") from None
+    if not isinstance(reply, dict) or set(reply) != {"dispatch_id", "outcome"}:
+        raise DispatchFailure("receipt_invalid (required keys dispatch_id and outcome only)")
+    if not isinstance(reply["dispatch_id"], str):
+        raise DispatchFailure("receipt_invalid (dispatch_id must be a string)")
+    if not isinstance(reply["outcome"], str) or reply["outcome"] not in RECEIPT_OUTCOMES:
+        raise DispatchFailure("receipt_invalid (outcome must be processed, waiting_external or unconfirmed)")
     if reply["dispatch_id"] != dispatch_id:
         raise DispatchFailure("receipt_dispatch_mismatch")
     if reply["outcome"] == "unconfirmed":
         raise DispatchFailure("agent_unconfirmed")
 
 
-def cursor_dispatch_succeeded(output):
+def cursor_receipt(output):
     # Cursor's terminal result concatenates earlier assistant progress and
     # the final reply. Use the complete assistant messages in stream-json.
     session = None
-    final_marker = False
+    final_message = None
     finished = False
     pending_calls = set()
     for line in output:
         if not line.strip():
             continue
-        event = json.loads(line)
+        event = json.loads(line, object_pairs_hook=unique_json_object)
         if finished or not isinstance(event, dict):
-            return False
+            return None
         kind = event.get("type")
         if session is None:
             session = event.get("session_id")
             if (kind != "system" or event.get("subtype") != "init" or
                     not isinstance(session, str) or not session):
-                return False
+                return None
             continue
         if event.get("session_id") != session or kind in ("error", "system"):
-            return False
+            return None
         if kind == "result":
             finished = (
-                final_marker and not pending_calls and event.get("subtype") == "success" and
+                final_message is not None and not pending_calls and event.get("subtype") == "success" and
                 event.get("is_error") is False and isinstance(event.get("result"), str)
             )
             if not finished:
-                return False
+                return None
             continue
 
-        final_marker = False
+        final_message = None
         if kind == "assistant":
             message = event.get("message")
             if not isinstance(message, dict) or message.get("role") != "assistant":
-                return False
+                return None
             content = message.get("content")
             if isinstance(content, list) and all(
                 isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
                 for part in content
             ) and "timestamp_ms" not in event and "model_call_id" not in event:
-                final_marker = "".join(part["text"] for part in content).strip() == DONE
+                final_message = "".join(part["text"] for part in content)
         elif kind == "tool_call":
             call_id = event.get("call_id")
             subtype = event.get("subtype")
             if not isinstance(call_id, str) or not call_id:
-                return False
+                return None
             if subtype == "started" and call_id not in pending_calls:
                 pending_calls.add(call_id)
             elif subtype == "completed" and call_id in pending_calls:
                 pending_calls.remove(call_id)
             else:
-                return False
-    return finished
+                return None
+    return final_message if finished else None
 
 
-def dispatch_succeeded(host, output):
+def host_receipt(host, output):
     if host == "cursor":
-        return cursor_dispatch_succeeded(output)
+        return cursor_receipt(output)
     if host == "opencode":
         # Only a finished final assistant step can confirm a batch. Ignore tool output.
         answer = None
         parts = []
+        session = None
+        finished = False
         for line in output:
             if not line.strip():
                 continue
-            event = json.loads(line)
-            if not isinstance(event, dict) or event.get("type") == "error":
-                return False
+            event = json.loads(line, object_pairs_hook=unique_json_object)
+            if finished or not isinstance(event, dict) or event.get("type") == "error":
+                return None
+            event_session = event.get("sessionID")
+            if not isinstance(event_session, str) or not event_session:
+                return None
+            if session is not None and session != event_session:
+                return None
+            session = event_session
             kind = event.get("type")
             part = event.get("part")
             if kind == "step_start":
@@ -518,68 +542,137 @@ def dispatch_succeeded(host, output):
             elif kind == "text" and isinstance(part, dict) and isinstance(part.get("text"), str):
                 parts.append(part["text"])
             elif kind == "step_finish" and isinstance(part, dict):
-                answer = "\n".join(parts).strip() if part.get("reason") == "stop" else None
+                finished = part.get("reason") == "stop"
+                answer = "".join(parts) if finished else None
                 parts = []
-        return answer == DONE and not parts
+        return answer if finished and not parts else None
     if host == "claude":
-        result = json.load(output)
-        return (
-            isinstance(result, dict) and result.get("type") == "result" and
-            result.get("subtype") == "success" and result.get("is_error") is False and
-            isinstance(result.get("result"), str) and result["result"].strip() == DONE
-        )
-    return output.read(8192).strip() == DONE and not output.read(1)
+        result = json.load(output, object_pairs_hook=unique_json_object)
+        if (isinstance(result, dict) and result.get("type") == "result" and
+                result.get("subtype") == "success" and result.get("is_error") is False and
+                isinstance(result.get("result"), str)):
+            return result["result"]
+        return None
+    return output.read(8193)
+
+
+def dispatch_succeeded(host, output, dispatch_id):
+    answer = host_receipt(host, output)
+    if answer is None:
+        return False
+    try:
+        validate_receipt(io.StringIO(answer), dispatch_id)
+    except DispatchFailure:
+        return False
+    return True
+
+
+def resume_session(host, output, session_dir):
+    """Extract session identity from trusted host envelopes, not model prose."""
+    if host in ("pi", "on-my-pi"):
+        files = list(session_dir.glob("*.jsonl"))
+        return str(files[0]) if len(files) == 1 else None
+    if host == "custom":
+        return None  # no generic resumable-host protocol; never relaunch a fresh dispatcher
+    try:
+        if host == "claude":
+            result = json.load(output, object_pairs_hook=unique_json_object)
+            session = result.get("session_id") if isinstance(result, dict) else None
+            return session if isinstance(session, str) and session else None
+        sessions = set()
+        for line in output:
+            if not line.strip():
+                continue
+            event = json.loads(line, object_pairs_hook=unique_json_object)
+            if not isinstance(event, dict):
+                return None
+            if host == "codex":
+                session = event.get("thread_id") if event.get("type") == "thread.started" else None
+            elif host == "cursor":
+                session = event.get("session_id")
+            else:
+                session = event.get("sessionID")
+            if isinstance(session, str) and session:
+                sessions.add(session)
+        return next(iter(sessions)) if len(sessions) == 1 else None
+    except (ValueError, UnicodeError, RecursionError):
+        return None
 
 
 def dispatch_agent(args, url, host, executable, events, reconcile):
-    structured = host == "codex" and not getattr(args, "codex_legacy_receipt", False)
-    dispatch_id = uuid4().hex if structured else None
+    dispatch_id = uuid4().hex
     prompt = dispatch_prompt(args, events, reconcile, dispatch_id)
     with tempfile.TemporaryDirectory(prefix="slate-dispatch-") as directory:
         root = Path(directory)
         result = root / "result.txt"
-        if structured:
-            schema = receipt_schema(root / "receipt-schema.json")
-        else:
-            schema = None
-        command, stdin = dispatch_invocation(host, executable, url, prompt, result, schema)
+        schema = None if getattr(args, "codex_legacy_receipt", False) else receipt_schema(root / "receipt-schema.json")
+        session_dir = root / "sessions"
+        session_dir.mkdir(mode=0o700)
+        session = None
         env = {
             **os.environ,
             "SLATE_WATCH_URL": url,
             "SLATE_WATCH_BOARD": str(args.board),
             "SLATE_WATCH_NAME": args.name,
         }
-        with tempfile.TemporaryFile() as stdout:
-            input_options = {"input": stdin.encode("utf-8")} if stdin is not None else {"stdin": subprocess.DEVNULL}
-            try:
-                completed = subprocess.run(
-                    command, **input_options, cwd=args.project, env=env,
-                    stdout=stdout, stderr=subprocess.DEVNULL, check=False,
-                )
-            except (OSError, ValueError):
-                raise DispatchFailure("host_launch_failed") from None
-            if completed.returncode != 0:
-                raise DispatchFailure(f"host_exit ({completed.returncode})")
-
-            try:
-                if host == "codex":
-                    output = result.open(encoding="utf-8")
-                else:
-                    stdout.seek(0)
-                    output = open(stdout.fileno(), encoding="utf-8", closefd=False)
-                with output:
-                    if structured:
-                        validate_receipt(output, dispatch_id)
+        for attempt in range(RECEIPT_RETRIES + 1):
+            result.unlink(missing_ok=True)  # never accept the previous invocation's file
+            command, stdin = dispatch_invocation(host, executable, url, prompt, result, schema,
+                                                 session=session, session_dir=session_dir)
+            invocation_env = dict(env)
+            if attempt:
+                invocation_env.pop(PASSCODE_ENV, None)
+            with tempfile.TemporaryFile() as stdout:
+                input_options = {"input": stdin.encode("utf-8")} if stdin is not None else {"stdin": subprocess.DEVNULL}
+                try:
+                    completed = subprocess.run(command, **input_options, cwd=args.project, env=invocation_env,
+                                               stdout=stdout, stderr=subprocess.DEVNULL, check=False)
+                except (OSError, ValueError):
+                    raise DispatchFailure("host_launch_failed") from None
+                if completed.returncode != 0:
+                    raise DispatchFailure(f"host_exit ({completed.returncode})")
+                stdout.seek(0)
+                with open(stdout.fileno(), encoding="utf-8", closefd=False) as envelope:
+                    recovered = resume_session(host, envelope, session_dir)
+                if session is not None and recovered != session:
+                    raise DispatchFailure("receipt_session_mismatch")
+                session = recovered
+                try:
+                    if host == "codex":
+                        output = result.open(encoding="utf-8")
+                    else:
+                        stdout.seek(0)
+                        output = open(stdout.fileno(), encoding="utf-8", closefd=False)
+                    with output:
+                        answer = host_receipt(host, output)
+                        if answer is None:
+                            # Failed/unfinished host envelope is not a model format error.
+                            raise DispatchFailure("host_receipt_unconfirmed")
+                        validate_receipt(io.StringIO(answer), dispatch_id)
                         return
-                    if dispatch_succeeded(host, output):
-                        return
-            except FileNotFoundError:
-                raise DispatchFailure("receipt_missing") from None
-            except (OSError, UnicodeError):
-                raise DispatchFailure("receipt_unreadable") from None
-            except (ValueError, RecursionError):
-                raise DispatchFailure("receipt_invalid") from None
-            raise DispatchFailure("receipt_missing")
+                except FileNotFoundError:
+                    reason = "receipt_missing"
+                except (OSError, UnicodeError):
+                    reason = "receipt_unreadable"
+                except (ValueError, RecursionError):
+                    reason = "receipt_invalid"
+                except DispatchFailure as error:
+                    reason = str(error)
+                if reason in ("agent_unconfirmed", "host_receipt_unconfirmed", "receipt_unreadable"):
+                    raise DispatchFailure(reason)
+                if attempt == RECEIPT_RETRIES:
+                    raise DispatchFailure(f"{reason}; receipt_correction_exhausted ({attempt})")
+                if not session:
+                    raise DispatchFailure(f"{reason}; receipt_correction_unavailable (no original session)")
+                # Cursor Ask mode and OpenCode's version-dependent permissions do not
+                # establish that all configured MCP mutations are disabled. Never replay.
+                if host in ("cursor", "opencode"):
+                    raise DispatchFailure(f"{reason}; receipt_correction_unavailable (host cannot guarantee no business tools)")
+                prompt = (f"刚才的回执格式错误：{reason}。现在仅纠正原会话回执，第 {attempt + 1}/{RECEIPT_RETRIES} 次。"
+                          "不要调用任何工具、MCP、重新派发、修改文件或重复先前业务操作。依据原会话已完成事实回复；"
+                          "如果无法核实，返回 unconfirmed。只输出如下 JSON 对象，不要 Markdown 或解释："
+                          f'{{"dispatch_id":"{dispatch_id}","outcome":"processed"}}。'
+                          "outcome 仅允许 processed、waiting_external 或 unconfirmed。")
 
 
 def run_worker(args, url, state):
@@ -826,7 +919,7 @@ def main(argv=None):
     launcher.add_argument("--command-json", type=command_argv,
                           help="local non-interactive argv as JSON; reads stdin and emits only the final reply")
     parser.add_argument("--codex-legacy-receipt", action="store_true",
-                        help="use the exact legacy marker for a Codex CLI without --output-schema")
+                        help="use the same strict JSON receipt without the unavailable Codex --output-schema CLI option")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     recovery = parser.add_mutually_exclusive_group()
     recovery.add_argument("--status", action="store_true", help="read saved listener state without starting a dispatcher")

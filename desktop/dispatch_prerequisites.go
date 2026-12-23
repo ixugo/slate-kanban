@@ -20,11 +20,12 @@ func (d *dispatchRun) reviewWithTools(ctx context.Context, job dispatchJob, prof
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var mu sync.Mutex
+	var requests sync.Mutex
 	var closed, deferred, searched, attempted bool
 	tools := mcpapi.ReviewTools(func(words []string) ([]kanban.PreparationHit, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		if closed || deferred {
+		if closed || deferred || resultAlreadySubmitted(session) {
 			return nil, kanban.ErrInvalidInput
 		}
 		_, hits, err := d.core.PrepareDispatch(run, job.actor(), card, kanban.DispatchPreparation{Keywords: words, ReviewSearch: true})
@@ -36,7 +37,7 @@ func (d *dispatchRun) reviewWithTools(ctx context.Context, job dispatchJob, prof
 		mu.Lock()
 		defer mu.Unlock()
 		attempted = true
-		if closed || deferred || !searched {
+		if closed || deferred || !searched || resultAlreadySubmitted(session) {
 			return nil, kanban.ErrInvalidInput
 		}
 		if err := checkoutUnchanged(run, dir, before); err != nil {
@@ -45,12 +46,14 @@ func (d *dispatchRun) reviewWithTools(ctx context.Context, job dispatchJob, prof
 		keys, err := d.core.DeferReview(run, job.actor(), card, job.flow.inbox, job.flow.todo, job.flow.dev, in)
 		deferred = err == nil
 		return keys, err
-	})
+	}, session.resultTool)
 	url, stop, err := serveDispatchTools(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Lock()
+		defer requests.Unlock()
 		tools.ServeHTTP(w, r)
 		mu.Lock()
 		defer mu.Unlock()
-		if deferred {
+		if deferred || (session.resultTool != nil && session.resultTool.Exhausted()) {
 			_ = http.NewResponseController(w).Flush()
 			cancel()
 		}

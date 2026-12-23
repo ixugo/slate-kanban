@@ -32,7 +32,23 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 emit() {
+  case "$prompt" in
+    *"The REQUIRED result protocol is version 2"*)
+      SLATE_FIXTURE_OUTCOME="$1" SLATE_FIXTURE_SESSION="$session" python3 - <<'PYCODE'
+import json,os
+outcome=os.environ["SLATE_FIXTURE_OUTCOME"]
+r=dict(version=2,outcome=outcome,summary="Reviewed by claude",solution="",evidence="Actual fixture checks",risks="",preview="",task_items=None,blockers=None,replies=None,return_kind=None,delivery_scope=None,regression=None,screenshots=None,tests=None,decision_replies=None,runtime_screenshot_deferral=None)
+if outcome=="ready":
+ r.update(summary="Implemented by claude",task_items=[dict(text="Add feature",done=True)],delivery_scope=dict(kind="full",unverified=None,follow_up_of=None,regression_of=None,verifies=None))
+elif outcome=="passed":r["regression"]=[dict(kind="file",path="test-feature.sh",reason="")]
+elif outcome=="failed":r.update(return_kind="defect",blockers=[dict(id="R1-01",text="Fixture test failed")])
+print(json.dumps(dict(is_error=False,session_id=os.environ["SLATE_FIXTURE_SESSION"],result=json.dumps(r))))
+PYCODE
+      ;;
+    *)
   printf '{"is_error":false,"session_id":"%s","result":"{\\"outcome\\":\\"%s\\",\\"summary\\":\\"%s\\",\\"items\\":\\"%s\\"}"}' "$session" "$1" "$2" "$3"
+      ;;
+  esac
 }
 case "$prompt" in
   *"Slate preparation only."*) exit 0 ;;

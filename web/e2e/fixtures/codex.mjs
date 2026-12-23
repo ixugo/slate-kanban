@@ -54,14 +54,20 @@ if (!args.includes('--output-last-message')) {
   const dir=path.join(process.env.CODEX_HOME,'sessions')
   fs.mkdirSync(dir,{recursive:true})
   const history=path.join(dir,'rollout-'+id+'.jsonl')
-  let reply=prompt.includes('Based on our discussion, propose practical Slate task drafts')
-    ? JSON.stringify([{title:'Fixture reviewed draft',description:'From local chat',acceptance:['Check result'],risk:'medium'}])
-    : 'Fixture native chat answer'
+  let reply='Fixture native chat answer'
   if (prompt.startsWith('Fixture steer') && prompt.includes('first guidance') && prompt.includes('second guidance') && args.includes('resume')) reply = 'Both directions applied'
-  if (prompt.startsWith('Fixture first card')) {
-    const turn = /"turn":"([^"]+)"/.exec(prompt)?.[1]
+  // Task-mode CLI receives only a per-turn scoped MCP server. The
+  // visible answer is deliberately separate from the machine submission.
+  const taskConfig=args.find(arg=>arg.startsWith('mcp_servers={slate={url=') && arg.includes('submit_task_batch'))
+  if (taskConfig) {
+    const url=JSON.parse(taskConfig.split('url=')[1].split(',enabled_tools=')[0])
+    const turn=/"turn":"([^"]+)"/.exec(prompt)?.[1]
     if (!turn) throw new Error('Missing task context')
-    reply = 'First task\n```slate-task\n'+JSON.stringify([{turn,title:'First guided task',description:'Verify onboarding',acceptance:['The task is queued'],risk:'low'}])+'\n```'
+    const tasks=prompt.startsWith('Fixture first card') ? [{turn,title:'First guided task',description:'Verify onboarding',acceptance:['The task is queued'],risk:'low',after:[],existing_keys:[]}] : []
+    const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'submit_task_batch',arguments:{tasks}}})})
+    const data=await response.json()
+    if(!response.ok||data.error||data.result?.isError) throw new Error('Task staging rejected: '+JSON.stringify(data))
+    if(tasks.length) reply='First task'
   }
   const rows=[]
   if(!fs.existsSync(history)) rows.push({type:'session_meta',payload:{id,cwd:process.cwd()}})
@@ -101,7 +107,7 @@ if (stage === 'execution' && prompt.includes('Fixture recovery report')) {
   await waitFor('output-read')
   event({type:'item.completed',item:{id:'tool',type:'command_execution',aggregated_output:'检查中…完成'}})
 }
-const receipt = {outcome:'reported',summary:'<!-- slate-delivery:result -->\nFixture verified report\n<!-- slate-delivery:solution -->\nValidated fixture JSON schema\n<!-- slate-delivery:evidence -->\nFixture check passed\nSlate scope: {"kind":"full"}',items:'- [x] Report'}
+const receipt = {version:2,outcome:'reported',summary:'Fixture verified report',solution:'Validated fixture JSON schema',evidence:'Fixture check passed',risks:'',preview:'',task_items:[{text:'Report',done:true}],blockers:null,replies:null,return_kind:null,delivery_scope:{kind:'full',unverified:null,follow_up_of:null,regression_of:null,verifies:null},regression:null,screenshots:null,tests:null,decision_replies:null,runtime_screenshot_deferral:null}
 event({type:'item.completed',item:{id:'receipt',type:'agent_message',text:JSON.stringify(receipt)}})
 const target = args[args.indexOf('--output-last-message')+1]
 fs.writeFileSync(target,JSON.stringify(receipt))

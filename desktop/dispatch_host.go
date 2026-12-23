@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slate-kanban/internal/core/kanban"
+	"slate-kanban/internal/web/mcpapi"
 	"slices"
 	"strconv"
 	"strings"
@@ -130,6 +131,7 @@ func homebrewNodeBin(opt string) string {
 }
 
 type dispatchReply struct {
+	structured               *structuredDispatchReceipt
 	deferred                 bool
 	continuationExhausted    bool
 	uploadedScreenshotTokens []string
@@ -206,6 +208,12 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	if session.reviewURL != "" {
 		url = session.reviewURL
 		toolNames = []string{"search_cards", "defer_review"}
+		if session.resultTool != nil {
+			toolNames = append(toolNames, "submit_result")
+		}
+	} else if session.resultURL != "" {
+		url = session.resultURL
+		toolNames = []string{"submit_result"}
 	}
 	toolList, _ := json.Marshal(toolNames)
 	switch host {
@@ -226,16 +234,23 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		if session.reviewURL != "" {
 			receiptSchema = `{"type":"object","properties":{"outcome":{"type":"string","enum":["passed","failed","waiting","blocked","continue"]},"summary":{"type":"string"},"items":{"type":"string"}},"required":["outcome","summary","items"],"additionalProperties":false}`
 		}
+		if session.structuredReceipt {
+			receiptSchema = string(structuredReceiptSchema(session.reviewReceipt))
+		}
 		if err := os.WriteFile(schema, []byte(receiptSchema), 0o600); err != nil {
 			return dispatchReply{}, err
 		}
 		if session.prepareURL != "" {
 			args = []string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`, "-c", fmt.Sprintf(`mcp_servers={slate={url=%q,enabled_tools=%s}}`, session.prepareURL, toolList), "exec"}
 		} else if readOnly {
-			args = []string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`, "exec"}
+			args = []string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`}
+			if url != "" {
+				args = append(args, "-c", fmt.Sprintf(`mcp_servers={slate={url=%q,enabled_tools=%s}}`, url, toolList))
+			}
+			args = append(args, "exec")
 		} else {
 			args = []string{"-C", dir, "--dangerously-bypass-approvals-and-sandbox"}
-			if session.reviewURL != "" {
+			if url != "" {
 				args = append(args, "-c", fmt.Sprintf(`mcp_servers={slate={url=%q,enabled_tools=%s}}`, url, toolList))
 			}
 			args = append(args, "exec")
@@ -271,10 +286,14 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			cfg := fmt.Sprintf(`{"mcpServers":{"slate":{"type":"http","url":%q}}}`, session.prepareURL)
 			args = append(args, "--permission-mode", "dontAsk", "--strict-mcp-config", "--mcp-config", cfg, "--tools", "Read,Glob,Grep", "--allowedTools", "Read,Glob,Grep,mcp__slate__"+strings.Join(toolNames, ",mcp__slate__"))
 		} else if readOnly {
-			args = append(args, "--permission-mode", "plan")
+			if session.resultURL != "" {
+				args = append(args, "--permission-mode", "dontAsk", "--strict-mcp-config", "--mcp-config", fmt.Sprintf(`{"mcpServers":{"slate":{"type":"http","url":%q}}}`, url), "--tools", "Read,Glob,Grep", "--allowedTools", "Read,Glob,Grep,mcp__slate__submit_result")
+			} else {
+				args = append(args, "--permission-mode", "plan")
+			}
 		} else {
 			args = append(args, "--dangerously-skip-permissions")
-			if session.reviewURL != "" {
+			if url != "" {
 				args = append(args, "--strict-mcp-config", "--mcp-config", fmt.Sprintf(`{"mcpServers":{"slate":{"type":"http","url":%q}}}`, url))
 			}
 		}
@@ -297,11 +316,11 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		args = append(args, sessionArgs...)
 		if url != "" {
 			extension := filepath.Join(tmp, "slate-tools.ts")
-			if err := os.WriteFile(extension, []byte(fmt.Sprintf(piDispatchTool, toolList, url)), 0600); err != nil {
+			if err := os.WriteFile(extension, []byte(fmt.Sprintf(piDispatchTool, string(structuredReceiptSchema(session.reviewReceipt)), toolList, url)), 0600); err != nil {
 				return dispatchReply{}, err
 			}
 			args = append(args, "--extension", extension)
-			if session.prepareURL != "" {
+			if session.prepareURL != "" || readOnly {
 				args = append(args, "--tools", "read,grep,find,ls,"+strings.Join(toolNames, ","))
 			}
 		} else if readOnly {
@@ -370,6 +389,17 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		if claude.envelope != nil && claude.envelope.IsError {
 			return dispatchReply{}, errHostReported
 		}
+		// Optional preparation has no formal receipt, but argument correction
+		// can resume only an actual established native conversation.
+		if host == "codex" {
+			if err := session.rememberThread(codexThreadID(stdout.first.String())); err != nil {
+				return dispatchReply{}, err
+			}
+		} else if host == "claude" && claude.envelope != nil {
+			if err := session.rememberThread(claude.envelope.SessionID); err != nil {
+				return dispatchReply{}, err
+			}
+		}
 		return dispatchReply{}, nil
 	}
 	if host == "codex" {
@@ -411,6 +441,28 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		}
 		return dispatchReply{}, errors.Join(errHostCrashed, errHostExit)
 	}
+	if session.structuredReceipt && session.resultTool != nil {
+		if saved, ok := session.resultTool.Accepted(); ok {
+			reply, err = parseStructuredReceipt(saved, session.reviewReceipt)
+			if err != nil {
+				return reply, err
+			}
+			if reply.Outcome != "blocked" && session.dir != "" && !session.hasConversation(host) {
+				return dispatchReply{}, errUnconfirmedRun
+			}
+			return reply, nil
+		}
+		if session.resultTool.Attempts() > 0 {
+			cause := session.resultTool.LastFailure()
+			if cause != nil && !errors.Is(cause, mcpapi.ErrResultSchema) && developmentFormatError(cause) == nil {
+				return dispatchReply{}, cause
+			}
+			if format := developmentFormatError(cause); format != nil {
+				return dispatchReply{}, format
+			}
+			return dispatchReply{}, structuredFormat(session.resultTool.LastError())
+		}
+	}
 	if host == "claude" && claude.envelope == nil {
 		return dispatchReply{}, errors.Join(errUnconfirmedRun, errEnvelope)
 	}
@@ -419,6 +471,9 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		if err != nil {
 			if hostConnectivityFailure(stderr.String() + "\n" + stdout.String()) {
 				return dispatchReply{}, errHostConnectivity
+			}
+			if session.structuredReceipt {
+				return dispatchReply{}, structuredFormat("missing submit_result or final v2 JSON object")
 			}
 			return dispatchReply{}, errors.Join(errHostCrashed, errMissingReceipt)
 		}
@@ -432,9 +487,16 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		}
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
+		if session.structuredReceipt {
+			return dispatchReply{}, structuredFormat("missing submit_result or final v2 JSON object")
+		}
 		return dispatchReply{}, errors.Join(errUnconfirmedRun, errMissingReceipt)
 	}
-	reply, err = parseDispatchReply(raw)
+	if session.structuredReceipt {
+		reply, err = parseStructuredReceipt(raw, session.reviewReceipt)
+	} else {
+		reply, err = parseDispatchReply(raw)
+	}
 	if err == nil {
 		err = checkHostScope(reply, session.requireScope)
 	}

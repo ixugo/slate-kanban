@@ -309,3 +309,12 @@ func TestChatMovesExistingCards(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+// Legacy text fixtures exercise display decoding before calling the production typed executor.
+func applyChatTasks(ctx context.Context, core dispatchCore, create chatCardCreator, initial *kanban.Snapshot, source, nonce, payload string) ([]chatCreatedTask, error) {
+	requests, err := decodeChatTasks(payload)
+	if err != nil {
+		return nil, err
+	}
+	return applyChatTaskRequests(ctx, core, create, initial, source, nonce, requests)
+}

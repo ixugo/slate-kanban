@@ -138,30 +138,97 @@ func (u *unit) writeDecision(ctx context.Context, actor Actor, card *Card, a Dec
 	return u.addComment(ctx, actor, card, body, string(data))
 }
 
-// closeDecisions 只在研发交审时接收围栏外的证据行。每项一次索引查找，失败时列出未落实编号。
-func (u *unit) closeDecisions(ctx context.Context, actor Actor, card *Card, comments []*Comment, summary string) error {
+// DecisionReply is a typed completion receipt. The server derives the action
+// and writes the existing decision metadata; callers do not supply either.
+type DecisionReply struct {
+	ID   int64  `json:"id"`
+	Text string `json:"text"`
+}
+
+func validateDecisionReplyText(text string) error {
+	if err := checkLine("落实证据", text, 1, maxDecisionText); err != nil {
+		return err
+	}
+	if strings.TrimSpace(text) == "" {
+		return invalidf("落实证据不能为空")
+	}
+	// The separate completion comment must remain a decision only, never
+	// an injected test checkpoint, approval, or second decision instruction.
+	if strings.HasPrefix(strings.TrimSpace(text), testPrefix) || strings.HasPrefix(strings.TrimSpace(text), decisionLine) || reviewLine.MatchString(strings.TrimSpace(text)) {
+		return invalidf("落实证据不能包含审批、测试或决定指令")
+	}
+	return nil
+}
+
+// ValidateDecisionReplies accepts nil for legacy input. An explicit (possibly
+// empty) array must account for precisely the current pending decisions.
+// Pending actual implementation and correctness still require independent review.
+func ValidateDecisionReplies(comments []*Comment, replies []DecisionReply) error {
+	if replies == nil {
+		return nil
+	}
 	pending := DecisionHistory(comments)
+	for _, reply := range replies {
+		if reply.ID <= 0 || pending[reply.ID] == "" {
+			return invalidf("请核对决定编号，不可重复落实")
+		}
+		if err := validateDecisionReplyText(reply.Text); err != nil {
+			return err
+		}
+		delete(pending, reply.ID)
+	}
+	if len(pending) > 0 {
+		return invalidf("请先落实本卡决定 %v，证据格式为 %s编号 实际结果", slices.Sorted(maps.Keys(pending)), decisionLine)
+	}
+	return nil
+}
+
+// decisionReceipt parses the legacy Markdown contract or structured field,
+// never both. The typed path has no model-written machine instructions.
+func decisionReceipt(comments []*Comment, summary string, typed []DecisionReply) ([]DecisionReply, error) {
+	replies := []DecisionReply{}
 	for line := range strings.SplitSeq(reworkText(summary), "\n") {
 		value, ok := strings.CutPrefix(strings.TrimSpace(line), decisionLine)
 		if !ok {
 			continue
 		}
+		if typed != nil {
+			return nil, invalidf("请勿同时在正文和 decision_replies 中填写决定回应")
+		}
 		num, evidence, _ := strings.Cut(value, " ")
 		id, err := strconv.ParseInt(num, 10, 64)
-		if err != nil || pending[id] == "" {
-			return invalidf("请核对决定编号，不可重复落实")
+		if err != nil || id <= 0 {
+			return nil, invalidf("请核对决定编号，不可重复落实")
 		}
-		evidence = strings.TrimSpace(evidence)
-		if err := checkLine("落实证据", evidence, 1, maxDecisionText); err != nil {
-			return err
-		}
-		if _, _, err := u.writeDecision(ctx, actor, card, DecisionAction{"complete", id}, evidence); err != nil {
-			return err
-		}
-		delete(pending, id)
+		replies = append(replies, DecisionReply{ID: id, Text: strings.TrimSpace(evidence)})
 	}
-	if len(pending) > 0 {
-		return invalidf("请先落实本卡决定 %v，证据格式为 %s编号 实际结果", slices.Sorted(maps.Keys(pending)), decisionLine)
+	if typed != nil {
+		replies = typed
+	}
+	if err := ValidateDecisionReplies(comments, replies); err != nil {
+		return nil, err
+	}
+	return replies, nil
+}
+
+// ValidateDecisionReceipt is a read-only preflight for both legacy and typed
+// receipts. The actual transaction repeats validation against current comments.
+func ValidateDecisionReceipt(comments []*Comment, summary string, typed []DecisionReply) error {
+	_, err := decisionReceipt(comments, summary, typed)
+	return err
+}
+
+// closeDecisions writes the existing structured decision completion comments.
+// The receipt is checked in full before any new completion comments are written.
+func (u *unit) closeDecisions(ctx context.Context, actor Actor, card *Card, comments []*Comment, summary string, typed []DecisionReply) error {
+	replies, err := decisionReceipt(comments, summary, typed)
+	if err != nil {
+		return err
+	}
+	for _, reply := range replies {
+		if _, _, err := u.writeDecision(ctx, actor, card, DecisionAction{"complete", reply.ID}, strings.TrimSpace(reply.Text)); err != nil {
+			return err
+		}
 	}
 	return nil
 }

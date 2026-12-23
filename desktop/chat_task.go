@@ -48,12 +48,12 @@ type chatCreatedTask struct {
 // chatTaskContext 说明两类依赖，避免模型把看板编号当成本批序号。
 func chatTaskContext(boardID int64, project, dir string) (string, string) {
 	nonce := rand.Text()
-	example, _ := json.Marshal([]chatTaskRequest{{Turn: nonce, Title: "…", Description: "目标与边界…\n实施方案…\n依赖和风险…", Acceptance: []string{"初始条件…，操作…，预期…"}, Risk: "medium", After: []int{}, ExistingKeys: []string{}}})
+	example, _ := json.Marshal(chatTaskBatch{Tasks: []chatTaskRequest{{Turn: nonce, Title: "…", Description: "目标与边界…\n实施方案…\n依赖和风险…", Acceptance: []string{"初始条件…，操作…，预期…"}, Risk: "medium", After: []int{}, ExistingKeys: []string{}}}})
 	location := "工作目录就是目标项目根目录，请实际读取相关项目文件。"
 	if dir == "" {
 		location = "此看板未绑定项目目录。当前聊天工作区不能作为项目源码依据。"
 	}
-	return fmt.Sprintf("\n\n%s\n\n目标项目：%q（ID %d）。%s Slate 仅在本项目调用 MCP create_card 或 move_card。建卡时在答复末尾仅输出一个如下格式的独立代码块。JSON 数组中每项是一张卡，先放前置卡。单批上限 20 张，按实际需要精简。每项保留相同的 turn 值，risk 取 low、medium 或 high。after 只填本批中必须先完成的卡片序号，从 1 开始，只能引用前面的卡，不能填看板 ID。existing_keys 只填本项目已核实的完整任务编号，两种依赖合计最多 20 项。无依赖填 []，例如第 3 张依赖第 1 和第 2 张则填 [1,2]。MCP 返回结果前不要宣称任务已创建。\n```slate-task\n%s\n```", chatTaskSkill, project, boardID, location, example), nonce
+	return fmt.Sprintf("\n\n%s\n\n目标项目：%q（ID %d）。%s 仅调用本轮 Slate MCP submit_task_batch 结构化工具，绝不把 Markdown 或聊天文本当作建卡请求。JSON tasks 数组中每项是一张卡，单批上限 20 张，先前置后依赖。每项保留相同 turn 值，risk 取 low、medium 或 high。after 只填本批中必须先完成的卡片序号，从 1 开始，只能引用前面的卡，不能填看板 ID。existing_keys 只填本项目已核实的完整任务编号，两种依赖合计最多 20 项。无依赖填 []。请求示例：%s。没有明确授权的建卡/移卡（包括澄清、解释）也必须调用一次工具，其 tasks 为 []。工具仅暂存候选，Slate 在本次对话正常完成后写入，未收到最终实际回执不要宣称已创建。聊天说明作为普通文本另行回复。", chatTaskSkill, project, boardID, location, example), nonce
 }
 
 func splitChatTaskReply(reply string) (string, string) {
@@ -77,6 +77,7 @@ type chatCardArguments struct {
 	WaitsOn     []int64 `json:"waits_on,omitempty"`
 }
 
+// decodeChatTasks is legacy transcript display compatibility only. It is never a mutation protocol.
 func decodeChatTasks(payload string) ([]chatTaskRequest, error) {
 	payload = strings.TrimSpace(payload)
 	// Native sessions may still use the original single-card format.
@@ -121,6 +122,9 @@ func prepareChatCard(request chatTaskRequest, source string) (chatCardArguments,
 	if utf8.RuneCountInString(description.String()) > 20000 {
 		return chatCardArguments{}, errors.New("task description is too long")
 	}
+	if err := kanban.CheckLocalImages(description.String()); err != nil {
+		return chatCardArguments{}, err
+	}
 
 	return chatCardArguments{Title: request.Title, Description: description.String(), Risk: request.Risk}, nil
 }
@@ -163,7 +167,7 @@ func chatMoveContext(board *kanban.Snapshot, nonce string) string {
 	}
 	columns, _ := json.Marshal(names)
 	return fmt.Sprintf(`
-移卡时改用同一个 slate-task 代码块，数组项格式为 {"turn":%q,"action":"move","key":"%s-数字","column":"目标列原名"}。#数字指本项目任务。可用列为 %s。仅移卡不填建卡字段。`, nonce, board.Slug, columns)
+移卡时使用 submit_task_batch 的 tasks 数组，项格式为 {"turn":%q,"action":"move","key":"%s-数字","column":"目标列原名"}。#数字指本项目任务。可用列为 %s。仅移卡不填建卡字段。`, nonce, board.Slug, columns)
 }
 
 func resolveChatMove(board *kanban.Snapshot, req chatTaskRequest) (chatMove, error) {
@@ -195,51 +199,63 @@ func resolveChatMove(board *kanban.Snapshot, req chatTaskRequest) (chatMove, err
 	return move, nil
 }
 
-// Validate the entire batch before invoking any tool.
-func applyChatTasks(ctx context.Context, core dispatchCore, create chatCardCreator, initial *kanban.Snapshot, source, nonce, payload string) ([]chatCreatedTask, error) {
-	requests, err := decodeChatTasks(payload)
-	if err != nil {
-		return nil, err
+// Validate the entire graph before invoking any write. Shared by the typed
+// staging tool and the final, live revalidation before applying the batch.
+func validateChatTaskRequests(initial *kanban.Snapshot, source, nonce string, requests []chatTaskRequest) ([]chatCardArguments, map[int]chatMove, error) {
+	if initial == nil || nonce == "" || len(requests) > 20 {
+		return nil, nil, errors.New("invalid task batch")
 	}
 	// Validate the whole graph before any MCP write. Earlier-only references
 	// make cycles and references to arbitrary board IDs impossible.
-	boardID := initial.ID
 	moves := make(map[int]chatMove)
 	seenMoves := make(map[int64]bool)
 	cards := make([]chatCardArguments, len(requests))
 	for i, request := range requests {
 		if request.Turn != nonce || nonce == "" {
-			return nil, errors.New("invalid task request for this turn")
+			return nil, nil, errors.New("invalid task request for this turn")
 		}
 		if request.Action == "move" {
 			if request.Title != "" || request.Description != "" || request.Risk != "" || len(request.Acceptance)+len(request.After)+len(request.ExistingKeys) != 0 {
-				return nil, errors.New("移卡请求不能包含建卡字段")
+				return nil, nil, errors.New("移卡请求不能包含建卡字段")
 			}
 			move, err := resolveChatMove(initial, request)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if seenMoves[move.ID] {
-				return nil, errors.New("同一批次不可重复移动任务")
+				return nil, nil, errors.New("同一批次不可重复移动任务")
 			}
 			moves[i], seenMoves[move.ID] = move, true
 			continue
 		}
 		if request.Action != "" || request.Key != "" || request.Column != "" {
-			return nil, errors.New("invalid task action")
+			return nil, nil, errors.New("invalid task action")
 		}
 		seen := map[int]bool{}
 		for _, ref := range request.After {
 			if ref < 1 || ref > i || seen[ref] || moves[ref-1].ID != 0 {
-				return nil, fmt.Errorf("invalid dependency for task %d", i+1)
+				return nil, nil, fmt.Errorf("invalid dependency for task %d", i+1)
 			}
 			seen[ref] = true
 		}
+		var err error
 		cards[i], err = prepareChatCard(request, source)
 		if err != nil {
-			return nil, fmt.Errorf("task %d: %w", i+1, err)
+			return nil, nil, fmt.Errorf("task %d: %w", i+1, err)
 		}
 	}
+	return cards, moves, nil
+}
+
+func applyChatTaskRequests(ctx context.Context, core dispatchCore, create chatCardCreator, initial *kanban.Snapshot, source, nonce string, requests []chatTaskRequest) ([]chatCreatedTask, error) {
+	cards, moves, err := validateChatTaskRequests(initial, source, nonce, requests)
+	if err != nil {
+		return nil, err
+	}
+	if len(requests) == 0 {
+		return nil, nil
+	}
+	boardID := initial.ID
 	// Resolve the live workflow after the model finishes. Create in To do
 	// atomically, so there is no inbox card to strand if a second write fails.
 	board, err := core.BoardSnapshot(ctx, boardID)

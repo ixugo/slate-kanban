@@ -222,15 +222,16 @@ func (s *dispatchSchedule) storeEventSeq(id, seq int64) {
 }
 
 type dispatchRun struct {
-	verification func(int64) verificationPolicy
-	prepareHost  dispatchHost
-	core         dispatchCore
-	config       dispatchConfig
-	host         dispatchHost
-	text         func() desktopText
-	sessions     string
-	transcripts  *dispatchTranscripts
-	update       func(int64, engineerStatus)
+	structuredReceipts bool // production dispatch uses v2; legacy fixture/recovery parsing stays isolated
+	verification       func(int64) verificationPolicy
+	prepareHost        dispatchHost
+	core               dispatchCore
+	config             dispatchConfig
+	host               dispatchHost
+	text               func() desktopText
+	sessions           string
+	transcripts        *dispatchTranscripts
+	update             func(int64, engineerStatus)
 	// 运行中的配置变更只重启受影响的工程师，其他工程师继续执行。
 	settings <-chan dispatchSettingsUpdate
 	// installed 在测试中可替换为隔离夹具里的宿主可用性。

@@ -45,6 +45,11 @@ func TestBrowserDesktopService(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Playwright uses en-US and English assertions; a schedulable card may
+	// start before the native window language observer posts its first update.
+	if err := os.WriteFile(filepath.Join(cfg.Runtime.ConfigDir, "desktop-language"), []byte("en"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	lang := newDesktopLanguage(cfg.Runtime.ConfigDir)
 	s, err := startService(cfg, app.BuildInfo{Version: "0.0.1"}, lang, nil)
 	if err != nil {

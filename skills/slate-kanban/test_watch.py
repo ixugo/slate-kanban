@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from watch import (
-    DONE, MacSupervisor, PendingDispatch, WatchState, command_argv, dispatch_agent, dispatch_succeeded,
+    MacSupervisor, PendingDispatch, WatchState, command_argv, dispatch_agent, dispatch_succeeded,
     handle_batch, identity_in_use, listener_lock, resolve_dispatcher, watch_once,
 )
 
@@ -24,6 +24,8 @@ from watch import (
 def updates(cursor=42, *, events=(), **flags):
     return {"cursor": cursor, "events": list(events), **flags}
 
+
+DONE = json.dumps({"dispatch_id": "fixture", "outcome": "processed"})
 
 EVENT = {"id": 42, "type": "card.moved", "card_id": 5}
 
@@ -282,12 +284,12 @@ class DispatcherTests(unittest.TestCase):
         tool = {"type": "tool_use", "part": {"text": DONE}}
         error = {"type": "error", "error": {"message": "failure"}}
         def output(*sequence):
-            return io.StringIO("\n".join(map(json.dumps, sequence)))
+            return io.StringIO("\n".join(json.dumps({"sessionID":"test-session"} | event) for event in sequence))
 
-        for sequence in ([done], [tool, stop], [done, stop, error], [done, stop, done]):
+        for sequence in ([done], [tool, stop], [done, stop, error], [done, stop, done], [done, stop, tool], [done, stop | {"sessionID":"wrong-session"}]):
             with self.subTest(sequence=sequence):
-                self.assertFalse(dispatch_succeeded("opencode", output(*sequence)))
-        self.assertTrue(dispatch_succeeded("opencode", output(done, stop)))
+                self.assertFalse(dispatch_succeeded("opencode", output(*sequence), "fixture"))
+        self.assertTrue(dispatch_succeeded("opencode", output(done, stop), "fixture"))
 
     def test_cursor_requires_final_assistant_and_successful_terminal_event(self):
         def output(*events):
@@ -304,7 +306,7 @@ class DispatcherTests(unittest.TestCase):
         started = tool | {"subtype": "started"}
         completed = tool | {"subtype": "completed", "tool_call": {"result": {"content": DONE}}}
         stop = {"type": "result", "subtype": "success", "is_error": False, "result": "Checking." + DONE}
-        self.assertTrue(dispatch_succeeded("cursor", output(progress, started, completed, done, stop)))
+        self.assertTrue(dispatch_succeeded("cursor", output(progress, started, completed, done, stop), "fixture"))
 
         invalid = {
             "no terminal event": (done,),
@@ -326,70 +328,51 @@ class DispatcherTests(unittest.TestCase):
         }
         for reason, events in invalid.items():
             with self.subTest(reason=reason):
-                self.assertFalse(dispatch_succeeded("cursor", output(*events)))
+                self.assertFalse(dispatch_succeeded("cursor", output(*events), "fixture"))
 
     def test_result_requires_the_whole_reply_and_success_status(self):
         body = {"type": "result", "subtype": "error", "is_error": True, "result": DONE}
-        self.assertFalse(dispatch_succeeded("claude", io.StringIO(json.dumps(body))))
-        self.assertFalse(dispatch_succeeded("pi", io.StringIO(DONE + "\n" + " " * 8192 + "still running")))
-        self.assertFalse(dispatch_succeeded("custom", io.StringIO("Tool output: " + DONE)))
+        self.assertFalse(dispatch_succeeded("claude", io.StringIO(json.dumps(body)), "fixture"))
+        self.assertFalse(dispatch_succeeded("pi", io.StringIO(DONE + "\n" + " " * 8192 + "still running"), "fixture"))
+        self.assertFalse(dispatch_succeeded("custom", io.StringIO("Tool output: " + DONE), "fixture"))
 
     def test_real_subprocess_command_contract_for_each_host(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             args = SimpleNamespace(board=4, name="worker", project=root)
             helper = root / "fake.py"
-            helper.write_text("""import json, os, sys
+            helper.write_text("""import json, os, sys, re
 from pathlib import Path
 host, *args = sys.argv[1:]
 assert Path.cwd().name == Path(__file__).parent.name
 assert os.environ["SLATE_WATCH_NAME"] == "worker"
 assert os.environ["SLATE_WATCH_BOARD"] == "4"
 assert os.environ["SLATE_WATCH_URL"] == "http://localhost/mcp?name=worker"
-if host == "codex":
-    assert args[:2] == ["exec", "--output-last-message"]
-    assert args[-1] == "-"
-    prompt = sys.stdin.read()
-    Path(args[2]).write_text("SLATE_DISPATCH_DONE", encoding="utf-8")
-elif host == "claude":
-    assert args == ["--print", "--output-format", "json"]
-    prompt = sys.stdin.read()
-elif host in ("cursor", "cursor-error"):
-    assert args[:2] == ["--print", "--output-format"]
-    prompt = args[-1]
-    progress = "Checking the board."
-    done = "SLATE_DISPATCH_DONE"
-    result = {"type": "result", "subtype": "success", "is_error": False, "result": progress + done}
-    if args[2] == "json":
-        print(json.dumps(result))
-    else:
-        assert args[2] == "stream-json"
-        def message(role, text):
-            return {"type": role, "message": {"role": role, "content": [{"type": "text", "text": text}]}}
-        tool = {"type": "tool_call", "call_id": "call-1", "tool_call": {"function": {"name": "whoami", "arguments": "{}"}}}
-        for event in [
-            {"type": "system", "subtype": "init"}, message("user", prompt), message("assistant", progress),
-            dict(tool, subtype="started"), dict(tool, subtype="completed"), message("assistant", done), result,
-        ]:
-            print(json.dumps(dict(event, session_id="session-1")))
-    if host == "cursor-error":
-        sys.exit(1)
-elif host == "opencode":
-    assert args[:-1] == ["run", "--format", "json"]
-    prompt = args[-1]
-    print(json.dumps({"type": "text", "part": {"text": "SLATE_DISPATCH_DONE"}}))
-    print(json.dumps({"type": "step_finish", "part": {"reason": "stop"}}))
-elif host == "custom":
-    assert args == ["literal; no shell"]
-    prompt = sys.stdin.read()
-    print("SLATE_DISPATCH_DONE")
+prompt = sys.stdin.read() if host in ('codex', 'claude', 'custom') else args[-1]
+dispatch_id = re.search(r'dispatch_id: ([0-9a-f]{32})', prompt).group(1)
+done = json.dumps({'dispatch_id': dispatch_id, 'outcome': 'processed'})
+if host == 'codex':
+    assert 'exec' in args and '--json' in args
+    Path(args[args.index('--output-last-message') + 1]).write_text(done)
+    print(json.dumps({'type':'thread.started','thread_id':'test-session'}))
+elif host == 'claude':
+    print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': done, 'session_id':'test-session'}))
+elif host in ('cursor','cursor-error'):
+    assert args[:3] == ['--print','--output-format','stream-json']
+    for event in [{'type':'system','subtype':'init'}, {'type':'assistant','message':{'role':'assistant','content':[{'type':'text','text':done}]}}, {'type':'result','subtype':'success','is_error':False,'result':'progress'+done}]:
+        print(json.dumps(dict(event,session_id='session-1')))
+    if host == 'cursor-error': sys.exit(1)
+elif host == 'opencode':
+    assert args[:3] == ['run','--format','json']
+    print(json.dumps({'type':'text','part':{'text':done},'sessionID':'session-1'}))
+    print(json.dumps({'type':'step_finish','part':{'reason':'stop'},'sessionID':'session-1'}))
+elif host == 'custom':
+    assert args == ['literal; no shell']
+    print(done)
 else:
-    assert args[:-1] == ["--print", "--mode", "text"]
-    prompt = args[-1]
-    print("SLATE_DISPATCH_DONE")
-assert "whoami" in prompt and '"card_id": 5' in prompt and "DROP RAW PAYLOAD" not in prompt
-if host == "claude":
-    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "SLATE_DISPATCH_DONE"}))
+    assert args[:3] == ['--print','--mode','text']
+    print(done)
+assert 'whoami' in prompt and '"card_id": 5' in prompt and 'DROP RAW PAYLOAD' not in prompt
 """, encoding="utf-8")
             for host in ("codex", "cursor", "claude", "opencode", "pi", "on-my-pi", "custom"):
                 with self.subTest(host=host):
@@ -490,8 +473,89 @@ else:
                     with self.assertRaisesRegex(PendingDispatch, re.escape(reason)):
                         handle_batch(state, failed_dispatch, updates(44, events=[EVENT]), host="codex")
                     self.assertEqual(state.status(), (1, 43, 44))
-                    self.assertEqual(state.dispatch_status(), ("codex", reason))
+                    self.assertEqual(state.dispatch_status()[0], "codex")
+                    self.assertTrue(state.dispatch_status()[1].startswith(reason))
+                    if mode not in ("nonzero", "unconfirmed"):
+                        self.assertIn("receipt_correction_unavailable (no original session)", state.dispatch_status()[1])
                     state.resolve("retry")
+
+    def test_codex_strict_correction_reuses_original_session_and_bounds_attempts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            helper = root / "fake.py"
+            helper.write_text(r"""import json, re, sys
+from pathlib import Path
+mode, *args = sys.argv[1:]
+prompt = sys.stdin.read()
+count_file = Path('calls')
+count = int(count_file.read_text()) if count_file.exists() else 0
+count_file.write_text(str(count + 1))
+state = Path('dispatch_id')
+if count == 0:
+    assert 'whoami' in prompt and 'resume' not in args
+    state.write_text(re.search(r'dispatch_id: ([0-9a-f]{32})', prompt).group(1))
+else:
+    assert 'resume' in args and 'the-original-thread' in args
+    assert 'whoami' not in prompt and 'receipt_invalid' in prompt
+    assert 'mcp_servers.slate.enabled=false' in args
+    assert '不要调用任何工具' in prompt and state.read_text() in prompt
+print(json.dumps({'type':'thread.started','thread_id':'the-original-thread'}))
+reply = json.dumps({'dispatch_id':state.read_text(),'outcome':'processed'})
+Path(args[args.index('--output-last-message')+1]).write_text(reply if mode=='recover' and count==1 else '```json '+reply+'```')
+""", encoding="utf-8")
+            args = SimpleNamespace(board=4, name="worker", project=root)
+            command = [sys.executable, str(helper), "recover"]
+            dispatch_agent(args, "http://localhost/mcp", "codex", command, [EVENT], False)
+            self.assertEqual((root / "calls").read_text(), "2")
+            (root / "calls").unlink()
+            command[-1] = "exhaust"
+            with self.assertRaisesRegex(PendingDispatch, r"receipt_correction_exhausted \(3\)"):
+                dispatch_agent(args, "http://localhost/mcp", "codex", command, [EVENT], False)
+            self.assertEqual((root / "calls").read_text(), "4")
+
+    def test_other_resumable_hosts_correct_once_without_replaying_batch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            helper = root / "fake.py"
+            helper.write_text(r"""import json, os, re, sys
+from pathlib import Path
+host, *args = sys.argv[1:]
+prompt = sys.stdin.read() if host=='claude' else args[-1]
+state = Path(host+'.state')
+retry = state.exists()
+session = 'original-session'
+if not retry:
+    assert 'whoami' in prompt
+    state.write_text(re.search(r'dispatch_id: ([0-9a-f]{32})', prompt).group(1))
+else:
+    assert 'whoami' not in prompt and '不要调用任何工具' in prompt
+    assert 'receipt_invalid' in prompt and 'SLATE_PASSCODE' not in os.environ
+    if host=='claude': assert args[args.index('--resume')+1]==session and '--strict-mcp-config' in args
+    if host=='cursor': assert args[args.index('--resume')+1]==session and args[args.index('--mode')+1]=='ask'
+    if host=='opencode': assert args[args.index('--session')+1]==session and json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])['permission']=='deny'
+    if host in ('pi','on-my-pi'): assert Path(args[args.index('--session')+1]).name=='receipt.jsonl' and '--no-tools' in args
+reply = json.dumps({'dispatch_id':state.read_text(),'outcome':'waiting_external'}) if retry else 'not json'
+if host=='claude':
+    print(json.dumps({'type':'result','subtype':'success','is_error':False,'session_id':session,'result':reply}))
+elif host=='cursor':
+    for e in [{'type':'system','subtype':'init'}, {'type':'assistant','message':{'role':'assistant','content':[{'type':'text','text':reply}]}}, {'type':'result','subtype':'success','is_error':False,'result':reply}]: print(json.dumps(dict(e,session_id=session)))
+elif host=='opencode':
+    print(json.dumps({'type':'text','sessionID':session,'part':{'text':reply}}))
+    print(json.dumps({'type':'step_finish','sessionID':session,'part':{'reason':'stop'}}))
+else:
+    folder = Path(args[args.index('--session-dir')+1])
+    (folder/'receipt.jsonl').write_text('{}')
+    print(reply)
+""", encoding="utf-8")
+            args = SimpleNamespace(board=4, name="worker", project=root)
+            for host in ("claude", "cursor", "opencode", "pi", "on-my-pi"):
+                with self.subTest(host=host), patch.dict(os.environ, {"SLATE_PASSCODE":"secret"}):
+                    if host in ("cursor", "opencode"):
+                        with self.assertRaisesRegex(PendingDispatch, "host cannot guarantee no business tools"):
+                            dispatch_agent(args, "http://localhost/mcp", host, [sys.executable,str(helper),host], [EVENT], False)
+                    else:
+                        dispatch_agent(args, "http://localhost/mcp", host, [sys.executable,str(helper),host], [EVENT], False)
+                    self.assertTrue((root / (host+".state")).exists())
 
 
 if __name__ == "__main__":

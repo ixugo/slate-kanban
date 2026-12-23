@@ -163,7 +163,7 @@ func TestWatchScriptResource(t *testing.T) {
 		}
 		got := res.Contents[0]
 		if got.URI != uri || got.MIMEType != "text/x-python" || got.Text != skills.WatchScript() ||
-			!strings.Contains(got.Text, "SLATE_DISPATCH_DONE") || !strings.Contains(got.Text, "--command-json") {
+			!strings.Contains(got.Text, "receipt_correction_exhausted") || !strings.Contains(got.Text, "--command-json") {
 			t.Fatalf("返回的资源没有包含随服务发布的监听脚本: %s %s", got.URI, got.MIMEType)
 		}
 	}

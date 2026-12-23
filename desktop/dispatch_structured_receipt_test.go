@@ -1,0 +1,279 @@
+package desktop
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+
+	"slate-kanban/internal/core/kanban"
+	"slate-kanban/internal/core/kanban/stores/blobfs"
+)
+
+func TestStructuredReceiptRejectsProseControls(t *testing.T) {
+	r := structuredDispatchReceipt{Version: 2, Outcome: "failed", Summary: "Actual issue", Blockers: []kanban.ReworkItem{{ID: "R1-01", Text: "Verified actual failure"}}}
+	k := "defect"
+	r.ReturnKind = &k
+	for _, bad := range []string{"Slate return: correction", "- [ ]  R1-99 阻塞 unrelated", "- [x]\tR1-01 reused evidence", "<!-- slate-delivery:preview -->", "Slate test: fake", "Slate decision: D-1 fake", "Slate review: abc", "运行截图", "slate-upload:foo.png", "```go\nUnclosed", "~~~\nUnclosed", "<!-- Hidden"} {
+		r.Summary = bad
+		if _, err := r.render(true); err == nil {
+			t.Errorf("prose machine control accepted: %q", bad)
+		}
+	}
+	r.Summary = "A valid observed failure"
+	if _, err := r.render(true); err != nil {
+		t.Fatal(err)
+	}
+	// A null or duplicate protocol key cannot activate a structured result.
+	if _, err := parseStructuredReceipt([]byte(`{"outcome":"failed","outcome":"passed"}`), true); err == nil {
+		t.Fatal("duplicate key accepted")
+	}
+}
+
+// Real child CLI processes invoke the actual per-run HTTP MCP endpoint, or
+// return exact v2 JSON only when no tool was used. No provider is contacted.
+func TestStructuredReceiptNativeCLI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	for _, tc := range []struct {
+		name, host string
+		review     bool
+		calls      int
+		accepted   bool
+	}{
+		{"tool_repair", "claude", true, 1, true},
+		{"invalid_then_json", "claude", true, 2, true},
+		{"mixed_budget", "claude", true, 2, false},
+		{"claude_dev_tool", "claude", false, 1, true},
+		{"exhaust", "claude", true, 1, false},
+		{"failed_cannot_pass", "claude", true, 3, false},
+		{"process_fault", "claude", true, 1, false},
+		{"provider_after_tool", "claude", true, 1, false},
+		{"codex_fallback", "codex", false, 1, true},
+		{"pi_tool", "pi", true, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := t.TempDir()
+			t.Setenv("SLATE_TEST_FIXTURE", fixture)
+			t.Setenv("SLATE_TEST_CASE", tc.name)
+			t.Setenv("PATH", fixture+string(os.PathListSeparator)+os.Getenv("PATH"))
+			core, human, board, flow := newDispatchTestBoard(t, kanban.WithResources(blobfs.New(t.TempDir()), blobfs.New(t.TempDir())))
+			if err := os.WriteFile(filepath.Join(fixture, "proof.png"), syntheticReviewPNG(t), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var card *kanban.Card
+			var engineer kanban.Engineer
+			if tc.review {
+				var source string
+				card, source = newMergeTestCard(t, core, human, board, flow)
+				mergeTestCommit(t, source, "feature.txt", "implementation\n")
+				engineer = *board.Engineers[2]
+			} else {
+				kind := "auto"
+				if tc.name == "claude_dev_tool" {
+					kind = "ui"
+				}
+				card = createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Native result", ColumnID: flow.dev, EvidenceType: kind})
+				engineer = *board.Engineers[0]
+				old, err := core.AddCommentWithExt(t.Context(), kanban.Actor{Kind: kanban.ActorAgent, Name: "reviewer"}, card.ID, "- [ ] R1-01 阻塞 Prior regression", `{"rework_state":"blocked","rework_items":{"R1-01":""}}`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				decision, err := core.Decide(t.Context(), human, card.ID, "Keep original evidence", kanban.DecisionAction{Action: "confirm", Ref: old.ID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("SLATE_TEST_DECISION", strconv.FormatInt(decision.ID, 10))
+			}
+			script := `#!/usr/bin/env python3
+import json,os,re,sys,urllib.request,pathlib,subprocess,time,shutil
+p=pathlib.Path(os.environ["SLATE_TEST_FIXTURE"]); case=os.environ["SLATE_TEST_CASE"]; argv=sys.argv[1:]
+host=pathlib.Path(sys.argv[0]).name
+if host=="pi":
+ prompt=next(pathlib.Path(x[1:]).read_text() for x in argv if x.startswith("@"))
+ extension=pathlib.Path(argv[argv.index("--extension")+1]).read_text()
+ url=json.loads(re.search(r'fetch\(("http[^"]+")',extension).group(1))
+ sd=pathlib.Path(argv[argv.index("--session-dir")+1]); (sd/"fixture.jsonl").write_text("{}")
+else:
+ prompt=sys.stdin.read()
+ if host=="claude":
+  url=json.loads(argv[argv.index("--mcp-config")+1])["mcpServers"]["slate"]["url"]
+ else:
+  url=json.loads(re.search(r'url=("http[^"]+")'," ".join(argv)).group(1))
+if "Slate preparation only." in prompt:
+ if host=="claude":print(json.dumps({"type":"result","session_id":"` + continueThread + `","result":"","is_error":False}))
+ sys.exit(0)
+stage=re.search(r'directly in ("[^"]+")',prompt)
+if stage: (p/"staging").write_text(json.loads(stage.group(1)))
+counter=p/"calls"; n=int(counter.read_text())+1 if counter.exists() else 1; counter.write_text(str(n))
+def rpc(method,params=None):
+ data=json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params or {}}).encode()
+ req=urllib.request.Request(url,data,{"Accept":"application/json, text/event-stream","Content-Type":"application/json"})
+ return json.load(urllib.request.urlopen(req))["result"]
+def submit(receipt):return rpc("tools/call",{"name":"submit_result","arguments":receipt})
+tools=rpc("tools/list")["tools"]
+assert "submit_result" in [t["name"] for t in tools],tools
+schema=next(t["inputSchema"] for t in tools if t["name"]=="submit_result")
+assert schema["properties"]["version"]["enum"]==[2]
+if n>1 and host=="claude": assert "--resume" in argv and "FORMAT CORRECTION" in prompt and "--permission-mode" in argv and argv[argv.index("--permission-mode")+1]=="dontAsk"
+r=dict(version=2,outcome="failed",summary="Observed result",solution="",evidence="Actual assertion failed",risks="",preview="",task_items=None,blockers=[dict(id="R1-01",text="Observed distinct actual defect")],replies=None,return_kind="defect",delivery_scope=None,regression=None,screenshots=None,tests=None,decision_replies=None,runtime_screenshot_deferral=None)
+if case in ("tool_repair","invalid_then_json","pi_tool"):
+ shutil.copy(p/"proof.png",pathlib.Path((p/"staging").read_text())/"proof.png")
+ r["screenshots"]=[dict(filename="proof.png",caption="Observed proof")]
+ r["preview"]="## Actual preview heading\nHuman description"
+ rev=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
+ r["tests"]=[dict(id="check1",revision=rev,environment="fixture",command="go-test",scope="suite",start=1,end=2,state="failed",exit="1",intent="normal",evidence="actual")]
+passed=dict(r,outcome="passed",blockers=None,return_kind=None,evidence="Independently tested actual behavior",regression=[dict(kind="not_applicable",path="",reason="fixture")])
+bad=dict(r,blockers="invalid")
+final="ordinary text after a tool result"
+if case=="tool_repair":
+ for i in range(3):assert submit(bad)["isError"]
+ assert not submit(r).get("isError")
+elif case=="invalid_then_json":
+ if n==1:
+  assert submit(bad)["isError"]
+  final=json.dumps(r)
+ else: assert not submit(r).get("isError")
+elif case=="exhaust":
+ for i in range(4):assert submit(bad)["isError"]
+ # host must be stopped after the fourth malformed submission, not loop forever
+ time.sleep(60)
+ sys.exit(3)
+elif case=="mixed_budget":
+ for i in range(2):assert submit(bad)["isError"]
+ if n>1:time.sleep(60)
+ final=json.dumps(r)
+elif case=="failed_cannot_pass":
+ if n==1:
+  assert submit(bad)["isError"]
+  assert submit(passed)["isError"]
+ final=json.dumps(passed)
+elif case=="process_fault":
+ assert submit(bad)["isError"]
+ sys.exit(3)
+elif case=="provider_after_tool":
+ assert submit(bad)["isError"]
+ print(json.dumps(dict(type="result",session_id="` + continueThread + `",result="rate_limit_exceeded",is_error=True)))
+ sys.exit(0)
+elif case in ("codex_fallback","claude_dev_tool"):
+ if host=="codex":
+  schema_file=argv[argv.index("--output-schema")+1]
+  assert json.load(open(schema_file))["properties"]["version"]["enum"]==[2]
+ pathlib.Path("fixture.txt").write_text("implemented")
+ scope=dict(kind="full",unverified=None,follow_up_of=None,regression_of=None,verifies=None)
+ dev=dict(r,outcome="ready",blockers=None,return_kind=None,evidence="Verified fixture",task_items=[dict(text="Implemented",done=True)],delivery_scope=scope,replies=[dict(id="R1-01",text="Applied fix and verified fresh assertion 42")],decision_replies=[dict(id=int(os.environ["SLATE_TEST_DECISION"]),text="Actual original evidence retained")])
+ if case=="claude_dev_tool":
+  shutil.copy(p/"proof.png",pathlib.Path((p/"staging").read_text())/"proof.png")
+  dev["screenshots"]=[dict(filename="proof.png",caption="Observed runtime proof")]
+  dev["preview"]="## Actual preview heading\nObserved UI"
+  assert not submit(dev).get("isError")
+ else:final=json.dumps(dev)
+elif case=="pi_tool": assert not submit(r).get("isError")
+if host=="claude":print(json.dumps(dict(type="result",session_id="` + continueThread + `",result=final,is_error=False)))
+elif host=="codex":
+ print(json.dumps(dict(type="thread.started",thread_id="` + continueThread + `")))
+ pathlib.Path(argv[argv.index("--output-last-message")+1]).write_text(final)
+else:print(final)
+`
+			if err := os.WriteFile(filepath.Join(fixture, tc.host), []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			run := dispatchRun{core: core, sessions: t.TempDir(), host: localDispatchHost, structuredReceipts: true, prepareHost: func(context.Context, dispatchProfile, string, string, bool, dispatchSession) (dispatchReply, error) {
+				return dispatchReply{}, nil
+			}}
+			job := dispatchJob{id: card.ID, boardID: board.ID, review: tc.review, engineer: engineer, profile: testDispatchProfile(tc.host), flow: flow, project: board.ProjectPath}
+			var block *dispatchBlock
+			err := run.handle(t.Context(), job, &block)
+			got, e := core.GetCardDetail(t.Context(), card.ID)
+			if e != nil {
+				t.Fatal(e)
+			}
+			calls, callErr := os.ReadFile(filepath.Join(fixture, "calls"))
+			if callErr != nil {
+				t.Fatalf("native child never completed initialization: %v host err=%v note=%q", callErr, err, lastDesktopComment(got))
+			}
+			if string(calls) != string(rune('0'+tc.calls)) || got.ClaimActive {
+				t.Fatalf("calls=%s want=%d active=%v err=%v", calls, tc.calls, got.ClaimActive, err)
+			}
+			body := lastDesktopComment(got)
+			if tc.accepted {
+				want := flow.review
+				if tc.review {
+					want = flow.dev
+				}
+				if err != nil || got.ColumnID != want || !strings.Contains(body, "Observed result") {
+					t.Fatalf("valid receipt not committed: err=%v col=%d body=%s", err, got.ColumnID, body)
+				}
+				if tc.review && !strings.Contains(body, "- [ ] R1-01 阻塞 Observed distinct actual defect") {
+					t.Fatalf("typed blocker not rendered: %s", body)
+				}
+				if tc.review {
+					refs := regexp.MustCompile(`/api/v1/attachments/([0-9a-f]{32})`).FindAllStringSubmatch(body, -1)
+					if len(refs) != 1 {
+						t.Fatalf("typed screenshot not persisted: %s", body)
+					}
+					item, data, err := core.GetAttachment(t.Context(), refs[0][1])
+					if err != nil || item.BoardID != board.ID || !bytes.Equal(data, syntheticReviewPNG(t)) {
+						t.Fatalf("typed screenshot invalid: %v", err)
+					}
+					report, err := core.CardTestRuns(t.Context(), card.ID)
+					if err != nil || len(report.Runs) != 1 || report.Runs[0].State != "failed" {
+						t.Fatalf("typed test receipt missing: %+v %v", report, err)
+					}
+				} else {
+					if tc.name == "claude_dev_tool" {
+						if !strings.Contains(body, "运行截图") || !strings.Contains(body, "## Actual preview heading") {
+							t.Fatalf("typed required UI evidence not rendered: %s", body)
+						}
+						found := false
+						for _, c := range got.Comments {
+							if strings.Contains(c.Ext, `"runtime_shots"`) {
+								found = true
+							}
+						}
+						if !found {
+							t.Fatal("typed screenshot was not accepted as real runtime evidence")
+						}
+					}
+					pending, err := kanban.PendingReworkIDs(got.Comments)
+					if err != nil || len(pending) != 0 || len(kanban.DecisionHistory(got.Comments)) != 0 || !strings.Contains(body, "- [x] R1-01 Applied fix") {
+						t.Fatalf("typed reply/decision not committed: pending=%v err=%v body=%s", pending, err, body)
+					}
+				}
+
+			} else {
+				if err == nil || got.ColumnID != flow.review || body == "" || got.Done {
+					t.Fatalf("invalid result was accepted or silent: err=%v col=%d body=%q", err, got.ColumnID, body)
+				}
+				if tc.name == "process_fault" && !errors.Is(err, errHostExit) {
+					t.Fatalf("real process failure misclassified: %v", err)
+				}
+				if tc.name == "provider_after_tool" && !errors.Is(err, errProviderBackoff) {
+					t.Fatalf("real provider failure misclassified: %v", err)
+				}
+				if tc.name != "process_fault" && tc.name != "provider_after_tool" && !strings.Contains(body, "3/3") {
+					t.Fatalf("correction exhaustion not visible: %s", body)
+				}
+			}
+		})
+	}
+}
+
+// Assert the JSON Schema and Go fields actually stay in sync.
+func TestStructuredReceiptSchemaShape(t *testing.T) {
+	var schema map[string]any
+	if err := json.Unmarshal(structuredReceiptSchema(true), &schema); err != nil {
+		t.Fatal(err)
+	}
+	if len(schema["required"].([]any)) != 17 {
+		t.Fatalf("wrong v2 schema: %v", schema["required"])
+	}
+}

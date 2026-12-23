@@ -9,6 +9,14 @@ import (
 // Resolve the new typed object directly. Only legacy replies use the old
 // trailing Markdown JSON marker; reject ambiguous dual inputs.
 func resolveHostScope(reply dispatchReply) (string, *kanban.DeliveryScope, error) {
+	if reply.structured != nil {
+		if reply.DeliveryScope != nil {
+			if err := kanban.ValidateDeliveryScopeCoverage(reply.DeliveryScope); err != nil {
+				return "", nil, err
+			}
+		}
+		return reply.Summary, reply.DeliveryScope, nil
+	}
 	summary, legacy, err := kanban.SplitDeliveryScope(reply.Summary)
 	if err != nil {
 		return "", nil, err
