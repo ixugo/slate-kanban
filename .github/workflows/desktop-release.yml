@@ -13,30 +13,27 @@ on:
         description: 使用 Intel Mac 交叉构建两种架构的 DMG（Apple Silicon 节点繁忙时）
         type: boolean
         default: false
-      skip_verify:
-        description: 仅限 v0.4.1 补发，跳过已失败的测试门禁（仍执行构建和校验）
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: read
+  actions: read
+
+# A manual repair and the published event must not upload the same packages together.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
 
 env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
   verify:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.tag == 'v0.4.1' && inputs.skip_verify) }}
-    uses: ./.github/workflows/verify.yml
-    permissions:
-      contents: read
+    uses: ./.github/workflows/verified-source.yml
     with:
-      ref: ${{ github.event.release.tag_name || inputs.tag }}
+      tag: ${{ github.event.release.tag_name || inputs.tag }}
 
   packages:
     needs: verify
-    if: ${{ !cancelled() && (needs.verify.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.tag == 'v0.4.1' && inputs.skip_verify && needs.verify.result == 'skipped')) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     strategy:
@@ -61,9 +58,17 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
 
+      - name: Restore verified frontend
+        if: needs.verify.outputs.web == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.verify.outputs.run_id }}
+          name: web-${{ needs.verify.outputs.sha }}
+          path: internal/web/spa/dist/
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -73,6 +78,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache-dependency-path: go.sum
 
       - name: 安装 UPX
         if: runner.os == 'Linux'
@@ -89,7 +95,13 @@ jobs:
         env:
           SLATE_DESKTOP_HOST: wails
           TARGET: ${{ matrix.target }}
-        run: make "desktop/asset/$TARGET" TAG="$TAG"
+        run: |
+          args=()
+          if [[ "${{ needs.verify.outputs.web }}" == true ]]; then
+            test -s internal/web/spa/dist/index.html
+            args=(-o web/build)
+          fi
+          make "${args[@]}" "desktop/asset/$TARGET" TAG="$TAG"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -100,7 +112,7 @@ jobs:
           overwrite: true
 
   publish:
-    needs: packages
+    needs: [verify, packages]
     if: ${{ !cancelled() && needs.packages.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -127,5 +139,6 @@ jobs:
             "${prefix}_linux_amd64.tar.gz"
             "${prefix}_linux_arm64.tar.gz"
           )
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)" = "${{ needs.verify.outputs.sha }}"
           sha256sum "${packages[@]}" > desktop-checksums.txt
           gh release upload "$TAG" "${packages[@]}" desktop-checksums.txt --clobber --repo "$GITHUB_REPOSITORY"

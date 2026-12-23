@@ -8,41 +8,34 @@ on:
     types: [published]
   workflow_dispatch:
     inputs:
-      intel_verifier:
-        description: Run the same macOS desktop tests on Intel when ARM runners are unavailable
-        type: boolean
-        default: false
       tag:
         description: 要补充程序包的 release tag，例如 v1.2.3
         required: true
         type: string
-      skip_verify:
-        description: 仅限 v0.4.1 补发，跳过已失败的测试门禁（仍执行构建和校验）
-        required: false
-        type: boolean
-        default: false
 
-# 只需要往 release 里上传文件的权限
 permissions:
-  contents: write
+  contents: read
+  actions: read
+
+# A manual repair and the published event must not upload the same packages together.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
 
 env:
-  # release 触发时取 release 的 tag；手动运行时取填写的 tag
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
   verify:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.tag == 'v0.4.1' && inputs.skip_verify) }}
-    uses: ./.github/workflows/verify.yml
-    permissions:
-      contents: read
+    uses: ./.github/workflows/verified-source.yml
     with:
-      intel_verifier: ${{ inputs.intel_verifier || false }}
-      ref: ${{ github.event.release.tag_name || inputs.tag }}
+      tag: ${{ github.event.release.tag_name || inputs.tag }}
 
   assets:
     needs: verify
-    if: ${{ !cancelled() && (needs.verify.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.tag == 'v0.4.1' && inputs.skip_verify && needs.verify.result == 'skipped')) }}
+    permissions:
+      actions: read
+      contents: write
     runs-on: ubuntu-latest
     # 整个任务最多 10 分钟，超时 GitHub 会自动取消，避免卡死后一直占用 runner
     timeout-minutes: 10
@@ -52,13 +45,23 @@ jobs:
         uses: actions/checkout@v5
         with:
           path: tool
+          persist-credentials: false
 
       - name: 检出要打包的源码
         uses: actions/checkout@v5
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
           path: src
 
+      - name: Restore verified frontend
+        if: needs.verify.outputs.web == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.verify.outputs.run_id }}
+          name: web-${{ needs.verify.outputs.sha }}
+          path: src/internal/web/spa/dist/
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -85,11 +88,19 @@ jobs:
       # 在 src 目录执行，借 tool 里的 Makefile；哈希和 ldflags 由 make 从 src 的 git 树读取
       - name: 用 Makefile 构建四个平台的包
         working-directory: src
-        run: make -f ../tool/Makefile release/assets TAG="${TAG}"
+        run: |
+          args=()
+          if [[ "${{ needs.verify.outputs.web }}" == true ]]; then
+            test -s internal/web/spa/dist/index.html
+            args=(-o web/build)
+          fi
+          make "${args[@]}" -f ../tool/Makefile release/assets TAG="${TAG}"
 
       # --clobber：重跑时覆盖同名文件
       - name: 上传到 release
         working-directory: src
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${TAG}" dist/* --clobber
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)" = "${{ needs.verify.outputs.sha }}"
+          gh release upload "${TAG}" dist/* --clobber

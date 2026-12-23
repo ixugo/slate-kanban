@@ -1,0 +1,38 @@
+name: verified-source
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    outputs:
+      sha:
+        value: ${{ jobs.gate.outputs.sha }}
+      run_id:
+        value: ${{ jobs.gate.outputs.run_id }}
+      web:
+        value: ${{ jobs.gate.outputs.web }}
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    outputs:
+      sha: ${{ steps.check.outputs.sha }}
+      run_id: ${{ steps.check.outputs.run_id }}
+      web: ${{ steps.check.outputs.web }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/ci
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: python3 .github/ci/verified_source.py

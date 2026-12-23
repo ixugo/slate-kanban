@@ -1,31 +1,43 @@
 name: verification
+run-name: verify ${{ inputs.sha || github.sha }}
 
 on:
   push:
+    branches: [main]
   pull_request:
-  workflow_call:
+  workflow_dispatch:
     inputs:
+      sha:
+        description: Full source commit SHA for manual verification (defaults to the selected revision)
+        type: string
       intel_verifier:
-        description: Run the same macOS desktop tests on Intel when ARM runners are unavailable
+        description: Run the same macOS tests on Intel when ARM runners are unavailable
         type: boolean
         default: false
-      ref:
-        description: Exact revision to verify before packaging
-        type: string
-        required: true
+
+# Only the producer holds this lock. Release consumers never dispatch or lock it.
+concurrency:
+  group: verify-${{ github.event_name == 'pull_request' && 'pr' || 'trusted' }}-${{ inputs.sha || github.sha }}
+  cancel-in-progress: false
+
+env:
+  SOURCE_SHA: ${{ inputs.sha || github.sha }}
 
 permissions:
   contents: read
 
 jobs:
   browser-and-backend:
+    name: browser-and-backend ${{ inputs.sha || github.sha }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
+      - name: Require the exact source commit
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -34,6 +46,10 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Release gate tests
+        if: hashFiles('.github/ci/test_verified_source.py') != ''
+        run: python3 -m unittest discover -s .github/ci
       - name: Frontend verification
         working-directory: web
         run: |
@@ -56,6 +72,15 @@ jobs:
           tags=slate_desktop,embed_web,nomsgpack,purego,production
           go test -tags "$tags" ./desktop -run '^TestDesktopBenchmarkOptInAndLocalOrigin$' -count=1
           go build -tags "$tags" -o "$RUNNER_TEMP/slate-desktop" ./cmd/desktop
+      - name: Save the frontend used by the embedded browser tests
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-${{ env.SOURCE_SHA }}
+          path: internal/web/spa/dist/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -64,15 +89,19 @@ jobs:
           if-no-files-found: ignore
 
   macos-desktop:
+    name: macos-desktop ${{ inputs.sha || github.sha }}
     runs-on: ${{ inputs.intel_verifier && 'macos-15-intel' || 'macos-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
+      - name: Require the exact source commit
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache-dependency-path: go.sum
       - name: Desktop service, host subprocess, dispatch and shutdown tests
         run: go test -race -count=1 ./desktop
