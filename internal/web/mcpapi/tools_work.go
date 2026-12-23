@@ -131,7 +131,7 @@ type updateCardAdminIn struct {
 
 // moveCardIn 是 move_card 的入参。
 type moveCardIn struct {
-	FailedReview *kanban.FailedReview `json:"failed_review,omitempty" jsonschema:"审查失败时将评论、累计每3轮压缩和退回原子提交，不再另发失败评论"`
+	FailedReview *kanban.FailedReview `json:"failed_review,omitempty" jsonschema:"审查失败时将评论、可合并的失败评论含本轮及上次摘要满3条时滚动压缩和退回原子提交，不再另发失败评论"`
 	ReturnReason string               `json:"return_reason,omitempty" jsonschema:"审查退回原因 defect、correction、merge、waiting 或 other"`
 	contextCursor
 	Compact  bool   `json:"compact,omitempty"`
@@ -213,7 +213,7 @@ func (a API) registerSharedWork(s *mcp.Server) {
 	}, a.commentCard)
 	register(s, spec{
 		name: "move_card", kind: kindWrite,
-		desc: "移动或重排任务。默认换列释放，连续研发可保留同一有效领取。技术退回用 failed_review 一并提交，按审查 Skill 每三轮压缩。",
+		desc: "移动或重排任务。默认换列释放，连续研发可保留同一有效领取。技术退回用 failed_review 一并提交，含上次摘要和本轮的可合并失败评论满3条即合并。",
 	}, a.moveCard)
 }
 

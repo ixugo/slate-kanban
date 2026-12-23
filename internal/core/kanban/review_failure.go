@@ -14,7 +14,7 @@ import (
 // comments with no outcome (including old desktop review markers) are ambiguous.
 type FailedReview struct {
 	Summary       string `json:"summary" jsonschema:"本轮失败证据和全部未解决的 - [ ] Rn-01 阻塞 问题"`
-	History       string `json:"history,omitempty" jsonschema:"每第3轮，按旧失败评论 ID 升序每条一行 - [x] ID 已复验摘要 或 - [ ] ID 仍未解决摘要"`
+	History       string `json:"history,omitempty" jsonschema:"可安全合并的旧失败评论至少两条时（上次摘要算一条），按这些评论 ID 升序每条一行 - [x] ID 已复验摘要 或 - [ ] ID 仍未解决摘要"`
 	DesktopMarker string `json:"-"`
 }
 
@@ -23,8 +23,8 @@ type failureMeta struct {
 	Desktop string `json:"desktop_marker,omitempty"`
 }
 
-// ReviewBatch returns only the tagged failures of this card. The previous
-// digest participates as history but does not count as a new failure.
+// ReviewBatch numbers failures independently of compression. A previous
+// digest counts as one eligible row. Protected evidence never fills a slot.
 func ReviewBatch(rows []*Comment) (int, []*Comment) {
 	round := 0
 	var history []*Comment
@@ -41,13 +41,14 @@ func ReviewBatch(rows []*Comment) (int, []*Comment) {
 		round = max(round, meta.Round)
 		history = append(history, row)
 	}
-	if (round+1)%3 != 0 {
-		return round + 1, nil
-	}
 	// Keep referenced evidence, long-test records and approvals intact.
 	history = slices.DeleteFunc(history, func(row *Comment) bool {
 		return protected[row.ID] || strings.Contains(row.Ext, `"test_runs"`) || strings.Contains(row.Ext, `"runtime_shots"`)
 	})
+	// Include the incoming failure. Retry immediately after a missed digest.
+	if len(history)+1 < 3 {
+		return round + 1, nil
+	}
 	slices.SortFunc(history, func(a, b *Comment) int { return cmp.Compare(a.ID, b.ID) })
 	return round + 1, history
 }
