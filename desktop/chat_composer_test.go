@@ -159,6 +159,47 @@ func TestChatTaskBatch(t *testing.T) {
 	}
 }
 
+// TestChatTaskMermaidOptionalAndPreserved 验证实际内嵌提示与 Mermaid 描述建卡协议。
+func TestChatTaskMermaidOptionalAndPreserved(t *testing.T) {
+	ctx := t.Context()
+	core, _, board, flow := newDispatchTestBoard(t)
+	prompt, nonce := chatTaskContext(board.ID, board.Name, board.ProjectPath)
+	for _, rule := range []string{"Mermaid 流程图", "简单任务不必画图", "流程图不能替代文字方案和可执行的验收项"} {
+		if !strings.Contains(prompt, rule) {
+			t.Errorf("建卡提示缺少 %q", rule)
+		}
+	}
+	diagram := "```mermaid\nflowchart TD\n  A[提交] --> B{校验}\n  B -->|通过| C[保存]\n  B -->|失败| D[回退]\n```"
+	complex := chatTaskRequest{Turn: nonce, Title: "Save workflow", Description: "实施方案：检查输入后保存，失败时回退。\n\n" + diagram,
+		Acceptance: []string{"初始状态为空，提交非法输入，预期不写入"}, Risk: "low"}
+	simple := chatTaskRequest{Turn: nonce, Title: "Fix title", Description: "修改标题文案", Acceptance: []string{"打开页面，显示正确标题"}, Risk: "low"}
+	raw, err := json.Marshal([]chatTaskRequest{complex, simple})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prose := "流程规划如下：\n" + diagram
+	visible, payload := splitChatTaskReply(prose + chatTaskFence + string(raw) + "\n```")
+	if visible != prose || payload != string(raw) {
+		t.Fatalf("Mermaid 或建卡协议被截断：%q", visible)
+	}
+	tasks, err := applyChatTasks(ctx, core, core.CreateCard, chatSnapshot(t, core, board.ID), "codex/s", nonce, payload)
+	if err != nil || len(tasks) != 2 {
+		t.Fatal(tasks, err)
+	}
+	for i, task := range tasks {
+		card, err := core.GetCardDetail(ctx, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := []chatTaskRequest{complex, simple}[i]
+		if card.ColumnID != flow.todo || !strings.Contains(card.Description, request.Description) ||
+			!strings.Contains(card.Description, "- [ ] "+request.Acceptance[0]) ||
+			strings.Contains(card.Description, "```mermaid") != (i == 0) {
+			t.Fatalf("建卡结果错误：%+v", card)
+		}
+	}
+}
+
 func TestChatSkillsNestedCatalog(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, ".agents", "skills", "team", "plugins", "design", "skills", "review")
