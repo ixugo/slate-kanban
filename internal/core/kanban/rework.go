@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // 限制一次提交的条目数和单条长度，避免挤占评论正文和扩展字段。
@@ -27,8 +28,33 @@ type ReworkItem struct {
 var (
 	reworkID       = regexp.MustCompile(`^R[1-9][0-9]{0,7}-[0-9]{2,8}$`)
 	suspectBlocker = regexp.MustCompile(`(?m)^[ \t]*[-*+] \[ \][ \t]+(R[0-9][^ \t\r\n]*)[ \t]*阻塞([^\r\n]*)`)
-	replyLine      = regexp.MustCompile(`(?m)^[ \t]*[-*+] \[[xX]\][ \t]+(R[1-9][0-9]*-[0-9]{2,})([ \t]+|[:：][ \t]*|[（(])([^\r\n]+)`)
+	replyLine      = regexp.MustCompile(`(?m)^[ \t]*[-*+] \[[xX]\][ \t]+(R[1-9][0-9]*-[0-9]{2,})([ \t]+|[:：][ \t]*|[（(])([^\r\n]*)`)
 )
+
+// Strip only syntactically recognized leading comment citations, never an
+// arbitrary parenthesized assertion. Delimiter choice is presentation, not
+// fresh evidence.
+var leadingReplyReference = regexp.MustCompile(`(?i)^(?:\([ \t]*(?:评论[ \t]*ID|comment[ \t]+ID)[ \t]+[0-9]+[ \t]*\)|（[ \t]*(?:评论[ \t]*ID|comment[ \t]+ID)[ \t]+[0-9]+[ \t]*）)`)
+
+func canonicalReplyEvidence(text string) string {
+	text = strings.TrimLeftFunc(text, func(r rune) bool {
+		return unicode.IsSpace(r) || r == ':' || r == '：'
+	})
+	for {
+		match := leadingReplyReference.FindStringIndex(text)
+		if match == nil {
+			break
+		}
+		text = strings.TrimLeftFunc(text[match[1]:], func(r rune) bool {
+			return unicode.IsSpace(r) || r == ':' || r == '：'
+		})
+	}
+	text = strings.Join(strings.Fields(text), " ")
+	if !strings.ContainsFunc(text, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) {
+		return ""
+	}
+	return text
+}
 
 // localizedReplyText keeps an attached comment reference as part of the
 // evidence, while treating ordinary whitespace and colons as delimiters.
@@ -65,13 +91,25 @@ func readRework(comments []*Comment) (map[string]bool, map[string]bool, error) {
 		switch meta.State {
 		case "accepted":
 			clear(pending)
-			if meta.Items == nil {
-				for _, reply := range replyLine.FindAllStringSubmatch(reworkText(c.Body), -1) {
-					used[evidenceKey(localizedReplyText(reply))] = true
-				}
-			}
 			for _, hash := range meta.Items {
 				used[hash] = true
+			}
+			// Historical hashes used the exact old delimiters/citations. Retain
+			// those hashes and reconstruct canonical evidence only for actual
+			// accepted lines bound to the stored ID and evidence hash.
+			for _, reply := range replyLine.FindAllStringSubmatch(reworkText(c.Body), -1) {
+				raw := localizedReplyText(reply)
+				canonical := canonicalReplyEvidence(raw)
+				if meta.Items != nil {
+					stored, ok := meta.Items[reply[1]]
+					if !ok || (stored != evidenceKey(raw) && stored != evidenceKey(canonical)) {
+						continue
+					}
+				}
+				used[evidenceKey(raw)] = true
+				if canonical != "" {
+					used[evidenceKey(canonical)] = true
+				}
 			}
 		case "blocked":
 			if meta.Items == nil {
@@ -117,8 +155,9 @@ func checkRework(comments []*Comment, summary, ext string, replies []ReworkItem)
 	}
 	items := map[string]string{}
 	for _, r := range replies {
-		hash := evidenceKey(r.Text)
-		if !pending[r.ID] || strings.TrimSpace(r.Text) == "" || strings.TrimSpace(r.Text) == "处理结果和新证据" || used[hash] {
+		evidence := canonicalReplyEvidence(r.Text)
+		hash := evidenceKey(evidence)
+		if !pending[r.ID] || evidence == "" || evidence == "处理结果和新证据" || used[hash] || used[evidenceKey(r.Text)] {
 			return "", "", invalidf("请核对返工编号和新证据，回应无效或重复：%s", r.ID)
 		}
 		delete(pending, r.ID)

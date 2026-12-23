@@ -49,3 +49,65 @@ func TestReworkReplyLocalizedSeparators(t *testing.T) {
 		}
 	}
 }
+
+func TestReworkCanonicalEvidenceSeparatorsAndReferences(t *testing.T) {
+	comments := []*Comment{{AuthorKind: string(ActorAgent), Ext: `{"rework_state":"blocked","rework_items":{"R1-01":""}}`}}
+	for _, body := range []string{
+		"- [x] R1-01（评论 ID 42）",
+		"- [x] R1-01(comment ID 42):",
+		"- [x] R1-01（）",
+		"- [x] R1-01 ：",
+		"- [x] R1-01 : ",
+		"- [x] R1-01：...",
+	} {
+		if _, _, err := checkRework(comments, body, "", nil); err == nil {
+			t.Errorf("reference-only or empty reply accepted: %q", body)
+		}
+	}
+	for _, text := range []string{"（评论 ID 42）", "(comment ID 42):", "（）", "：", "..."} {
+		if _, _, err := checkRework(comments, "summary", "", []ReworkItem{{"R1-01", text}}); err == nil {
+			t.Errorf("invalid typed evidence accepted: %q", text)
+		}
+	}
+	oldBody := "- [x] R1-01（评论 ID 42）：Boundary   verified"
+	// Simulate an already stored accepted reply from the previous implementation.
+	oldExt, err := markRework("", "accepted", map[string]string{"R1-01": evidenceKey("（评论 ID 42）：Boundary   verified")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := append(comments, &Comment{AuthorKind: string(ActorAgent), Body: oldBody, Ext: oldExt}, &Comment{AuthorKind: string(ActorAgent), Ext: `{"rework_state":"blocked","rework_items":{"R2-01":""}}`})
+	for _, body := range []string{
+		"- [x] R2-01 ：Boundary verified",
+		"- [x] R2-01 : Boundary verified",
+		"- [x] R2-01:Boundary verified",
+		"- [x] R2-01 (comment ID 99) : Boundary verified",
+	} {
+		if _, _, err := checkRework(history, body, "", nil); err == nil {
+			t.Errorf("old evidence reused: %q", body)
+		}
+	}
+	if _, _, err := checkRework(history, "summary", "", []ReworkItem{{"R2-01", "(comment ID 99): Boundary verified"}}); err == nil {
+		t.Fatal("typed old evidence reused")
+	}
+	body := "- [x] R2-01（评论 ID 99）：Newly verified boundary"
+	visible, _, err := checkRework(history, body, "", nil)
+	if err != nil || visible != body {
+		t.Fatalf("fresh evidence or original body lost: %q %v", visible, err)
+	}
+}
+
+func TestReworkCanonicalHistoryDoesNotTrustUnacceptedLines(t *testing.T) {
+	oldExt, err := markRework("", "accepted", map[string]string{"R1-01": evidenceKey("Actual evidence")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	comments := []*Comment{
+		{AuthorKind: string(ActorAgent), Body: "- [x] R1-01 Actual evidence\n- [x] R1-02 Unaccepted example\n```\n- [x] R1-01 fenced example\n```", Ext: oldExt},
+		{AuthorKind: string(ActorAgent), Ext: `{"rework_state":"blocked","rework_items":{"R2-01":""}}`},
+	}
+	for _, evidence := range []string{"Unaccepted example", "fenced example"} {
+		if _, _, err := checkRework(comments, "summary", "", []ReworkItem{{"R2-01", evidence}}); err != nil {
+			t.Fatalf("unaccepted body line must not poison canonical evidence: %v", err)
+		}
+	}
+}

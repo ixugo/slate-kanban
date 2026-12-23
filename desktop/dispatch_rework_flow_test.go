@@ -226,3 +226,105 @@ func TestDesktopDispatchExternalFeedbackBeforeCompletion(t *testing.T) {
 	close(deliver)
 	waitDispatchSignal(t, restarted, "external feedback lost before completion")
 }
+
+func TestDeliveredTaskItemsPreserveManualChecklistAcrossRework(t *testing.T) {
+	original := "User description\n\n## 任务项\n\n- [x] Manual checklist"
+	first := withDeliveredTaskItems(original, "任务项", "- [x] Generated first")
+	if !strings.HasPrefix(first, original) || !strings.Contains(first, "Generated first") {
+		t.Fatalf("manual checklist was lost: %q", first)
+	}
+	second := withDeliveredTaskItems(first, "Task items", "- [x] Generated second")
+	if !strings.HasPrefix(second, original) || strings.Contains(second, "Generated first") || strings.Count(second, "Generated second") != 1 {
+		t.Fatalf("generated section stacked or language switch lost manual data: %q", second)
+	}
+}
+
+// Inject the external feedback inside either the worker's failure note or the
+// atomic handoff call, after the last ordinary card read.
+type dispatchFeedbackRaceCore struct {
+	dispatchCore
+	cardID   int64
+	at       string
+	injected atomic.Bool
+}
+
+const fixtureFeedback = "Coordinator clarification: use existing input length."
+
+func (c *dispatchFeedbackRaceCore) feedback(ctx context.Context, id int64) error {
+	if id != c.cardID || c.injected.Swap(true) {
+		return nil
+	}
+	_, err := c.dispatchCore.AddComment(ctx, kanban.Actor{Kind: kanban.ActorAgent, Name: "coordinator"}, id, fixtureFeedback)
+	return err
+}
+func (c *dispatchFeedbackRaceCore) AddComment(ctx context.Context, actor kanban.Actor, id int64, body string) (*kanban.CommentWriteResult, error) {
+	if c.at == "failure-note" && strings.Contains(body, "fixture blocker") {
+		if err := c.feedback(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	return c.dispatchCore.AddComment(ctx, actor, id, body)
+}
+func (c *dispatchFeedbackRaceCore) FinishCardWithExt(ctx context.Context, actor kanban.Actor, id int64, input kanban.FinishCardInput, ext string) (*kanban.CardDetail, error) {
+	if c.at == "handoff" && input.Description != nil {
+		if err := c.feedback(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	return c.dispatchCore.FinishCardWithExt(ctx, actor, id, input, ext)
+}
+
+func TestDesktopDispatchExternalFeedbackDuringFormalExecution(t *testing.T) {
+	for _, when := range []string{"host-blocked", "failure-note", "handoff"} {
+		t.Run(when, func(t *testing.T) {
+			ctx := t.Context()
+			core, human, board, flow := newDispatchTestBoard(t)
+			card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "External feedback race", ColumnID: flow.dev})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wrapped := &dispatchFeedbackRaceCore{dispatchCore: core, cardID: card.ID, at: when}
+			var attempts atomic.Int32
+			startDispatchFixture(t, wrapped, board, func(ctx context.Context, _ dispatchProfile, dir, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+				if readOnly {
+					return dispatchReply{Outcome: "keywords", Summary: "[]"}, nil
+				}
+				if attempts.Add(1) == 1 {
+					if err := os.WriteFile(filepath.Join(dir, "first.txt"), []byte("first"), 0600); err != nil {
+						return dispatchReply{}, err
+					}
+					if when == "host-blocked" {
+						if err := wrapped.feedback(ctx, card.ID); err != nil {
+							return dispatchReply{}, err
+						}
+					}
+					if when != "handoff" {
+						return dispatchReply{Outcome: "blocked", Summary: "fixture blocker"}, nil
+					}
+					return dispatchReply{Outcome: outcomeReady, Summary: "First ready", Items: "- [x] First"}, nil
+				}
+				if !strings.Contains(prompt, fixtureFeedback) {
+					return dispatchReply{}, errors.New("second prompt missed feedback")
+				}
+				if data, err := os.ReadFile(filepath.Join(dir, "first.txt")); err != nil || string(data) != "first" {
+					return dispatchReply{}, errors.New("first work not preserved")
+				}
+				if err := os.WriteFile(filepath.Join(dir, "second.txt"), []byte("second"), 0600); err != nil {
+					return dispatchReply{}, err
+				}
+				return dispatchReply{Outcome: outcomeReady, Summary: "Implemented coordinator clarification", Items: "- [x] Complete"}, nil
+			})
+			waitDesktopCheck(t, func() bool {
+				got, err := core.GetCardDetail(ctx, card.ID)
+				return err == nil && got.ColumnID == flow.review && !got.ClaimActive
+			})
+			got, err := core.GetCardDetail(ctx, card.ID)
+			if err != nil || attempts.Load() != 2 || !wrapped.injected.Load() {
+				t.Fatalf("unexpected dispatch count/feedback: %d %v %v", attempts.Load(), wrapped.injected.Load(), err)
+			}
+			if files, err := gitOutput(ctx, board.ProjectPath, "ls-tree", "-r", "--name-only", got.Branch); err != nil || files != "first.txt\nsecond.txt" {
+				t.Fatalf("both rounds must be preserved: %q %v", files, err)
+			}
+		})
+	}
+}

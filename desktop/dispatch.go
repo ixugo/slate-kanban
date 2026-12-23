@@ -480,7 +480,7 @@ func (d *dispatchRun) stampFailureBaseline(eventSeq int64, baseline **dispatchBl
 
 // bindFailureBaseline 把留言事务的事件序号与租约释放事务的版本拼成屏蔽基准。
 // 详情暂时读不到时保留已有字段，留给 fillDispatchBlocks 用下一次快照补齐。
-func (d *dispatchRun) bindFailureBaseline(ctx context.Context, job dispatchJob, baseline *dispatchBlock, snap kanban.ReleaseCardSnapshot) *dispatchBlock {
+func (d *dispatchRun) bindFailureBaseline(ctx context.Context, job dispatchJob, baseline *dispatchBlock, snap kanban.ReleaseCardSnapshot, formalInput *kanban.CardDetail, formalSeq int64) *dispatchBlock {
 	block := baseline
 	if block == nil {
 		block = new(dispatchBlock)
@@ -497,7 +497,16 @@ func (d *dispatchRun) bindFailureBaseline(ctx context.Context, job dispatchJob, 
 	}
 	card, err := d.core.GetCardDetail(ctx, job.id)
 	if err != nil {
+		// The failure note may have committed after actionable feedback.
+		// Keep the earlier formal-input cursor on a transient read failure
+		// so the observer can replay an unseen external event.
+		if formalInput != nil && formalSeq > 0 {
+			block.seq = min(cmp.Or(block.seq, formalSeq), formalSeq)
+		}
 		return block
+	}
+	if formalInput != nil && !sameDispatchFeedback(formalInput.Comments, card.Comments, job.actor().Name) {
+		return nil
 	}
 	if !job.matches(card) {
 		return nil

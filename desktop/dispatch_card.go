@@ -48,6 +48,8 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	var failureBaseline *dispatchBlock
+	var formalInput *kanban.CardDetail
+	var formalSeq int64
 	var releaseSnap kanban.ReleaseCardSnapshot
 	var releasedByReview bool
 	defer func() {
@@ -56,7 +58,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		}
 		release, stop := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 		defer stop()
-		*completion = d.bindFailureBaseline(release, job, failureBaseline, releaseSnap)
+		*completion = d.bindFailureBaseline(release, job, failureBaseline, releaseSnap, formalInput, formalSeq)
 		d.scheduleHostRetry(*completion, err, job.retries)
 	}()
 	card, err := d.core.GetCardDetail(ctx, job.id)
@@ -165,6 +167,10 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	}
 	defer cleanup()
 	peerNotice := job.peerPaths(ctx, card, before)
+	// Capture the event cursor before the final input read. If failure
+	// recovery cannot re-read comments after the note, a concurrent external
+	// event must still be newer than this conservative baseline.
+	formalSeq, _ = d.core.LatestSeq(ctx, job.boardID)
 	card, err = d.checkDispatchInputs(ctx, job, card)
 	if err != nil {
 		return err
@@ -177,6 +183,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 			handoffBase = tip
 		}
 	}
+	formalInput = card
 	prompt := dispatchPrompt(job, card, related, text.dispatchOutputLanguage) + peerNotice
 	phase := "development"
 	session.requireScope = !job.review
@@ -204,7 +211,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	if err != nil || latest.ColumnID != card.ColumnID {
 		return d.recordDispatchFailure(ctx, job, errDesktopClaimChanged, text, &failureBaseline)
 	}
-	if latest.ColumnInstruction != card.ColumnInstruction || latest.Version != card.Version || !sameHumanComments(card.Comments, latest.Comments) {
+	if latest.ColumnInstruction != card.ColumnInstruction || latest.Version != card.Version || !sameDispatchFeedback(card.Comments, latest.Comments, job.actor().Name) {
 		return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, latest, text)
 	}
 	if final.Outcome == "blocked" && strings.TrimSpace(final.Summary) != "" {
@@ -305,7 +312,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	// 交接校验、任务项更新、总结及移列同一事务，避免校验失败只留下重复任务项。
 	stopRenew()
 	_, err = d.core.FinishCardWithExt(ctx, job.actor(), job.id, kanban.FinishCardInput{
-		HumanDigest: kanban.HumanDigest(latest.Comments), Summary: summary, DeliveryScope: scope,
+		HumanDigest: kanban.HumanDigest(latest.Comments), DispatchFeedbackDigest: kanban.DispatchFeedbackDigest(latest.Comments, job.actor().Name), Summary: summary, DeliveryScope: scope,
 		Description: &desc, ColumnID: job.flow.review, Branch: branch, Version: &latest.Version, Top: true,
 	}, markerExt(completedDevelopment))
 	if err != nil {
@@ -332,7 +339,7 @@ func (d *dispatchRun) scheduleHostRetry(block *dispatchBlock, cause error, used 
 	block.retryAt, block.retries = time.Now().Add(delays[used]), used+1
 }
 
-// changedDuringRun 在正式执行出错后重读任务，判断人是否在执行期间改动了它（版本或人工评论变化，列不变）。
+// changedDuringRun 在正式执行出错后重读任务，判断人或其他 Agent 是否在执行期间提供了新内容。
 // 正常停止（上下文已取消）、读取失败或任务被移列时都按"没有改动"处理，交给失败记录。
 func (d *dispatchRun) changedDuringRun(ctx context.Context, job dispatchJob, card *kanban.CardDetail) (*kanban.CardDetail, bool) {
 	if ctx.Err() != nil {
@@ -342,7 +349,7 @@ func (d *dispatchRun) changedDuringRun(ctx context.Context, job dispatchJob, car
 	if err != nil || latest.ColumnID != card.ColumnID {
 		return nil, false
 	}
-	return latest, latest.Version != card.Version || !sameHumanComments(card.Comments, latest.Comments)
+	return latest, latest.ColumnInstruction != card.ColumnInstruction || latest.Version != card.Version || !sameDispatchFeedback(card.Comments, latest.Comments, job.actor().Name)
 }
 
 // supersedeFormalRun 处理宿主执行期间任务被人改动（评论、描述等）的情况。
@@ -429,7 +436,7 @@ func (d *dispatchRun) checkDispatchInputs(ctx context.Context, job dispatchJob, 
 	if err != nil {
 		return nil, err
 	}
-	if current.ColumnInstruction != expected.ColumnInstruction || current.Version != expected.Version || current.ColumnID != expected.ColumnID || !sameHumanComments(expected.Comments, current.Comments) {
+	if current.ColumnInstruction != expected.ColumnInstruction || current.Version != expected.Version || current.ColumnID != expected.ColumnID || !sameDispatchFeedback(expected.Comments, current.Comments, job.actor().Name) {
 		return nil, errDispatchSuperseded
 	}
 	return current, nil
@@ -453,6 +460,10 @@ func sameContextInput(before, after *kanban.CardDetail) bool {
 		slices.EqualFunc(before.Comments, after.Comments, func(a, b *kanban.Comment) bool {
 			return a.ID == b.ID && a.Body == b.Body
 		})
+}
+
+func sameDispatchFeedback(before, after []*kanban.Comment, worker string) bool {
+	return kanban.DispatchFeedbackDigest(before, worker) == kanban.DispatchFeedbackDigest(after, worker)
 }
 
 func sameHumanComments(before, after []*kanban.Comment) bool {
@@ -562,15 +573,21 @@ func (d *dispatchRun) recordDispatchFailure(ctx context.Context, job dispatchJob
 // Rework updates the trailing generated checklist rather than appending a new
 // section each round. Preserve other sections, including manually written prose.
 func withDeliveredTaskItems(description, heading, items string) string {
-	prefix := "\n\n## " + heading + "\n\n"
-	for {
-		i := strings.LastIndex(description, prefix)
-		if i < 0 || !validTaskItems(description[i+len(prefix):]) {
-			break
+	const start = "\n\n<!-- slate-delivered-task-items:start -->\n"
+	const end = "\n<!-- slate-delivered-task-items:end -->"
+	// Unmarked checklists belong to the user even if their heading happens
+	// to match a former desktop-generated heading. Replace only our own
+	// validated, trailing section across language changes.
+	if i := strings.LastIndex(description, start); i >= 0 && strings.HasSuffix(description, end) {
+		section := description[i+len(start) : len(description)-len(end)]
+		for _, locale := range desktopTexts {
+			if checklist, ok := strings.CutPrefix(section, "## "+locale.dispatchTaskItems+"\n\n"); ok && deliveredTaskItems(checklist) {
+				description = description[:i]
+				break
+			}
 		}
-		description = description[:i]
 	}
-	return description + prefix + items
+	return description + start + "## " + heading + "\n\n" + items + end
 }
 
 // A ready host result is not a successful handoff. Keep the committed work,

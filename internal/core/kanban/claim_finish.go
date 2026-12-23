@@ -78,12 +78,15 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 	if in.Description != nil && (!checkReplies || !developmentToReview(from, to)) {
 		return invalidf("仅研发交审时可同时更新任务项")
 	}
-	if in.HumanDigest != "" || actor.IsAgent() || from.ID != to.ID {
+	if in.HumanDigest != "" || in.DispatchFeedbackDigest != "" || actor.IsAgent() || from.ID != to.ID {
 		comments, err := u.comment.ListByCard(ctx, card.ID)
 		if err != nil {
 			return err
 		}
 		if in.HumanDigest != "" && HumanDigest(comments) != in.HumanDigest {
+			return ErrCardVersionConflict
+		}
+		if in.DispatchFeedbackDigest != "" && DispatchFeedbackDigest(comments, actor.Name) != in.DispatchFeedbackDigest {
 			return ErrCardVersionConflict
 		}
 		if from.ID != to.ID {

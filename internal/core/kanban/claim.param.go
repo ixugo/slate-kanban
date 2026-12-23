@@ -36,6 +36,7 @@ type FinishCardInput struct {
 	NoCode                   bool   `json:"-"`
 	Acceptance               bool   `json:"-"`
 	HumanDigest              string `json:"-"`
+	DispatchFeedbackDigest   string `json:"-"` // Desktop-only formal handoff input fence.
 	Summary                  string `json:"summary"`
 	Branch                   string `json:"branch"`
 	URL                      string `json:"url"`
