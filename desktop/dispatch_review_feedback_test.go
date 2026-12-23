@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -75,5 +76,118 @@ func TestDesktopReviewFeedbackFencesPublicationAndDelivery(t *testing.T) {
 				t.Fatalf("already merged work must be retained and sent to correction: changed=%v err=%v col=%d iteration=%d", head != base, err, got.ColumnID, got.Iteration)
 			}
 		})
+	}
+}
+
+type legacyApprovalReceiptFailure struct {
+	dispatchCore
+	failed atomic.Bool
+}
+
+func (c *legacyApprovalReceiptFailure) AddCommentWithExt(ctx context.Context, actor kanban.Actor, id int64, body, ext string) (*kanban.CommentWriteResult, error) {
+	if strings.Contains(ext, reviewApproved) {
+		if before, _, ok := strings.Cut(ext, `,"dispatch_feedback":`); ok {
+			ext = before + "}"
+		}
+	}
+	return c.dispatchCore.AddCommentWithExt(ctx, actor, id, body, ext)
+}
+func (c *legacyApprovalReceiptFailure) FinishCardWithExt(ctx context.Context, actor kanban.Actor, id int64, in kanban.FinishCardInput, ext string) (*kanban.CardDetail, error) {
+	if len(in.MergedCommits) > 0 && !c.failed.Swap(true) {
+		return nil, context.DeadlineExceeded
+	}
+	return c.dispatchCore.FinishCardWithExt(ctx, actor, id, in, ext)
+}
+
+// Before publication, legacy approval must be re-reviewed; if the Git
+// publication already happened pre-upgrade, the durable receipt still resumes.
+func TestDesktopDispatchRecoversLegacyPublishedReceipt(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := setupMergeTest(t)
+	c, src := newMergeTestCard(t, core, human, board, flow)
+	mergeTestCommit(t, src, "feature.txt", "legacy reviewed")
+	initial := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
+	wrapped := &legacyApprovalReceiptFailure{dispatchCore: core}
+	host, calls := newReviewHost("passed")
+	run := dispatchRun{core: wrapped, host: host, sessions: t.TempDir()}
+	job := dispatchJob{id: c.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
+	if err := run.handle(ctx, job, nil); err == nil {
+		t.Fatal("expected synthetic receipt failure")
+	}
+	published := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
+	before, err := core.GetCardDetail(ctx, c.ID)
+	if err != nil || published == initial || before.Done {
+		t.Fatalf("legacy fixture not published cleanly: %v %v", before, err)
+	}
+	id, _, _, ok := pendingApproval(before)
+	if !ok {
+		t.Fatal("no legacy approval retained")
+	}
+	fields, _ := approvalFields(before, id)
+	if fields.Feedback != "" {
+		t.Fatal("fixture did not remove new field")
+	}
+	resumed := dispatchRun{core: core, host: host, sessions: run.sessions}
+	if err := resumed.handle(ctx, job, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := core.GetCardDetail(ctx, c.ID)
+	finalHead := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
+	t.Logf("legacy publication recovered: done=%v reviewerCalls=%d publishedSame=%v mergedReceipts=%v", got.Done, calls.Load(), finalHead == published, got.MergedCommits)
+	if err != nil || !got.Done || calls.Load() != 1 || finalHead != published || len(got.MergedCommits) != 1 {
+		t.Fatalf("legacy receipt recovery repeated/lost merge: %+v calls=%d err=%v", got, calls.Load(), err)
+	}
+}
+
+// A valid but merely staged legacy receipt is not published. The worker
+// must independently review again, and recovery-only may not publish it.
+func TestDesktopDispatchRechecksUnpublishedLegacyReceipt(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := setupMergeTest(t)
+	card, source := newMergeTestCard(t, core, human, board, flow)
+	head := mergeTestCommit(t, source, "feature.txt", "legacy ready")
+	base := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
+	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
+	claimed, err := core.ClaimCard(ctx, job.actor(), card.ID, kanban.ClaimCardInput{EngineerID: job.engineer.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldApproval, err := core.AddCommentWithExt(ctx, job.actor(), card.ID, "Old approval\n"+approvalLine(base, head), fmt.Sprintf(`{%q:%q,"proof":%q}`, markerExtKey, reviewApproved, approvalProof(claimed, base, head)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err = core.GetCardDetail(ctx, card.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := 0
+	// Stop at the publication callback, after staging the durable receipt.
+	_, err = runIntegrateChecked(ctx, board.ProjectPath, claimed, oldApproval.ID, func() error {
+		checks++
+		if checks > 1 {
+			return errors.New("synthetic stop before publication")
+		}
+		return nil
+	}, "apply", "--base", base, "--reviewed-head", head)
+	if err == nil || checks < 2 || mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD") != base {
+		t.Fatal("fixture unexpectedly published", err, checks)
+	}
+	if published, err := legacyPublishedReceipt(ctx, board.ProjectPath, claimed, oldApproval.ID, base, head); err != nil || published {
+		t.Fatal("staged receipt was treated as published", published, err)
+	}
+	if _, err = runIntegrate(ctx, board.ProjectPath, claimed, oldApproval.ID, "apply", "--base", base, "--reviewed-head", head, "--recover-only"); err == nil || mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD") != base {
+		t.Fatal("recovery-only published an unapproved legacy receipt", err)
+	}
+	if _, err := core.ReleaseCard(ctx, job.actor(), card.ID); err != nil {
+		t.Fatal(err)
+	}
+	host, calls := newReviewHost("passed")
+	run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
+	if err := run.handle(ctx, job, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := core.GetCardDetail(ctx, card.ID)
+	if err != nil || !got.Done || calls.Load() != 1 || len(got.MergedCommits) != 1 || mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD") == base {
+		t.Fatal("fresh review did not publish exactly once", got, calls.Load(), err)
 	}
 }

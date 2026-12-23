@@ -242,9 +242,13 @@ def apply(args, project, state, receipt_path, task_path, branch_ref):
             raise IntegrationError("saved integration belongs to different review evidence")
         if is_ancestor(project, receipt["head"], before):
             return receipt
+        if args.recover_only:
+            raise IntegrationError("legacy approval recovery requires an already published receipt")
         if receipt["before"] != before:
             raise IntegrationError("main branch changed after staging; inspect the saved integration")
     else:
+        if args.recover_only:
+            raise IntegrationError("legacy approval recovery requires an already published receipt")
         if not is_ancestor(project, args.base, before) or not is_ancestor(project, args.base, args.reviewed_head):
             raise IntegrationError("recorded task base must be an ancestor of both branches")
         if is_ancestor(project, args.reviewed_head, before):
@@ -974,6 +978,8 @@ def main():
     )
     apply_parser.add_argument("--base", required=True)
     apply_parser.add_argument("--reviewed-head", required=True)
+    apply_parser.add_argument("--recover-only", action="store_true",
+                              help="recover an already published receipt without staging or publishing")
     actions.add_parser("cleanup")
     actions.add_parser("cleanup-status")
     actions.add_parser("cleanup-preview")

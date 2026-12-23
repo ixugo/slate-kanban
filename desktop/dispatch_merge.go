@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -223,12 +226,64 @@ func (d *dispatchRun) resumeApproved(ctx context.Context, job dispatchJob, card 
 	if err != nil || !strings.HasPrefix(base, base6) || !validApproval(card, id, base, head) {
 		return false, nil
 	}
-	// An old approval has no feedback fence. Re-review before any new Git
-	// publication, but retain the ability to recover an already merged receipt.
-	if fields, _ := approvalFields(card, id); merge && fields.Feedback == "" {
-		return false, nil
+	// An old approval has no feedback fence. A squash/rebase can publish
+	// the approved changes without making the original task HEAD an ancestor
+	// of the target; use the durable receipt, not merge-base, to distinguish
+	// that case from unpublished work.
+	if fields, _ := approvalFields(card, id); fields.Feedback == "" {
+		published, err := legacyPublishedReceipt(ctx, job.project, card, id, base, head)
+		if err != nil {
+			return true, d.recordMergeFailure(ctx, job, err, text)
+		}
+		if !published {
+			return false, nil
+		}
+		// The script repeats the receipt check under its repository lock.
+		// Losing or changing the receipt between these checks must never
+		// turn recovery into a new publication.
+		ctx = context.WithValue(ctx, publishedReceiptOnlyKey{}, true)
 	}
 	return true, d.integrateApproved(ctx, job, id, base, head, text, card)
+}
+
+// legacyPublishedReceipt is only a preflight for choosing recovery versus
+// re-review. integrate.py remains the authoritative, locked receipt validator.
+func legacyPublishedReceipt(ctx context.Context, project string, card *kanban.CardDetail, approval int64, base, head string) (bool, error) {
+	common, err := gitOutput(ctx, project, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return false, err
+	}
+	path := filepath.Join(common, "slate-integrations", fmt.Sprintf("%d-%d.json", card.ID, approval))
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var receipt struct {
+		CardID       int64  `json:"card_id"`
+		Approval     int64  `json:"approval"`
+		Key          string `json:"key"`
+		Branch       string `json:"branch"`
+		Base         string `json:"base"`
+		ReviewedHead string `json:"reviewed_head"`
+		TargetRef    string `json:"target_ref"`
+		Head         string `json:"head"`
+	}
+	if err := json.Unmarshal(raw, &receipt); err != nil {
+		return false, fmt.Errorf("invalid saved integration receipt: %w", err)
+	}
+	if receipt.CardID != card.ID || receipt.Approval != approval || receipt.Key != card.Key ||
+		receipt.Branch != card.Branch || receipt.Base != base || receipt.ReviewedHead != head ||
+		receipt.TargetRef != "refs/heads/"+card.TargetBranch || !fullGitID.MatchString(receipt.Head) {
+		return false, errors.New("saved integration belongs to different review evidence")
+	}
+	_, err = gitOutput(ctx, project, "merge-base", "--is-ancestor", receipt.Head, receipt.TargetRef)
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // integrateApproved 用内置脚本把审查过的提交合入原目标，再记录合并并等待用户验收。
