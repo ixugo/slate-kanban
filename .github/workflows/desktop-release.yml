@@ -9,6 +9,10 @@ on:
         description: 要构建的 release tag，例如 v1.2.3
         required: true
         type: string
+      intel_packager:
+        description: 使用 Intel Mac 交叉构建两种架构的 DMG（Apple Silicon 节点繁忙时）
+        type: boolean
+        default: false
       skip_verify:
         description: 仅限 v0.4.1 补发，跳过已失败的测试门禁（仍执行构建和校验）
         required: false
@@ -49,10 +53,10 @@ jobs:
             runner: ubuntu-latest
             extension: tar.gz
           - target: darwin_amd64
-            runner: macos-latest
+            runner: ${{ inputs.intel_packager && 'macos-15-intel' || 'macos-latest' }}
             extension: dmg
           - target: darwin_arm64
-            runner: macos-latest
+            runner: ${{ inputs.intel_packager && 'macos-15-intel' || 'macos-latest' }}
             extension: dmg
     steps:
       - uses: actions/checkout@v5
