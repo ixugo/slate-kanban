@@ -138,7 +138,7 @@ func TestDesktopDispatchRunsDevelopmentThenReview(t *testing.T) {
 		if !strings.Contains(prompt, `"title":"Implement"`) {
 			t.Error("unexpected card dispatched")
 		}
-		if strings.Contains(prompt, "Outcome must be plan.") {
+		if strings.Contains(prompt, "Slate advisory planning only.") {
 			if !readOnly {
 				t.Error("planning host was given write capability")
 			}
@@ -199,7 +199,7 @@ func TestDesktopDispatchRunsDevelopmentThenReview(t *testing.T) {
 		}
 	}
 	if visible < 3 || markers < 4 {
-		t.Errorf("expected plan, handoff and review text plus start and handoff and review markers, got %d visible comments, %d markers", visible, markers)
+		t.Errorf("expected handoff, review and merge text plus start and handoff and review markers, got %d visible comments, %d markers", visible, markers)
 	}
 	claims, err := core.ListActivity(ctx, board.ID, kanban.ActivityQuery{
 		ActivityFilter: kanban.ActivityFilter{Types: []string{kanban.EventCardClaimed}},
@@ -927,7 +927,7 @@ func TestDesktopDispatchExplainsPreparationFailure(t *testing.T) {
 			script: `printf '%s\n' 'env: node: No such file or directory' 'private provider diagnostic' >&2; exit 127`,
 		},
 		{
-			name: "invalid-plan", want: "未生成可用的任务方案",
+			name: "invalid-execution", want: "没有给出可确认的结果",
 			script: `printf '%s\n' 'private provider diagnostic' >&2; exit 1`,
 		},
 		{
@@ -1120,7 +1120,7 @@ func TestDesktopDispatchRechecksHumanCommentAfterPlanning(t *testing.T) {
 	var count atomic.Int32
 	host := func(ctx context.Context, _ dispatchProfile, _, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
 		if !readOnly {
-			if !strings.Contains(prompt, "Updated plan") {
+			if !strings.Contains(prompt, latestComment) || strings.Contains(prompt, "Stale plan") {
 				t.Error("a stale plan reached execution")
 			}
 			return dispatchReply{Outcome: "reported", Summary: "Report", Items: "- [x] Report"}, nil
@@ -1155,8 +1155,8 @@ func TestDesktopDispatchRechecksHumanCommentAfterPlanning(t *testing.T) {
 			t.Fatal("stale plan was published")
 		}
 	}
-	if count.Load() != 2 {
-		t.Fatalf("expected one replan, got %d host calls", count.Load())
+	if count.Load() != 1 {
+		t.Fatalf("expected one planning attempt, got %d host calls", count.Load())
 	}
 }
 
@@ -1233,8 +1233,8 @@ func verifyFailedRunAfterHumanComment(t *testing.T, stopAfterComment bool) {
 		current, err := core.GetCardDetail(ctx, card.ID)
 		return err == nil && current.ColumnID == flow.review && !current.ClaimActive && lastDesktopMarker(current) == completedDevelopment
 	})
-	if count.Load() != 4 {
-		t.Fatalf("expected a replan and a second execution after the follow-up, got %d host calls", count.Load())
+	if count.Load() != 3 {
+		t.Fatalf("expected no replan and a second execution after the follow-up, got %d host calls", count.Load())
 	}
 }
 
@@ -1385,7 +1385,7 @@ func TestDesktopDispatchCrashedExecutionResumesWithoutConfirmation(t *testing.T)
 	if _, err := core.AddComment(ctx, human, card.ID, "Please try again."); err != nil {
 		t.Fatal(err)
 	}
-	waitDesktopCheck(t, func() bool { return calls.Load() == 2*int32(1+1+dispatchUnconfirmedRetries) })
+	waitDesktopCheck(t, func() bool { return calls.Load() == 1+2*int32(1+dispatchUnconfirmedRetries) })
 }
 
 func TestDesktopDispatchProviderRefusalLeavesNoteOnlyWhenWorktreeChanged(t *testing.T) {
@@ -1667,7 +1667,7 @@ func TestDesktopDispatchReviewOutcomeMovesCard(t *testing.T) {
 			formal := false
 			run := dispatchRun{core: core, sessions: t.TempDir()}
 			run.host = func(ctx context.Context, id dispatchProfile, dir, prompt string, readOnly bool, s dispatchSession) (dispatchReply, error) {
-				if !strings.Contains(prompt, "Outcome must be plan.") {
+				if !strings.Contains(prompt, "Slate advisory planning only.") {
 					formal = true
 					if readOnly {
 						t.Error("review host cannot build or test in its disposable checkout")
@@ -1697,7 +1697,7 @@ func newReviewHost(outcomes ...string) (dispatchHost, *atomic.Int32) {
 		if strings.Contains(prompt, historyPromptRules) {
 			return historyIDs(), nil
 		}
-		if strings.Contains(prompt, "Outcome must be plan.") {
+		if strings.Contains(prompt, "Slate advisory planning only.") {
 			return dispatchReply{Outcome: "plan", Summary: "Review plan"}, nil
 		}
 		n := int(formal.Add(1))
@@ -1844,7 +1844,7 @@ func TestDesktopDispatchRenewsLeaseWhileProjectAccessIsBlocked(t *testing.T) {
 	counting := &renewCountingCore{dispatchCore: core}
 	run := dispatchRun{core: counting, sessions: t.TempDir(), renewEvery: 20 * time.Millisecond}
 	run.host = func(_ context.Context, _ dispatchProfile, _, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
-		if strings.Contains(prompt, "Outcome must be plan.") {
+		if strings.Contains(prompt, "Slate advisory planning only.") {
 			if counting.renewals.Load() == 0 {
 				t.Error("lease was not renewed while the first project access was blocked")
 			}
@@ -1910,7 +1910,7 @@ func TestDesktopDispatchReviewRejectsChangedCheckout(t *testing.T) {
 			}
 			run := dispatchRun{core: core, sessions: t.TempDir()}
 			run.host = func(_ context.Context, _ dispatchProfile, dir, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
-				if strings.Contains(prompt, "Outcome must be plan.") {
+				if strings.Contains(prompt, "Slate advisory planning only.") {
 					return dispatchReply{Outcome: "plan", Summary: "Review plan"}, nil
 				}
 				change(t, dir)
@@ -2033,7 +2033,7 @@ func TestDispatchValidationPlan(t *testing.T) {
 	card := &kanban.CardDetail{CardView: &kanban.CardView{Card: &kanban.Card{Key: "DISP-1"}}}
 	for _, review := range []bool{false, true} {
 		for _, planning := range []bool{false, true} {
-			prompt := dispatchPrompt(dispatchJob{review: review}, card, "", "", planning, "English")
+			prompt := dispatchPrompt(dispatchJob{review: review}, card, "", planning, "English")
 			for _, rule := range []string{"actual caller", "final outcome", "time boundaries", "never defer", "shared paths", "stable final revision", "equivalent in-flight", "tested binary", "baseline", "first confirmed blocker", "independent verification"} {
 				if !strings.Contains(prompt, rule) {
 					t.Errorf("review=%t planning=%t missing %q", review, planning, rule)
@@ -2044,7 +2044,7 @@ func TestDispatchValidationPlan(t *testing.T) {
 }
 
 // 提示词要把结果怎么回到看板讲清楚：摘要会被桌面端发成评论、不改仓库的任务回 reported、
-// 实时信息自己用命令取、评审遇到无改动交接时去卡片上核对；规划阶段的结论仍只能是 plan。
+// 实时信息自己用命令取、评审遇到无改动交接时去卡片上核对；规划阶段只允许通过 MCP 写方案。
 // TestDispatchPromptExplainsHowResultsReachTheBoard 核对各阶段提示，确保交付和审查都要求实际运行截图。
 func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 	engineer := kanban.Engineer{Name: "Atlas", Prompt: "Be careful."}
@@ -2065,16 +2065,16 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 				"运行截图", "Figma", "slate-upload:shot.png",
 				"before editing", "human return", "- [x] R1-01",
 			},
-			missing: []string{"Outcome must be plan.", "Regression file:", "related regressions"},
+			missing: []string{"Slate advisory planning only.", "Regression file:", "related regressions"},
 		},
 		"planning": {
 			job: dispatchJob{engineer: engineer}, planning: true,
-			want:    []string{"Outcome must be plan.", "posts your summary on the card as a comment"},
+			want:    []string{"Slate advisory planning only.", "comment_card"},
 			missing: []string{"Regression file:", "related regressions", "return reported", "slate-delivery:", "precise programming terminology", "Markdown checkbox"},
 		},
 		"review planning": {
 			job: dispatchJob{engineer: engineer, review: true}, planning: true,
-			want:    []string{"Outcome must be plan.", "Leave items empty."},
+			want:    []string{"Slate advisory planning only.", "comment_card"},
 			missing: []string{"slate-delivery:", "precise programming terminology", "Markdown checkbox"},
 		},
 		"review": {
@@ -2086,10 +2086,10 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 				"real user actions", "all unresolved blockers", "- [ ] R1-01 阻塞",
 				"slate-delivery:evidence", "slate-delivery:risks", "slate-delivery:preview",
 			},
-			missing: []string{"Outcome must be plan.", "return reported", "read-only", "slate-delivery:solution", "slate-delivery:result", "precise programming terminology"},
+			missing: []string{"Slate advisory planning only.", "return reported", "read-only", "slate-delivery:solution", "slate-delivery:result", "precise programming terminology"},
 		},
 	} {
-		prompt := dispatchPrompt(tt.job, card, "[]", "", tt.planning, desktopTexts["en"].dispatchOutputLanguage)
+		prompt := dispatchPrompt(tt.job, card, "[]", tt.planning, desktopTexts["en"].dispatchOutputLanguage)
 		for _, want := range []string{"#167", "评论 ID 801"} {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("%s prompt lacks reference format %q", name, want)

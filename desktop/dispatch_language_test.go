@@ -51,12 +51,19 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 			items := "- [x] " + tt.summary
 			outcomes := []string{"plan", "ready, reported or blocked", "plan", "passed, failed or waiting"}
 			calls := 0
-			run.host = func(_ context.Context, _ dispatchProfile, dir, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+			run.host = func(_ context.Context, _ dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error) {
 				if strings.Contains(prompt, historyPromptRules) {
 					return historyIDs(), nil
 				}
 				if calls >= len(outcomes) {
 					t.Fatal("unexpected extra host call")
+				}
+				if readOnly {
+					if outcomes[calls] != "plan" || !strings.Contains(prompt, "in "+tt.language) || strings.Contains(prompt, "Outcome must be") {
+						t.Fatal("incorrect advisory planning prompt")
+					}
+					calls++
+					return dispatchReply{}, postPlanForTest(session.planURL, card.ID, tt.plan)
 				}
 				for _, want := range []string{
 					"Use " + tt.language + ` for all human-facing text in "summary" and "items"`,
@@ -69,9 +76,7 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 					}
 				}
 				calls++
-				if readOnly {
-					return dispatchReply{Outcome: "plan", Summary: tt.plan}, nil
-				}
+
 				if calls == 2 {
 					if err := os.WriteFile(filepath.Join(dir, "feature.txt"), []byte("implementation "+tt.code), 0o600); err != nil {
 						return dispatchReply{}, err
@@ -98,7 +103,7 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 			if want := description + "\n\n## " + tt.heading + "\n\n" + items; got.Description != want {
 				t.Errorf("description = %q, want %q", got.Description, want)
 			}
-			if got.ColumnID != flow.review || len(got.Comments) < 2 || got.Comments[0].Body != historicalComment || got.Comments[1].Body != tt.plan {
+			if got.ColumnID != flow.review || len(got.Comments) < 3 || got.Comments[0].Body != historicalComment || got.Comments[2].Body != tt.plan {
 				t.Fatal("development must hand off without altering previous comments or the host's plan")
 			}
 

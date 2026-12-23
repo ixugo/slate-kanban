@@ -86,7 +86,7 @@ func TestRegressionReviewBeforeIntegration(t *testing.T) {
 				if strings.Contains(prompt, historyPromptRules) {
 					return historyIDs(old.ID), nil
 				}
-				if strings.Contains(prompt, "Outcome must be plan.") {
+				if strings.Contains(prompt, "Slate advisory planning only.") {
 					return dispatchReply{Outcome: "plan", Summary: "Inspect changes"}, nil
 				}
 				if !strings.Contains(prompt, old.Key) || !strings.Contains(prompt, "验收记录 verify.sh") {

@@ -246,7 +246,7 @@ func TestDesktopDispatchConflictIsResolvedByRebaseAndMerged(t *testing.T) {
 	var rebased bool
 	host := func(ctx context.Context, _ dispatchProfile, dir, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
 		switch {
-		case strings.Contains(prompt, "Outcome must be plan."):
+		case strings.Contains(prompt, "Slate advisory planning only."):
 			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
 		case strings.Contains(prompt, "Outcome must be ready, reported or blocked."):
 			rebased = true

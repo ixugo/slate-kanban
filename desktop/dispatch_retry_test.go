@@ -215,7 +215,7 @@ func TestConnectivityFailureDoesNotImmediatelyOpenAnotherHost(t *testing.T) {
 	}
 }
 
-func TestConnectivityFailureDuringContextStopsPlanning(t *testing.T) {
+func TestAdvisoryConnectivityFailureDoesNotSkipFormalAttempt(t *testing.T) {
 	core, human, board, flow := newDispatchTestBoard(t)
 	createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Related", ColumnID: flow.done})
 	card := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Connection unavailable", ColumnID: flow.todo})
@@ -227,8 +227,8 @@ func TestConnectivityFailureDuringContextStopsPlanning(t *testing.T) {
 	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 	var block *dispatchBlock
 	err := run.handle(t.Context(), job, &block)
-	if !errors.Is(err, errHostConnectivity) || calls != 1 || block == nil || block.retryAt.IsZero() {
-		t.Fatalf("expected one host call followed by delayed retry, calls=%d err=%v block=%+v", calls, err, block)
+	if !errors.Is(err, errHostConnectivity) || calls != 2 || block == nil || block.retryAt.IsZero() {
+		t.Fatalf("expected one advisory and one formal call before delayed retry, calls=%d err=%v block=%+v", calls, err, block)
 	}
 }
 

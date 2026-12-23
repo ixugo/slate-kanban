@@ -35,7 +35,7 @@ emit() {
   printf '{"is_error":false,"session_id":"%s","result":"{\\"outcome\\":\\"%s\\",\\"summary\\":\\"%s\\",\\"items\\":\\"%s\\"}"}' "$session" "$1" "$2" "$3"
 }
 case "$prompt" in
-  *"Outcome must be plan."*) stage=plan ;;
+  *"Slate advisory planning only."*) stage=plan ;;
   *"Outcome must be passed, failed or waiting."*) stage=review ;;
   *) stage=develop ;;
 esac
@@ -165,7 +165,7 @@ func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
 	for i, comment := range got.Comments {
 		bodies[i] = comment.Body
 	}
-	for _, want := range []string{"Plan from claude", "Implemented by claude", "Reviewed by claude"} {
+	for _, want := range []string{"Implemented by claude", "Reviewed by claude"} {
 		if !slices.ContainsFunc(bodies, func(body string) bool { return strings.Contains(body, want) }) {
 			t.Errorf("card comments lack %q: %q", want, bodies)
 		}
@@ -173,7 +173,7 @@ func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
 
 	calls := readClaudeCalls(t, log)
 	wantStages := []string{"plan", "develop", "plan", "review"}
-	wantModes := []string{"plan", "dangerously-skip-permissions", "plan", "dangerously-skip-permissions"}
+	wantModes := []string{"dontAsk", "dangerously-skip-permissions", "dontAsk", "dangerously-skip-permissions"}
 	if len(calls) != len(wantStages) {
 		t.Fatalf("want %d claude invocations, got %+v", len(wantStages), calls)
 	}

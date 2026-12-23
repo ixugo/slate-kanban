@@ -62,6 +62,8 @@ type finishCardIn struct {
 	AfterID       int64    `json:"after_id,omitempty" jsonschema:"放到目标列这个任务（数字 id）的后面；和 before_id 最多填一个"`
 }
 
+const commentCardTool = "comment_card"
+
 // commentCardIn 是 comment_card 的入参。
 type commentCardIn struct {
 	Decision *kanban.DecisionAction `json:"decision,omitempty"`
@@ -206,7 +208,7 @@ func (a API) registerSharedWork(s *mcp.Server) {
 		desc: "审批回执及旧版交接。新版研发用 submit_for_review。实际结果按 1. 2. 逐行编号，一项一句，只写可见变化。方案、证据、风险各写关键信息，不复述结果。涉及 UI 的每轮研发交接须在预览段单独写「运行截图」并另起一行贴新上传的实测图片。Figma 只作输入。合入回执不要重复实际结果段。记录合并回执并移入交付列，done 和 pending_acceptance 可同时为真。",
 	}, a.finishCard)
 	register(s, spec{
-		name: "comment_card", kind: kindWrite,
+		name: commentCardTool, kind: kindWrite,
 		desc: "新增任务评论。持有者评论顺延租约。涉及 UI 的审批评论须在预览段单独写「运行截图」并另起一行贴本轮独立运行的新截图，缺图不得合并。",
 	}, a.commentCard)
 	register(s, spec{
@@ -343,9 +345,7 @@ func (a API) commentCard(ctx context.Context, actor kanban.Actor, in commentCard
 		return nil, err
 	}
 	if in.Compact {
-		out := map[string]any{"id": written.Comment.ID, "card_id": in.CardID, "seq": written.EventSeq}
-		addLease(out, written.LeaseExpires)
-		return out, nil
+		return compactComment(in.CardID, written), nil
 	}
 	return struct {
 		*kanban.Comment
@@ -463,4 +463,10 @@ func (a API) startTestRun(ctx context.Context, actor kanban.Actor, in kanban.Sta
 // finishTestRun 以当前身份提交实际退出结果。
 func (a API) finishTestRun(ctx context.Context, actor kanban.Actor, in kanban.FinishTestInput) (any, error) {
 	return a.core.FinishTestRun(ctx, actor, in)
+}
+
+func compactComment(id int64, written *kanban.CommentWriteResult) map[string]any {
+	out := map[string]any{"id": written.Comment.ID, "card_id": id, "seq": written.EventSeq}
+	addLease(out, written.LeaseExpires)
+	return out
 }

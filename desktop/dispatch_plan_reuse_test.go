@@ -13,7 +13,7 @@ import (
 
 // isPlanningPrompt 判断宿主提示词是不是只读规划阶段。
 func isPlanningPrompt(prompt string) bool {
-	return strings.Contains(prompt, "Outcome must be plan.")
+	return strings.Contains(prompt, "Slate advisory planning only.")
 }
 
 func TestFindReusableDevelopmentPlan(t *testing.T) {
@@ -61,7 +61,7 @@ func TestFindReusableDevelopmentPlan(t *testing.T) {
 				mk(2, "agent", "codex", "", markerExt(job.deferredMarker())),
 				mk(3, "agent", "codex", "", markerExt(started)),
 			},
-			want: false,
+			want: true,
 		},
 		{
 			name: "方案后有人工评论",
@@ -70,7 +70,7 @@ func TestFindReusableDevelopmentPlan(t *testing.T) {
 				mk(2, "agent", "codex", "", markerExt(started)),
 				mk(3, "human", "tester", "revise", ""),
 			},
-			want: false,
+			want: true,
 		},
 		{
 			name: "描述摘要对不上",
@@ -132,7 +132,7 @@ func TestDesktopDispatchDevelopmentPlanReuse(t *testing.T) {
 		return dispatchReply{Outcome: outcomeReady, Summary: "Done", Items: "- [x] Task"}, nil
 	}
 
-	t.Run("首次派发会规划并发方案", func(t *testing.T) {
+	t.Run("首次派发只尝试一次且不代发 stdout", func(t *testing.T) {
 		planCalls.Store(0)
 		card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "First plan", ColumnID: flow.dev})
 		if err != nil {
@@ -152,8 +152,8 @@ func TestDesktopDispatchDevelopmentPlanReuse(t *testing.T) {
 				plans++
 			}
 		}
-		if plans != 1 {
-			t.Fatalf("expected exactly one plan comment, got %d", plans)
+		if plans != 0 {
+			t.Fatalf("unexpected plan comments, got %d", plans)
 		}
 	})
 
@@ -193,7 +193,7 @@ func TestDesktopDispatchDevelopmentPlanReuse(t *testing.T) {
 		}
 	})
 
-	t.Run("有人工评论后重新规划", func(t *testing.T) {
+	t.Run("有人工评论仍复用已尝试记录", func(t *testing.T) {
 		planCalls.Store(0)
 		card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Human delta", Description: "Work", ColumnID: flow.dev})
 		if err != nil {
@@ -218,8 +218,8 @@ func TestDesktopDispatchDevelopmentPlanReuse(t *testing.T) {
 			got, err := core.GetCardDetail(ctx, card.ID)
 			return err == nil && got.ColumnID == flow.review && !got.ClaimActive
 		})
-		if planCalls.Load() != 1 {
-			t.Fatalf("human comment must force replanning, got %d planning calls", planCalls.Load())
+		if planCalls.Load() != 0 {
+			t.Fatalf("human comment alone must not force replanning, got %d planning calls", planCalls.Load())
 		}
 	})
 
@@ -313,7 +313,7 @@ func mustCard(t *testing.T, core kanban.Core, id int64) *kanban.CardDetail {
 	return card
 }
 
-func TestDesktopDispatchReplansLegacyClarification(t *testing.T) {
+func TestDesktopDispatchIgnoresLegacyClarification(t *testing.T) {
 	ctx := t.Context()
 	core, human, board, flow := newDispatchTestBoard(t)
 	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Write report", ColumnID: flow.dev})
@@ -331,8 +331,8 @@ func TestDesktopDispatchReplansLegacyClarification(t *testing.T) {
 			}
 			return dispatchReply{Outcome: "plan", Summary: "Use the existing format"}, nil
 		}
-		if !strings.Contains(prompt, "Use the existing format") {
-			t.Error("missing corrected plan")
+		if strings.Contains(prompt, "Please decide?") {
+			t.Error("planning stdout reached execution")
 		}
 		return dispatchReply{Outcome: outcomeReported, Summary: "Report", Items: "- [x] Report"}, nil
 	}
@@ -346,7 +346,7 @@ func TestDesktopDispatchReplansLegacyClarification(t *testing.T) {
 			t.Fatal("clarification published on card")
 		}
 	}
-	if plans.Load() != 2 {
-		t.Fatalf("expected one corrected plan, got %d calls", plans.Load())
+	if plans.Load() != 1 {
+		t.Fatalf("expected a single planning attempt, got %d calls", plans.Load())
 	}
 }

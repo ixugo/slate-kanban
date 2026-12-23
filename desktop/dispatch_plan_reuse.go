@@ -57,85 +57,36 @@ func descriptionHashFromExt(ext string) (string, bool) {
 	return raw, ok && raw != ""
 }
 
-// desktopActorComment 判断评论是不是当前这位工程师代表的桌面端写的。
-func desktopActorComment(comment *kanban.Comment, job dispatchJob) bool {
-	return comment.AuthorKind == string(kanban.ActorAgent) && comment.Author == job.engineer.Name
-}
-
-// knownDispatchMarker 判断字符串是不是桌面端约定的 HTML 派发标记。
-func knownDispatchMarker(marker string) bool {
-	return strings.HasPrefix(strings.TrimSpace(marker), "<!-- slate-desktop:")
-}
-
-// findReusableDevelopmentPlan 在研发重新派发时，判断能不能直接沿用上次已发布的方案正文。
-// 任一条件拿不准就返回 false，宁可重新规划。
+// findReusableDevelopmentPlan 仅识别旧数据。带摘要的方案无需相邻的开工评论；
+// 无标记正文只在可信开工标记紧随其后且描述匹配时识别。人工留言独立交给正式阶段。
 func findReusableDevelopmentPlan(card *kanban.CardDetail, job dispatchJob) (string, bool) {
 	if job.review {
 		return "", false
 	}
-	ordered := append([]*kanban.Comment(nil), card.Comments...)
+	ordered := slices.Clone(card.Comments)
 	slices.SortFunc(ordered, func(a, b *kanban.Comment) int { return cmp.Compare(a.ID, b.ID) })
-
-	started := job.startedMarker()
-	startedIdx := -1
-	for i, comment := range ordered {
-		if commentMarker(comment) == verificationFailed {
-			startedIdx = -1
-		}
-		if commentMarker(comment) == started {
-			startedIdx = i
-		}
-	}
-	if startedIdx <= 0 {
-		return "", false
-	}
-	planComment := ordered[startedIdx-1]
-	startedComment := ordered[startedIdx]
-	if humanCommentAfter(ordered, planComment.ID) {
-		return "", false
-	}
-	summary, ok := planCommentBody(planComment, job)
-	if !ok {
-		return "", false
-	}
-	planHash, planHasHash := descriptionHashFromExt(planComment.Ext)
-	startedHash, startedHasHash := descriptionHashFromExt(startedComment.Ext)
 	want := cardDescriptionHash(card.Description)
-	if !planHasHash && !startedHasHash {
-		return "", false
-	}
-	if planHasHash && planHash != want {
-		return "", false
-	}
-	if startedHasHash && startedHash != want {
-		return "", false
-	}
-	return summary, true
-}
-
-// humanCommentAfter 判断某条评论之后有没有人工留言。
-func humanCommentAfter(ordered []*kanban.Comment, afterID int64) bool {
-	for _, comment := range ordered {
-		if comment.ID > afterID && comment.AuthorKind == string(kanban.ActorHuman) {
-			return true
+	for i := len(ordered) - 1; i >= 0; i-- {
+		c := ordered[i]
+		if c.AuthorKind != string(kanban.ActorAgent) {
+			continue
+		}
+		hash, ok := descriptionHashFromExt(c.Ext)
+		switch commentMarker(c) {
+		case publishedDevelopmentPlan:
+			return c.Body, ok && hash == want && strings.TrimSpace(c.Body) != ""
+		case job.startedMarker():
+			if !ok {
+				continue
+			}
+			if hash != want || i == 0 {
+				return "", false
+			}
+			prev := ordered[i-1]
+			if prev.AuthorKind == string(kanban.ActorAgent) && prev.Author == c.Author && prev.Ext == "" && strings.TrimSpace(prev.Body) != "" && !strings.HasPrefix(commentMarker(prev), "<!-- slate-desktop:") {
+				return prev.Body, true
+			}
 		}
 	}
-	return false
-}
-
-// planCommentBody 从紧邻开工标记前的那条评论里取出方案正文。
-func planCommentBody(comment *kanban.Comment, job dispatchJob) (string, bool) {
-	marker := commentMarker(comment)
-	if marker == publishedDevelopmentPlan {
-		body := strings.TrimSpace(comment.Body)
-		return body, body != ""
-	}
-	if knownDispatchMarker(marker) {
-		return "", false
-	}
-	if !desktopActorComment(comment, job) {
-		return "", false
-	}
-	body := strings.TrimSpace(comment.Body)
-	return body, body != ""
+	return "", false
 }

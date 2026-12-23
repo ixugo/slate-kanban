@@ -206,7 +206,9 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		if err := os.WriteFile(schema, []byte(receiptSchema), 0o600); err != nil {
 			return dispatchReply{}, err
 		}
-		if readOnly {
+		if session.planURL != "" {
+			args = []string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`, "-c", fmt.Sprintf(`mcp_servers={slate={url=%q,enabled_tools=["comment_card"]}}`, session.planURL), "exec"}
+		} else if readOnly {
 			args = []string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`, "exec"}
 		} else {
 			args = []string{"-C", dir, "--dangerously-bypass-approvals-and-sandbox", "exec"}
@@ -217,7 +219,10 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			args = append(args, "--ephemeral")
 		}
 		args = append(args, profile.modelArgs()...)
-		args = append(args, "--json", "--output-last-message", finalFile, "--output-schema", schema)
+		args = append(args, "--json")
+		if session.planURL == "" {
+			args = append(args, "--output-last-message", finalFile, "--output-schema", schema)
+		}
 		if threadID != "" {
 			args = append(args, threadID)
 		}
@@ -232,7 +237,10 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		} else {
 			args = append(args, "--session-id", uuid.NewV4().String(), "--name", session.name)
 		}
-		if readOnly {
+		if session.planURL != "" {
+			cfg := fmt.Sprintf(`{"mcpServers":{"slate":{"type":"http","url":%q}}}`, session.planURL)
+			args = append(args, "--permission-mode", "dontAsk", "--strict-mcp-config", "--mcp-config", cfg, "--tools", "Read,Glob,Grep", "--allowedTools", "Read,Glob,Grep,mcp__slate__comment_card")
+		} else if readOnly {
 			args = append(args, "--permission-mode", "plan")
 		} else {
 			args = append(args, "--dangerously-skip-permissions")
@@ -254,7 +262,13 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			return dispatchReply{}, err
 		}
 		args = append(args, sessionArgs...)
-		if readOnly {
+		if session.planURL != "" {
+			extension := filepath.Join(tmp, "slate-plan.ts")
+			if err := os.WriteFile(extension, []byte(fmt.Sprintf(piPlanningTool, session.planURL)), 0600); err != nil {
+				return dispatchReply{}, err
+			}
+			args = append(args, "--extension", extension, "--tools", "read,grep,find,ls,comment_card")
+		} else if readOnly {
 			args = append(args, "--tools", "read,grep,find,ls")
 		}
 		args = append(args, "--", "@"+promptFile, "Follow the attached task instructions.")
@@ -307,6 +321,15 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	}
 	if runErr != nil && cmd.Process == nil {
 		return dispatchReply{}, errors.Join(errHostCrashed, errHostStart)
+	}
+	if session.planURL != "" {
+		if runErr != nil {
+			return dispatchReply{}, errors.Join(errHostCrashed, errHostExit)
+		}
+		if claude.envelope != nil && claude.envelope.IsError {
+			return dispatchReply{}, errHostReported
+		}
+		return dispatchReply{}, nil
 	}
 	if host == "codex" {
 		if err := session.rememberThread(codexThreadID(stdout.first.String())); err != nil {

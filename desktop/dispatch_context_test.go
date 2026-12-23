@@ -147,7 +147,7 @@ func TestDesktopDispatchRetrievesRelatedContextBeforeMoving(t *testing.T) {
 			if slices.Contains(keys, unrelated.Key) || slices.Contains(keys, other.Key) || slices.Contains(keys, current.Key) {
 				t.Fatalf("unexpected sources %v", keys)
 			}
-			if strings.Contains(prompt, "Outcome must be plan.") {
+			if strings.Contains(prompt, "Slate advisory planning only.") {
 				stages = append(stages, "plan")
 				relatedAtPlanning = related
 				return dispatchReply{Outcome: "plan", Summary: "Plan with historical context"}, nil
@@ -465,7 +465,7 @@ func TestDesktopDispatchRenewsLeaseThroughoutHistoryRetrieval(t *testing.T) {
 			}
 			return historyIDs(previous.ID), nil
 		}
-		if strings.Contains(prompt, "Outcome must be plan.") {
+		if strings.Contains(prompt, "Slate advisory planning only.") {
 			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
 		}
 		return dispatchReply{Outcome: "reported", Summary: "Report", Items: "- [x] Report"}, nil

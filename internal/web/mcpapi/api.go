@@ -167,3 +167,21 @@ func (a API) serverFor(r *http.Request) *mcp.Server {
 	}
 	return s
 }
+
+// PlanningComments reuses the comment_card wire format and compact result.
+// There is no board discovery, decision, handoff or other tool on this server.
+func PlanningComments(post func(int64, string) (*kanban.CommentWriteResult, error)) http.Handler {
+	s := mcp.NewServer(&mcp.Implementation{Name: "slate", Version: "1"}, nil)
+	type input struct {
+		CardID int64  `json:"card_id"`
+		Body   string `json:"body"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: commentCardTool, Description: "Post one advisory plan on the assigned Slate card."}, func(_ context.Context, _ *mcp.CallToolRequest, in input) (*mcp.CallToolResult, any, error) {
+		written, err := post(in.CardID, in.Body)
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, compactComment(in.CardID, written), nil
+	})
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+}

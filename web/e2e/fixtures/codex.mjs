@@ -10,8 +10,8 @@ if (args[0] === 'debug') {
 }
 const prompt = fs.readFileSync(0,'utf8')
 const root = process.env.SLATE_DESKTOP_E2E_ROOT
-// The native chat CLI omits the dispatch receipt flag.
-if (!args.includes('--output-last-message')) {
+const planning = prompt.startsWith('Slate advisory planning only.')
+if (!planning && !args.includes('--output-last-message')) {
   const id=args.includes('resume') ? args.at(-2) : randomUUID()
   if (prompt.startsWith('Fixture steer') && !prompt.includes('second guidance')) {
     const text = prompt.includes('first guidance') ? 'First direction applied' : 'Waiting for direction'
@@ -74,7 +74,7 @@ if (!args.includes('--output-last-message')) {
   console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:reply}}))
   process.exit(0)
 }
-const stage = prompt.includes('Outcome must be plan') ? 'plan' : prompt.includes('Outcome must be keywords.') ? 'keywords' : prompt.includes('Outcome must be related.') ? 'related' : 'execution'
+const stage = planning ? 'plan' : prompt.includes('Outcome must be keywords.') ? 'keywords' : prompt.includes('Outcome must be related.') ? 'related' : 'execution'
 const id = args.includes('resume') ? args.at(-2) : randomUUID()
 fs.appendFileSync(path.join(root,'calls.jsonl'),JSON.stringify({stage,id,effort:args.find(arg=>arg.startsWith('model_reasoning_effort=')),ephemeral:args.includes('--ephemeral')})+'\n')
 const event = value => console.log(JSON.stringify(value))
@@ -100,8 +100,18 @@ if (stage === 'execution' && prompt.includes('Fixture recovery report')) {
   await waitFor('output-read')
   event({type:'item.completed',item:{id:'tool',type:'command_execution',aggregated_output:'检查中…完成'}})
 }
-const receipt = stage === 'plan' ? {outcome:'plan',summary:'Fixture implementation plan',items:''}
-  : stage === 'keywords' ? {outcome:'keywords',summary:'[]',items:''}
+if (planning) {
+  const url = /url="([^"]+)"/.exec(args.find(a=>a.startsWith('mcp_servers=')) ?? '')?.[1]
+  const card_id = Number(/card_id=(\d+)/.exec(prompt)?.[1])
+  if (!url || !card_id || args.includes('--output-schema')) throw new Error('Invalid planning capability')
+  const res = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream'},
+    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'comment_card',arguments:{card_id,body:'Fixture implementation plan'}}})})
+  const data=await res.json()
+  if (!data.result || data.result.isError) throw new Error('Failed to post plan')
+  console.log('No structured receipt')
+  process.exit(0)
+}
+const receipt = stage === 'keywords' ? {outcome:'keywords',summary:'[]',items:''}
   : stage === 'related' ? {outcome:'related',summary:'[]',items:''}
   : {outcome:'reported',summary:'<!-- slate-delivery:result -->\nFixture verified report\n<!-- slate-delivery:solution -->\nValidated fixture JSON schema\n<!-- slate-delivery:evidence -->\nFixture check passed\nSlate scope: {"kind":"full"}',items:'- [x] Report'}
 event({type:'item.completed',item:{id:'receipt',type:'agent_message',text:JSON.stringify(receipt)}})

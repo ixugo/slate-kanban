@@ -12,8 +12,9 @@ import (
 )
 
 type dispatchSession struct {
-	history      bool // 独立只读关联筛选，仅接受 checked 和 ids。
-	requireScope bool // 仅新派发的正式研发会话校验交付范围，历史回执保持兼容。
+	planURL      string // 仅辅助规划使用的单卡 MCP 入口。
+	history      bool   // 独立只读关联筛选，仅接受 checked 和 ids。
+	requireScope bool   // 仅新派发的正式研发会话校验交付范围，历史回执保持兼容。
 	dir          string
 	name         string
 }
