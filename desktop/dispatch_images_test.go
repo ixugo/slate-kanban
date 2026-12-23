@@ -3,6 +3,11 @@ package desktop
 import (
 	"bytes"
 	"context"
+	"errors"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -152,5 +157,159 @@ func TestDispatchScreenshotCorrectionAfterContinuation(t *testing.T) {
 	}
 	if strings.Contains(lastDesktopComment(got), "slate-upload:") || !strings.Contains(lastDesktopComment(got), "/api/v1/attachments/") {
 		t.Fatalf("screenshot was not persisted: %q", lastDesktopComment(got))
+	}
+}
+
+func TestFailedReviewWithTechnicalPathAndScreenshots(t *testing.T) {
+	core, human, board, flow := newDispatchTestBoard(t, kanban.WithResources(blobfs.New(t.TempDir()), blobfs.New(t.TempDir())))
+	agent := kanban.Actor{Kind: kanban.ActorAgent, Name: "fixture-reporter"}
+	if _, err := core.CreateCard(t.Context(), agent, board.ID, kanban.CreateCardInput{Title: "Literal OOXML path", Description: "ZIP 关系 `/word/media/image.png` 为包内路径", ColumnID: flow.inbox}); err != nil {
+		t.Fatalf("literal package path rejected on card creation: %v", err)
+	}
+	if _, err := core.CreateCard(t.Context(), agent, board.ID, kanban.CreateCardInput{Title: "Unsafe local screenshot", Description: "![test](/word/media/image.png)", ColumnID: flow.inbox}); err == nil {
+		t.Fatal("card creation accepted actual local image link")
+	}
+	card, source := newMergeTestCard(t, core, human, board, flow)
+	mergeTestCommit(t, source, "feature.txt", "implementation\n")
+	calls := 0
+	png := syntheticReviewPNG(t)
+	run := dispatchRun{core: core, sessions: t.TempDir(), host: func(_ context.Context, _ dispatchProfile, _, prompt string, _ bool, session dispatchSession) (dispatchReply, error) {
+		calls++
+		if err := session.rememberThread(continueThread); err != nil {
+			t.Fatal(err)
+		}
+		match := regexp.MustCompile(`directly in ("[^"]+")`).FindStringSubmatch(prompt)
+		if len(match) != 2 {
+			t.Fatal("staging missing")
+		}
+		staging, _ := strconv.Unquote(match[1])
+		summary := "- [ ] OOXML ZIP internal relationship `/word/media/image.png` fails to resolve; isolated test reproduced.\nSlate return: defect"
+		for i := range 8 {
+			filename := "shot" + strconv.Itoa(i) + ".png"
+			if err := os.WriteFile(filepath.Join(staging, filename), png, 0600); err != nil {
+				t.Fatal(err)
+			}
+			summary += "\n![Evidence](slate-upload:" + filename + ")"
+		}
+		return dispatchReply{Outcome: "failed", Summary: summary}, nil
+	}}
+	job := dispatchJob{id: card.ID, boardID: board.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
+	if err := run.handle(t.Context(), job, nil); err != nil {
+		t.Fatalf("review did not return: %v; calls=%d", err, calls)
+	}
+	got, err := core.GetCardDetail(t.Context(), card.ID)
+	if err != nil || got.ColumnID != flow.dev || got.Done || got.ClaimActive || calls != 1 {
+		t.Fatalf("failed review must return directly: calls=%d detail=%+v err=%v", calls, got, err)
+	}
+	body := lastDesktopComment(got)
+	refs := regexp.MustCompile(`/api/v1/attachments/([0-9a-f]{32})`).FindAllStringSubmatch(body, -1)
+	if len(refs) != 8 || !strings.Contains(body, "`/word/media/image.png`") || strings.Contains(body, "slate-upload:") {
+		t.Fatalf("review evidence lost: %q", body)
+	}
+	for _, ref := range refs {
+		item, data, err := core.GetAttachment(t.Context(), ref[1])
+		if err != nil || item.BoardID != board.ID || !bytes.Equal(data, png) {
+			t.Fatalf("invalid persisted attachment: %v", err)
+		}
+	}
+}
+
+// A real, decodable image resembling a tiny UI screenshot, without user data.
+func syntheticReviewPNG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 640, 360))
+	draw.Draw(img, img.Bounds(), image.NewUniform(color.RGBA{248, 250, 252, 255}), image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(0, 0, 640, 42), image.NewUniform(color.RGBA{30, 41, 59, 255}), image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(20, 62, 620, 340), image.NewUniform(color.RGBA{226, 232, 240, 255}), image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(55, 100, 585, 135), image.NewUniform(color.RGBA{239, 68, 68, 255}), image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(55, 165, 380, 180), image.NewUniform(color.RGBA{71, 85, 105, 255}), image.Point{}, draw.Src)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := png.Decode(bytes.NewReader(buf.Bytes()))
+	if err != nil || decoded.Bounds() != img.Bounds() {
+		t.Fatalf("invalid screenshot: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func TestReviewScreenshotFailureAndApprovalGate(t *testing.T) {
+	for _, scenario := range []string{"failed-missing", "failed-unsafe", "passed-valid", "passed-missing"} {
+		t.Run(scenario, func(t *testing.T) {
+			core, human, board, flow := newDispatchTestBoard(t, kanban.WithResources(blobfs.New(t.TempDir()), blobfs.New(t.TempDir())))
+			card, source := newMergeTestCard(t, core, human, board, flow)
+			mergeTestCommit(t, source, "feature.txt", "implementation\n")
+			mainBefore := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
+			calls := 0
+			shot := syntheticReviewPNG(t)
+			run := dispatchRun{core: core, sessions: t.TempDir(), host: func(_ context.Context, _ dispatchProfile, _, prompt string, _ bool, session dispatchSession) (dispatchReply, error) {
+				calls++
+				if err := session.rememberThread(continueThread); err != nil {
+					t.Fatal(err)
+				}
+				match := regexp.MustCompile(`directly in ("[^"]+")`).FindStringSubmatch(prompt)
+				if len(match) != 2 {
+					t.Fatal("staging missing")
+				}
+				staging, _ := strconv.Unquote(match[1])
+				if calls > 1 {
+					if !session.mustResume || !strings.Contains(prompt, "Reason: ") || !strings.Contains(prompt, "Staged screenshot is missing") || strings.Contains(prompt, "private-missing.png") {
+						t.Fatalf("unsafe or unclear screenshot correction prompt: %s", prompt)
+					}
+				}
+				if err := os.WriteFile(filepath.Join(staging, "valid.png"), shot, 0600); err != nil {
+					t.Fatal(err)
+				}
+				reply := dispatchReply{Outcome: "failed", Summary: "- [ ] Independent fixture assertion failed; expected text was absent.\nSlate return: defect\n![valid](slate-upload:valid.png)\n![missing](slate-upload:private-missing.png)"}
+				if strings.HasPrefix(scenario, "passed") {
+					reply.Outcome = "passed"
+					reply.Summary = "Independent fixture checks passed.\n<!-- slate-delivery:preview -->\n运行截图\n![valid](slate-upload:valid.png)"
+					reply.Items = "Regression N/A: text fixture only"
+					if scenario == "passed-missing" {
+						reply.Summary += "\n![missing](slate-upload:private-missing.png)"
+					}
+				}
+				if scenario == "failed-unsafe" {
+					reply.Summary += "\n![unsafe](file:///private/sensitive.png)"
+				}
+				return reply, nil
+			}}
+			job := dispatchJob{id: card.ID, boardID: board.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
+			err := run.handle(t.Context(), job, nil)
+			got, getErr := core.GetCardDetail(t.Context(), card.ID)
+			if getErr != nil {
+				t.Fatal(getErr)
+			}
+			head := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
+			var body string
+			for _, comment := range got.Comments {
+				body += comment.Body + "\n"
+			}
+			switch scenario {
+			case "failed-missing":
+				if err != nil || calls != 1 || got.ColumnID != flow.dev || got.Done || head != mainBefore || !strings.Contains(body, "Independent fixture assertion failed") || !strings.Contains(body, "Screenshot evidence incomplete") || !strings.Contains(body, "Staged screenshot is missing") || strings.Contains(body, "private-missing.png") {
+					t.Fatalf("safe failed proof not retained: err=%v calls=%d body=%s", err, calls, body)
+				}
+			case "passed-valid":
+				if err != nil || calls != 1 || !got.Done || !got.PendingAcceptance || head == mainBefore {
+					t.Fatalf("valid screenshot approval failed: %v calls=%d", err, calls)
+				}
+			default:
+				if !errors.Is(err, errUnconfirmedRun) || calls != 1+dispatchScreenshotCorrections || got.Done || got.PendingAcceptance || got.ColumnID != flow.review || got.ClaimActive || head != mainBefore || !strings.Contains(body, "Staged screenshot is missing") || strings.Contains(body, "private-missing.png") || strings.Contains(body, "/private/sensitive.png") {
+					t.Fatalf("unsafe receipt passed or reason lost: err=%v calls=%d body=%s", err, calls, body)
+				}
+			}
+			if scenario == "failed-missing" || scenario == "passed-valid" {
+				refs := regexp.MustCompile(`/api/v1/attachments/([0-9a-f]{32})`).FindAllStringSubmatch(body, -1)
+				if len(refs) == 0 {
+					t.Fatal("valid screenshot not attached")
+				}
+				item, data, err := core.GetAttachment(t.Context(), refs[0][1])
+				if err != nil || item.BoardID != board.ID || !bytes.Equal(data, shot) {
+					t.Fatalf("screenshot attachment not bound: %v", err)
+				}
+			}
+		})
 	}
 }

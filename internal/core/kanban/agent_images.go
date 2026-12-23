@@ -21,14 +21,15 @@ func CheckLocalImages(text string) error {
 	if !strings.ContainsAny(text, ".%&:") {
 		return nil
 	}
-	text = html.UnescapeString(text)
-	if decoded, err := url.PathUnescape(text); err == nil {
-		text = decoded
-	}
+	// Only real, paired inline code delimiters in the supplied Markdown
+	// can exempt literal path text. Decode afterwards so encoded backticks
+	// and escaped openers cannot manufacture a code span.
+	bareText := decodeImageText(maskInlineCode(text))
+	text = decodeImageText(text)
 	invalid := func() error {
 		return invalidf("不能引用本地文件。图片请直接粘贴，或用 upload_image 上传后以返回的 markdown 替换本地链接并重试")
 	}
-	if localScheme.MatchString(text) || localImage.MatchString(text) {
+	if localScheme.MatchString(text) || localImage.MatchString(bareText) {
 		return invalid()
 	}
 	for _, match := range imageDestination.FindAllStringSubmatch(text, -1) {
@@ -39,4 +40,64 @@ func CheckLocalImages(text string) error {
 		return invalid()
 	}
 	return nil
+}
+
+// decodeImageText preserves the original URI/HTML/Markdown destination checks.
+func decodeImageText(text string) string {
+	text = html.UnescapeString(text)
+	if decoded, err := url.PathUnescape(text); err == nil {
+		return decoded
+	}
+	return text
+}
+
+// maskInlineCode masks only same-line, paired backtick runs of equal length
+// with an unescaped opener. We deliberately do not exempt links, image
+// destinations or local URI schemes inside code from their separate checks.
+// Unmatched delimiters and encoded or backslash-escaped openers stay visible.
+func maskInlineCode(text string) string {
+	masked := []byte(text)
+	for start := 0; start < len(text); {
+		end := start
+		for end < len(text) && text[end] != '\n' && text[end] != '\r' {
+			end++
+		}
+		for i := start; i < end; {
+			if text[i] != '`' {
+				i++
+				continue
+			}
+			open := i
+			for i < end && text[i] == '`' {
+				i++
+			}
+			width := i - open
+			escapes := 0
+			for j := open - 1; j >= start && text[j] == '\\'; j-- {
+				escapes++
+			}
+			if escapes%2 != 0 {
+				continue
+			}
+			for j := i; j < end; {
+				if text[j] != '`' {
+					j++
+					continue
+				}
+				close := j
+				for j < end && text[j] == '`' {
+					j++
+				}
+				if j-close == width {
+					for k := open; k < j; k++ {
+						masked[k] = ' '
+					}
+					i = j
+					break
+				}
+			}
+		}
+		start = end + 1
+	}
+	return string(masked)
 }

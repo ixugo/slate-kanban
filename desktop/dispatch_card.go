@@ -566,6 +566,11 @@ func (d *dispatchRun) recordDispatchFailure(ctx context.Context, job dispatchJob
 		message = text.dispatchNode
 	} else if errors.Is(cause, errHostConnectivity) {
 		message = text.dispatchConnection
+	} else {
+		var imageErr screenshotFailure
+		if errors.As(cause, &imageErr) {
+			message = text.dispatchInterrupted + "\n\nScreenshot references rejected: " + imageErr.Error()
+		}
 	}
 	written, err := d.core.AddComment(ctx, job.actor(), job.id, message)
 	if err == nil {
@@ -660,6 +665,7 @@ const dispatchUnconfirmedRetries = 2
 
 // Format-only corrections are separate from process failure recovery.
 const dispatchFormatCorrections = 3
+const dispatchScreenshotCorrections = 3
 
 var dispatchBackoff = [...]time.Duration{5 * time.Minute, 10 * time.Minute, 15 * time.Minute, 30 * time.Minute}
 
@@ -670,6 +676,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 	formal := expected != nil && !readOnly
 	failures := 0
 	corrections := 0
+	imageCorrections := 0
 	continuations := 0
 	correctingReceipt := false
 	var before, staging string
@@ -775,14 +782,13 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		}
 		imageCorrection := false
 		if formal && err == nil {
-			if imageErr := d.uploadScreenshots(ctx, job, images, &reply); imageErr != nil && reply.Outcome == "blocked" {
-				reply.Summary = stagedImage.ReplaceAllString(reply.Summary, "[screenshot unavailable]")
-			} else if imageErr != nil {
-				err = fmt.Errorf("%w: %v", errUnconfirmedRun, imageErr)
-				imageCorrection = true
-				if !correctingImages {
-					correctingImages = true
-					prompt = fmt.Sprintf("Rejected screenshot references. Correct only the screenshot files and references, then return the complete role-specific final JSON under the original requirements. Keep up to 12 PNG/JPEG/GIF/WebP files (5 MiB each) directly in %q. Use ![caption](slate-upload:shot.png) with the actual simple filename; never return local paths. Do not repeat completed work or fabricate screenshots.", staging)
+			if imageErr := d.uploadScreenshots(ctx, job, images, &reply); imageErr != nil {
+				if (job.review || reply.Outcome == "blocked") && retainFailedScreenshotReceipt(&reply, imageErr) {
+					// A rejected image is not a reason to discard a safe failed verdict.
+				} else {
+					err = fmt.Errorf("%w: %w", errUnconfirmedRun, imageErr)
+					imageCorrection = true
+					prompt = fmt.Sprintf("Rejected screenshot references. Reason: %s Correct only the screenshot files and references, then return the complete role-specific final JSON under the original requirements. Keep up to 12 PNG/JPEG/GIF/WebP files (5 MiB each) directly in %q. Use ![caption](slate-upload:shot.png) with the actual simple filename; never return local paths. Do not repeat completed work or fabricate screenshots.", imageErr, staging)
 				}
 			}
 		}
@@ -807,17 +813,24 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			}
 			return reply, started, err
 		}
+		if imageCorrection {
+			if ctx.Err() == nil && imageCorrections < dispatchScreenshotCorrections {
+				imageCorrections++
+				correctingReceipt = false
+				correctingImages = true
+				attempt--
+				continue
+			}
+			return reply, started, err
+		}
 		// A real host/process failure during a correction is not another
 		// formatting opportunity and must not silently spend more retries.
-		if (correctingReceipt || continuations > 0 || reply.Outcome == outcomeContinue) && err != nil && !imageCorrection {
+		if (correctingReceipt || correctingImages || continuations > 0 || reply.Outcome == outcomeContinue) && err != nil {
 			return reply, started, err
 		}
 		if formal && errors.Is(err, errUnconfirmedRun) && !errors.Is(err, errHostConnectivity) && !errors.Is(err, errHostNoSession) && ctx.Err() == nil && failures < dispatchUnconfirmedRetries {
 			// Agent 没给出可确认的结果算故障；先在原工作树上让它接着做，用完次数才交给调用方记录故障。
 			failures++
-			if imageCorrection {
-				correctingReceipt = false
-			}
 			attempt--
 			continue
 		}
