@@ -711,6 +711,11 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			started = true
 		}
 		hostCtx, finish := d.transcripts.start(ctx, dispatchTranscriptKey{job.boardID, job.id}, phase, profile)
+		usageBoard := job.boardID
+		if expected != nil {
+			usageBoard = expected.BoardID
+		}
+		hostCtx = withDispatchUsage(hostCtx, d.core, dispatchTranscriptKey{usageBoard, job.id}, phase)
 		if formal && job.review && phase == "review" {
 			reply, err = d.reviewWithTools(hostCtx, job, profile, dir, before, prompt, session, expected)
 			if reply.deferred {
