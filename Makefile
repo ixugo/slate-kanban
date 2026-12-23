@@ -316,7 +316,8 @@ define release_package
 	skip_scripts=0; \
 	for t in $(RELEASE_NO_SCRIPT_TAGS); do if [ "$${t}" = "$${TAG}" ]; then skip_scripts=1; fi; done; \
 	scripts=($(5)); \
-	archive_entries=("$${bin}"); \
+	cp LICENSE "$${package_dir}/"; \
+	archive_entries=("$${bin}" LICENSE); \
 	if [ "$${skip_scripts}" -eq 0 ]; then \
 		cp "$${scripts[@]}" "$${package_dir}/"; \
 		archive_entries+=("$${scripts[@]}"); \

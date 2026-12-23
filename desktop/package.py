@@ -62,6 +62,7 @@ def mac_app(binary, stage, version):
     shutil.move(binary, executable)
     resources = contents / "Resources"
     resources.mkdir()
+    shutil.copyfile(ROOT / "LICENSE", resources / "LICENSE")
     version_number = re.match(r"v([0-9]+\.[0-9]+\.[0-9]+)", version)[1]
     with (contents / "Info.plist").open("wb") as plist:
         plistlib.dump({
@@ -107,10 +108,12 @@ def pack(binary, stage, output, target, version, upx):
     if extension == "zip":
         with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
             archive.write(binary, binary.name)
+            archive.write(ROOT / "LICENSE", "LICENSE")
     else:
         with gzip.open(output, "wb", compresslevel=9) as compressed:
             with tarfile.open(fileobj=compressed, mode="w") as archive:
                 archive.add(binary, binary.name)
+                archive.add(ROOT / "LICENSE", "LICENSE")
 
 
 def main():
