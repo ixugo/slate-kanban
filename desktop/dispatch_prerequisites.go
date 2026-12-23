@@ -67,7 +67,7 @@ func (d *dispatchRun) reviewWithTools(ctx context.Context, job dispatchJob, prof
 	if deferred {
 		return dispatchReply{deferred: true}, nil
 	}
-	if attempted && err == nil && reply.Outcome == "passed" {
+	if attempted && err == nil && (reply.Outcome == "passed" || reply.Outcome == outcomeContinue) {
 		return dispatchReply{}, kanban.ErrInvalidInput
 	}
 	return reply, err

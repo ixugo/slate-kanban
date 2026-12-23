@@ -191,7 +191,7 @@ func recordDispatchOutcome(ctx context.Context, outcome string) {
 		entry.store.mu.Lock()
 		defer entry.store.mu.Unlock()
 		switch outcome {
-		case "ready", "reported", "passed", "approved", "failed", "waiting", "error", "blocked", "done", "rework":
+		case "ready", "reported", "passed", "approved", "failed", "waiting", "error", "blocked", "done", "rework", outcomeContinue:
 			entry.metric.Outcome = outcome
 		}
 	}

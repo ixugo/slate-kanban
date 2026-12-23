@@ -49,7 +49,7 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 				t.Fatal(err)
 			}
 			items := "- [x] " + tt.summary
-			outcomes := []string{"ready, reported or blocked", "passed, failed or waiting"}
+			outcomes := []string{"ready, reported, blocked or continue", "passed, failed, waiting or continue"}
 			calls := 0
 			run.host = func(_ context.Context, _ dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error) {
 				if calls >= len(outcomes) {

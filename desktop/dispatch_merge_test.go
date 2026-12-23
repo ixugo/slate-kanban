@@ -248,7 +248,7 @@ func TestDesktopDispatchConflictIsResolvedByRebaseAndMerged(t *testing.T) {
 		switch {
 		case strings.Contains(prompt, "Slate advisory planning only."):
 			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
-		case strings.Contains(prompt, "Outcome must be ready, reported or blocked."):
+		case strings.Contains(prompt, "Outcome must be ready, reported, blocked or continue."):
 			rebased = true
 			_, err := gitOutput(ctx, dir, "rebase", "-X", "theirs", mainTip)
 			return dispatchReply{Outcome: "ready", Summary: "Rebased", Items: "- [x] resolved"}, err

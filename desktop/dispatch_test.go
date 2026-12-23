@@ -2036,7 +2036,7 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 		"development": {
 			job: dispatchJob{engineer: engineer},
 			want: []string{
-				"Outcome must be ready, reported or blocked.", "posts your summary on the card as a comment",
+				"Outcome must be ready, reported, blocked or continue.", "posts your summary on the card as a comment",
 				"a shell command like date", "Return " + outcomeReported, "ready or reported result, items has one checked Markdown checkbox",
 				"<!-- slate-delivery:solution -->", "precise programming terminology", "root cause", "一项一句", "Figma MCP",
 				"for the desktop to commit", "Do not return " + outcomeReady, "proposal without implementation",
@@ -2048,7 +2048,7 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 		"review": {
 			job: dispatchJob{engineer: engineer, review: true},
 			want: []string{
-				"Outcome must be passed, failed or waiting.", "no repository change", "posts your summary on the card as a comment",
+				"Outcome must be passed, failed, waiting or continue.", "no repository change", "posts your summary on the card as a comment",
 				"rerun all related regressions", "Regression reuse:", "Regression file:", "disposable checkout", "build and run tests", "rejects the review",
 				"运行截图", "Figma", "slate-upload:shot.png",
 				"real user actions", "all unresolved blockers", "- [ ] R1-01 阻塞",

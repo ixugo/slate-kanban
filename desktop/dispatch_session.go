@@ -15,6 +15,7 @@ type dispatchSession struct {
 	prepareURL   string // 辅助阶段的单卡 MCP 入口。
 	reviewURL    string
 	prepareTools []string
+	mustResume   bool // continuation cannot start a new native session
 	receiptOnly  bool // 格式纠正阶段沿用同一会话，只读既有证据。
 	requireScope bool // 仅新派发的正式研发会话校验交付范围，历史回执保持兼容。
 	dir          string
@@ -104,6 +105,8 @@ func (s dispatchSession) piArgs(host string) ([]string, error) {
 	args := []string{"--session-dir", directory}
 	if len(entries) > 0 {
 		args = append(args, "--continue")
+	} else if s.mustResume {
+		return nil, errors.Join(errUnconfirmedRun, errHostNoSession)
 	}
 	if host == "pi" {
 		args = append(args, "--name", s.name)
