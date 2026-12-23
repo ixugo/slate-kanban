@@ -19,6 +19,7 @@ type claudeDispatchStream struct {
 	discard  bool
 	envelope *claudeDispatchResult
 	status   string
+	onResult func([]byte)
 }
 
 func (s *claudeDispatchStream) Write(p []byte) (int, error) {
@@ -63,6 +64,9 @@ func (s *claudeDispatchStream) flush() {
 		return
 	}
 	s.envelope = &row
+	if s.onResult != nil {
+		s.onResult(line)
+	}
 	switch {
 	case row.IsError:
 		s.status = "error"

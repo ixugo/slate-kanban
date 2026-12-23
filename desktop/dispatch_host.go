@@ -134,6 +134,7 @@ type dispatchReply struct {
 	structured               *structuredDispatchReceipt
 	deferred                 bool
 	continuationExhausted    bool
+	hostCleanup              int
 	uploadedScreenshotTokens []string
 	Outcome                  string                `json:"outcome"`
 	Summary                  string                `json:"summary"`
@@ -160,11 +161,13 @@ var (
 	// errHostRunFailed 表示宿主进程没能正常跑完（异常退出、没有回执或自报错误）。
 	// 网络中断、账号或额度故障最常见，过一阵多半会恢复，值得自动重试；
 	// 宿主跑完但内容不合格不带这个标记。它总是和 errUnconfirmedRun 一起返回。
-	errHostRunFailed       = errors.New("host process did not finish")
-	errHostCrashed         = errors.Join(errUnconfirmedRun, errHostRunFailed)
-	errHostNoSession       = errors.New("host did not establish a resumable session")
-	errHostConnectivity    = errors.Join(errHostCrashed, errors.New("host connectivity failure"))
-	errHostNodeUnavailable = errors.New("host launcher could not find Node.js")
+	errHostRunFailed           = errors.New("host process did not finish")
+	errHostCrashed             = errors.Join(errUnconfirmedRun, errHostRunFailed)
+	errHostNoSession           = errors.New("host did not establish a resumable session")
+	errHostConnectivity        = errors.Join(errHostCrashed, errors.New("host connectivity failure"))
+	errHostNodeUnavailable     = errors.New("host launcher could not find Node.js")
+	errHostCompletionStalled   = errors.New("native CLI did not exit normally after accepting its final result and cleaning its isolated child processes")
+	errHostTerminalUnconfirmed = errors.New("accepted MCP receipt is missing a confirmed native CLI success result for this session")
 )
 
 // localDispatchHost 在本机启动选定的宿主程序，把提示词交给它，等它回报最终的 JSON 回执。
@@ -177,6 +180,8 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		return dispatchReply{}, errHostUnavailable
 	}
 	host := profile.Host
+	var cleaned int
+	defer func() { reply.hostCleanup += cleaned }()
 	readOnly = readOnly || session.receiptOnly
 	// Never immediately retry a persistent task by opening a new conversation
 	// when the previous CLI failed before establishing a resumable one.
@@ -193,6 +198,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	defer cancel()
 	var args []string
 	var finalFile, promptFile string
+	var claudeExpectedID string
 	threadID, err := session.priorThread()
 	if err != nil {
 		return dispatchReply{}, err
@@ -278,9 +284,11 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		if session.dir == "" {
 			args = append(args, "--no-session-persistence")
 		} else if threadID != "" {
+			claudeExpectedID = threadID
 			args = append(args, "--resume", threadID, "--name", session.name)
 		} else {
-			args = append(args, "--session-id", uuid.NewV4().String(), "--name", session.name)
+			claudeExpectedID = uuid.NewV4().String()
+			args = append(args, "--session-id", claudeExpectedID, "--name", session.name)
 		}
 		if session.prepareURL != "" {
 			cfg := fmt.Sprintf(`{"mcpServers":{"slate":{"type":"http","url":%q}}}`, session.prepareURL)
@@ -348,8 +356,13 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	outWriter, flushOut := terminalDispatchOutput(ctx, stdout, false)
 	errWriter, flushErr := terminalDispatchOutput(ctx, stderr, true)
 	var claude claudeDispatchStream
+	var completion *dispatchHostCompletion
 	if host == "claude" {
 		claude.status = "missing"
+		if session.structuredReceipt && session.resultTool != nil && claudeExpectedID != "" {
+			completion = newDispatchCompletion(claudeExpectedID, session.resultTool)
+			claude.onResult = completion.observe
+		}
 		outWriter = io.MultiWriter(outWriter, &claude)
 	}
 	if url == "" {
@@ -360,10 +373,17 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	runErr := cmd.Start()
 	if runErr == nil {
 		untrack := hostTrackerFrom(ctx).add(cmd.Process.Pid)
-		runErr = cmd.Wait()
+		if completion != nil && dispatchChildCleanupSupported {
+			runErr, cleaned = completion.wait(ctx, cmd)
+		} else {
+			runErr = cmd.Wait()
+		}
 		untrack()
 	}
 	finishUsage()
+	if cleaned > 0 {
+		_, _ = fmt.Fprintf(errWriter, "Slate: cleaned %d isolated child process(es) after native final result; CLI exit is still required.\n", cleaned)
+	}
 	claude.flush()
 	if entry, ok := ctx.Value(dispatchTranscriptContextKey{}).(*dispatchTranscript); ok {
 		proc := &dispatchProcessMetric{Envelope: claude.status, Started: cmd.Process != nil, Persistent: session.dir != "", StdoutBytes: stdout.size, StderrBytes: stderr.size}
@@ -408,6 +428,21 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		}
 	}
 	raw := stdout.Bytes()
+	// Preserve the known native session even if its termination is not
+	// confirmed, so a later user-directed recovery need not start over.
+	if completion != nil && claude.envelope != nil && claude.envelope.SessionID == claudeExpectedID {
+		if err := session.rememberThread(claudeExpectedID); err != nil {
+			return dispatchReply{}, errors.Join(runErr, err)
+		}
+	}
+	if errors.Is(runErr, errHostCompletionStalled) || errors.Is(runErr, errHostTerminalUnconfirmed) {
+		return dispatchReply{}, runErr
+	}
+	if completion != nil && runErr == nil {
+		if _, accepted := session.resultTool.Accepted(); accepted && !completion.valid.Load() {
+			return dispatchReply{}, errHostTerminalUnconfirmed
+		}
+	}
 	if host == "claude" && claude.envelope != nil {
 		envelope := claude.envelope
 		if err := session.rememberThread(envelope.SessionID); err != nil {

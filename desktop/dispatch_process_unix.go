@@ -94,3 +94,119 @@ func processStamp(pid int) (string, error) {
 	}
 	return stamp, nil
 }
+
+const dispatchChildCleanupSupported = true
+
+// Snapshot only descendants that are members of this invocation's private
+// process group. If the original leader is gone, previously verified live
+// children can still anchor the snapshot; never adopt arbitrary group members.
+func dispatchCompletionChildren(pid int, stamp string, known []trackedProcess) []trackedProcess {
+	if pid <= 1 || stamp == "" {
+		return known
+	}
+	// One process-table snapshot records ancestry, membership and start time.
+	// This also keeps the once-per-second monitor inexpensive for many agents.
+	out, err := exec.Command("ps", "-axo", "pid=,ppid=,pgid=,lstart=").Output()
+	if err != nil {
+		return known
+	}
+	type entry struct {
+		group   int
+		process trackedProcess
+	}
+	entries := map[int]entry{}
+	children := map[int][]int{}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			continue
+		}
+		id, e1 := strconv.Atoi(fields[0])
+		parent, e2 := strconv.Atoi(fields[1])
+		g, e3 := strconv.Atoi(fields[2])
+		if e1 != nil || e2 != nil || e3 != nil {
+			continue
+		}
+		e := entry{group: g, process: trackedProcess{PID: id, Stamp: strings.Join(fields[3:], " ")}}
+		entries[id] = e
+		children[parent] = append(children[parent], id)
+	}
+	root, ok := entries[pid]
+	var result []trackedProcess
+	var queue []int
+	seen := map[int]bool{pid: true}
+	if ok && root.group == pid && root.process.Stamp == strings.Join(strings.Fields(stamp), " ") {
+		queue = append(queue, pid)
+	}
+	// A known child can be reparented before its parent's CLI exits. Keep its
+	// exact identity only while the current table still confirms its group
+	// and creation time, and follow descendants of that known anchor.
+	for _, child := range known {
+		if cur, ok := entries[child.PID]; ok && cur.group == pid && cur.process.Stamp == child.Stamp && !seen[child.PID] {
+			seen[child.PID] = true
+			result = append(result, cur.process)
+			queue = append(queue, child.PID)
+		}
+	}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, child := range children[cur] {
+			if seen[child] || child <= 1 {
+				continue
+			}
+			seen[child] = true
+			queue = append(queue, child)
+			if e := entries[child]; e.group == pid {
+				result = append(result, e.process)
+			}
+		}
+	}
+	return result
+}
+
+func ownedDispatchCompletionChild(group int, child trackedProcess) bool {
+	if child.PID <= 1 || child.PID == group || child.Stamp == "" {
+		return false
+	}
+	if pgid, err := syscall.Getpgid(child.PID); err != nil || pgid != group {
+		return false
+	}
+	stamp, err := processStamp(child.PID)
+	return err == nil && strings.Join(strings.Fields(stamp), " ") == strings.Join(strings.Fields(child.Stamp), " ")
+}
+
+// Freeze each identified child before repeating the ancestry snapshot so a
+// racing descendant cannot fork indefinitely while its parent is cleaned up.
+// Never signal an unknown group or a process whose start identity changed.
+func stopDispatchCompletionChildren(group int, stamp string, children []trackedProcess) int {
+	frozen := map[int]trackedProcess{}
+	for range maxKillRounds {
+		added := false
+		for _, child := range children {
+			if _, ok := frozen[child.PID]; ok || !ownedDispatchCompletionChild(group, child) {
+				continue
+			}
+			if syscall.Kill(child.PID, syscall.SIGSTOP) == nil {
+				frozen[child.PID] = child
+				added = true
+			}
+		}
+		if !added {
+			break
+		}
+		children = dispatchCompletionChildren(group, stamp, children)
+	}
+	n := 0
+	for _, child := range frozen {
+		if ownedDispatchCompletionChild(group, child) && syscall.Kill(child.PID, syscall.SIGKILL) == nil {
+			n++
+		}
+	}
+	return n
+}
+
+func freezeDispatchCompletionLeader(cmd *exec.Cmd) {
+	// os.Process is the original child handle, not a newly looked-up PID.
+	_ = cmd.Process.Signal(syscall.SIGSTOP)
+}

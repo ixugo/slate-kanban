@@ -26,6 +26,7 @@ type desktopText struct {
 	about, settings, hide, hideOthers, showAll                                         string
 	dispatchNode, dispatchBlocked, dispatchCanceled, dispatchSession, dispatchWorktree string
 	dispatchConnection, dispatchContinueLimit, dispatchReviewRejected                  string
+	dispatchChildCleanup, dispatchCompletionStalled, dispatchTerminalUnconfirmed       string
 
 	dispatchOutputLanguage, dispatchProjectPath                                                                              string
 	dispatchInterrupted, dispatchUndelivered, dispatchCommit, dispatchTaskItems, dispatchSuperseded, dispatchHandoffRejected string
@@ -35,7 +36,10 @@ type desktopText struct {
 
 var desktopTexts = map[string]desktopText{
 	"en": {
-		window: "Window", minimise: "Minimize",
+		dispatchChildCleanup:        "Slate stopped %d isolated child process(es) left after the native final result. The CLI then exited normally; no test or delivery evidence was changed.",
+		dispatchCompletionStalled:   "The native CLI did not exit normally after accepting its final result and cleaning its isolated child processes. The staged result was not handed off; no automatic model retry was scheduled.",
+		dispatchTerminalUnconfirmed: "The accepted MCP receipt lacks a confirmed native success result for this session. The staged result was not handed off; no automatic model retry was scheduled.",
+		window:                      "Window", minimise: "Minimize",
 		navigate: "Navigate", show: "Show Slate", boards: "Boards", agents: "Agent Setup", quit: "Quit Slate",
 		empty: "No recent cards", unavailable: "Recent cards unavailable", startup: "Slate could not start. Check its configuration and try again.",
 		inUse: "Slate is already using this configuration. Quit the running server or desktop app, then open Slate again.", confirm: "OK",
@@ -64,7 +68,10 @@ var desktopTexts = map[string]desktopText{
 		dispatchMergeConflict: "The approved branch conflicts with the project's current branch `%s`. The card returns to In Progress. Rebase the task branch onto commit `%s`, resolve the conflicts, run the checks and commit. The result is reviewed again before it is integrated.",
 	},
 	"zh-CN": {
-		window: "窗口", minimise: "最小化",
+		dispatchChildCleanup:        "宿主返回最终结果后，Slate 已清理本次运行遗留的 %d 个隔离子进程。宿主随后正常退出；未更改测试或交付证据。",
+		dispatchCompletionStalled:   "宿主接收最终回执并清理隔离子进程后仍未正常退出。本次回执未交接，不会自动重新调用模型。",
+		dispatchTerminalUnconfirmed: "MCP 已接受回执，但没有本次会话的可信原生成功终止结果。本次回执未交接，不会自动重新调用模型。",
+		window:                      "窗口", minimise: "最小化",
 		navigate: "导航", show: "显示 Slate", boards: "看板", agents: "接入 Agent", quit: "退出 Slate",
 		empty: "暂无最近任务", unavailable: "无法读取最近任务", startup: "Slate 无法启动。请检查配置后重试。",
 		inUse: "已有 Slate 进程在使用此配置。请退出运行中的服务端或桌面应用，再打开 Slate。", confirm: "确定",
@@ -93,7 +100,10 @@ var desktopTexts = map[string]desktopText{
 		dispatchMergeConflict: "已审查通过的分支与项目当前分支 `%s` 有冲突，任务退回「进行中」。请把任务分支变基到提交 `%s`，解决冲突、运行检查并提交。结果会重新审查，再合并。",
 	},
 	"zh-TW": {
-		window: "視窗", minimise: "縮到最小",
+		dispatchChildCleanup:        "宿主傳回最終結果後，Slate 已清理本次執行遺留的 %d 個隔離子程序。宿主隨後正常退出；未修改測試或交付證據。",
+		dispatchCompletionStalled:   "宿主接收最終回執並清理隔離子程序後仍未正常退出。本次回執未交接，不會自動重新呼叫模型。",
+		dispatchTerminalUnconfirmed: "MCP 已接受回執，但沒有本次會話的可信原生成功終止結果。本次回執未交接，不會自動重新呼叫模型。",
+		window:                      "視窗", minimise: "縮到最小",
 		navigate: "導覽", show: "顯示 Slate", boards: "看板", agents: "連接 Agent", quit: "結束 Slate",
 		empty: "目前沒有最近任務", unavailable: "無法讀取最近任務", startup: "Slate 無法啟動。請檢查設定後再試一次。",
 		inUse: "已有 Slate 程序正在使用此設定。請結束執行中的伺服器或桌面應用程式，再開啟 Slate。", confirm: "確定",
@@ -122,7 +132,10 @@ var desktopTexts = map[string]desktopText{
 		dispatchMergeConflict: "已審查通過的分支與專案目前分支 `%s` 有衝突，任務退回「進行中」。請把任務分支變基到提交 `%s`，解決衝突、執行檢查並提交。結果會重新審查，再合併。",
 	},
 	"ja": {
-		window: "ウインドウ", minimise: "しまう",
+		dispatchChildCleanup:        "ネイティブの最終結果後に残った今回の隔離子プロセス %d 個を Slate が終了しました。CLI は正常終了し、テスト・引き継ぎ証拠は変更していません。",
+		dispatchCompletionStalled:   "最終結果の受理と隔離子プロセスの終了後も CLI が正常終了しませんでした。引き継ぎやモデルの自動再試行は行いません。",
+		dispatchTerminalUnconfirmed: "MCP 回答は受理されましたが、このセッションのネイティブ成功結果を確認できません。引き継ぎやモデルの自動再試行は行いません。",
+		window:                      "ウインドウ", minimise: "しまう",
 		navigate: "移動", show: "Slate を表示", boards: "ボード", agents: "エージェント設定", quit: "Slate を終了",
 		empty: "最近のカードはありません", unavailable: "最近のカードを読み込めません", startup: "Slate を起動できませんでした。設定を確認してからやり直してください。",
 		inUse: "この設定は別の Slate で使用中です。実行中のサーバーまたはデスクトップアプリを終了し、Slate を開き直してください。", confirm: "OK",

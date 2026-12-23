@@ -28,3 +28,12 @@ func killProcessTree(pid int) {
 func processStamp(int) (string, error) {
 	return "", errors.New("process stamp is not supported on this platform")
 }
+
+// This recovery is only enabled when the OS supports verifiable private
+// process group membership. Retain existing behavior on other platforms.
+const dispatchChildCleanupSupported = false
+
+func dispatchCompletionChildren(int, string) ([]trackedProcess, bool)  { return nil, false }
+func stopDispatchCompletionChildren(int, string, []trackedProcess) int { return 0 }
+
+func freezeDispatchCompletionLeader(*exec.Cmd) {}

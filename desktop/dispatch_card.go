@@ -233,6 +233,9 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	if latest.ColumnInstruction != card.ColumnInstruction || latest.Version != card.Version || !sameDispatchFeedback(card.Comments, latest.Comments, job.actor().Name) {
 		return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, latest, text)
 	}
+	if final.hostCleanup > 0 {
+		final.Summary += "\n\n" + fmt.Sprintf(text.dispatchChildCleanup, final.hostCleanup)
+	}
 	if final.Outcome == "blocked" && strings.TrimSpace(final.Summary) != "" {
 		return d.recordDispatchPreparationFailure(ctx, job, errDispatchBlocked, blockedMessage(text, final), &failureBaseline)
 	}
@@ -633,6 +636,10 @@ func (d *dispatchRun) recordDispatchFailure(ctx context.Context, job dispatchJob
 		message = text.dispatchNode
 	} else if errors.Is(cause, errHostConnectivity) {
 		message = text.dispatchConnection
+	} else if errors.Is(cause, errHostCompletionStalled) {
+		message = text.dispatchInterrupted + "\n\n" + text.dispatchCompletionStalled
+	} else if errors.Is(cause, errHostTerminalUnconfirmed) {
+		message = text.dispatchInterrupted + "\n\n" + text.dispatchTerminalUnconfirmed
 	} else {
 		var imageErr screenshotFailure
 		if errors.As(cause, &imageErr) {
@@ -781,6 +788,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 	correctingReceipt := false
 	failedVerdict := false
 	var before, staging string
+	var hostCleanup int
 	var images *os.Root
 	var correctingImages bool
 	if formal {
@@ -895,6 +903,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		} else {
 			reply, err = d.host(runHostCtx, profile, dir, prompt, readOnly, attemptSession)
 		}
+		hostCleanup += reply.hostCleanup
 		if stopTool != nil {
 			stopTool()
 		}
@@ -934,6 +943,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				}
 			}
 		}
+		reply.hostCleanup = hostCleanup
 		if formal && session.structuredReceipt && err == nil {
 			err = validateStructuredAgainstCard(reply, expected, job.review)
 			if err == nil && job.review && reply.Outcome == "passed" && expected.BaseSHA != "" && before != expected.BaseSHA && len(reply.structured.Regression) == 0 {

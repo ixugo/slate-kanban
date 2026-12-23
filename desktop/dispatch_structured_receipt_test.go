@@ -177,7 +177,7 @@ elif case in ("codex_fallback","claude_dev_tool"):
   assert not submit(dev).get("isError")
  else:final=json.dumps(dev)
 elif case=="pi_tool": assert not submit(r).get("isError")
-if host=="claude":print(json.dumps(dict(type="result",session_id="` + continueThread + `",result=final,is_error=False)))
+if host=="claude":print(json.dumps(dict(type="result",subtype="success",session_id=argv[argv.index("--resume")+1] if "--resume" in argv else argv[argv.index("--session-id")+1],result=final,is_error=False)))
 elif host=="codex":
  print(json.dumps(dict(type="thread.started",thread_id="` + continueThread + `")))
  pathlib.Path(argv[argv.index("--output-last-message")+1]).write_text(final)
