@@ -164,7 +164,7 @@ export default function GitGraphPage() {
   const needsName = change?.action === 'create' || change?.action === 'rename'
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background dark:bg-[#282c34]">
-      <header {...windowTitlebar} className="graph-toolbar flex shrink-0 flex-wrap items-start gap-3 px-4 pt-4 pb-3 sm:px-6">
+      <header {...windowTitlebar} className="graph-toolbar flex shrink-0 flex-wrap items-start gap-3 pt-4 pb-3">
         <div className="flex min-h-9 min-w-0 max-w-full items-center gap-2.5">
           <h1 className="max-w-[16rem] truncate text-title font-semibold tracking-tight">{board?.name}</h1>
           <Button variant="ghost" size="icon-sm" className="shrink-0 bg-secondary text-foreground" aria-label={t('common.back')}

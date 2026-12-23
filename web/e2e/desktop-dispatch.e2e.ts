@@ -620,6 +620,22 @@ test('Git Graph auto-loads and finds older commits with highlighted literal matc
   await expect(page.locator('#project-graph')).toHaveCount(0)
 })
 
+test('Git Graph close button stays aligned below the sm breakpoint', async ({ page, request }) => {
+  await page.addInitScript({ content: readFileSync(join(root, 'connection.js'), 'utf8') })
+  await page.setViewportSize({ width: 600, height: 800 })
+  const board = await json<{id:number}>(await request.post('/api/v1/boards', {
+    data: { name: 'Narrow', slug: 'NARROW', template: 'dev', locale: 'en', project_path: join(root, 'project') },
+  }))
+  await page.goto('/b/' + board.id)
+  const graph = page.getByRole('link', { name: 'Git Graph · Narrow' })
+  await expect(graph).toBeVisible()
+  const origin = await graph.boundingBox()
+  await graph.click()
+  const back = page.getByRole('button', { name: en.common.back, exact: true })
+  await expect(back).toBeVisible()
+  await expect.poll(() => back.boundingBox()).toEqual(origin)
+})
+
 test('project switches sync across desktop views without enabling global dispatch', async ({ page, request }) => {
   const board = await json<{id:number}>(await request.post('/api/v1/boards', {data:{
     name:'Project switch',slug:'SWITCH',project_path:join(root,'project'),template:'dev',locale:'en',

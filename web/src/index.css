@@ -432,6 +432,9 @@ html:lang(ja) {
   --app-region: no-drag;
 }
 
+/* Keep the Git Graph close control at its board launch position. */
+:is(.board-toolbar, .graph-toolbar) { padding-inline: 18px; }
+
 /* Let workspace headers share the macOS title bar, keeping native controls clear. */
 @media (min-width: 40rem) {
   :root[data-slate-mac]:not([data-slate-mygo]) [data-inline-titlebar="true"] {

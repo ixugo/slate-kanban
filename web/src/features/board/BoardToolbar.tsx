@@ -75,7 +75,7 @@ export function BoardToolbar({
   return (
     <form
       {...windowTitlebar}
-      className="board-toolbar flex shrink-0 flex-col sm:flex-wrap gap-3 px-[18px] pt-4 pb-3 sm:flex-row sm:items-start"
+      className="board-toolbar flex shrink-0 flex-col sm:flex-wrap gap-3 pt-4 pb-3 sm:flex-row sm:items-start"
       onSubmit={(e) => e.preventDefault()}
     >
       <div className="flex min-h-9 min-w-0 max-w-full items-center gap-2.5">
