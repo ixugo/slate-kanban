@@ -19,7 +19,7 @@ func TestReviewPrerequisites(t *testing.T) {
 			a, dir := newMergeTestCard(t, core, human, board, flow)
 			head := mergeTestCommit(t, dir, "feature", "candidate")
 			old := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "old", ColumnID: flow.done})
-			b := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "protocol", ColumnID: flow.todo})
+			b := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "protocol", ColumnID: flow.inbox})
 			cycle := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "loop", ColumnID: flow.todo, WaitsOn: []int64{a.ID}})
 			other, err := core.CreateBoard(ctx, human, kanban.CreateBoardInput{Name: "Other", Slug: "OTHER"})
 			if err != nil {
@@ -41,9 +41,12 @@ func TestReviewPrerequisites(t *testing.T) {
 				if err := dispatchToolForTest(s.reviewURL, "search_cards", map[string]any{"keywords": []string{"protocol"}}); err != nil {
 					t.Fatal(err)
 				}
-				in := kanban.ReviewDeferral{Reason: "Missing protocol contract prevents validating the response", Resume: resume, Existing: []int64{cycle.ID}, Create: []kanban.ReviewPrerequisite{{Title: "adapter", Description: "Implement the typed adapter.\n- [ ] Submit valid JSON and verify a typed response."}, {Title: "schema", Description: "Define required payload fields.\n- [ ] Submit an empty payload and verify HTTP 400."}}}
+				in := kanban.ReviewDeferral{Reason: "Missing protocol contract prevents validating the response", Resume: resume, Existing: []int64{b.ID, cycle.ID}, Create: []kanban.ReviewPrerequisite{{Title: "adapter", Description: "Implement the typed adapter.\n- [ ] Submit valid JSON and verify a typed response."}, {Title: "schema", Description: "Define required payload fields.\n- [ ] Submit an empty payload and verify HTTP 400."}}}
 				if err := dispatchToolForTest(s.reviewURL, "defer_review", in); err == nil {
 					t.Fatal("cycle accepted")
+				}
+				if mustCard(t, core, b.ID).ColumnID != flow.inbox {
+					t.Fatal("failed deferral moved inbox prerequisite")
 				}
 				for _, bad := range []int64{foreign.ID, a.ID, old.ID} {
 					in.Existing = []int64{bad}
@@ -66,6 +69,9 @@ func TestReviewPrerequisites(t *testing.T) {
 			var block *dispatchBlock
 			if err := run.handle(ctx, job, &block); err != nil || block != nil {
 				t.Fatal(err, block)
+			}
+			if mustCard(t, core, b.ID).ColumnID != flow.todo {
+				t.Fatal("reused prerequisite stayed in inbox")
 			}
 			got := mustCard(t, core, a.ID)
 			col := flow.review
@@ -159,7 +165,7 @@ func TestReviewPrerequisiteRevocation(t *testing.T) {
 	if _, err = core.ReleaseCard(ctx, human, a.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, err = core.DeferReview(ctx, job.actor(), held, flow.todo, flow.dev, kanban.ReviewDeferral{Resume: "review", Reason: "Missing schema", Create: []kanban.ReviewPrerequisite{{Title: "schema", Description: "Contract tests"}}})
+	_, err = core.DeferReview(ctx, job.actor(), held, flow.inbox, flow.todo, flow.dev, kanban.ReviewDeferral{Resume: "review", Reason: "Missing schema", Create: []kanban.ReviewPrerequisite{{Title: "schema", Description: "Contract tests"}}})
 	if !errors.Is(err, kanban.ErrNotHolder) {
 		t.Fatal(err)
 	}

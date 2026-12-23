@@ -42,7 +42,7 @@ func (d *dispatchRun) reviewWithTools(ctx context.Context, job dispatchJob, prof
 		if err := checkoutUnchanged(run, dir, before); err != nil {
 			return nil, err
 		}
-		keys, err := d.core.DeferReview(run, job.actor(), card, job.flow.todo, job.flow.dev, in)
+		keys, err := d.core.DeferReview(run, job.actor(), card, job.flow.inbox, job.flow.todo, job.flow.dev, in)
 		deferred = err == nil
 		return keys, err
 	})

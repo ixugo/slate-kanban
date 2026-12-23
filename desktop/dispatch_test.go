@@ -1793,14 +1793,14 @@ func TestDesktopDispatchInputCheckTreatsCancelAsSuperseded(t *testing.T) {
 	if _, err := core.ClaimCard(ctx, job.actor(), card.ID, kanban.ClaimCardInput{EngineerID: job.engineer.ID, LeaseMinutes: dispatchLeaseMinutes}); err != nil {
 		t.Fatal(err)
 	}
-	planned, err := core.GetCardDetail(ctx, card.ID)
+	snapshotBeforeCancel, err := core.GetCardDetail(ctx, card.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	run := dispatchRun{core: core}
-	if _, err := run.checkDispatchInputs(canceled, job, planned); !errors.Is(err, errDispatchSuperseded) {
+	if _, err := run.checkDispatchInputs(canceled, job, snapshotBeforeCancel); !errors.Is(err, errDispatchSuperseded) {
 		t.Fatalf("a canceled plan check must count as superseded, got %v", err)
 	}
 }

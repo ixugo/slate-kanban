@@ -95,7 +95,7 @@ var errDispatchTemplate = errors.New("desktop dispatch requires a development bo
 
 type dispatchCore interface {
 	PrepareDispatch(context.Context, kanban.Actor, *kanban.CardDetail, kanban.DispatchPreparation) (*kanban.Card, []kanban.PreparationHit, error)
-	DeferReview(context.Context, kanban.Actor, *kanban.CardDetail, int64, int64, kanban.ReviewDeferral) ([]string, error)
+	DeferReview(context.Context, kanban.Actor, *kanban.CardDetail, int64, int64, int64, kanban.ReviewDeferral) ([]string, error)
 	LastCorrection(context.Context, *kanban.CardDetail) (*kanban.CorrectionProof, error)
 	StartTestRun(context.Context, kanban.Actor, kanban.StartTestInput) (kanban.TestRun, error)
 	FinishTestRun(context.Context, kanban.Actor, kanban.FinishTestInput) (kanban.TestRun, error)

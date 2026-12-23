@@ -18,8 +18,8 @@ type ReviewDeferral struct {
 }
 
 // DeferReview never accepts a target column or an approval from the caller.
-// The desktop supplies the two linked workflow stages from its verified template.
-func (c Core) DeferReview(ctx context.Context, actor Actor, expected *CardDetail, todoID, devID int64, in ReviewDeferral) ([]string, error) {
+// The desktop supplies the linked workflow stages from its verified template.
+func (c Core) DeferReview(ctx context.Context, actor Actor, expected *CardDetail, inboxID, todoID, devID int64, in ReviewDeferral) ([]string, error) {
 	if err := requireAgent(actor); err != nil {
 		return nil, err
 	}
@@ -81,6 +81,23 @@ func (c Core) DeferReview(ctx context.Context, actor Actor, expected *CardDetail
 			}
 			col := columnByID(cols, other.ColumnID)
 			if col == nil || col.IsDone {
+				return ErrInvalidInput
+			}
+			// Reused inbox items would otherwise block their dependent indefinitely.
+			// Never reset work already in progress or take over another holder.
+			switch col.ID {
+			case inboxID:
+				if col.NextColumnID != todo.ID || col.HumanGate || other.HumanOnly || claimActive(other, u.now()) {
+					return ErrInvalidInput
+				}
+				if err := u.moveCard(ctx, actor, other, MoveCardInput{ColumnID: todo.ID}); err != nil {
+					return err
+				}
+				if other.ColumnID != todo.ID {
+					return ErrInvalidInput
+				}
+			case todo.ID, dev.ID, review.ID:
+			default:
 				return ErrInvalidInput
 			}
 			if !slices.Contains(ids, other.ID) {
