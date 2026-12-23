@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useTranslation } from '@/i18n/react'
-import { Markdown } from '@/lib/markdown'
+import { ChatTranscript } from '@/features/chat/ChatActivity'
+import type { ChatMessage } from '@/features/chat/chatApi'
 import { displayKey } from '@/lib/cardKey'
 import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
 import type { CardDetail } from '@/lib/api/types'
@@ -36,6 +37,7 @@ interface Transcript {
   run_id: number
   text: string
   diagnostics?: string
+  messages?: ChatMessage[]
 }
 
 export function CardTerminal({ card }: { card: Pick<CardDetail, 'id' | 'board_id' | 'key'> }) {
@@ -128,7 +130,7 @@ function useTranscript(bridge: string | undefined, boardId: number, cardId: numb
   return { data, current, isError }
 }
 
-function TerminalOutput({ data, current, isError, runId, setRunId }: ReturnType<typeof useTranscript> & {
+export function TerminalOutput({ data, current, isError, runId, setRunId }: ReturnType<typeof useTranscript> & {
   runId: number
   setRunId: (id: number) => void
 }) {
@@ -139,7 +141,7 @@ function TerminalOutput({ data, current, isError, runId, setRunId }: ReturnType<
 
   useEffect(() => {
     if (following.current && output.current) output.current.scrollTop = output.current.scrollHeight
-  }, [current?.text, selected?.id])
+  }, [current?.text, current?.messages, selected?.id])
 
   return (
     <>
@@ -174,18 +176,28 @@ function TerminalOutput({ data, current, isError, runId, setRunId }: ReturnType<
           role="region"
           tabIndex={0}
           aria-label={t('card.terminal.description')}
-          className="h-full overflow-auto overscroll-contain p-3 text-ui"
+          className="h-full overflow-auto overscroll-contain p-4 text-ui"
           onScroll={(event) => {
             const pane = event.currentTarget
             following.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24
           }}
+          onToggle={() => {
+            const pane = output.current
+            if (pane) following.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24
+          }}
         >
-          {current?.text ? <Markdown source={current.text} className="wrap-anywhere [&_pre]:rounded-md" /> : (!isError && (
+          {current && (current.text || current.messages?.length) ? <div className="space-y-4">
+            <ChatTranscript key={current.run_id} messages={current.messages?.length ? current.messages : [{ role: 'assistant', text: current.text }]} showThinking/>
+          </div> : (!isError && (
             !current ? t('card.terminal.loading')
               : selected ? t('card.terminal.noOutput') : t('card.terminal.empty')
           ))}
         </div>
       </div>
+      {!!current?.messages?.length && current.text && <details className="shrink-0 rounded-lg border p-2 text-xs">
+        <summary className="cursor-pointer text-muted-foreground">{t('chat.rawOutput')}</summary>
+        <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono">{current.text}</pre>
+      </details>}
       {current?.diagnostics && (
         <details open={!current.text || undefined} className="shrink-0 rounded-lg border p-2 text-xs">
           <summary className="cursor-pointer text-muted-foreground">{t('card.terminal.diagnostics')}</summary>

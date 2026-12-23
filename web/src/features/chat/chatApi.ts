@@ -14,7 +14,7 @@ export interface ChatHistoryItem {
   task_key?:string
   task_phase?:string
 }
-export interface ChatMessage { call_id?: string; tool?: string; exit_code?: number; role: 'user' | 'assistant' | 'tool' | 'thinking' | 'progress'; text: string }
+export interface ChatMessage { sequence?: number; failed?: boolean; call_id?: string; tool?: string; exit_code?: number; role: 'user' | 'assistant' | 'tool' | 'thinking' | 'progress' | 'error'; text: string }
 export interface ChatHistoryPage { items: ChatHistoryItem[]; more: boolean }
 export interface ChatUsage { used: number; limit?: number }
 export interface ChatSkill { name: string; description?: string; source: 'agents' | 'claude' | 'codex' }

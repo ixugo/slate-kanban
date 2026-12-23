@@ -213,8 +213,101 @@ func TestTerminalDeltasBeforeFinalReceipt(t *testing.T) {
 				t.Fatal("lost the last complete assistant message")
 			}
 			finish(nil)
-			if got := store.view(key, 0).Text; got != "正在检查" {
-				t.Fatalf("raw or duplicated receipt: %q", got)
+			view := store.view(key, 0)
+			if view.Text != "正在检查" || len(view.Messages) != 1 || view.Messages[0].Text != view.Text || view.Messages[0].Role != "assistant" {
+				t.Fatalf("raw or duplicated receipt: %+v", view)
+			}
+		})
+	}
+}
+
+// Both the card terminal and chat use typed messages. Cumulative tool results
+// must keep one stable entry, while the raw receipt stays in the legacy log.
+func TestTerminalStructuredChatTranscript(t *testing.T) {
+	var store dispatchTranscripts
+	key := dispatchTranscriptKey{1, 2}
+	ctx, finish := store.start(t.Context(), key, "development", dispatchProfile{Host: "codex"})
+	var raw strings.Builder
+	out, flush := terminalDispatchOutput(ctx, &raw, false)
+	for _, event := range []string{
+		`{"type":"item.completed","item":{"type":"agent_message","phase":"commentary","text":"**Running checks**"}}`,
+		`{"type":"item.completed","item":{"type":"reasoning","text":"private"}}`,
+		`{"type":"item.started","item":{"id":"cmd1","type":"command_execution","command":"git status"}}`,
+		`{"type":"item.updated","item":{"id":"cmd1","type":"command_execution","aggregated_output":"clean"}}`,
+		`{"type":"item.completed","item":{"id":"cmd1","type":"command_execution","aggregated_output":"clean\nmore","exit_code":2}}`,
+		`{"type":"error","message":"network error"}`,
+		`{"type":"item.completed","item":{"type":"agent_message","text":"{\"outcome\":\"ready\",\"summary\":\"Done\",\"items\":\"- [x] Test\"}"}}`,
+	} {
+		_, _ = io.WriteString(out, event+"\n")
+	}
+	flush()
+	finish(nil)
+	view := store.view(key, 0)
+	b, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Messages []chatMessage `json:"messages"`
+	}
+	if err := json.Unmarshal(b, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	msgs := decoded.Messages
+	if len(msgs) != 6 {
+		t.Fatalf("expected progress, thinking marker, invocation/result, error and final: %+v", msgs)
+	}
+	if msgs[0].Role != "progress" || msgs[0].Text != "**Running checks**" || msgs[1].Role != "thinking" || msgs[1].Text != "" || msgs[2].Tool != "exec_command" || msgs[2].CallID != "cmd1" || msgs[2].Text != "git status" || msgs[3].CallID != "cmd1" || msgs[3].Text != "clean\nmore" || msgs[3].Exit == nil || *msgs[3].Exit != 2 || msgs[4].Role != "error" || msgs[5].Role != "assistant" || msgs[5].Text != "Done\n\n- [x] Test" {
+		t.Fatalf("incorrect typed messages: %+v", msgs)
+	}
+	for i, m := range msgs {
+		if m.Sequence == 0 || (i > 0 && msgs[i-1].Sequence >= m.Sequence) {
+			t.Fatalf("unstable identity: %+v", msgs)
+		}
+	}
+	if strings.Contains(string(b), "private") || strings.Contains(msgs[5].Text, "outcome") || !strings.Contains(raw.String(), "private") {
+		t.Fatalf("protocol/privacy changed: %s", b)
+	}
+}
+
+func TestTerminalStructuredToolEventsAndBoundedHistory(t *testing.T) {
+	for _, host := range []string{"claude", "pi"} {
+		t.Run(host, func(t *testing.T) {
+			var store dispatchTranscripts
+			key := dispatchTranscriptKey{1, 2}
+			ctx, finish := store.start(t.Context(), key, "development", dispatchProfile{Host: host})
+			out, flush := terminalDispatchOutput(ctx, io.Discard, false)
+			start, update, end := "", "", ""
+			if host == "claude" {
+				start = `{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"private"},{"type":"tool_use","id":"one","name":"Bash","input":{"command":"pwd"}}]}}`
+				end = `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"one","is_error":true,"content":"error output"}]}}`
+			} else {
+				start = `{"type":"tool_execution_start","toolCallId":"one","toolName":"bash","args":{"command":"pwd"}}`
+				update = `{"type":"tool_execution_update","toolCallId":"one","partialResult":{"content":[{"type":"text","text":"error"}]}}`
+				end = `{"type":"tool_execution_end","toolCallId":"one","isError":true,"result":{"content":[{"type":"text","text":"error output"}]}}`
+			}
+			_, _ = io.WriteString(out, start+"\n")
+			if update != "" {
+				_, _ = io.WriteString(out, update+"\n")
+			}
+			before := store.view(key, 0)
+			_, _ = io.WriteString(out, end+"\n")
+			flush()
+			got := store.view(key, 0)
+			last := got.Messages[len(got.Messages)-1]
+			command := got.Messages[len(got.Messages)-2]
+			if command.CallID != "one" || command.Text != "pwd" || last.CallID != "one" || last.Text != "error output" || !last.Failed || (host == "pi" && last.Sequence != before.Messages[len(before.Messages)-1].Sequence) {
+				t.Fatalf("tool result not correlated or replaced: %+v", got.Messages)
+			}
+			entry := ctx.Value(dispatchTranscriptContextKey{}).(*dispatchTranscript)
+			for range dispatchDisplayMessageLimit + 5 {
+				entry.recordDisplay(chatMessage{Role: "thinking"}, "", false)
+			}
+			entry.recordDisplay(chatMessage{Role: "assistant", Text: strings.Repeat("x", dispatchTranscriptBytes) + "tail"}, "", false)
+			finish(nil)
+			bounded := store.view(key, 0)
+			if len(bounded.Messages) > dispatchDisplayMessageLimit || !bounded.Runs[0].Truncated || !strings.HasSuffix(bounded.Messages[len(bounded.Messages)-1].Text, "tail") || len(bounded.Messages[len(bounded.Messages)-1].Text) > dispatchTranscriptBytes {
+				t.Fatalf("typed history exceeded bound or lost tail")
 			}
 		})
 	}

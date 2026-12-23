@@ -24,11 +24,13 @@ const (
 )
 
 type chatMessage struct {
-	CallID string `json:"call_id,omitempty"`
-	Tool   string `json:"tool,omitempty"`
-	Exit   *int   `json:"exit_code,omitempty"`
-	Role   string `json:"role"`
-	Text   string `json:"text"`
+	Sequence uint64 `json:"sequence,omitempty"`
+	Failed   bool   `json:"failed,omitempty"`
+	CallID   string `json:"call_id,omitempty"`
+	Tool     string `json:"tool,omitempty"`
+	Exit     *int   `json:"exit_code,omitempty"`
+	Role     string `json:"role"`
+	Text     string `json:"text"`
 }
 
 type chatHistoryItem struct {

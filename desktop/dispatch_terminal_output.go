@@ -19,16 +19,17 @@ func (w dispatchDiagnosticWriter) Write(p []byte) (int, error) {
 }
 
 type dispatchTerminalOutput struct {
-	sink       io.Writer
-	pending    []byte
-	discard    bool
-	diagnostic bool
-	last       string
-	plain      bool
-	stream     chatStream
-	assistant  string
-	receipt    strings.Builder
-	updates    map[string]string
+	sink         io.Writer
+	pending      []byte
+	discard      bool
+	diagnostic   bool
+	last         string
+	plain        bool
+	stream       chatStream
+	assistant    string
+	receipt      strings.Builder
+	updates      map[string]string
+	presentation *terminalPresentation
 }
 
 func terminalDispatchOutput(ctx context.Context, raw io.Writer, diagnostic bool) (io.Writer, func() string) {
@@ -44,6 +45,9 @@ func terminalDispatchOutput(ctx context.Context, raw io.Writer, diagnostic bool)
 	}
 	stream := &dispatchTerminalOutput{sink: sink, diagnostic: diagnostic}
 	stream.stream.emit = func(text string) { _, _ = io.WriteString(sink, text) }
+	if !diagnostic && entry.run.Phase != "context" {
+		stream.presentation = newTerminalPresentation(entry)
+	}
 	return io.MultiWriter(raw, stream), func() string {
 		stream.flush()
 		return stream.assistant
@@ -71,9 +75,15 @@ func (w *dispatchTerminalOutput) Write(p []byte) (int, error) {
 				}
 			} else {
 				w.stream.text(string(line), true)
+				if w.presentation != nil {
+					w.presentation.stream.text(string(line), true)
+				}
 			}
 			if found {
 				w.stream.end("")
+				if w.presentation != nil {
+					w.presentation.stream.end("")
+				}
 				w.plain = false
 			}
 		} else if !w.discard && len(w.pending)+len(line) <= 1<<20 {
@@ -116,7 +126,13 @@ func (w *dispatchTerminalOutput) flush() {
 	var row map[string]any
 	if json.Unmarshal([]byte(line), &row) != nil {
 		w.stream.text(line, false)
+		if w.presentation != nil {
+			w.presentation.stream.text(line, false)
+		}
 		return
+	}
+	if w.presentation != nil {
+		w.presentation.event(row, w)
 	}
 	item := mapValue(row, "item")
 	kind := stringValue(item, "type")
@@ -196,6 +212,9 @@ func (w *dispatchTerminalOutput) flush() {
 		result := stringValue(row, "result")
 		if result == "" && row["type"] == nil {
 			result = line
+			if w.presentation != nil {
+				w.presentation.stream.end(terminalReceipt(result))
+			}
 		}
 		if result != w.assistant {
 			w.finishMessage(result)

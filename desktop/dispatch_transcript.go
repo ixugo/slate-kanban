@@ -40,6 +40,7 @@ type dispatchTranscriptView struct {
 	RunID       uint64                  `json:"run_id"`
 	Text        string                  `json:"text"`
 	Diagnostics string                  `json:"diagnostics,omitempty"`
+	Messages    []chatMessage           `json:"messages,omitempty"`
 }
 
 // dispatchTranscripts keeps a rolling history in the desktop process only.
@@ -55,12 +56,15 @@ type dispatchTranscripts struct {
 }
 
 type dispatchTranscript struct {
-	store       *dispatchTranscripts
-	key         dispatchTranscriptKey
-	run         dispatchTranscriptRun
-	buf         bytes.Buffer
-	diagnostics bytes.Buffer
-	metric      dispatchMetric
+	store           *dispatchTranscripts
+	key             dispatchTranscriptKey
+	run             dispatchTranscriptRun
+	buf             bytes.Buffer
+	diagnostics     bytes.Buffer
+	metric          dispatchMetric
+	messages        []dispatchDisplayMessage
+	messageSequence uint64
+	messageBytes    int
 }
 
 type dispatchTranscriptContextKey struct{}
@@ -167,6 +171,9 @@ func (s *dispatchTranscripts) snapshot(key dispatchTranscriptKey, runID uint64, 
 		view.RunID = selected.run.ID
 		view.Text = strings.ToValidUTF8(selected.buf.String(), "�")
 		view.Diagnostics = strings.ToValidUTF8(selected.diagnostics.String(), "�")
+		for _, message := range selected.messages {
+			view.Messages = append(view.Messages, message.chatMessage)
+		}
 	}
 	return view
 }
@@ -236,7 +243,7 @@ func (s *dispatchTranscripts) stream(w http.ResponseWriter, r *http.Request, key
 		// Send a full snapshot on reconnect, phase change or buffer rollover.
 		var frame any = current
 		if previous.Runs != nil && previous.RunID == current.RunID && slices.Equal(previous.Runs, current.Runs) &&
-			previous.Diagnostics == current.Diagnostics && strings.HasPrefix(current.Text, previous.Text) {
+			previous.Diagnostics == current.Diagnostics && slices.Equal(previous.Messages, current.Messages) && strings.HasPrefix(current.Text, previous.Text) {
 			frame = current.Text[len(previous.Text):]
 		}
 		if enc.Encode(frame) != nil || ctl.Flush() != nil {
