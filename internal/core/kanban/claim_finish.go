@@ -102,7 +102,8 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 			if designHost.MatchString(in.URL) {
 				return invalidf("Figma 仅作需求输入，不能作为交付链接")
 			}
-			ext, err = u.checkScreenshots(ctx, card, comments, shotReport{body: summary, ext: ext, approval: to.IsDone, receipt: len(in.MergedCommits) > 0})
+			ext, err = u.checkScreenshots(ctx, card, comments, shotReport{body: summary, ext: ext, approval: to.IsDone, receipt: len(in.MergedCommits) > 0,
+				deferredHandoff: checkReplies && developmentToReview(from, to) && deferredRuntimeShots(in.DeliveryScope)})
 			if err != nil {
 				return err
 			}

@@ -129,6 +129,7 @@ type shotProof struct {
 	Iteration   int   `json:"iteration"`
 	Development int64 `json:"development,omitempty"`
 	Approved    bool  `json:"approved,omitempty"`
+	Deferred    bool  `json:"deferred,omitempty"`
 }
 
 // latestShots 从后向前找到本轮最近的研发交接及其审批，普通评论不能伪造扩展。
@@ -192,6 +193,7 @@ func withShotProof(ext string, p shotProof) (string, error) {
 type shotReport struct {
 	body, ext         string
 	approval, receipt bool
+	deferredHandoff   bool
 }
 
 // reportsVisualChange 只读取实际结果段，避免测试日志和无关风险说明触发界面校验。
@@ -213,14 +215,39 @@ func needsTextEvidence(kind string) bool {
 	return false
 }
 
+// deferredRuntimeShots 只接受本轮研发交接显式标明、交由独立审查的缺图项。
+func deferredRuntimeShots(scope *DeliveryScope) bool {
+	if scope == nil || scope.Kind != "limited" || scope.checkCoverage() != nil {
+		return false
+	}
+	for _, check := range scope.Unverified {
+		item := strings.TrimSpace(check.Item)
+		reason, ok := strings.CutPrefix(item, "运行截图：")
+		if !ok {
+			reason, ok = strings.CutPrefix(item, "运行截图:")
+		}
+		if ok && strings.TrimSpace(reason) != "" && strings.TrimSpace(check.Owner) == "独立审查" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDeliveryEvidence(body string) bool {
+	_, section, _ := strings.Cut(body, "<!-- slate-delivery:evidence -->")
+	evidence, _, _ := strings.Cut(section, "<!-- slate-delivery:")
+	switch strings.TrimSpace(evidence) {
+	case "", "不适用", "未提供", "N/A":
+		return false
+	}
+	return true
+}
+
 // checkScreenshots 在写审批或交接前检查本轮附件，合并回执只认已经校验的审批。
 func (u *unit) checkScreenshots(ctx context.Context, card *Card, comments []*Comment, report shotReport) (string, error) {
 	body, ext := report.body, report.ext
 	if !report.approval && !report.receipt && needsTextEvidence(card.EvidenceType) {
-		_, section, _ := strings.Cut(body, "<!-- slate-delivery:evidence -->")
-		evidence, _, _ := strings.Cut(section, "<!-- slate-delivery:")
-		switch strings.TrimSpace(evidence) {
-		case "", "不适用", "未提供", "N/A":
+		if !hasDeliveryEvidence(body) {
 			return "", invalidf("请在测试证据段填写 %s 的实际验证结果", card.EvidenceType)
 		}
 	}
@@ -246,6 +273,10 @@ func (u *unit) checkScreenshots(ctx context.Context, card *Card, comments []*Com
 		return "", invalidf("审查请只追加本轮截图，不要重发研发实际结果段")
 	}
 	if len(tokens) == 0 {
+		if report.deferredHandoff && !report.approval && !report.receipt && hasDeliveryEvidence(body) {
+			// Bind approval to this handoff even though the runtime screenshot is deferred.
+			return withShotProof(ext, shotProof{Iteration: card.Iteration, Deferred: true})
+		}
 		return "", invalidf("涉及 UI，请在 %s 下一行写“运行截图”，再逐行附上本轮新上传的实际运行截图", previewHeader)
 	}
 	for _, token := range tokens {

@@ -212,3 +212,59 @@ func TestEvidenceType(t *testing.T) {
 		}
 	}
 }
+
+func TestLimitedUIHandoffDefersOnlyRuntimeScreenshots(t *testing.T) {
+	ctx := t.Context()
+	e := newImageEnv(t)
+	dev, _, rev := e.twoDevOneReview(t)
+	c := e.card(t, colDoing, "UI preview")
+	if _, err := e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{EngineerID: dev.ID}); err != nil {
+		t.Fatal(err)
+	}
+	const body = "<!-- slate-delivery:result -->\nImplemented preview\n<!-- slate-delivery:evidence -->\nUnit tests and renderer build passed\n<!-- slate-delivery:preview -->\nGUI unavailable"
+	scope := &kanban.DeliveryScope{Kind: "limited", Unverified: []kanban.OpenCheck{{Item: "运行截图：缺隔离实机环境", Owner: "独立审查"}}}
+	in := kanban.FinishCardInput{Summary: body, Branch: "slate/tst-1-preview", DeliveryScope: scope}
+	for _, bad := range []*kanban.DeliveryScope{
+		nil,
+		{Kind: "full"},
+		{Kind: "limited", Unverified: []kanban.OpenCheck{{Item: "Other check", Owner: "review"}}},
+		{Kind: "limited", Unverified: []kanban.OpenCheck{{Item: "运行截图：缺隔离实机环境", Owner: ""}}},
+	} {
+		in.DeliveryScope = bad
+		if _, err := e.core.FinishCard(ctx, testAgent, c.ID, in); err == nil {
+			t.Fatal("missing screenshots without explicit review ownership accepted", bad)
+		}
+	}
+	in.DeliveryScope = scope
+	withoutEvidence := in
+	withoutEvidence.Summary = "<!-- slate-delivery:result -->\nImplemented preview\n<!-- slate-delivery:preview -->\nGUI unavailable"
+	if _, err := e.core.FinishCard(ctx, testAgent, c.ID, withoutEvidence); err == nil {
+		t.Fatal("limited UI handoff must include actual development verification evidence")
+	}
+	d, err := e.core.FinishCard(ctx, testAgent, c.ID, in)
+	if err != nil || d.Column != "审查" || d.ClaimActive || d.DeliveryScope == nil || len(d.DeliveryScope.Unverified) != 1 {
+		t.Fatalf("limited UI handoff should wait for independent review: %v %v", d, err)
+	}
+	if kanban.CheckMergeScreenshots(d, 0) == nil {
+		t.Fatal("deferred screenshot handoff must not authorize merge")
+	}
+	d, err = e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{EngineerID: rev.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const approval = "\nSlate review: 123456..abcdef"
+	if _, err := e.core.AddComment(ctx, testAgent, c.ID, "No screenshot"+approval); err == nil {
+		t.Fatal("review may not approve without an independent fresh screenshot")
+	}
+	proof, err := e.core.AddComment(ctx, testAgent, c.ID, uiPreview+runtimeShot(t, e)+approval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail, err := e.core.GetCardDetail(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := kanban.CheckMergeScreenshots(detail, proof.ID); err != nil {
+		t.Fatal(err)
+	}
+}
