@@ -5,14 +5,19 @@ import { useTranslation } from '@/i18n/react'
 const reverse = { follow_up_of: 'followUps', regression_of: 'regressions', verifies: 'checks' } as const
 type Relation = keyof typeof reverse
 
-// 每张卡最多关联 20 项，扫描一次同板快照即可查出两个方向，无需逐卡请求。
+// 同一对卡片优先显示具体关系，双向自动关联只展示一次。
 function linkedCards(card: CardView, cards: CardView[]) {
   const rows = []
+  const related = new Set(card.delivery_scope?.related_ids)
   for (const other of cards) {
     if (other.board_id !== card.board_id || other.id === card.id) continue
+    const before = rows.length
     for (const key of Object.keys(reverse) as Relation[]) {
       if (card.delivery_scope?.[key]?.includes(other.id)) rows.push({ other, label: key })
       if (other.delivery_scope?.[key]?.includes(card.id)) rows.push({ other, label: reverse[key] })
+    }
+    if (rows.length === before && (related.has(other.id) || other.delivery_scope?.related_ids?.includes(card.id))) {
+      rows.push({ other, label: 'links' as const })
     }
   }
   return rows

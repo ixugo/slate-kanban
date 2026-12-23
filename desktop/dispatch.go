@@ -94,6 +94,7 @@ func templateFlow(columns []*kanban.Column) (dispatchFlow, error) {
 var errDispatchTemplate = errors.New("desktop dispatch requires a development board template")
 
 type dispatchCore interface {
+	LinkRelatedCards(context.Context, kanban.Actor, *kanban.CardDetail, []int64) (*kanban.Card, error)
 	LastCorrection(context.Context, *kanban.CardDetail) (*kanban.CorrectionProof, error)
 	StartTestRun(context.Context, kanban.Actor, kanban.StartTestInput) (kanban.TestRun, error)
 	FinishTestRun(context.Context, kanban.Actor, kanban.FinishTestInput) (kanban.TestRun, error)

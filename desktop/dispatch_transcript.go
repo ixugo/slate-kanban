@@ -109,6 +109,7 @@ func (e *dispatchTranscript) finish(err error) {
 	default:
 		e.run.State = "failed"
 	}
+	e.metric.FailureCode = dispatchFailureCode(err)
 	e.metric.State = e.run.State
 	e.metric.DurationMS = time.Since(e.metric.StartedAt).Milliseconds()
 	e.store.recordMetric(e.metric)

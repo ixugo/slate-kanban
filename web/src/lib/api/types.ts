@@ -126,6 +126,7 @@ export interface BoardDetail extends Board {
 
 export interface DeliveryScope {
   kind?: 'prototype' | 'full' | 'limited' | 'integration'
+  related_ids?: number[]
   follow_up_of?: number[]
   regression_of?: number[]
   verifies?: number[]

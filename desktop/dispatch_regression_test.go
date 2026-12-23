@@ -83,6 +83,9 @@ func TestRegressionReviewBeforeIntegration(t *testing.T) {
 			mergeTestCommit(t, source, "shared.cfg", tc.value+"\nnew-setting\n")
 			ran := false
 			host := func(ctx context.Context, _ dispatchProfile, dir, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
+				if strings.Contains(prompt, historyPromptRules) {
+					return historyIDs(old.ID), nil
+				}
 				if strings.Contains(prompt, "Outcome must be plan.") {
 					return dispatchReply{Outcome: "plan", Summary: "Inspect changes"}, nil
 				}

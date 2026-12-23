@@ -259,18 +259,6 @@ func (w *dispatchTerminalOutput) progress(id, value string, done bool) {
 
 func terminalReceipt(text string) string {
 	if reply, err := parseDispatchReply([]byte(text)); err == nil {
-		switch reply.Outcome {
-		case "related":
-			var findings []historyFinding
-			if json.Unmarshal([]byte(reply.Summary), &findings) != nil {
-				return ""
-			}
-			var lines []string
-			for _, f := range findings {
-				lines = append(lines, f.Key+" · "+f.Finding)
-			}
-			return strings.Join(lines, "\n")
-		}
 		return strings.TrimSpace(reply.Summary + "\n\n" + reply.Items)
 	}
 	return text

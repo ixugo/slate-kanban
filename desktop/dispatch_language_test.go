@@ -49,15 +49,11 @@ func TestDesktopDispatchUsesWebViewLanguage(t *testing.T) {
 				t.Fatal(err)
 			}
 			items := "- [x] " + tt.summary
-			outcomes := []string{"plan", "ready or reported", "plan", "passed, failed or waiting"}
+			outcomes := []string{"plan", "ready, reported or blocked", "plan", "passed, failed or waiting"}
 			calls := 0
 			run.host = func(_ context.Context, _ dispatchProfile, dir, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
-				// 关联检索的两次只读调用不属于规划、研发、审查，不计入阶段调用次数。
-				if strings.Contains(prompt, "Outcome must be keywords.") {
-					return dispatchReply{Outcome: "keywords", Summary: "[]"}, nil
-				}
-				if strings.Contains(prompt, "Outcome must be related.") {
-					return dispatchReply{Outcome: "related", Summary: "[]"}, nil
+				if strings.Contains(prompt, historyPromptRules) {
+					return historyIDs(), nil
 				}
 				if calls >= len(outcomes) {
 					t.Fatal("unexpected extra host call")

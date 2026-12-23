@@ -1222,7 +1222,7 @@ func verifyFailedRunAfterHumanComment(t *testing.T, stopAfterComment bool) {
 		stop()
 		waitDesktopCheck(t, func() bool {
 			current, err := core.GetCardDetail(ctx, card.ID)
-			return err == nil && !current.ClaimActive && lastDesktopComment(current) == desktopTexts["en"].dispatchInterrupted
+			return err == nil && !current.ClaimActive && lastDesktopComment(current) == desktopTexts["en"].dispatchCanceled
 		})
 		if count.Load() != 2 {
 			t.Fatalf("expected one plan and one execution, got %d host calls", count.Load())
@@ -1694,6 +1694,9 @@ func TestDesktopDispatchReviewOutcomeMovesCard(t *testing.T) {
 func newReviewHost(outcomes ...string) (dispatchHost, *atomic.Int32) {
 	var formal atomic.Int32
 	host := func(_ context.Context, _ dispatchProfile, _, prompt string, _ bool, _ dispatchSession) (dispatchReply, error) {
+		if strings.Contains(prompt, historyPromptRules) {
+			return historyIDs(), nil
+		}
 		if strings.Contains(prompt, "Outcome must be plan.") {
 			return dispatchReply{Outcome: "plan", Summary: "Review plan"}, nil
 		}
@@ -2055,7 +2058,7 @@ func TestDispatchPromptExplainsHowResultsReachTheBoard(t *testing.T) {
 		"development": {
 			job: dispatchJob{engineer: engineer},
 			want: []string{
-				"Outcome must be ready or reported.", "posts your summary on the card as a comment",
+				"Outcome must be ready, reported or blocked.", "posts your summary on the card as a comment",
 				"a shell command like date", "Return " + outcomeReported, "ready or reported result, items has one Markdown checkbox",
 				"<!-- slate-delivery:solution -->", "precise programming terminology", "root cause", "一项一句", "Figma MCP",
 				"for the desktop to commit", "Do not return " + outcomeReady, "proposal without implementation",

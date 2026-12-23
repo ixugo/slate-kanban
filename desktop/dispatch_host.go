@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -128,6 +129,7 @@ func homebrewNodeBin(opt string) string {
 }
 
 type dispatchReply struct {
+	history *historySelection
 	Outcome string `json:"outcome"`
 	Summary string `json:"summary"`
 	Items   string `json:"items"`
@@ -136,6 +138,13 @@ type dispatchReply struct {
 type dispatchHost func(ctx context.Context, profile dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error)
 
 var (
+	errEnvelope        = errors.New("missing or invalid result envelope")
+	errReceiptSize     = errors.New("receipt exceeds limit")
+	errReceiptFields   = errors.New("invalid receipt fields")
+	errHostStart       = errors.New("could not start host")
+	errHostExit        = errors.New("host exited unsuccessfully")
+	errHostReported    = errors.New("provider returned an error")
+	errMissingReceipt  = errors.New("host returned no receipt")
 	errHostUnavailable = errors.New("selected host executable is unavailable")
 	errProviderBackoff = errors.New("provider rate limit or usage quota")
 	errUnconfirmedRun  = errors.New("host result could not be confirmed")
@@ -190,7 +199,10 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		defer os.RemoveAll(tmp)
 		finalFile = filepath.Join(tmp, "last-message")
 		schema := filepath.Join(tmp, "receipt.json")
-		const receiptSchema = `{"type":"object","properties":{"outcome":{"type":"string"},"summary":{"type":"string"},"items":{"type":"string"}},"required":["outcome","summary","items"],"additionalProperties":false}`
+		receiptSchema := `{"type":"object","properties":{"outcome":{"type":"string"},"summary":{"type":"string"},"items":{"type":"string"}},"required":["outcome","summary","items"],"additionalProperties":false}`
+		if session.history {
+			receiptSchema = historySchema
+		}
 		if err := os.WriteFile(schema, []byte(receiptSchema), 0o600); err != nil {
 			return dispatchReply{}, err
 		}
@@ -266,6 +278,11 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	stdout, stderr := newDispatchOutput(), newDispatchOutput()
 	outWriter, flushOut := terminalDispatchOutput(ctx, stdout, false)
 	errWriter, flushErr := terminalDispatchOutput(ctx, stderr, true)
+	var claude claudeDispatchStream
+	if host == "claude" {
+		claude.status = "missing"
+		outWriter = io.MultiWriter(outWriter, &claude)
+	}
 	cmd.Stdout, cmd.Stderr = outWriter, errWriter
 	runErr := cmd.Start()
 	if runErr == nil {
@@ -273,31 +290,44 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		runErr = cmd.Wait()
 		untrack()
 	}
+	claude.flush()
+	if entry, ok := ctx.Value(dispatchTranscriptContextKey{}).(*dispatchTranscript); ok {
+		proc := &dispatchProcessMetric{Envelope: claude.status, Started: cmd.Process != nil, Persistent: session.dir != "", StdoutBytes: stdout.size, StderrBytes: stderr.size}
+		if cmd.ProcessState != nil {
+			proc.ExitCode = new(cmd.ProcessState.ExitCode())
+		}
+		entry.store.mu.Lock()
+		entry.metric.Process = proc
+		entry.store.mu.Unlock()
+	}
 	lastAssistant := flushOut()
 	flushErr()
+	if ctx.Err() != nil {
+		return dispatchReply{}, ctx.Err()
+	}
+	if runErr != nil && cmd.Process == nil {
+		return dispatchReply{}, errors.Join(errHostCrashed, errHostStart)
+	}
 	if host == "codex" {
 		if err := session.rememberThread(codexThreadID(stdout.first.String())); err != nil {
 			return dispatchReply{}, err
 		}
 	}
 	raw := stdout.Bytes()
-	if host == "claude" {
-		var envelope struct {
-			IsError   bool   `json:"is_error"`
-			Result    string `json:"result"`
-			SessionID string `json:"session_id"`
+	if host == "claude" && claude.envelope != nil {
+		envelope := claude.envelope
+		if err := session.rememberThread(envelope.SessionID); err != nil {
+			return dispatchReply{}, err
 		}
-		if json.Unmarshal(claudeResult(raw), &envelope) == nil {
-			if err := session.rememberThread(envelope.SessionID); err != nil {
-				return dispatchReply{}, err
+		raw = nil
+		if envelope.Result != nil {
+			raw = []byte(*envelope.Result)
+		}
+		if envelope.IsError {
+			if providerBackoff(string(raw)) {
+				return dispatchReply{}, errProviderBackoff
 			}
-			if envelope.IsError {
-				if providerBackoff(envelope.Result) {
-					return dispatchReply{}, errProviderBackoff
-				}
-				return dispatchReply{}, errHostCrashed
-			}
-			raw = []byte(envelope.Result)
+			return dispatchReply{}, errors.Join(errHostCrashed, errHostReported)
 		}
 	}
 	if ctx.Err() != nil {
@@ -315,7 +345,10 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		if hostConnectivityFailure(diagnostic + "\n" + stdout.String()) {
 			return dispatchReply{}, errHostConnectivity
 		}
-		return dispatchReply{}, errHostCrashed
+		return dispatchReply{}, errors.Join(errHostCrashed, errHostExit)
+	}
+	if host == "claude" && claude.envelope == nil {
+		return dispatchReply{}, errors.Join(errUnconfirmedRun, errEnvelope)
 	}
 	if finalFile != "" {
 		raw, err = os.ReadFile(finalFile)
@@ -323,7 +356,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			if hostConnectivityFailure(stderr.String() + "\n" + stdout.String()) {
 				return dispatchReply{}, errHostConnectivity
 			}
-			return dispatchReply{}, errHostCrashed
+			return dispatchReply{}, errors.Join(errHostCrashed, errMissingReceipt)
 		}
 	}
 	if host == "pi" || host == "on-my-pi" {
@@ -334,11 +367,18 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			raw = []byte(lastAssistant)
 		}
 	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return dispatchReply{}, errors.Join(errUnconfirmedRun, errMissingReceipt)
+	}
+	if session.history {
+		selection, err := parseHistorySelection(raw)
+		return dispatchReply{history: selection}, err
+	}
 	reply, err = parseDispatchReply(raw)
 	if err == nil {
 		err = checkHostScope(reply, session.requireScope)
 	}
-	if err != nil || session.dir == "" {
+	if err != nil || session.dir == "" || reply.Outcome == "blocked" {
 		return reply, err
 	}
 	if !session.hasConversation(host) {
@@ -360,12 +400,18 @@ func parseDispatchReply(raw []byte) (dispatchReply, error) {
 	raw = bytes.TrimSpace(raw)
 	raw = bytes.TrimPrefix(raw, []byte("\x60\x60\x60json\n"))
 	raw = bytes.TrimSuffix(raw, []byte("\n\x60\x60\x60"))
-	if len(raw) > 64*1024 || json.Unmarshal(raw, &wire, json.RejectUnknownMembers(true)) != nil {
+	if len(raw) > 64*1024 {
+		return dispatchReply{}, errors.Join(errUnconfirmedRun, errReceiptSize)
+	}
+	if json.Unmarshal(raw, &wire, json.RejectUnknownMembers(true)) != nil {
 		return dispatchReply{}, errUnconfirmedRun
 	}
 	items, ok := replyItems(wire.Items)
-	if !ok || strings.TrimSpace(wire.Summary) == "" || len([]rune(wire.Summary)) > 14000 || len([]rune(items)) > 6000 {
-		return dispatchReply{}, errUnconfirmedRun
+	if len([]rune(wire.Summary)) > 14000 || len([]rune(items)) > 6000 {
+		return dispatchReply{}, errors.Join(errUnconfirmedRun, errReceiptSize)
+	}
+	if !ok || strings.TrimSpace(wire.Summary) == "" {
+		return dispatchReply{}, errors.Join(errUnconfirmedRun, errReceiptFields)
 	}
 	return dispatchReply{Outcome: wire.Outcome, Summary: wire.Summary, Items: items}, nil
 }
@@ -414,6 +460,7 @@ func keyForBranch(key string) (string, error) {
 // Host output is used only for parsing. Limit capture and never log provider
 // transcripts or error bodies that may contain credentials or task content.
 type dispatchOutput struct {
+	size  int64
 	buf   bytes.Buffer
 	first bytes.Buffer
 }
@@ -424,6 +471,7 @@ func (o *dispatchOutput) Bytes() []byte  { return o.buf.Bytes() }
 func (o *dispatchOutput) String() string { return o.buf.String() }
 
 func (o *dispatchOutput) Write(p []byte) (int, error) {
+	o.size += int64(len(p))
 	n := len(p)
 	if room := (64 << 10) - o.first.Len(); room > 0 {
 		_, _ = o.first.Write(p[:min(room, n)])
