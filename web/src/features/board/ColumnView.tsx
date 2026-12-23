@@ -134,7 +134,7 @@ export function ColumnView({
   }
 
   return (
-    <section ref={preview ? setNodeRef : undefined} className={cn(COLUMN_SHELL, 'w-[min(100%,17.5rem)] p-1.5 sm:w-[17.5rem]', isOver && 'bg-ring/10 ring-2 ring-ring/40')}>
+    <section ref={preview ? setNodeRef : undefined} className={cn(COLUMN_SHELL, 'w-[17.5rem] min-w-[260px] grow shrink p-1.5', isOver && 'bg-ring/10 ring-2 ring-ring/40')}>
       <header className="flex items-start gap-2 px-2.5 pt-2 pb-2.5">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">

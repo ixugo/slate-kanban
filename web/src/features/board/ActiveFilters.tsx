@@ -21,7 +21,7 @@ export function ActiveFilters({ filters, columns, onChange }: ActiveFiltersProps
   const chips = describeFilters(filters, localized, t)
   if (chips.length === 0) return null
   return (
-    <div role="group" aria-label={t('filter.active')} className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 pb-2 sm:px-6">
+    <div role="group" aria-label={t('filter.active')} className="flex shrink-0 flex-wrap items-center gap-1.5 px-[18px] pb-2">
       {chips.map((chip) => (
         <button
           key={chip.key}

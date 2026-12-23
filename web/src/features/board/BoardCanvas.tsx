@@ -259,7 +259,7 @@ export function BoardCanvas({
       onDragCancel={() => endDrag(true)}
     >
       <div
-        className="flex min-h-0 flex-1 snap-x snap-mandatory gap-3 overflow-x-auto px-4 pt-1 pb-4 sm:px-6"
+        className="flex min-h-0 flex-1 snap-x snap-mandatory gap-3 overflow-x-auto px-[18px] pt-1 pb-4"
         onKeyDownCapture={onKeyDownCapture}
       >
         {columns.map((column, columnIndex) => {
