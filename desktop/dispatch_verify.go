@@ -134,7 +134,7 @@ func (d *dispatchRun) verifyIntegration(ctx context.Context, job dispatchJob, ca
 		if err != nil {
 			return "", false, err
 		}
-		if current.Version != card.Version || !sameHumanComments(current.Comments, card.Comments) {
+		if current.Version != card.Version || !sameDispatchFeedback(current.Comments, card.Comments, job.actor().Name) {
 			return "", false, errDispatchSuperseded
 		}
 	}
