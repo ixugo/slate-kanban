@@ -37,15 +37,15 @@ func TestListBoardsEmpty(t *testing.T) {
 	}
 }
 
-// TestGetBoard 验证看板详情：列带着说明和给 agent 的指令、领取列标记，规则也在里面；看板不存在是工具错误。
+// TestGetBoard 验证看板详情：列带着说明和给 agent 的指令、领取列标记，自动化规则不下发；看板不存在是工具错误。
 func TestGetBoard(t *testing.T) {
 	s := newStack(t)
 	b := s.seed(t, "SLATE")
 	sess := s.agent(t, "claude")
 	got := ok(t, sess, "get_board", map[string]any{"board_id": b.ID}).Data
 	cols := items(t, got, "columns")
-	if len(cols) != 5 || len(items(t, got, "rules")) == 0 {
-		t.Fatalf("应该有 5 列和默认规则: %v", got)
+	if len(cols) != 5 || got["rules"] != nil {
+		t.Fatalf("应该仅有 5 列且无自动化规则: %v", got)
 	}
 	doing := cols[2]
 	if doing["name"] != "进行中" || !strings.Contains(fmt.Sprint(doing["instruction"]), "finish_card") {
@@ -120,7 +120,7 @@ func TestGetBoardReviewEvidenceWithCustomColumn(t *testing.T) {
 		t.Errorf("自定义审查列指令应原样返回，实际 %q", review["instruction"])
 	}
 	prompt := fmt.Sprint(got["watch_prompt"])
-	if got["description"] != projectPrompt || !strings.Contains(prompt, "## 项目说明（AGENTS.md）\n\n"+projectPrompt) {
+	if got["description"] != projectPrompt || strings.Contains(prompt, projectPrompt) || !strings.Contains(prompt, "description") {
 		t.Errorf("项目提示应按看板原样返回: %q", got["description"])
 	}
 	for _, want := range []string{"所有审查入口", "运行截图", "Figma", "不得合并", "upload_image", "实际截图", "- [x] 通过", "- [ ] 未通过或未验证", "暂不判通过"} {

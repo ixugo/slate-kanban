@@ -78,7 +78,7 @@ var skillVersion = fmt.Sprintf("%x", sha256.Sum256([]byte(skills.SlateKanban()))
 
 // The result is a shallow patch. Missing optional fields are explicitly cleared.
 // Comments are append-only except for deletion, which invalidates the prefix.
-func (a API) difference(actor kanban.Actor, object, cursor string, source any, live []string, comments []*kanban.Comment) (any, error) {
+func (a API) difference(actor kanban.Actor, object, cursor string, source any, live []string, comments []commentInfo) (map[string]any, error) {
 	data, err := json.Marshal(source)
 	if err != nil {
 		return nil, err
@@ -87,13 +87,12 @@ func (a API) difference(actor kanban.Actor, object, cursor string, source any, l
 	if err = json.Unmarshal(data, &fields); err != nil {
 		return nil, err
 	}
-	delete(fields, "unread_count")
 	next := contextState{actor: actor, object: object, hashes: map[string]fingerprint{}, commentCount: len(comments)}
 	next.rows = map[string]map[int64]fingerprint{}
 	for k, v := range fields {
 		next.hashes[k] = sha256.Sum256(v)
 		switch k {
-		case "columns", "engineers", "rules":
+		case "columns", "engineers":
 			if hashes, _, _, valid := indexRows(v); valid {
 				next.rows[k] = hashes
 			}
@@ -156,10 +155,11 @@ func (a API) cardResult(actor kanban.Actor, in contextCursor, c *kanban.CardDeta
 	if !in.Delta && in.Cursor == "" {
 		return withNotice(c), nil
 	}
-	out, err := a.difference(actor, fmt.Sprintf("card:%d:%d", c.BoardID, c.ID), in.Cursor, c, []string{"id", "key", "version", "column_id", "claim_active", "claimed_by", "claim_expires_at", "claim_engineer_id", "done", "pending_acceptance"}, c.Comments)
+	task := taskOf(c)
+	out, err := a.difference(actor, fmt.Sprintf("card:%d:%d", c.BoardID, c.ID), in.Cursor, task, []string{"id", "key", "version", "column_id", "claim_active", "claimed_by", "claim_expires_at", "claim_engineer_id", "done", "pending_acceptance"}, task.Comments)
 	if err == nil {
-		addLease(out.(map[string]any), c.ClaimExpiresAt)
-		out.(map[string]any)["human_digest"] = kanban.HumanDigest(c.Comments)
+		addLease(out, c.ClaimExpiresAt)
+		out["human_digest"] = kanban.HumanDigest(c.Comments)
 	}
 	return out, err
 }

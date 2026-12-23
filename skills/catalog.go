@@ -127,7 +127,7 @@ func makeBuiltins() []Document {
 		{
 			Name:        ManagementName,
 			Description: "用户明确要求新建项目、管理看板设置、列或自动化时加载；仅执行用户授权的管理操作。",
-			Body: "# 看板管理\n\n管理看板设置、列和自动化时，先用 `get_board` 读取当前配置。删除前请用户确认。\n\n" +
+			Body: "# 看板管理\n\n管理看板设置、列和自动化时，先用 `get_board` 读取当前配置。自动化配置用 `list_rules`。删除前请用户确认。\n\n" +
 				"只有用户明确要求管理看板设置、列或自动化时，才调用 " + management + "\n\n" +
 				"用户明确要求新建项目时用 `create_board`（slug 不填自动生成，template 默认研发，locale 按用户语言）；按 `" + URI(CoreName) +
 				"` 登记已确认的项目路径。不擅自新建或修改已有路径。项目删除只能由人在网页上完成。\n",

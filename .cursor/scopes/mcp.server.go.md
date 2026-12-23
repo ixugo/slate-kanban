@@ -32,8 +32,8 @@ MCP 是看板领域（kanban）的第二个适配器，和 REST 一致：只做"
 | 工具 | agent 视图 | 管理视图 | Core 方法 | 说明 |
 |------|:---------:|:-------:|-----------|------|
 | whoami | 有 | 有 | — | 当前身份、视图、服务版本、订阅用的资源地址 |
-| list_boards | 有 | 有 | ListBoards | 看板列表 |
-| get_board | 有 | 有 | GetBoard | 看板、列（含给 agent 的指令）、规则、工程师名册 |
+| list_boards | 有 | 有 | ListBoards | 默认为项目定位摘要 |
+| get_board | 有 | 有 | GetBoard | 看板、列（含给 agent 的指令）、工程师名册，首次和游标重置默认含 watch_prompt |
 | list_cards | 有 | 有 | ListCards | 按筛选语法列出任务摘要 |
 | get_card | 有 | 有 | GetCardDetail | 任务全文、评论、依赖、所在列的指令；agent 视图的结果多一个 `agent_notice` |
 | pull_updates | 有 | — | PullUpdates | 拉取没读过的更新，进度在服务端 |
@@ -53,11 +53,10 @@ MCP 是看板领域（kanban）的第二个适配器，和 REST 一致：只做"
 | get_image | 有 | 有 | GetAttachment | 按编号（或整个图片地址）读回图片，结果是 MCP 图片内容 |
 | update_board | — | 有 | UpdateBoard | 项目（看板）的修改；有意不提供删除，删除项目只能由人在网页上输入项目名称确认后完成（`TestNoBoardDeletionTool` 守住这一条） |
 | create_column、update_column、reorder_columns、delete_column | — | 有 | CreateColumn、UpdateColumn、ReorderColumns、DeleteColumn | 列管理 |
-| create_rule、update_rule、delete_rule | — | 有 | CreateRule、UpdateRule、DeleteRule | 自动化规则管理 |
+| list_rules、create_rule、update_rule、delete_rule | 按需启用管理 | 有 | GetBoard、CreateRule、UpdateRule、DeleteRule | 自动化规则管理 |
 | delete_card、delete_comment | — | 有 | DeleteCard、DeleteComment | 删除 |
 
-agent 视图 19 个，管理视图 25 个（`whoami`、`list_boards`、`get_board`、`list_cards`、`get_card`、`release_card`、`finish_card`、`comment_card`、
-`create_card`、`update_card`、`move_card`、`create_board`、`upload_image`、`get_image` 共 14 个共用，加上 11 个管理专用）。
+实际工具以当前会话的 `tools/list` 为准。管理工具按需披露，普通调度不返回自动化定义。
 
 没有对应工具的 Core 方法：`DeleteBoard`（有意不提供，只有网页用的 REST 接口能删除项目）、`BoardSnapshot`（作为资源提供，见"资源"）、`GetCard`（`get_card` 已覆盖）、`LatestSeq`、`Subscribe`、`Observe`（内部使用）。
 不再提供 agent 令牌管理；MCP 通过 URL 自报名称区分 agent。

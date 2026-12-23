@@ -22,7 +22,7 @@ func TestManagementDisclosureIsSessionLocal(t *testing.T) {
 	other := s.agent(t, "planner")
 	board := ok(t, session, "create_board", map[string]any{"name": "管理测试", "template": "dev"}).Data
 	args := map[string]any{"board_id": board["id"], "name": "发布"}
-	hidden := []string{"update_board", "create_column", "update_column", "reorder_columns", "delete_column", "create_rule", "update_rule", "delete_rule"}
+	hidden := []string{"update_board", "create_column", "update_column", "reorder_columns", "delete_column", "list_rules", "create_rule", "update_rule", "delete_rule"}
 	names := toolNames(t, session)
 	for _, name := range hidden {
 		if names[name] {
@@ -98,7 +98,7 @@ func TestManagementCompatibilityCallUsesCurrentSession(t *testing.T) {
 
 	enabled := ok(t, session, "enable_management", map[string]any{"include_tools": true}).Data
 	catalog := items(t, enabled, "tools")
-	if len(catalog) != 8 {
+	if len(catalog) != 9 {
 		t.Fatalf("只应披露 8 个管理工具: %v", catalog)
 	}
 	found := false

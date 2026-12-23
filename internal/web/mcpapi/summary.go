@@ -36,15 +36,15 @@ type cardBrief struct {
 	EngineerID        int64      `json:"engineer_id,omitempty"`
 	ClaimEngineerID   int64      `json:"claim_engineer_id,omitempty"`
 	WaitsOn           []int64    `json:"waits_on"`
-	DueAt             *time.Time `json:"due_at"`
-	StartedAt         *time.Time `json:"started_at"`
-	FinishedAt        *time.Time `json:"finished_at"`
-	Branch            string     `json:"branch"`
+	DueAt             *time.Time `json:"due_at,omitempty"`
+	StartedAt         *time.Time `json:"started_at,omitempty"`
+	FinishedAt        *time.Time `json:"finished_at,omitempty"`
+	Branch            string     `json:"branch,omitempty"`
 	PendingAcceptance bool       `json:"pending_acceptance,omitempty"`
 	TargetBranch      string     `json:"target_branch,omitempty"`
 	BaseSHA           string     `json:"base_sha,omitempty"`
 	MergedCommits     []string   `json:"merged_commits,omitempty"`
-	URL               string     `json:"url"`
+	URL               string     `json:"url,omitempty"`
 	Version           int64      `json:"version"`
 	UpdatedAt         time.Time  `json:"updated_at"`
 }
@@ -90,6 +90,8 @@ func summarizeAll(views []*kanban.CardView) []cardSummary {
 	out := make([]cardSummary, len(views))
 	for i, v := range views {
 		out[i] = summarize(v)
+		// The full acceptance contract belongs to get_card and claim responses.
+		out[i].DeliveryScope = nil
 	}
 	return out
 }

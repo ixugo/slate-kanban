@@ -10,7 +10,7 @@ import (
 
 // columnsOut 是 reorder_columns 的输出：重排后的列，从左到右。
 type columnsOut struct {
-	Columns []*kanban.Column `json:"columns"`
+	Columns []columnInfo `json:"columns"`
 }
 
 // createBoardIn 是 create_board 的入参。
@@ -89,7 +89,7 @@ func (a API) registerCreateBoard(s *mcp.Server) {
 		name: "create_board", kind: kindWrite,
 		desc: "创建看板。template 决定起步的列：dev（收件箱、待办、进行中、审查、完成，带开始和完成计时的自动化规则，默认）、" +
 			"simple（待办、进行中、完成）、empty（没有列，再用 create_column 自己搭）；locale 决定起步列名的语言。" +
-			"返回看板、列和规则，列的编号用于后面的 create_card、update_column 等。",
+			"返回看板和列，列的编号用于后面的 create_card、update_column 等。",
 	}, a.createBoard)
 }
 
@@ -124,35 +124,51 @@ func (a API) registerColumnTools(group managementTools) {
 	}, a.deleteColumn)
 }
 
-// createBoard 创建看板，返回看板、列和规则。
+// createBoard 创建看板，返回看板和列。
 func (a API) createBoard(ctx context.Context, actor kanban.Actor, in createBoardIn) (any, error) {
-	return a.core.CreateBoard(ctx, actor, kanban.CreateBoardInput{
+	result, err := a.core.CreateBoard(ctx, actor, kanban.CreateBoardInput{
 		Name: in.Name, Slug: in.Slug, Description: in.Description, ProjectPath: in.ProjectPath,
 		Template: in.Template, Locale: in.Locale,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return contextOf(result), nil
 }
 
 // updateBoard 修改看板的名称、说明或项目路径。
 func (a API) updateBoard(ctx context.Context, actor kanban.Actor, in updateBoardIn) (any, error) {
-	return a.core.UpdateBoard(ctx, actor, in.BoardID, kanban.UpdateBoardInput{
+	result, err := a.core.UpdateBoard(ctx, actor, in.BoardID, kanban.UpdateBoardInput{
 		Name: in.Name, Description: in.Description, ProjectPath: in.ProjectPath,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return infoOf(result), nil
 }
 
 // createColumn 在看板最右边新增一列。
 func (a API) createColumn(ctx context.Context, actor kanban.Actor, in createColumnIn) (any, error) {
-	return a.core.CreateColumn(ctx, actor, in.BoardID, kanban.CreateColumnInput{
+	result, err := a.core.CreateColumn(ctx, actor, in.BoardID, kanban.CreateColumnInput{
 		Name: in.Name, Instruction: in.Instruction,
 		IsDone: in.IsDone, NextColumnID: in.NextColumnID,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return columnOf(result), nil
 }
 
 // updateColumn 修改列，只更新填写的字段。
 func (a API) updateColumn(ctx context.Context, actor kanban.Actor, in updateColumnIn) (any, error) {
-	return a.core.UpdateColumn(ctx, actor, in.BoardID, in.ColumnID, kanban.UpdateColumnInput{
+	result, err := a.core.UpdateColumn(ctx, actor, in.BoardID, in.ColumnID, kanban.UpdateColumnInput{
 		Name: in.Name, Instruction: in.Instruction,
 		IsDone: in.IsDone, NextColumnID: in.NextColumnID,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return columnOf(result), nil
 }
 
 // reorderColumns 按给定顺序重排列，返回重排后的列。
@@ -161,7 +177,7 @@ func (a API) reorderColumns(ctx context.Context, actor kanban.Actor, in reorderC
 	if err != nil {
 		return nil, err
 	}
-	return columnsOut{Columns: cols}, nil
+	return columnsOut{Columns: columnsOf(cols)}, nil
 }
 
 // deleteColumn 删除一列，列里有任务时先搬到 move_to 指定的列。

@@ -18,8 +18,8 @@ type okOut struct {
 // nextCardOut 是 next_card 的输出。没有可做的任务时 card 是 null，不是错误，此时没有 agent_notice。
 type nextCardOut struct {
 	leaseInfo
-	Card   *kanban.CardDetail `json:"card"`
-	Notice string             `json:"agent_notice,omitempty"`
+	Card   *taskContext `json:"card"`
+	Notice string       `json:"agent_notice,omitempty"`
 }
 
 // nextCardIn 是 next_card 的入参。
@@ -266,8 +266,10 @@ func (a API) nextCard(ctx context.Context, actor kanban.Actor, in nextCardIn) (a
 		result, err := a.cardResult(actor, in.contextCursor, card)
 		return map[string]any{"card": result}, err
 	}
-	out := nextCardOut{Card: card}
+	out := nextCardOut{}
 	if card != nil {
+		task := taskOf(card)
+		out.Card = &task
 		out.leaseInfo = leaseAt(card.ClaimExpiresAt)
 		out.Notice = unclearTaskNotice
 	}
@@ -445,7 +447,7 @@ func (a API) setProjectPath(ctx context.Context, actor kanban.Actor, in setProje
 	if path == "" {
 		return nil, kanban.ErrInvalidInput.WithMsg("项目路径不能为空")
 	}
-	return a.core.UpdateBoard(ctx, actor, in.BoardID, kanban.UpdateBoardInput{ProjectPath: &path})
+	return a.updateBoard(ctx, actor, updateBoardIn{BoardID: in.BoardID, ProjectPath: &path})
 }
 
 // getTestRuns 与 get_card 共用读取权限，只返回本卡的检查点，不运行历史命令。

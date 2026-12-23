@@ -29,7 +29,7 @@ func TestBoardTools(t *testing.T) {
 		"name": "项目甲", "slug": "JIA", "description": "第一个", "project_path": "/work/jia", "locale": "zh-CN",
 	}).Data
 	id := made["id"]
-	if made["slug"] != "JIA" || made["project_path"] != "/work/jia" || len(items(t, made, "columns")) != 5 || len(items(t, made, "rules")) == 0 {
+	if made["slug"] != "JIA" || made["project_path"] != "/work/jia" || len(items(t, made, "columns")) != 5 || made["rules"] != nil {
 		t.Fatalf("创建结果不对: %v", made)
 	}
 	if simple := ok(t, human, "create_board", map[string]any{"name": "简单", "template": "simple"}).Data; len(items(t, simple, "columns")) != 3 {
@@ -198,7 +198,7 @@ func TestRuleTools(t *testing.T) {
 // 所有工具都标"不和外部世界打交道"。host 靠它们判断哪些调用可以放心自动执行、哪些要先问人。
 func TestToolAnnotations(t *testing.T) {
 	s := newStack(t)
-	readOnly := setOf([]string{"list_schedules", "list_schedule_recipes", "get_schedule_run", "whoami", "list_boards", "get_board", "list_cards", "get_card", "get_test_runs", "get_dispatch_status", "get_image"})
+	readOnly := setOf([]string{"list_rules", "list_schedules", "list_schedule_recipes", "get_schedule_run", "whoami", "list_boards", "get_board", "list_cards", "get_card", "get_test_runs", "get_dispatch_status", "get_image"})
 	destroy := setOf([]string{"delete_column", "delete_rule"})
 
 	sessions := []struct {

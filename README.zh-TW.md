@@ -64,7 +64,7 @@ cd slate
 | 改版後，沿用原參數 | 277 | 13,741 |
 | 改版後，選用精簡看板讀取 | 285 | 8,044 |
 
-沿用原參數時的微小差異來自樣本的時間戳記。精簡流程使用 `list_boards(summary=true)` 和 `get_board(include_watch_prompt=false)`。原有呼叫仍會回傳完整看板資料。改版前後，空等回應都是 93 token，留言喚醒等待的回應都是 261 token。事件監聽器可在模型回合之外等待。
+沿用原參數時的微小差異來自樣本的時間戳記。精簡流程使用 `list_boards(summary=true)` 和 `get_board(include_watch_prompt=false)`。現版預設回傳看板清單摘要，自動化規則由管理工具 `list_rules` 單獨讀取。改版前後，空等回應都是 93 token，留言喚醒等待的回應都是 261 token。事件監聽器可在模型回合之外等待。
 
 [重現命令、各工具計數、呼叫明細與宿主驗證](docs/mcp-token-baseline.md#reproduce).
 

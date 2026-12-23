@@ -33,7 +33,7 @@ description: 接入 Slate 看板替人干活的工作流程：确认看板和项
 
 这个 skill 的最新版可以从服务取：`/skills/slate-kanban/SKILL.md`，或者读 MCP 资源 `slate://skills/slate-kanban`。
 
-只有用户明确要求管理看板设置、列或自动化时，才调用 `enable_management` 在当前 MCP 会话显示管理工具。客户端未刷新列表时，传 `{"include_tools":true}` 获取管理工具目录，再在同一会话调用 `enable_management`，传入目标工具名 `tool` 和参数对象 `arguments`。只在实际执行用户要求的管理操作时传入这些参数。创建任务、领取、交接等日常工作直接用工作工具。
+只有用户明确要求管理看板设置、列或自动化时，才调用 `enable_management` 在当前 MCP 会话显示管理工具。自动化规则用管理工具目录中的规则查询工具查看。客户端未刷新列表时，传 `{"include_tools":true}` 获取管理工具目录，再在同一会话调用 `enable_management`，传入目标工具名 `tool` 和参数对象 `arguments`。只在实际执行用户要求的管理操作时传入这些参数。创建任务、领取、交接等日常工作直接用工作工具。
 
 ## 二、找到看板和项目路径
 
@@ -44,7 +44,7 @@ description: 接入 Slate 看板替人干活的工作流程：确认看板和项
    - 路径为空且有人在看板上明确确认后，用 `set_project_path` 登记。已有值只能由人调整；如果会话启动在错误目录，也可由人从正确仓库重启。
    - 守候期间留意这项配置任务的回复和 `board.updated`。收到相关事件，或监听返回 `first`、`truncated` 时，复查配置任务和 `get_board` 的路径。确认匹配后恢复受影响的工作，其他可办事项照常处理。
 
-只需定位项目时可传 `list_boards({"summary":true})`，日常读取列规则和名册可传 `get_board({"board_id":1,"include_watch_prompt":false})`。启动或恢复守候时保留完整守候说明。
+只需定位项目时可传 `list_boards({"summary":true})`，日常读取列规则和名册可传 `get_board({"board_id":1,"include_watch_prompt":false})`。启动或恢复守候时显式传 `include_watch_prompt=true`。旧版未返回时用 `delta=false` 且不带游标重试。
 
 列表查询：`list_cards` 的 query 用空格分隔条件，所有条件都必须满足；词前减号取反，双引号内可含空格。搜索 `#164` 或 `164` 命中编号 164 或标题、描述、标签中含 164 的任务；其他编号不会因数字子串而命中。可用关键词、`tag:`、`col:`（列名或编号）、`key:`、`title:`、`desc:`、`priority:`（等级、数字或比较）、`claimed:`、`is:`、`has:`、`no:`、`due:`、`created:` 和 `updated:`。常用条件是 `is:free`、`is:waiting`、`is:human` 和 `is:done`，日期可用 `due:today` 或 `due:<2026-12-01`。标签、列、编号、优先级、持有者以及 is/has/no 的值可用竖线多选，如 `tag:bug|ui`。
 
@@ -88,7 +88,7 @@ description: 接入 Slate 看板替人干活的工作流程：确认看板和项
 - 新派发（含待办、研发和审查）调用 `claim_card`、`next_card` 必须传 `fresh_only=true`，同名同工程师也跳过有效租约。遇到已领取错误不能改用续租抢占。
 - 重启之后，先找回自己还持有的任务：`list_cards(board_id, query="claimed:<你的名称>")`（名称来自 `whoami`），任务上的 `claim_engineer_id` 就是承担它的工程师，先核实原会话和执行者都已停止，再由原工程师以 `renew_only=true` 恢复有效租约，不同时传 fresh_only。仅名称相同不足以证明归属，不能确认时跳过。`next_card` 必须传入按列提示词选择的 `column_id`，它只在这一列内选取空闲任务。审查领取须按提示词显式指定测试工程师的 `engineer_id`；未指定时默认分配研发工程师，不从列推断角色。
 - 你离线期间发生的更新，上线后第一次 `wait_for_updates` 或 `pull_updates` 就会补给你，不用自己记时间。处理完这一批，才把返回的 `cursor` 当作下一次的 `since`。
-- 收到人的 `board.updated` 且 `payload.fields` 包含 `description`，或更新已截断（`truncated`）时，重新调用 `get_board`，以最新 `watch_prompt` 末尾的 AGENTS.md 项目说明为准。说明已清空时，停止应用旧内容。
+- 收到人的 `board.updated` 且 `payload.fields` 包含 `description`，或更新已截断（`truncated`）时，重新调用 `get_board`，以最新 `description` 中的 AGENTS.md 项目说明为准。说明已清空时，停止应用旧内容。
 - 你自己和你的子 agent 做的操作（包括审查子 agent 把任务放回进行中）不会作为事件推给你，要靠子 agent 返回的结果知道。事件里有 `type` 和 `card_id`。涉及你正在做的任务时：
   - `comment.added`、`card.updated`：人有新的补充。用 `get_card` 读一下，转告子 agent。
   - `card.released`：领取已经结束（被人收回，或租约到期后被别人接手，`payload.why` 为 `revoked`、`expired`）。让子 agent 停下，把还没提交的成果告诉用户，不要继续改。

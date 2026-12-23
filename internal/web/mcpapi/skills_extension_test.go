@@ -222,13 +222,17 @@ func TestSkillsSameSessionUpdateAndLegacy(t *testing.T) {
 	}
 	prompt := func(sess *string) string {
 		result := rpcResult(t, handler, sess, "tools/call", map[string]any{"name": "get_board", "arguments": map[string]any{"board_id": board.ID}})
-		return result["structuredContent"].(map[string]any)["watch_prompt"].(string)
+		data := result["structuredContent"].(map[string]any)
+		if data["description"] != board.Description || strings.Contains(data["watch_prompt"].(string), board.Description) {
+			t.Fatal("project instructions must appear once")
+		}
+		return data["watch_prompt"].(string)
 	}
 	full, short := prompt(legacy), prompt(native)
 	if len(short) >= len(full)/2 || !strings.Contains(full, "slate://skills/slate-kanban") || !strings.Contains(short, skills.URI(skills.WatchName)) {
 		t.Fatalf("未按会话披露守候提示词: %d / %d", len(full), len(short))
 	}
-	for _, want := range []string{"技能验证", "动态项目说明", "工程师", "进行中优先", "待办", "独立 worktree", "评论确认", "finish_card"} {
+	for _, want := range []string{"技能验证", "description", "工程师", "进行中优先", "待办", "独立 worktree", "评论确认", "finish_card"} {
 		if !strings.Contains(short, want) {
 			t.Errorf("短提示缺少动态信息或必要约束 %q", want)
 		}

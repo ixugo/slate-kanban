@@ -304,12 +304,37 @@ func TestWaitForProjectInstructions(t *testing.T) {
 		}
 
 		got := ok(t, sess, "get_board", boardArgs).Data
-		want := initial
-		if description != "" {
-			want += heading + description
-		}
-		if got["description"] != description || got["watch_prompt"] != want {
+		if got["description"] != description || got["watch_prompt"] != initial {
 			t.Fatalf("重读后未完整更新项目 Markdown，收到 description=%q", got["description"])
 		}
+	}
+}
+
+func TestRuleConfigurationDoesNotWakeDispatcher(t *testing.T) {
+	s := newStack(t)
+	b := s.seed(t, "AUTO")
+	a := s.agent(t, "claude")
+	manager := s.human(t)
+	type M = map[string]any
+	first := ok(t, a, "pull_updates", M{"board_id": b.ID}).Data
+	snapshot := ok(t, a, "get_board", M{"board_id": b.ID, "delta": true}).Data
+	rule := ok(t, manager, "create_rule", M{"board_id": b.ID, "name": "auto", "enabled": true, "trigger": "card_created", "actions": []M{{"type": "add_comment", "text": "automated"}}}).Data
+	ok(t, manager, "update_rule", M{"rule_id": rule["id"], "name": "changed"})
+	quiet := ok(t, a, "pull_updates", M{"board_id": b.ID, "since": first["cursor"]}).Data
+	if len(types(t, quiet)) != 0 || quiet["cursor"] == first["cursor"] {
+		t.Fatalf("expected silent cursor advance: %v", quiet)
+	}
+	patch := ok(t, a, "get_board", M{"board_id": b.ID, "context_cursor": snapshot["context_cursor"]}).Data
+	if patch["unchanged"] != true || patch["rules_patch"] != nil {
+		t.Fatal(patch)
+	}
+	c := s.card(t, b, b.todo, "work")
+	ok(t, manager, "delete_rule", M{"rule_id": rule["id"]})
+	changes := ok(t, a, "pull_updates", M{"board_id": b.ID, "since": quiet["cursor"]}).Data
+	if got := types(t, changes); len(got) != 2 || got[0] != "card.created" || !strings.Contains(got[1], "comment") {
+		t.Fatal(got)
+	}
+	if comments := items(t, ok(t, a, "get_card", M{"card_id": c.ID}).Data, "comments"); len(comments) != 1 || comments[0]["body"] != "automated" {
+		t.Fatal(comments)
 	}
 }

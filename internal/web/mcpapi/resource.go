@@ -25,10 +25,10 @@ const (
 	markdownMIME = "text/markdown"
 )
 
-// boardResource 是读取看板资源得到的内容：看板、列、规则，任务只有摘要，加上读取数据之前的事件序号 seq。
+// boardResource 是读取看板资源得到的内容：看板、列，任务只有摘要，加上读取数据之前的事件序号 seq。
 // 任务数有上限，多了只给前面的，total 和 truncated 如实说明，要看别的任务用 list_cards 的筛选。
 type boardResource struct {
-	*kanban.BoardDetail
+	boardContext
 	Cards     []cardSummary `json:"cards"`
 	Total     int           `json:"total"`
 	Truncated bool          `json:"truncated"`
@@ -61,7 +61,7 @@ func (a API) registerResources(s *mcp.Server) {
 	s.AddResourceTemplate(&mcp.ResourceTemplate{
 		Name:  "board",
 		Title: "看板快照",
-		Description: "一个看板的当前快照：列、规则和任务摘要（最多 200 个，没有描述和评论），以及读取时的事件序号 seq。" +
+		Description: "一个看板的当前快照：列和任务摘要（最多 200 个，没有描述和评论），以及读取时的事件序号 seq。" +
 			"订阅它，看板有更新时会收到通知；平时用 pull_updates 取增量，用 get_card 看任务全文。",
 		MIMEType:    "application/json",
 		URITemplate: boardURITemplate,
@@ -165,7 +165,7 @@ func boardResourceOf(snap *kanban.Snapshot) boardResource {
 		cards = cards[:maxResourceCards]
 	}
 	return boardResource{
-		BoardDetail: snap.BoardDetail, Cards: summarizeAll(cards),
+		boardContext: contextOf(kanban.WithEffectivePrompts(snap.BoardDetail)), Cards: summarizeAll(cards),
 		Total: total, Truncated: total > maxResourceCards, Seq: snap.Seq,
 	}
 }

@@ -66,7 +66,7 @@ The benchmark uses an isolated SQLite workspace, fixed Chinese and English fixtu
 | Updated, existing arguments | 277 | 13,741 |
 | Updated, opt-in compact board reads | 285 | 8,044 |
 
-The small difference for existing arguments comes from fixture timestamps. The compact run uses `list_boards(summary=true)` and `get_board(include_watch_prompt=false)`; existing calls still work and include the full board data. Both versions measured 93 reply tokens for an empty wait and 261 for a comment waking a wait. The event listener can handle waits outside the model turn.
+The small difference for existing arguments comes from fixture timestamps. The compact run uses `list_boards(summary=true)` and `get_board(include_watch_prompt=false)`. Board lists now default to summaries. Automation definitions are available through the management tool `list_rules`. Both versions measured 93 reply tokens for an empty wait and 261 for a comment waking a wait. The event listener can handle waits outside the model turn.
 
 [Reproduction command, per-tool counts, tool calls, and host verification](docs/mcp-token-baseline.md#reproduce).
 

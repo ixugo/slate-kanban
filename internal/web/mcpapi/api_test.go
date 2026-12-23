@@ -24,7 +24,7 @@ var (
 		"list_schedules", "save_schedule", "list_schedule_recipes", "propose_schedule_recipe", "get_schedule_run", "whoami", "list_boards", "get_board", "list_cards", "get_card",
 		"release_card", "finish_card", "comment_card", "create_card", "update_card", "move_card",
 		"create_board", "update_board", "create_column", "update_column", "reorder_columns", "delete_column",
-		"create_rule", "update_rule", "delete_rule", "upload_image", "get_image",
+		"list_rules", "create_rule", "update_rule", "delete_rule", "upload_image", "get_image",
 	}
 )
 

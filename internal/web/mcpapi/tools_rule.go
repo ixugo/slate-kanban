@@ -32,7 +32,7 @@ type createRuleIn struct {
 
 // updateRuleIn 是 update_rule 的入参，指针字段不填或为 null 都表示不改。
 type updateRuleIn struct {
-	RuleID    int64           `json:"rule_id" jsonschema:"规则编号，来自 get_board 返回的 rules"`
+	RuleID    int64           `json:"rule_id" jsonschema:"规则编号，来自 list_rules"`
 	Name      *string         `json:"name,omitempty" jsonschema:"新名称；不填不改"`
 	Enabled   *bool           `json:"enabled,omitempty" jsonschema:"是否启用；不填不改"`
 	Trigger   *string         `json:"trigger,omitempty" jsonschema:"新的触发时机；不填不改"`
@@ -43,7 +43,7 @@ type updateRuleIn struct {
 
 // ruleIn 是只需要规则编号的工具的入参。
 type ruleIn struct {
-	RuleID int64 `json:"rule_id" jsonschema:"规则编号，来自 get_board 返回的 rules"`
+	RuleID int64 `json:"rule_id" jsonschema:"规则编号，来自 list_rules"`
 }
 
 // toRuleActions 把工具入参里的动作换成 Core 的动作。
@@ -58,8 +58,35 @@ func toRuleActions(in []ruleActionIn) []kanban.RuleAction {
 	return out
 }
 
-// registerRuleTools 注册自动化规则的创建、修改和删除。
+type ruleInfo struct {
+	ID        int64               `json:"id"`
+	Name      string              `json:"name"`
+	Enabled   bool                `json:"enabled"`
+	Trigger   string              `json:"trigger"`
+	ColumnID  int64               `json:"column_id,omitempty"`
+	Condition string              `json:"condition,omitempty"`
+	Actions   []kanban.RuleAction `json:"actions"`
+}
+
+func ruleOf(r *kanban.Rule) ruleInfo {
+	return ruleInfo{r.ID, r.Name, r.Enabled, r.TriggerType, r.ColumnID, r.Condition, r.Actions}
+}
+
+// registerRuleTools 注册管理会话的自动化规则操作。
 func (a API) registerRuleTools(group managementTools) {
+	registerManagement(group, spec{name: "list_rules", kind: kindRead, desc: "仅管理自动化时读取规则编号、条件和动作。"}, func(ctx context.Context, _ kanban.Actor, in struct {
+		BoardID int64 `json:"board_id"`
+	}) (any, error) {
+		b, err := a.core.GetBoard(ctx, in.BoardID)
+		if err != nil {
+			return nil, err
+		}
+		rows := make([]ruleInfo, len(b.Rules))
+		for i, r := range b.Rules {
+			rows[i] = ruleOf(r)
+		}
+		return map[string]any{"rules": rows}, nil
+	})
 	registerManagement(group, spec{
 		name: "create_rule", kind: kindWrite,
 		desc: "创建自动化规则：某件事发生并且任务满足条件时，按顺序执行一组动作，人和 agent 的操作都会触发。\n" +
@@ -84,10 +111,14 @@ func (a API) registerRuleTools(group managementTools) {
 
 // createRule 在看板上新增一条规则，排在现有规则的最后。
 func (a API) createRule(ctx context.Context, actor kanban.Actor, in createRuleIn) (any, error) {
-	return a.core.CreateRule(ctx, actor, in.BoardID, kanban.CreateRuleInput{
+	result, err := a.core.CreateRule(ctx, actor, in.BoardID, kanban.CreateRuleInput{
 		Name: in.Name, Enabled: in.Enabled, Trigger: in.Trigger, ColumnID: in.ColumnID,
 		Condition: in.Condition, Actions: toRuleActions(in.Actions),
 	})
+	if err != nil {
+		return nil, err
+	}
+	return ruleOf(result), nil
 }
 
 // updateRule 修改规则，只更新填写的字段。
@@ -99,7 +130,11 @@ func (a API) updateRule(ctx context.Context, actor kanban.Actor, in updateRuleIn
 		converted := toRuleActions(*in.Actions)
 		patch.Actions = &converted
 	}
-	return a.core.UpdateRule(ctx, actor, in.RuleID, patch)
+	result, err := a.core.UpdateRule(ctx, actor, in.RuleID, patch)
+	if err != nil {
+		return nil, err
+	}
+	return ruleOf(result), nil
 }
 
 // deleteRule 删除一条规则。

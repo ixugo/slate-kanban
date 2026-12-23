@@ -66,7 +66,7 @@ cd slate
 | 改后，保留原参数 | 277 | 13,741 |
 | 改后，选择精简看板读取 | 285 | 8,044 |
 
-沿用原参数时的微小差异来自样例的时间戳。精简流程使用 `list_boards(summary=true)` 和 `get_board(include_watch_prompt=false)`。原有调用仍返回完整看板数据。改前和改后的空等回复都是 93 token，评论唤醒等待的回复都是 261 token。事件监听器可在模型回合之外等待。
+沿用原参数时的微小差异来自样例的时间戳。精简流程使用 `list_boards(summary=true)` 和 `get_board(include_watch_prompt=false)`。现版本默认返回看板列表摘要，自动化规则由管理工具 `list_rules` 单独读取。改前和改后的空等回复都是 93 token，评论唤醒等待的回复都是 261 token。事件监听器可在模型回合之外等待。
 
 [复现命令、逐工具计数、调用明细与宿主验证](docs/mcp-token-baseline.md#reproduce).
 

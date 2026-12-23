@@ -24,7 +24,7 @@ const loopPrompt = '守候 Slate 看板「<看板名>」：调用 get_board 读�
 const sameName = "官网 $& '改版"
 const eventWatchCommand = (host: string, name = host) =>
   `python "slate-watch.py" --url "http://127.0.0.1:7070/mcp" --board "<看板编号>" --name "${name}" --project "<项目目录>" --host ${host}`
-const boundPrompt = (id: number) => `守候 Slate 看板「${sameName}」：调用 get_board({"board_id":${id}}) 读取返回里的 watch_prompt，照它做。`
+const boundPrompt = (id: number) => `守候 Slate 看板「${sameName}」：调用 get_board({"board_id":${id},"delta":false,"include_watch_prompt":true}) 读取返回里的 watch_prompt，照它做。`
 
 const guide: ConnectGuide = {
   base_url: 'http://127.0.0.1:7070',

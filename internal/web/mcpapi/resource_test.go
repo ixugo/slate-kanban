@@ -48,6 +48,9 @@ func TestBoardResource(t *testing.T) {
 		}
 		got := readBoard(t, sess, boardURIOf(b.ID))
 		cards := items(t, got, "cards")
+		if _, exists := got["rules"]; exists {
+			t.Fatal("automation leaked into snapshot")
+		}
 		if got["slug"] != "SLATE" || len(items(t, got, "columns")) != 5 || len(cards) != 1 || got["total"] != float64(1) || got["truncated"] != false {
 			t.Fatalf("%s：快照内容不对: %v", name, got)
 		}

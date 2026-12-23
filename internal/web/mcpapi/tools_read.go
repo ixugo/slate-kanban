@@ -13,11 +13,11 @@ import (
 type boardIn struct {
 	contextCursor
 	BoardID            int64 `json:"board_id" jsonschema:"看板编号"`
-	IncludeWatchPrompt *bool `json:"include_watch_prompt,omitempty" jsonschema:"缺省返回守候说明；传 false 省略"`
+	IncludeWatchPrompt *bool `json:"include_watch_prompt,omitempty" jsonschema:"首次及重置默认返回守候说明；true 强制返回，false 省略"`
 }
 
 type listBoardsIn struct {
-	Summary bool `json:"summary,omitempty" jsonschema:"仅返回看板编号、名称、标识、项目路径"`
+	Summary *bool `json:"summary,omitempty" jsonschema:"默认仅返回编号、名称、标识、路径；false 附项目说明和审查风险"`
 }
 
 // cardIn 是只需要任务编号的工具的入参。
@@ -45,7 +45,7 @@ type whoamiOut struct {
 
 // boardsOut 是 list_boards 的输出，列表外面包一层对象，因为结构化输出要求是对象。
 type boardsOut struct {
-	Boards []*kanban.Board `json:"boards"`
+	Boards []boardInfo `json:"boards"`
 }
 
 type boardSummary struct {
@@ -75,11 +75,11 @@ func (a API) registerReadTools(s *mcp.Server, v view) {
 	}, a.whoami(v))
 	register(s, spec{
 		name: "list_boards", kind: kindRead,
-		desc: "列出看板。只需定位项目时传 summary=true；详细设置用 get_board。",
+		desc: "列出看板。默认返回定位摘要；详细设置用 get_board。",
 	}, a.listBoards)
 	register(s, spec{
 		name: "get_board", kind: kindRead,
-		desc: "读取看板、列指令、自动化与工程师名册。守候用 watch_prompt，普通查询可省略。",
+		desc: "读取看板、列指令与工程师名册。守候用 watch_prompt，普通查询可省略。",
 	}, a.getBoard)
 	register(s, spec{
 		name: "list_cards", kind: kindRead,
@@ -143,38 +143,47 @@ func (a API) listBoards(ctx context.Context, _ kanban.Actor, in listBoardsIn) (a
 	if err != nil {
 		return nil, err
 	}
-	if in.Summary {
+	if in.Summary == nil || *in.Summary {
 		out := make([]boardSummary, 0, len(boards))
 		for _, board := range boards {
 			out = append(out, boardSummary{ID: board.ID, Name: board.Name, Slug: board.Slug, ProjectPath: board.ProjectPath})
 		}
 		return boardSummariesOut{Boards: out}, nil
 	}
-	if boards == nil {
-		boards = []*kanban.Board{}
+	out := make([]boardInfo, len(boards))
+	for i, b := range boards {
+		out[i] = infoOf(b)
 	}
-	return boardsOut{Boards: boards}, nil
+	return boardsOut{Boards: out}, nil
 }
 
-// getBoard 返回看板、列和规则，列里带着给 agent 的指令，并附上这个看板的守候提示词 watch_prompt。
+// The bootstrap prompt is response metadata, not board state. Changing
+// include_watch_prompt must not invalidate a cursor or emit a null patch.
 func (a API) getBoard(ctx context.Context, actor kanban.Actor, in boardIn) (any, error) {
 	detail, err := a.core.GetBoard(ctx, in.BoardID)
 	if err != nil {
 		return nil, err
 	}
-	out := boardOut{BoardDetail: kanban.WithEffectivePrompts(detail)}
+	out := boardOut{boardContext: contextOf(kanban.WithEffectivePrompts(detail))}
+	prompt := func() string {
+		if skillsAware(ctx) {
+			return skillWatchPromptOf(detail)
+		}
+		return watchPromptOf(detail)
+	}
 	if in.Delta || in.Cursor != "" {
-		return a.difference(actor, fmt.Sprintf("board:%d", in.BoardID), in.Cursor, struct {
-			*kanban.BoardDetail
-			SkillDigest string `json:"skill_digest"`
-		}{out.BoardDetail, skillVersion}, []string{"id"}, nil)
+		out.SkillDigest = skillVersion
+		patch, err := a.difference(actor, fmt.Sprintf("board:%d", in.BoardID), in.Cursor, out, []string{"id"}, nil)
+		if err != nil {
+			return nil, err
+		}
+		if (in.IncludeWatchPrompt == nil && patch["reset"] == true) || (in.IncludeWatchPrompt != nil && *in.IncludeWatchPrompt) {
+			patch["watch_prompt"] = prompt()
+		}
+		return patch, nil
 	}
 	if in.IncludeWatchPrompt == nil || *in.IncludeWatchPrompt {
-		if skillsAware(ctx) {
-			out.WatchPrompt = skillWatchPromptOf(detail)
-		} else {
-			out.WatchPrompt = watchPromptOf(detail)
-		}
+		out.WatchPrompt = prompt()
 	}
 	return out, nil
 }
@@ -219,7 +228,7 @@ func (a API) getCard(ctx context.Context, actor kanban.Actor, in readCardIn) (an
 		if in.Limit > 0 && in.Limit < end-i {
 			end = i + in.Limit
 		}
-		return map[string]any{"id": detail.ID, "has_more": end < len(detail.Comments), "comments": detail.Comments[i:end], "human_digest": kanban.HumanDigest(detail.Comments)}, nil
+		return map[string]any{"id": detail.ID, "has_more": end < len(detail.Comments), "comments": commentsOf(detail.Comments[i:end]), "human_digest": kanban.HumanDigest(detail.Comments)}, nil
 	}
 	return a.cardResult(actor, in.contextCursor, detail)
 }
