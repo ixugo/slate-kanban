@@ -99,5 +99,16 @@ export const boardCollision: CollisionDetection = (args) => {
   if (args.pointerCoordinates == null) {
     return closestCorners({ ...args, collisionRect: unscaledCollisionRect(args.collisionRect, args.droppableRects.get(args.active.id)) })
   }
-  return closestCorners(args)
+  // 临时展开后整列仍是落点。避免浮层四角更靠近相邻列时来回开合。
+  const preview = args.droppableContainers.find(c => c.data.current?.preview)
+  if (preview) {
+    const hits = pointerWithin(args)
+    if (hits.some(hit => hit.id === preview.id)) {
+      const cards = hits.filter(hit => typeof hit.id === 'number' && hit.id !== args.active.id)
+      return cards.length ? cards : hits.filter(hit => hit.id === preview.id)
+    }
+    // 指针已离开临时列，不能让仍覆盖该列的浮层将其误判成落点。
+    return hits.filter(hit => hit.id !== args.active.id)
+  }
+  return closestCorners({ ...args, droppableContainers: args.droppableContainers.filter(c => !isRail(c)) })
 }

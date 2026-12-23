@@ -23,11 +23,11 @@ import { handleDragEnd } from './handleDragEnd'
 import { createDropAnimation, prefersReducedMotion } from './dropAnimation'
 import { ColumnView } from './ColumnView'
 import { CardTileOverlay } from './CardTile'
-import { useCollapsedColumns } from './useCollapsedColumns'
+import type { CollapsedColumnsHandle } from './useCollapsedColumns'
 import type { SearchHighlights } from './searchHighlights'
 
 interface BoardCanvasProps {
-  boardId: number
+  collapse: CollapsedColumnsHandle
   columns: Column[]
   cardsById: Map<number, CardView>
   visibleIds: ReadonlySet<number> | null
@@ -76,7 +76,7 @@ function guardDragLinkClick(): () => void {
 
 /** 看板列与拖拽上下文 */
 export function BoardCanvas({
-  boardId,
+  collapse,
   columns,
   cardsById,
   visibleIds,
@@ -91,9 +91,9 @@ export function BoardCanvas({
   onAddCard,
   addBusy,
 }: BoardCanvasProps) {
-  const collapse = useCollapsedColumns(boardId, columns, reviewOnly)
   const cards = useMemo(() => [...cardsById.values()], [cardsById])
   const baseItems = useMemo(() => buildItems(columns, cards, visibleIds, reviewOnly), [columns, cards, visibleIds, reviewOnly])
+  const [preview, setPreview] = useState<number | null>(null)
   const [dragItems, setDragItems] = useState<Items | null>(null)
   const [settling, setSettling] = useState<Settling | null>(null)
   const [activeId, setActiveId] = useState<number | null>(null)
@@ -187,9 +187,15 @@ export function BoardCanvas({
   const onDragOver = (e: DragOverEvent) => {
     const active = Number(e.active.id)
     const over = e.over
-    if (!over || outsideDelivery(active, over) || dragDisabled || waitingForOverlay || dragItems === null) return
+    if (!over || outsideDelivery(active, over) || dragDisabled || waitingForOverlay || dragItems === null) {
+      if (preview !== null) setDragItems(originalRef.current)
+      setPreview(null)
+      return
+    }
     const overData = over.data.current as { type?: string; columnId?: number } | undefined
     const targetColumnId = overData?.columnId
+    const target = overData?.type === 'column' ? targetColumnId : findColumnOf(dragItems, Number(over.id))
+    setPreview(target != null && collapse.isCollapsed(target) ? target : null)
     if (overData?.type === 'column' && targetColumnId !== undefined) {
       setDragItems((prev) => (prev ? moveToColumn(prev, active, targetColumnId, prev[targetColumnId]?.length ?? 0) : prev))
       return
@@ -210,6 +216,7 @@ export function BoardCanvas({
       onClearSearch?.()
       setWaitingForOverlay(false)
     }
+    setPreview(null)
     setActiveId(null)
     if (restore) setDragItems(null)
   }
@@ -232,8 +239,12 @@ export function BoardCanvas({
     // 否则这一瞬间任务会退回旧位置，落下动画就飞向旧位置，再跳到新位置
     setSettling(plan ? { items: next, base: baseItems } : null)
     setDragItems(null)
+    setPreview(null)
     setActiveId(null)
-    if (plan) onMove(active, plan)
+    if (plan) {
+      if (collapse.isCollapsed(plan.columnId)) collapse.expandColumn(plan.columnId)
+      onMove(active, plan)
+    }
   }
 
   const activeCard = activeId !== null ? cardsById.get(activeId) : undefined
@@ -268,7 +279,8 @@ export function BoardCanvas({
               addBusy={addBusy}
               dragDisabled={dragDisabled}
               highlights={highlights}
-              collapsed={collapse.isCollapsed(column.id)}
+              preview={preview === column.id}
+              collapsed={preview !== column.id && collapse.isCollapsed(column.id)}
               columnIndex={columnIndex}
               columnCount={columns.length}
               onExpand={() => collapse.expandColumn(column.id)}

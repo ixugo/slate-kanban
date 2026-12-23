@@ -1,7 +1,7 @@
 // 看板列收起状态：按项目+列读写 localStorage，完成列默认收起。
 
-import { useCallback, useMemo, useState } from 'react'
-import type { Column } from '@/lib/api/types'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { Column, Snapshot } from '@/lib/api/types'
 
 /** 存储键前缀，完整的键是 slate.col.<项目 id>.<列 id>，值 '1' 表示收起、'0' 表示展开 */
 const KEY_PREFIX = 'slate.col'
@@ -70,9 +70,24 @@ export interface CollapsedColumnsHandle {
  * 只记录用户在当前页面手动切换过的列；没切换过的列每次渲染时按存储值和默认值现算，
  * 所以列增删、改成完成列都不需要额外同步。
  */
-export function useCollapsedColumns(boardId: number, columns: Column[], reviewOnly = false): CollapsedColumnsHandle {
+export function useCollapsedColumns(boardId: number, columns: Column[], reviewOnly = false, snapshot?: Pick<Snapshot, 'cards'>): CollapsedColumnsHandle {
   const [overrides, setOverrides] = useState<Record<string, boolean>>({})
   const columnsById = useMemo(() => new Map(columns.map((c) => [c.id, c])), [columns])
+
+  // 只在进入项目时按未过滤快照判断，不覆盖本次手动展开，也不保存自动折叠偏好。
+  const entered = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    if (!snapshot) {
+      entered.current = null
+      return
+    }
+    if (entered.current === boardId) return
+    entered.current = boardId
+    const inbox = columns.find(c => c.workflow_stage === 'inbox' ||
+      (!c.workflow_stage && /^(收件箱|收件匣|受信箱|inbox)$/i.test(c.name.trim())))
+    const empty = inbox && !snapshot.cards.some(c => !c.archived_at && c.column_id === inbox.id)
+    setOverrides(empty ? { [columnCollapseKey(boardId, inbox.id)]: true } : {})
+  }, [boardId, columns, snapshot])
 
   const isCollapsed = useCallback(
     (columnId: number) => {

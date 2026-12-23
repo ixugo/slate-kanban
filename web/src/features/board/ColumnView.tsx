@@ -27,6 +27,7 @@ interface ColumnViewProps {
   highlights?: SearchHighlights
   /** 当前是否收成 48px 窄边 */
   collapsed: boolean
+  preview?: boolean
   /** 在整板中的下标，用来决定收起箭头朝左还是朝右 */
   columnIndex: number
   columnCount: number
@@ -56,6 +57,7 @@ export function ColumnView({
   dragDisabled,
   highlights,
   collapsed,
+  preview,
   columnIndex,
   columnCount,
   onExpand,
@@ -68,7 +70,7 @@ export function ColumnView({
   // data.collapsed 让碰撞检测知道这是收起的窄边，指针落在上面就选它（见 collision.ts）
   const { setNodeRef, isOver } = useDroppable({
     id: columnDropId(column.id),
-    data: { type: 'column', columnId: column.id, collapsed },
+    data: { type: 'column', columnId: column.id, collapsed, preview },
   })
   const listRef = useRef<HTMLDivElement | null>(null)
   const [scrollCardId, setScrollCardId] = useState<number | null>(null)
@@ -132,7 +134,7 @@ export function ColumnView({
   }
 
   return (
-    <section className={cn(COLUMN_SHELL, 'w-[min(100%,17.5rem)] p-1.5 sm:w-[17.5rem]', isOver && 'bg-ring/10 ring-2 ring-ring/40')}>
+    <section ref={preview ? setNodeRef : undefined} className={cn(COLUMN_SHELL, 'w-[min(100%,17.5rem)] p-1.5 sm:w-[17.5rem]', isOver && 'bg-ring/10 ring-2 ring-ring/40')}>
       <header className="flex items-start gap-2 px-2.5 pt-2 pb-2.5">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -159,7 +161,7 @@ export function ColumnView({
       <div
         ref={(el) => {
           listRef.current = el
-          setNodeRef(el)
+          if (!preview) setNodeRef(el)
         }}
         className="-mx-1.5 flex min-h-24 flex-1 flex-col gap-2 overflow-y-auto px-1.5 pt-0.5 pb-1.5"
       >

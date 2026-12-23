@@ -1,3 +1,4 @@
+import { useCollapsedColumns } from './useCollapsedColumns'
 import { usePendingRemoval } from '../card/deferRemoval'
 // 看板页：工具栏、搜索与筛选、列画布、任务弹窗与实时同步。
 
@@ -88,6 +89,7 @@ export default function BoardPage() {
   const claimers = useMemo(() => collectClaimers(snapshot?.cards ?? []), [snapshot])
   const search = useBoardSearch(boardId, filterTerms)
   const [reviewOnly, setReviewOnly] = useState(false)
+  const collapse = useCollapsedColumns(boardId ?? 0, columns, reviewOnly, raw)
   const visibleIds = useMemo(() => {
     if (!reviewOnly || !snapshot) return search.visibleIds
     return new Set(snapshot.cards
@@ -224,8 +226,9 @@ export default function BoardPage() {
             )}
             {viewMode === 'board' ? (
               <BoardCanvas
+                key={boardId}
                 reviewOnly={reviewOnly}
-                boardId={boardId}
+                collapse={collapse}
                 columns={columns}
                 cardsById={cardsById}
                 visibleIds={visibleIds}

@@ -118,3 +118,12 @@ describe('键盘左右键的落点', () => {
     expect(pickHorizontalTarget(layout, 99, 1, all)).toBeNull()
   })
 })
+
+it('临时展开后的整列仍接住指针，离开后恢复其他列落点或取消', () => {
+  const preview = { ...rail, data: { ...railData, collapsed: false, preview: true }, rect: rect(608,126,280,578) }
+  const entries = [card,preview]
+  expect(firstId(boardCollision(makeArgs(entries,floating,onRail)))).toBe(rail.id)
+  expect(firstId(boardCollision(makeArgs(entries,floating,{x:850,y:130})))).toBe(rail.id)
+  expect(firstId(boardCollision(makeArgs(entries,floating,{x:480,y:230})))).toBe(card.id)
+  expect(boardCollision(makeArgs(entries,floating,{x:999,y:400}))).toEqual([])
+})

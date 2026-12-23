@@ -248,7 +248,7 @@ describe('CardTile 是指向任务的链接', () => {
     await user.type(input, 'alpha')
     await waitFor(() => expect(screen.queryByText('Beta')).toBeNull())
     const truncated = en.search.truncated.replace('{{limit}}', String(SEARCH_LIMIT))
-    expect(screen.getByText(truncated)).toBeInTheDocument()
+    expect(await screen.findByText(truncated)).toBeInTheDocument()
     const link = screen.getByRole('link', { name: '#1 Alpha' })
     link.focus()
     await user.keyboard(' ')

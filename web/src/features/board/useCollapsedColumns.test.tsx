@@ -1,6 +1,6 @@
 import { renderHook, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeColumn } from '@/test/factories'
+import { makeCard, makeColumn } from '@/test/factories'
 import {
   columnCollapseKey,
   defaultCollapsedForColumn,
@@ -92,4 +92,18 @@ describe('useCollapsedColumns', () => {
     expect(result.current.isCollapsed(1)).toBe(true)
     expect(warn).toHaveBeenCalled()
   })
+})
+it('空收件箱只在进入项目时收起，手动展开后不受同项目刷新影响', () => {
+  const columns = [makeColumn({id:1,workflow_stage:'inbox'}),doneCol]
+  const {result,rerender} = renderHook(({id,full}) => useCollapsedColumns(id,columns,false,{
+    cards:full ? [makeCard({id:9,column_id:1})] : [],
+  }),{initialProps:{id:1,seq:1,full:false}})
+  expect(result.current.isCollapsed(1)).toBe(true)
+  act(()=>result.current.expandColumn(1))
+  rerender({id:1,seq:2,full:false})
+  expect(result.current.isCollapsed(1)).toBe(false)
+  rerender({id:2,seq:1,full:true})
+  expect(result.current.isCollapsed(1)).toBe(false)
+  rerender({id:1,seq:2,full:false})
+  expect(result.current.isCollapsed(1)).toBe(true)
 })
