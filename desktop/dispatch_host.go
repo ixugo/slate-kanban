@@ -361,6 +361,9 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		claude.status = "missing"
 		if session.structuredReceipt && session.resultTool != nil && claudeExpectedID != "" {
 			completion = newDispatchCompletion(claudeExpectedID, session.resultTool)
+			if dispatchChildCleanupSupported {
+				configureDispatchCompletionProcess(cmd)
+			}
 			claude.onResult = completion.observe
 		}
 		outWriter = io.MultiWriter(outWriter, &claude)

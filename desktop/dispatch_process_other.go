@@ -33,7 +33,9 @@ func processStamp(int) (string, error) {
 // process group membership. Retain existing behavior on other platforms.
 const dispatchChildCleanupSupported = false
 
-func dispatchCompletionChildren(int, string) ([]trackedProcess, bool)  { return nil, false }
+func dispatchCompletionChildren(_ int, _ string, known []trackedProcess) []trackedProcess {
+	return known
+}
 func stopDispatchCompletionChildren(int, string, []trackedProcess) int { return 0 }
 
-func freezeDispatchCompletionLeader(*exec.Cmd) {}
+func configureDispatchCompletionProcess(*exec.Cmd) {}

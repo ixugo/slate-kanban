@@ -27,7 +27,7 @@ func TestNativeCompletionCleansOnlyOwnedChildrenAndPreservesHandoff(t *testing.T
 	}{
 		{"ready", false, true, "ready"}, {"failed", true, true, "failed"}, {"waiting", true, true, "waiting"},
 		{"wrong_session", false, false, "ready"}, {"nested_result", false, false, "ready"}, {"no_acceptance", false, false, "ready"}, {"unsuccessful_exit", false, false, "ready"},
-		{"inherited_pipe", false, true, "ready"}, {"wrong_session_exit0", false, false, "ready"}, {"user_cancel", false, false, "ready"}, {"feedback_change", false, false, "ready"}, {"lease_change", false, false, "ready"}, {"optional_result", false, true, "ready"}, {"aborted_result", false, false, "ready"}, {"fork_race", false, true, "ready"}, {"reparented_child", false, true, "ready"},
+		{"inherited_pipe", false, true, "ready"}, {"wrong_session_exit0", false, false, "ready"}, {"user_cancel", false, false, "ready"}, {"feedback_change", false, false, "ready"}, {"lease_change", false, false, "ready"}, {"optional_result", false, true, "ready"}, {"aborted_result", false, false, "ready"}, {"fork_race", false, true, "ready"}, {"reparented_child", false, true, "ready"}, {"leader_hangup", false, false, "ready"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := t.TempDir()
@@ -48,12 +48,13 @@ func TestNativeCompletionCleansOnlyOwnedChildrenAndPreservesHandoff(t *testing.T
 				engineer = *board.Engineers[0]
 			}
 			script := `#!/usr/bin/env python3
-import os,sys,json,urllib.request,pathlib,subprocess,time
+import os,sys,json,urllib.request,pathlib,subprocess,time,signal
 p=pathlib.Path(os.environ['SLATE_COMPLETION_FIXTURE']);case=os.environ['SLATE_COMPLETION_CASE'];outcome=os.environ['SLATE_COMPLETION_OUTCOME'];argv=sys.argv[1:]
 sys.stdin.read()
 session=argv[argv.index('--session-id')+1] if '--session-id' in argv else argv[argv.index('--resume')+1]
 url=json.loads(argv[argv.index('--mcp-config')+1])['mcpServers']['slate']['url']
 (p/'calls').write_text((p/'calls').read_text()+'x' if (p/'calls').exists() else 'x')
+(p/'identity').write_text(str(os.getpid())+' '+str(os.getpgid(0))+' '+str(os.getsid(0)))
 r=dict(version=2,outcome=outcome,summary='Actual test result',solution='',evidence='Verified fixture evidence',risks='',preview='',task_items=None,blockers=None,replies=None,return_kind=None,delivery_scope=None,regression=None,screenshots=None,tests=None,decision_replies=None,runtime_screenshot_deferral=None)
 if outcome=='ready':
  pathlib.Path('fixture.txt').write_text('actual change')
@@ -91,6 +92,7 @@ if case=='inherited_pipe':sys.exit(0)
 if case in ('wrong_session_exit0','aborted_result'):
  child.terminate();child2.terminate();child.wait();child2.wait();sys.exit(0)
 child.wait();child2.wait()
+if case=='leader_hangup':os.kill(os.getpid(),signal.SIGHUP)
 sys.exit(7 if case=='unsuccessful_exit' else 0)
 `
 			if err := os.WriteFile(filepath.Join(fixture, "claude"), []byte(script), 0700); err != nil {
@@ -103,7 +105,11 @@ sys.exit(7 if case=='unsuccessful_exit' else 0)
 			defer func() { _ = unrelated.Process.Kill(); _ = unrelated.Wait() }()
 			// A rejected/unconfirmed receipt must never become a handoff; bound the
 			// synthetic failure externally rather than wait for the production 90min.
-			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+			budget := 6 * time.Second
+			if tc.accepted {
+				budget = 12 * time.Second
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), budget)
 			defer cancel()
 			run := dispatchRun{core: core, sessions: t.TempDir(), host: localDispatchHost, structuredReceipts: true, prepareHost: func(context.Context, dispatchProfile, string, string, bool, dispatchSession) (dispatchReply, error) {
 				return dispatchReply{}, nil
@@ -127,8 +133,8 @@ sys.exit(7 if case=='unsuccessful_exit' else 0)
 				}()
 			}
 			var block *dispatchBlock
-			start := time.Now()
 			err := run.handle(ctx, job, &block)
+			finished := time.Now()
 			got, e := core.GetCardDetail(t.Context(), card.ID)
 			if e != nil {
 				t.Fatal(e)
@@ -156,6 +162,11 @@ sys.exit(7 if case=='unsuccessful_exit' else 0)
 			if string(calls) != "x" || got.ClaimActive {
 				t.Fatalf("calls=%q claim=%v", calls, got.ClaimActive)
 			}
+			identity, errIdentity := os.ReadFile(filepath.Join(fixture, "identity"))
+			fields := strings.Fields(string(identity))
+			if errIdentity != nil || len(fields) != 3 || fields[0] != fields[1] || fields[0] != fields[2] {
+				t.Fatalf("formal non-TTY Claude did not own its POSIX session and group: %s %v", identity, errIdentity)
+			}
 			body := lastDesktopComment(got)
 			if tc.accepted {
 				want := flow.review
@@ -165,14 +176,25 @@ sys.exit(7 if case=='unsuccessful_exit' else 0)
 				if tc.outcome == "waiting" {
 					want = flow.inbox
 				}
-				if err != nil || got.ColumnID != want || !strings.Contains(body, "isolated child process") || !strings.Contains(body, "Actual test result") || time.Since(start) >= 6*time.Second {
-					t.Fatalf("no bounded actual handoff: %v col=%d want=%d comment=%q elapsed=%s", err, got.ColumnID, want, body, time.Since(start))
+				// Bound completion from the native frame, not from temporary Git,
+				// database or fixture setup. A slow runner cannot hide a stuck
+				// shutdown, but is not falsely failed for doing setup slowly.
+				terminal, frameErr := os.Stat(filepath.Join(fixture, "terminal"))
+				if frameErr != nil {
+					t.Fatalf("native terminal frame missing: %v", frameErr)
+				}
+				elapsed := finished.Sub(terminal.ModTime())
+				if err != nil || got.ColumnID != want || !strings.Contains(body, "isolated child process") || !strings.Contains(body, "Actual test result") || elapsed < 0 || elapsed >= 6*time.Second {
+					t.Fatalf("no bounded actual handoff: %v col=%d want=%d comment=%q elapsed=%s", err, got.ColumnID, want, body, elapsed)
 				}
 			} else if err == nil || got.ColumnID != flow.dev || strings.Contains(body, "Actual test result") {
 				t.Fatalf("unconfirmed execution moved card: %v col=%d comment=%q", err, got.ColumnID, body)
 			}
-			if tc.name == "unsuccessful_exit" && (!errors.Is(err, errHostCompletionStalled) || !strings.Contains(body, "did not exit normally")) {
+			if (tc.name == "unsuccessful_exit" || tc.name == "leader_hangup") && (!errors.Is(err, errHostCompletionStalled) || !strings.Contains(body, "did not exit normally")) {
 				t.Fatalf("abnormal exit not reported: %v %q", err, body)
+			}
+			if tc.name == "leader_hangup" && !strings.Contains(err.Error(), "hangup") {
+				t.Fatalf("actual SIGHUP cause not retained: %v", err)
 			}
 		})
 	}

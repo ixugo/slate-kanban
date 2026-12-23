@@ -95,7 +95,6 @@ waiting:
 		return <-done, 0
 	}
 	if !c.valid.Load() {
-		freezeDispatchCompletionLeader(cmd)
 		refresh()
 		cleaned := stopDispatchCompletionChildren(pid, stamp, children)
 		_ = cmd.Process.Kill()
@@ -113,9 +112,9 @@ waiting:
 	case <-ctx.Done():
 		return <-done, cleaned
 	case <-timer.C:
-		// Stop remaining known children before forcing this invocation's own
-		// leader to exit. Even if pipes remain, WaitDelay bounds drainage.
-		freezeDispatchCompletionLeader(cmd)
+		// Stop remaining verified children before terminating this invocation's
+		// own leader. Never STOP the leader or treat its termination as success.
+		// Even if pipes remain, WaitDelay bounds drainage.
 		refresh()
 		cleaned += stopDispatchCompletionChildren(pid, stamp, children)
 		_ = cmd.Process.Kill()
