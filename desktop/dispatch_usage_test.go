@@ -156,3 +156,56 @@ func TestDispatchUsageUnknownMalformedAndBounds(t *testing.T) {
 		t.Fatal("unsupported host should be unknown")
 	}
 }
+
+func TestDispatchUsageObservedToolSerializedBytes(t *testing.T) {
+	t.Run("codex", func(t *testing.T) {
+		c := newDispatchUsageCollector("codex", nil)
+		usageFeed(t, c, `{"type":"item.started","item":{"type":"command_execution","id":"x","command":"echo 中文"}}`)
+		usageWant(t, c.Snapshot().ToolInputBytes, int64(len("echo 中文")))
+		if c.Snapshot().ToolOutputBytes != nil {
+			t.Fatal("missing output must remain unknown")
+		}
+		usageFeed(t, c,
+			`{"type":"item.updated","item":{"type":"command_execution","id":"x","aggregated_output":"12345"}}`,
+			`{"type":"item.completed","item":{"type":"command_execution","id":"x","command":"echo 中文","aggregated_output":"123"}}`,
+			`{"type":"item.started","item":{"type":"mcp_tool_call","id":"y","arguments":{"limit":2}}}`,
+			`{"type":"item.completed","item":{"type":"mcp_tool_call","id":"y","arguments":{"limit":2},"result":{"content":[{"type":"text","text":"done"}]}}}`,
+			`{"type":"item.completed","item":{"type":"mcp_tool_call","id":"y","arguments":{"limit":2},"result":{"content":[{"type":"text","text":"done"}]}}}`)
+		v := c.Finish()
+		usageWant(t, v.ToolCalls, 2)
+		usageWant(t, v.ToolInputBytes, int64(len("echo 中文")+len(`{"limit":2}`)))
+		usageWant(t, v.ToolOutputBytes, int64(5+len(`{"content":[{"type":"text","text":"done"}]}`)))
+	})
+	t.Run("claude", func(t *testing.T) {
+		c := newDispatchUsageCollector("claude", nil)
+		usageFeed(t, c, `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"old","content":"historical"}]}}`,
+			`{"type":"assistant","message":{"id":"a","content":[{"type":"tool_use","id":"x","name":"Bash","input":{"command":"echo hi"}}]}}`,
+			`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"x","content":"中文"}]}}`,
+			`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"x","content":"中文"}]}}`)
+		v := c.Finish()
+		usageWant(t, v.ToolCalls, 1)
+		usageWant(t, v.ToolInputBytes, int64(len(`{"command":"echo hi"}`)))
+		usageWant(t, v.ToolOutputBytes, int64(len("中文")))
+	})
+	t.Run("pi", func(t *testing.T) {
+		c := newDispatchUsageCollector("pi", nil)
+		usageFeed(t, c, `{"type":"tool_execution_start","toolCallId":"x","toolName":"bash","args":{"command":"whoami"}}`,
+			`{"type":"tool_execution_update","toolCallId":"x","partialResult":{"content":[{"type":"text","text":"output"}]}}`,
+			`{"type":"tool_execution_end","toolCallId":"x","toolName":"bash","result":{"content":[{"type":"text","text":"output"}]}}`)
+		v := c.Finish()
+		usageWant(t, v.ToolCalls, 1)
+		usageWant(t, v.ToolInputBytes, int64(len(`{"command":"whoami"}`)))
+		usageWant(t, v.ToolOutputBytes, int64(len(`{"content":[{"type":"text","text":"output"}]}`)))
+	})
+	t.Run("missing_field", func(t *testing.T) {
+		c := newDispatchUsageCollector("codex", nil)
+		usageFeed(t, c, `{"type":"item.completed","item":{"type":"command_execution","id":"x","command":"","aggregated_output":""}}`)
+		usageWant(t, c.Snapshot().ToolInputBytes, 0)
+		usageWant(t, c.Snapshot().ToolOutputBytes, 0)
+		usageFeed(t, c, `{"type":"item.completed","item":{"type":"mcp_tool_call","id":"y","arguments":null}}`)
+		v := c.Finish()
+		if v.ToolInputBytes != nil || v.ToolOutputBytes != nil {
+			t.Fatal("missing fields are not zero or a complete aggregate")
+		}
+	})
+}

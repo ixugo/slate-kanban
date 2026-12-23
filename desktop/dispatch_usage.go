@@ -160,11 +160,13 @@ type dispatchUsageCollector struct {
 	piFinal   bool
 	piPartial bool
 
-	toolSeen            map[[32]byte]struct{}
-	toolsObserved       bool
-	mcp, command, other int64
-	toolOverflow        bool
-	last                dispatchUsage
+	toolSeen                        map[[32]byte]usageToolObservation
+	toolInputBytes, toolOutputBytes int64
+	toolInputKnown, toolOutputKnown int
+	toolsObserved                   bool
+	mcp, command, other             int64
+	toolOverflow                    bool
+	last                            dispatchUsage
 }
 
 func newDispatchUsageCollector(host string, onUpdate func(dispatchUsage), mcpTools ...string) *dispatchUsageCollector {
@@ -273,17 +275,17 @@ func (c *dispatchUsageCollector) codexEvent(e usageJSONObject) {
 			c.codex = &value
 		}
 	}
-	if kind != "item.started" && kind != "item.completed" {
+	if kind != "item.started" && kind != "item.completed" && kind != "item.updated" {
 		return
 	}
 	item := e.obj("item")
 	switch item.str("type") {
 	case "command_execution":
-		c.tool(item.str("id"), "command")
+		c.tool(item.str("id"), "command", item["command"], item["aggregated_output"])
 	case "mcp_tool_call":
-		c.tool(item.str("id"), "mcp")
+		c.tool(item.str("id"), "mcp", item["arguments"], item["result"])
 	case "web_search", "dynamic_tool_call", "collab_tool_call":
-		c.tool(item.str("id"), "other")
+		c.tool(item.str("id"), "other", item["arguments"], item["result"])
 	}
 }
 
@@ -306,7 +308,7 @@ func (c *dispatchUsageCollector) claudeEvent(e usageJSONObject) {
 		for _, raw := range msg.array("content") {
 			block := usageObject(raw)
 			if block.str("type") == "tool_use" {
-				c.tool(block.str("id"), classifyUsageTool(block.str("name")))
+				c.tool(block.str("id"), classifyUsageTool(block.str("name")), block["input"], nil)
 			}
 		}
 		// The result usage is top-level only. Do not mix in child agent
@@ -331,6 +333,15 @@ func (c *dispatchUsageCollector) claudeEvent(e usageJSONObject) {
 			return
 		}
 		c.claudeMessages[key] = value
+	case "user":
+		// A result may also appear in a resumed conversation. Only update
+		// IDs whose actual invocation was observed in this collector.
+		for _, raw := range e.obj("message").array("content") {
+			block := usageObject(raw)
+			if block.str("type") == "tool_result" {
+				c.tool(block.str("tool_use_id"), "", nil, block["content"])
+			}
+		}
 	}
 }
 
@@ -386,12 +397,18 @@ func (c *dispatchUsageCollector) piEvent(e usageJSONObject) {
 			c.piCurrent = batch
 			c.piFinal = true
 		}
-	case "tool_execution_start", "tool_execution_end":
+	case "tool_execution_start", "tool_execution_update", "tool_execution_end":
 		c.toolsObserved = true
 		name := e.str("toolName")
+		kind := ""
 		if name != "" {
-			c.tool(e.str("toolCallId"), c.classifyPiTool(name))
+			kind = c.classifyPiTool(name)
 		}
+		result := e["result"]
+		if e.str("type") == "tool_execution_update" {
+			result = e["partialResult"]
+		}
+		c.tool(e.str("toolCallId"), kind, e["args"], result)
 	}
 }
 
@@ -415,32 +432,74 @@ func classifyUsageTool(name string) string {
 	}
 }
 
-func (c *dispatchUsageCollector) tool(id, kind string) {
-	// Native protocol IDs correlate start/finish without counting updates.
-	// Nothing from tool arguments, results, or commands is retained.
+type usageToolObservation struct {
+	input, output *int64
+}
+
+// Size of a provider-observed decoded string (UTF-8 bytes) or JSON-serialized
+// value as emitted by the CLI, not the model's actual token usage, wire size,
+// or unique content. A null/omitted field is unknown; empty string is zero.
+func usageSerializedBytes(raw json.RawMessage) *int64 {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return nil
+	}
+	n := int64(len(raw))
+	if raw[0] == '"' {
+		var text string
+		if json.Unmarshal(raw, &text) != nil {
+			return nil
+		}
+		n = int64(len(text))
+	}
+	return &n
+}
+
+func observeToolBytes(previous **int64, current *int64, total *int64, known *int) {
+	if current == nil {
+		return
+	}
+	if *previous == nil {
+		*known++
+		*total += *current
+		*previous = current
+	} else if *current > **previous {
+		*total += *current - **previous
+		*previous = current
+	}
+}
+
+func (c *dispatchUsageCollector) tool(id, kind string, input, output json.RawMessage) {
+	// Native protocol IDs correlate start/update/finish. Only numeric maxima
+	// are retained; arguments, commands and results are never persisted.
 	if id == "" {
 		return
 	}
 	if c.toolSeen == nil {
-		c.toolSeen = make(map[[32]byte]struct{})
+		c.toolSeen = make(map[[32]byte]usageToolObservation)
 	}
 	key := sha256.Sum256([]byte(id))
-	if _, exists := c.toolSeen[key]; exists {
-		return
+	call, exists := c.toolSeen[key]
+	if !exists {
+		if kind == "" {
+			return
+		}
+		if len(c.toolSeen) >= usageIdentityLimit {
+			c.toolOverflow = true
+			return
+		}
+		switch kind {
+		case "mcp":
+			c.mcp++
+		case "command":
+			c.command++
+		default:
+			c.other++
+		}
 	}
-	if len(c.toolSeen) >= usageIdentityLimit {
-		c.toolOverflow = true
-		return
-	}
-	c.toolSeen[key] = struct{}{}
-	switch kind {
-	case "mcp":
-		c.mcp++
-	case "command":
-		c.command++
-	default:
-		c.other++
-	}
+	observeToolBytes(&call.input, usageSerializedBytes(input), &c.toolInputBytes, &c.toolInputKnown)
+	observeToolBytes(&call.output, usageSerializedBytes(output), &c.toolOutputBytes, &c.toolOutputKnown)
+	c.toolSeen[key] = call
 }
 
 func (c *dispatchUsageCollector) snapshotLocked() dispatchUsage {
@@ -486,10 +545,21 @@ func (c *dispatchUsageCollector) snapshotLocked() dispatchUsage {
 		mcp, command, other := c.mcp, c.command, c.other
 		total := mcp + command + other
 		value.ToolCalls, value.MCPCalls, value.CommandCalls, value.OtherToolCalls = &total, &mcp, &command, &other
+		// A reported size represents all observed calls, not a hidden
+		// subtotal. Keep unknown if any call lacks its corresponding field.
+		if c.toolInputKnown == len(c.toolSeen) {
+			n := c.toolInputBytes
+			value.ToolInputBytes = &n
+		}
+		if c.toolOutputKnown == len(c.toolSeen) {
+			n := c.toolOutputBytes
+			value.ToolOutputBytes = &n
+		}
 		if c.toolOverflow {
 			// The cap prevents unbounded identities in a malformed run. The
 			// already observed counts are not safe exact totals thereafter.
 			value.ToolCalls, value.MCPCalls, value.CommandCalls, value.OtherToolCalls = nil, nil, nil, nil
+			value.ToolInputBytes, value.ToolOutputBytes = nil, nil
 		}
 	}
 	return value
