@@ -364,7 +364,7 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
         <ChatComposer autoFocus={!!quickBoard} bridge={bridge} prompt={prompt} setPrompt={setPrompt} tools={nativeTools??[]} models={models.data??[]}
           files={files} setFiles={setFiles} profile={profile} setProfile={setProfile} efforts={efforts} skills={skills} setSkills={setSkills}
           boards={quickBoard ? boards.filter(b=>b.id===quickBoard) : boards} boardId={boardId} setBoardId={setBoardId}
-          busy={busy} canSend={!steering && (busy || canSend)} usage={shownUsage} send={()=>void send(prompt)} stop={()=>controller.current?.abort()}/>
+          refreshHosts={() => void hosts.refetch({cancelRefetch:false})} busy={busy} canSend={!steering && (busy || canSend)} usage={shownUsage} send={()=>void send(prompt)} stop={()=>controller.current?.abort()}/>
         {!board&&<p className="text-center text-xs text-muted-foreground">{t('chat.taskProjectRequired')}</p>}
       </div>
       </div>

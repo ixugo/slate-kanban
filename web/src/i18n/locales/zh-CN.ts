@@ -382,6 +382,7 @@ export const zhCN: Messages = {
     removeFile: '移除 {{name}}',
     fileLimit: '最多 6 个附件，总大小不超过 64 MiB。',
     inspectFiles: '请查看这些附件。',
+    agentUnavailable: '{{name}} 不可用。',
     steer: '引导',
     recoveredEffort: '模型不支持默认推理档位，本轮已使用 {{effort}}。',
     hint_auth: '请在终端检查 Agent 的登录状态和 API 密钥，再重新发送。',

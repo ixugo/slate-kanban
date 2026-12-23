@@ -35,6 +35,7 @@ interface Props {
   boardId: number
   setBoardId: (id: number) => void
   busy: boolean
+  refreshHosts: () => void
   canSend: boolean
   send: () => void
   stop: () => void
@@ -158,7 +159,10 @@ export function ChatComposer(p: Props) {
     return level ? t(`chat.effortLevels.${level}`) : value
   }
   const projectName = p.boards.find(board => board.id === p.boardId)?.name ?? t('chat.selectProject')
-  const toolAvailable = p.tools.some(tool => tool.id === p.profile.host && tool.available)
+  const selectedTool = p.tools.find(tool => tool.id === p.profile.host)
+  const toolAvailable = !!selectedTool?.available
+  const [sendHovered, setSendHovered] = useState(false)
+  const unavailable = selectedTool && !toolAvailable ? t('chat.agentUnavailable', { name: selectedTool.name }) : ''
   const usageLabel = p.usage
     ? (p.usage.limit ? t('chat.tokenBudget', { used: p.usage.used.toLocaleString(), limit: p.usage.limit.toLocaleString() }) : t('chat.tokensUsed', { used: p.usage.used.toLocaleString() }))
     : t('chat.tokensUnknown')
@@ -344,10 +348,24 @@ export function ChatComposer(p: Props) {
           </Popover.Portal>
         </Popover.Root>
         {p.busy && <Button size="icon" variant="secondary" type="button" className="size-9 rounded-full" aria-label={t('chat.stop')} onClick={p.stop}><SquareIcon /></Button>}
-        {p.busy ? <Button type="submit" size="sm" className="h-9 rounded-full bg-[#1677ff] text-white hover:bg-[#0067f5]"
-          disabled={!p.canSend || !p.prompt.trim()}>{t('chat.steer')}</Button>
-          : <Button size="icon" type="submit" className="size-9 rounded-full bg-[#1677ff] text-white hover:bg-[#0067f5] disabled:bg-[#549bff] disabled:opacity-100"
-            aria-label={t('chat.send')} disabled={!p.canSend || (!p.prompt.trim() && !p.files.length)}><ArrowUpIcon /></Button>}
+        <TooltipProvider>
+          <Tooltip open={!p.busy && sendHovered && !!unavailable}>
+            <TooltipTrigger asChild>
+              <span className="inline-flex rounded-full" tabIndex={!p.busy && unavailable ? 0 : undefined}
+                onPointerEnter={() => { setSendHovered(true); if (!p.busy && p.profile.host) p.refreshHosts() }}
+                onPointerLeave={() => setSendHovered(false)}
+                onFocus={() => setSendHovered(true)} onBlur={() => setSendHovered(false)}
+                onKeyDown={e => { if (e.key === 'Escape') setSendHovered(false) }}>
+                <Button size={p.busy ? 'sm' : 'icon'} type="submit"
+                  className={cn('h-9 rounded-full bg-[#1677ff] text-white hover:bg-[#0067f5] disabled:bg-[#549bff] disabled:opacity-100', !p.busy && 'w-9')}
+                  aria-label={t(p.busy ? 'chat.steer' : 'chat.send')} disabled={!p.canSend || (!p.prompt.trim() && (p.busy || !p.files.length))}>
+                  {p.busy ? t('chat.steer') : <ArrowUpIcon />}
+                </Button>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent sideOffset={6}>{unavailable}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
       </div>
     </div>
   </form>

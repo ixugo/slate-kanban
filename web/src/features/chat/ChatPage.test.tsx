@@ -16,7 +16,7 @@ const webSource={...source,id:'c'.repeat(32),host:'chatgpt',title:'Imported Chat
 const hosts=[{id:'codex',name:'Codex',available:true,efforts:['low','high']},{id:'pi',name:'Pi',available:true,efforts:['high']},{id:'chatgpt',name:'ChatGPT',available:false,efforts:[]}]
 afterEach(()=>vi.unstubAllGlobals())
 
-function setup(route='/chat?board=1', profile={host:'',model:'',effort:''}) {
+function setup(route='/chat?board=1', profile={host:'',model:'',effort:''}, installed=hosts) {
   vi.stubGlobal('slateDesktopChat','/chat-bridge')
   const board=makeBoard({id:1,name:'Slate',project_path:'/project'})
   const api=installFakeApi({
@@ -25,7 +25,7 @@ function setup(route='/chat?board=1', profile={host:'',model:'',effort:''}) {
     'GET /chat-bridge':(call:FakeCall)=>{
       const action=call.query.get('action')
       if(action==='profile')return {body:profile}
-      if(action==='hosts')return {body:hosts}
+      if(action==='hosts')return {body:installed}
       if(action==='skills')return {body:[{name:'design-review',description:'Review design',source:'agents'}]}
       if(action==='models')return {body:[{id:'model-test',efforts:['high']}]}
       if(action==='history')return {body:{items:call.query.get('host')==='pi'?[pi]:[source,webSource],more:false}}
@@ -252,4 +252,30 @@ describe('task draft data',()=>{
     expect(description).toContain('- [ ] pass')
     expect(chatSource(description)).toEqual({host:'codex',id:source.id})
   })
+})
+
+it.each([['codex','Codex'],['claude','Claude Code']])('refreshes %s availability on hover and explains a disabled send button', async (host,name) => {
+  const api = setup('/chat?board=1',{host,model:'model-test',effort:''},[{id:host,name,available:true,efforts:[]}])
+  let available = true
+  api.set('GET /chat-bridge', (call:FakeCall) => {
+    switch(call.query.get('action')) {
+      case 'hosts': return {body:[{id:host,name,available,efforts:[]}]}
+      case 'profile': return {body:{host,model:'model-test',effort:''}}
+      case 'history': return {body:{items:[],more:false}}
+      default: return {body:[]}
+    }
+  })
+  const prompt = await screen.findByRole('textbox',{name:en.chat.prompt})
+  await userEvent.type(prompt,'Plan a task')
+  const send = screen.getByRole('button',{name:en.chat.send})
+  await waitFor(()=>expect(send).toBeEnabled())
+  available = false
+  await userEvent.hover(send.parentElement!)
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(name+' is unavailable.')
+  expect(send).toBeDisabled()
+  await userEvent.unhover(send.parentElement!)
+  available = true
+  await userEvent.hover(send.parentElement!)
+  await waitFor(()=>expect(send).toBeEnabled())
+  expect(screen.queryByRole('tooltip')).toBeNull()
 })

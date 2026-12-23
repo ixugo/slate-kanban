@@ -382,6 +382,7 @@ export const ja: Messages = {
     removeFile: '{{name}} を削除',
     fileLimit: '添付は 6 件、合計 64 MiB までです。',
     inspectFiles: '添付ファイルを確認してください。',
+    agentUnavailable: '{{name}} は利用できません。',
     steer: '追加指示',
     recoveredEffort: '既定の推論レベルが非対応のため、今回は {{effort}} を使用しました。',
     hint_auth: 'CLI のログインと API キーを確認してください。',

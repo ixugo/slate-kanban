@@ -385,6 +385,7 @@ export const en = {
     removeFile: 'Remove {{name}}',
     fileLimit: 'Up to 6 attachments, 64 MiB total.',
     inspectFiles: 'Please inspect these attachments.',
+    agentUnavailable: '{{name}} is unavailable.',
     steer: 'Steer',
     recoveredEffort: 'The default reasoning level was unsupported. This turn used {{effort}}.',
     hint_auth: 'Check CLI sign-in and API credentials before retrying.',

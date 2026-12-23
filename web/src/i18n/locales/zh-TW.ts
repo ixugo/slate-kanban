@@ -382,6 +382,7 @@ export const zhTW: Messages = {
     removeFile: '移除 {{name}}',
     fileLimit: '最多 6 個附件，總大小不超過 64 MiB。',
     inspectFiles: '請查看這些附件。',
+    agentUnavailable: '{{name}} 無法使用。',
     steer: '引導',
     recoveredEffort: '模型不支援預設推理等級，本輪已使用 {{effort}}。',
     hint_auth: '請在終端機檢查 Agent 的登入狀態和 API 金鑰。',
