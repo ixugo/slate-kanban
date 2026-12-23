@@ -630,7 +630,9 @@ func (d *dispatchRun) recordDispatchFailure(ctx context.Context, job dispatchJob
 		return errors.Join(cause, err)
 	}
 	message := text.dispatchInterrupted
-	if errors.Is(cause, context.Canceled) {
+	if isLocalMCPFault(cause) {
+		message = text.dispatchInterrupted + "\n\n" + text.dispatchMCPTimeout
+	} else if errors.Is(cause, context.Canceled) {
 		message = text.dispatchCanceled
 	} else if errors.Is(cause, errHostNodeUnavailable) {
 		message = text.dispatchNode
@@ -846,7 +848,14 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			previousFailedVerdict := failedVerdict
 			var setupErr error
 			result, setupErr = mcpapi.NewResultTool(structuredReceiptSchema(job.review), func(callCtx context.Context, raw stdjson.RawMessage) error {
+				callCtx, cancelValidation := context.WithCancel(callCtx)
+				defer cancelValidation()
+				unlink := context.AfterFunc(runHostCtx, cancelValidation)
+				defer unlink()
 				if _, e := d.checkDispatchInputs(callCtx, job, expected); e != nil {
+					if callCtx.Err() != nil && ctx.Err() == nil {
+						return mcpapi.StopResultValidation(errHostMCPTimeout)
+					}
 					return mcpapi.StopResultValidation(e)
 				}
 				parsed, e := parseStructuredReceipt(raw, job.review)
@@ -886,6 +895,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 					return dispatchReply{}, started, e
 				}
 				attemptSession.resultURL = url
+				attemptSession.stopTools = stop
 				stopTool = stop
 			}
 		}
@@ -904,17 +914,33 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			reply, err = d.host(runHostCtx, profile, dir, prompt, readOnly, attemptSession)
 		}
 		hostCleanup += reply.hostCleanup
+		if result != nil {
+			result.Seal()
+		}
 		if stopTool != nil {
 			stopTool()
 		}
 		cancelHost()
 		if result != nil {
+			drainCtx, cancelDrain := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			if e := result.Drain(drainCtx); e != nil {
+				err = errors.Join(errHostMCPTimeout, e)
+			}
+			cancelDrain()
 			if result.SawFailedOutcome() {
 				failedVerdict = true
 			}
 			if failure := result.LastFailure(); failure != nil {
-				if !errors.Is(failure, mcpapi.ErrResultSchema) && developmentFormatError(failure) == nil {
+				if isLocalMCPFault(err) {
+					// Never replace an operational drain/deferral fault with a format error.
+				} else if isLocalMCPFault(failure) {
 					err = failure
+				} else if !errors.Is(failure, mcpapi.ErrResultSchema) && developmentFormatError(failure) == nil {
+					if ctx.Err() == nil && (errors.Is(failure, context.Canceled) || errors.Is(failure, context.DeadlineExceeded)) {
+						err = errors.Join(errHostMCPTimeout, failure)
+					} else {
+						err = failure
+					}
 				} else if result.Exhausted() && ctx.Err() == nil {
 					if format := developmentFormatError(failure); format != nil {
 						err = format
@@ -929,9 +955,11 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			if err == nil {
 				if raw, ok := result.Accepted(); ok {
 					reply, err = parseStructuredReceipt(raw, job.review)
-				} else if result.Attempts() > 0 {
+				} else if result.HasSubmission() {
 					failure := result.LastFailure()
-					if failure != nil && !errors.Is(failure, mcpapi.ErrResultSchema) && developmentFormatError(failure) == nil {
+					if isLocalMCPFault(failure) {
+						err = failure
+					} else if failure != nil && !errors.Is(failure, mcpapi.ErrResultSchema) && developmentFormatError(failure) == nil {
 						err = failure
 					} else {
 						if format := developmentFormatError(failure); format != nil {

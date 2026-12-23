@@ -15,33 +15,50 @@ const dispatchCompletionGrace = 2 * time.Second
 const dispatchCompletionExitGrace = 4 * time.Second
 
 type dispatchHostCompletion struct {
-	expectedID string
-	result     *mcpapi.ResultTool
-	terminal   chan struct{}
-	valid      atomic.Bool
+	expectedID    string
+	stopTools     func()
+	result        *mcpapi.ResultTool
+	review        bool
+	fallbackValid atomic.Bool
+	terminal      chan struct{}
+	valid         atomic.Bool
 }
 
-func newDispatchCompletion(id string, result *mcpapi.ResultTool) *dispatchHostCompletion {
-	return &dispatchHostCompletion{expectedID: id, result: result, terminal: make(chan struct{}, 1)}
+func newDispatchCompletion(id string, result *mcpapi.ResultTool, review bool, stopTools func()) *dispatchHostCompletion {
+	return &dispatchHostCompletion{expectedID: id, result: result, review: review, stopTools: stopTools, terminal: make(chan struct{}, 1)}
 }
 
-// Only a complete, native Claude success envelope matching the CLI's explicit
-// session ID can start cleanup. The native result text is optional in the
-// official SDK; the staged MCP receipt, not the text, supplies the result.
-// A textual end_turn, assistant message, legacy
-// envelope, missing is_error, or MCP acceptance alone is not completion.
+// A native terminal result is independent of receipt acceptance: stdout
+// must never wait on an in-flight MCP validation or its transport lock.
+// A successful exit and strict structured receipt are still required for
+// handoff. Only the exact native envelope for this invocation may close its
+// private MCP endpoint and start the bounded exit grace; prose is never enough.
 func (c *dispatchHostCompletion) observe(line []byte) {
 	var row struct {
-		Type           string `json:"type"`
-		Subtype        string `json:"subtype"`
-		SessionID      string `json:"session_id"`
-		IsError        *bool  `json:"is_error"`
-		TerminalReason string `json:"terminal_reason"`
+		Type           string  `json:"type"`
+		Subtype        string  `json:"subtype"`
+		SessionID      string  `json:"session_id"`
+		IsError        *bool   `json:"is_error"`
+		TerminalReason string  `json:"terminal_reason"`
+		Result         *string `json:"result"`
 	}
-	_, accepted := c.result.Accepted()
-	valid := accepted && json.Unmarshal(line, &row) == nil && row.Type == "result" && row.Subtype == "success" && row.SessionID == c.expectedID && row.IsError != nil && !*row.IsError && (row.TerminalReason == "" || row.TerminalReason == "completed")
+	native := json.Unmarshal(line, &row) == nil && row.Type == "result" && row.SessionID == c.expectedID && row.IsError != nil
+	valid := native && row.Subtype == "success" && !*row.IsError && (row.TerminalReason == "" || row.TerminalReason == "completed")
 	c.valid.Store(valid)
-	if valid {
+	fallbackValid := false
+	if valid && row.Result != nil {
+		_, err := parseStructuredReceipt([]byte(*row.Result), c.review)
+		fallbackValid = err == nil
+	}
+	c.fallbackValid.Store(fallbackValid)
+	if native {
+		c.result.Seal()
+		// A client may keep its MCP connection open after reporting the
+		// final result. Closing only this per-run loopback endpoint lets it
+		// exit naturally; it neither accepts nor commits any tool result.
+		if c.stopTools != nil {
+			go c.stopTools()
+		}
 		select {
 		case c.terminal <- struct{}{}:
 		default:
@@ -94,7 +111,8 @@ waiting:
 	if ctx.Err() != nil {
 		return <-done, 0
 	}
-	if !c.valid.Load() {
+	_, accepted := c.result.Accepted()
+	if !c.valid.Load() || (!accepted && !c.fallbackValid.Load()) {
 		refresh()
 		cleaned := stopDispatchCompletionChildren(pid, stamp, children)
 		_ = cmd.Process.Kill()

@@ -2,8 +2,10 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sync"
+	"time"
 
 	"slate-kanban/internal/core/kanban"
 	"slate-kanban/internal/web/mcpapi"
@@ -20,40 +22,62 @@ func (d *dispatchRun) reviewWithTools(ctx context.Context, job dispatchJob, prof
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var mu sync.Mutex
-	var requests sync.Mutex
 	var closed, deferred, searched, attempted bool
-	tools := mcpapi.ReviewTools(func(words []string) ([]kanban.PreparationHit, error) {
+	var deferralGateFailure error
+	// Business callbacks share the MCP operation gate; this state lock is
+	// never held while reading, mutating or waiting on the store.
+	tools, drain := mcpapi.ReviewToolsScoped(func(callCtx context.Context, words []string) ([]kanban.PreparationHit, error) {
+		callCtx, stop := context.WithCancel(callCtx)
+		defer stop()
+		unlink := context.AfterFunc(run, stop)
+		defer unlink()
 		mu.Lock()
-		defer mu.Unlock()
-		if closed || deferred || resultAlreadySubmitted(session) {
+		allowed := !closed && !deferred && !resultAlreadySubmitted(session) && (session.resultTool == nil || !session.resultTool.Exhausted())
+		mu.Unlock()
+		if !allowed || callCtx.Err() != nil {
 			return nil, kanban.ErrInvalidInput
 		}
-		_, hits, err := d.core.PrepareDispatch(run, job.actor(), card, kanban.DispatchPreparation{Keywords: words, ReviewSearch: true})
+		_, hits, err := d.core.PrepareDispatch(callCtx, job.actor(), card, kanban.DispatchPreparation{Keywords: words, ReviewSearch: true})
 		if err == nil {
+			mu.Lock()
 			searched = true
+			mu.Unlock()
 		}
 		return hits, err
-	}, func(in kanban.ReviewDeferral) ([]string, error) {
+	}, func(callCtx context.Context, in kanban.ReviewDeferral) ([]string, error) {
+		callCtx, stop := context.WithCancel(callCtx)
+		defer stop()
+		unlink := context.AfterFunc(run, stop)
+		defer unlink()
 		mu.Lock()
-		defer mu.Unlock()
-		attempted = true
-		if closed || deferred || !searched || resultAlreadySubmitted(session) {
+		allowed := !closed && !deferred && searched && !resultAlreadySubmitted(session) && (session.resultTool == nil || !session.resultTool.Exhausted())
+		mu.Unlock()
+		if !allowed || callCtx.Err() != nil {
 			return nil, kanban.ErrInvalidInput
 		}
-		if err := checkoutUnchanged(run, dir, before); err != nil {
+		if err := checkoutUnchanged(callCtx, dir, before); err != nil {
 			return nil, err
 		}
-		keys, err := d.core.DeferReview(run, job.actor(), card, job.flow.inbox, job.flow.todo, job.flow.dev, in)
-		deferred = err == nil
+		keys, err := d.core.DeferReview(callCtx, job.actor(), card, job.flow.inbox, job.flow.todo, job.flow.dev, in)
+		if err == nil {
+			mu.Lock()
+			deferred = true
+			mu.Unlock()
+		}
 		return keys, err
-	}, session.resultTool)
+	}, mcpapi.ReviewToolHooks{BeforeDefer: func() {
+		mu.Lock()
+		if !closed {
+			attempted = true
+		}
+		mu.Unlock()
+	}, DeferGateFailure: func(err error) { mu.Lock(); deferralGateFailure = err; mu.Unlock() }}, session.resultTool)
 	url, stop, err := serveDispatchTools(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Lock()
-		defer requests.Unlock()
 		tools.ServeHTTP(w, r)
 		mu.Lock()
-		defer mu.Unlock()
-		if deferred || (session.resultTool != nil && session.resultTool.Exhausted()) {
+		wasDeferred := deferred
+		mu.Unlock()
+		if wasDeferred || (session.resultTool != nil && session.resultTool.Exhausted()) {
 			_ = http.NewResponseController(w).Flush()
 			cancel()
 		}
@@ -63,12 +87,30 @@ func (d *dispatchRun) reviewWithTools(ctx context.Context, job dispatchJob, prof
 	}
 	defer stop()
 	session.reviewURL = url
+	session.stopTools = stop
 	reply, err := d.host(run, profile, dir, prompt+reviewPrerequisitePrompt, false, session)
 	mu.Lock()
-	defer mu.Unlock()
 	closed = true
+	mu.Unlock()
+	if session.resultTool != nil {
+		session.resultTool.Seal()
+	}
+	cancel()
+	stop()
+	// Deferral may have committed while the native host was finishing. Do not
+	// publish a second verdict until its bounded business operation has ended.
+	waitCtx, cancelWait := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancelWait()
+	if e := drain(waitCtx); e != nil {
+		return dispatchReply{}, errors.Join(errHostMCPTimeout, e)
+	}
+	mu.Lock()
+	defer mu.Unlock()
 	if deferred {
 		return dispatchReply{deferred: true}, nil
+	}
+	if deferralGateFailure != nil {
+		return dispatchReply{}, errors.Join(errHostMCPTimeout, deferralGateFailure)
 	}
 	if attempted && err == nil && (reply.Outcome == "passed" || reply.Outcome == outcomeContinue) {
 		return dispatchReply{}, kanban.ErrInvalidInput

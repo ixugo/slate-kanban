@@ -92,6 +92,8 @@ func dispatchFailureCode(err error) string {
 	switch {
 	case err == nil:
 		return ""
+	case isLocalMCPFault(err):
+		return "mcp_result_timeout"
 	case errors.Is(err, context.Canceled):
 		return "canceled"
 	case errors.Is(err, context.DeadlineExceeded):

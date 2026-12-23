@@ -151,7 +151,7 @@ func (s *chatTaskStage) handler(abort ...func()) http.Handler {
 	s.mu.Lock()
 	epoch := s.epoch
 	s.mu.Unlock()
-	server := mcp.NewServer(&mcp.Implementation{Name: "slate-chat", Version: "1"}, nil)
+	server := mcp.NewServer(&mcp.Implementation{Name: "slate-chat", Version: "1"}, &mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}})
 	server.AddTool(&mcp.Tool{Name: chatTaskTool, Description: "Validate and stage the entire task batch for this selected board. Empty array means no writes. Staging does not create or move cards.", InputSchema: json.RawMessage(chatTaskBatchSchema)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -162,7 +162,7 @@ func (s *chatTaskStage) handler(abort ...func()) http.Handler {
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "Task batch validated and staged. No task has been created or moved yet."}}, StructuredContent: map[string]bool{"staged": true}}, nil
 	})
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, PropagateRequestCancellation: true, MaxRequestBodyBytes: 256 << 10})
 	if len(abort) == 0 {
 		return handler
 	}

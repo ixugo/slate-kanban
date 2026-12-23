@@ -17,6 +17,7 @@ type dispatchSession struct {
 	reviewURL         string
 	resultURL         string
 	resultTool        *mcpapi.ResultTool
+	stopTools         func()
 	resultBudget      int
 	structuredReceipt bool
 	reviewReceipt     bool

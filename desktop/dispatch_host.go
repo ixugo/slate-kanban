@@ -168,6 +168,7 @@ var (
 	errHostNodeUnavailable     = errors.New("host launcher could not find Node.js")
 	errHostCompletionStalled   = errors.New("native CLI did not exit normally after accepting its final result and cleaning its isolated child processes")
 	errHostTerminalUnconfirmed = errors.New("accepted MCP receipt is missing a confirmed native CLI success result for this session")
+	errHostMCPTimeout          = errors.New("local dispatch MCP operation timed out")
 )
 
 // localDispatchHost 在本机启动选定的宿主程序，把提示词交给它，等它回报最终的 JSON 回执。
@@ -360,7 +361,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	if host == "claude" {
 		claude.status = "missing"
 		if session.structuredReceipt && session.resultTool != nil && claudeExpectedID != "" {
-			completion = newDispatchCompletion(claudeExpectedID, session.resultTool)
+			completion = newDispatchCompletion(claudeExpectedID, session.resultTool, session.reviewReceipt, session.stopTools)
 			if dispatchChildCleanupSupported {
 				configureDispatchCompletionProcess(cmd)
 			}
@@ -441,6 +442,21 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	if errors.Is(runErr, errHostCompletionStalled) || errors.Is(runErr, errHostTerminalUnconfirmed) {
 		return dispatchReply{}, runErr
 	}
+	// Native EOF and the final tool HTTP response can race. Close this
+	// invocation's private transport, then wait only a bounded time for
+	// actual receipt state. The stdout observer itself never waits on it.
+	if session.resultTool != nil {
+		session.resultTool.Seal()
+		if session.stopTools != nil {
+			session.stopTools()
+		}
+		drainCtx, cancelDrain := context.WithTimeout(ctx, 10*time.Second)
+		e := session.resultTool.Drain(drainCtx)
+		cancelDrain()
+		if e != nil {
+			return dispatchReply{}, errors.Join(errHostMCPTimeout, e)
+		}
+	}
 	if completion != nil && runErr == nil {
 		if _, accepted := session.resultTool.Accepted(); accepted && !completion.valid.Load() {
 			return dispatchReply{}, errHostTerminalUnconfirmed
@@ -490,8 +506,11 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			}
 			return reply, nil
 		}
-		if session.resultTool.Attempts() > 0 {
+		if session.resultTool.HasSubmission() {
 			cause := session.resultTool.LastFailure()
+			if isLocalMCPFault(cause) {
+				return dispatchReply{}, cause
+			}
 			if cause != nil && !errors.Is(cause, mcpapi.ErrResultSchema) && developmentFormatError(cause) == nil {
 				return dispatchReply{}, cause
 			}

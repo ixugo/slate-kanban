@@ -3,6 +3,7 @@ package desktop
 import (
 	"net"
 	"net/http"
+	"sync"
 	"time"
 	"uuid"
 )
@@ -13,7 +14,7 @@ func serveDispatchTools(handler http.Handler) (string, func(), error) {
 		return "", nil, err
 	}
 	path := "/" + uuid.NewV4().String()
-	server := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := &http.Server{ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 15 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != path || r.Header.Get("Origin") != "" || r.Method != "POST" {
 			http.NotFound(w, r)
 			return
@@ -22,7 +23,7 @@ func serveDispatchTools(handler http.Handler) (string, func(), error) {
 		handler.ServeHTTP(w, r)
 	})}
 	go server.Serve(listener)
-	return "http://" + listener.Addr().String() + path, func() { _ = server.Close() }, nil
+	return "http://" + listener.Addr().String() + path, sync.OnceFunc(func() { _ = server.Close() }), nil
 }
 
 // Pi does not provide the same HTTP MCP switch as Codex/Claude. Expose only

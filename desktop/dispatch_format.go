@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"slate-kanban/internal/core/kanban"
+	"slate-kanban/internal/web/mcpapi"
 )
 
 // dispatchReplyFormatError is intentionally limited to the model's receipt
@@ -35,8 +36,12 @@ func newFormatError(err error) *dispatchReplyFormatError {
 	return &dispatchReplyFormatError{cause: err, problem: correctionProblem(err)}
 }
 
+func isLocalMCPFault(err error) bool {
+	return errors.Is(err, errHostMCPTimeout) || errors.Is(err, mcpapi.ErrResultValidationTimeout) || errors.Is(err, mcpapi.ErrResultValidationInterrupted)
+}
+
 func developmentFormatError(err error) *dispatchReplyFormatError {
-	if err == nil {
+	if err == nil || isLocalMCPFault(err) {
 		return nil
 	}
 	var format *dispatchReplyFormatError

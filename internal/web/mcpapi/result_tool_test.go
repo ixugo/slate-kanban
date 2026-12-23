@@ -1,4 +1,4 @@
-package mcpapi_test
+package mcpapi
 
 import (
 	"bytes"
@@ -12,9 +12,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"slate-kanban/internal/core/kanban"
-	"slate-kanban/internal/web/mcpapi"
 )
 
 const testResultSchema = `{"type":"object","properties":{"outcome":{"type":"string","enum":["ready","blocked"]},"summary":{"type":"string"}},"required":["outcome","summary"],"additionalProperties":false}`
@@ -63,7 +65,7 @@ func callResult(t *testing.T, url, raw string) resultRPC {
 
 func TestResultToolCorrectionBudgetAndFirstAccepted(t *testing.T) {
 	var checked int
-	tool, err := mcpapi.NewResultTool(json.RawMessage(testResultSchema), func(_ context.Context, raw json.RawMessage) error {
+	tool, err := NewResultTool(json.RawMessage(testResultSchema), func(_ context.Context, raw json.RawMessage) error {
 		checked++
 		if !bytes.Contains(raw, []byte("actual evidence")) {
 			return errors.New("missing actual evidence for this run")
@@ -114,7 +116,7 @@ func TestResultToolCorrectionBudgetAndFirstAccepted(t *testing.T) {
 
 func TestResultToolExhaustedAndConcurrent(t *testing.T) {
 	var checked atomic.Int32
-	tool, err := mcpapi.NewResultTool(json.RawMessage(testResultSchema), func(_ context.Context, _ json.RawMessage) error {
+	tool, err := NewResultTool(json.RawMessage(testResultSchema), func(_ context.Context, _ json.RawMessage) error {
 		checked.Add(1)
 		return errors.New("specific blocker missing: R1-01")
 	})
@@ -133,7 +135,7 @@ func TestResultToolExhaustedAndConcurrent(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if tool.Attempts() != mcpapi.ResultToolMaxAttempts || checked.Load() != 4 || tool.LastError() != "specific blocker missing: R1-01" {
+	if tool.Attempts() != ResultToolMaxAttempts || checked.Load() != 4 || tool.LastError() != "specific blocker missing: R1-01" {
 		t.Fatalf("attempts=%d checked=%d last=%q", tool.Attempts(), checked.Load(), tool.LastError())
 	}
 	if _, ok := tool.Accepted(); ok {
@@ -143,7 +145,7 @@ func TestResultToolExhaustedAndConcurrent(t *testing.T) {
 
 func TestResultToolConcurrentAcceptanceAndRawIntegrity(t *testing.T) {
 	var checks atomic.Int32
-	tool, err := mcpapi.NewResultTool(json.RawMessage(testResultSchema), func(_ context.Context, raw json.RawMessage) error {
+	tool, err := NewResultTool(json.RawMessage(testResultSchema), func(_ context.Context, raw json.RawMessage) error {
 		checks.Add(1)
 		raw[0] = '[' // validation gets a copy
 		return nil
@@ -175,20 +177,20 @@ func TestResultToolConcurrentAcceptanceAndRawIntegrity(t *testing.T) {
 
 func TestResultToolCompositionAndIsolation(t *testing.T) {
 	for _, schema := range []string{`null`, `{"type":"array"}`, `{"type":"object","properties":{"nested":{"$ref":"https://example.invalid/schema"}}}`} {
-		if _, err := mcpapi.NewResultTool(json.RawMessage(schema), func(context.Context, json.RawMessage) error { return nil }); err == nil {
+		if _, err := NewResultTool(json.RawMessage(schema), func(context.Context, json.RawMessage) error { return nil }); err == nil {
 			t.Fatalf("invalid/remote schema accepted: %s", schema)
 		}
 	}
-	if _, err := mcpapi.NewResultTool(json.RawMessage(testResultSchema), nil); err == nil {
+	if _, err := NewResultTool(json.RawMessage(testResultSchema), nil); err == nil {
 		t.Fatal("nil validator accepted")
 	}
-	tool, err := mcpapi.NewResultTool(json.RawMessage(testResultSchema), func(context.Context, json.RawMessage) error { return nil })
+	tool, err := NewResultTool(json.RawMessage(testResultSchema), func(context.Context, json.RawMessage) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, handler := range []http.Handler{
-		mcpapi.ReviewTools(func([]string) ([]kanban.PreparationHit, error) { return nil, nil }, func(kanban.ReviewDeferral) ([]string, error) { t.Error("unexpected side effect"); return nil, nil }, tool),
-		mcpapi.Preparation(nil, func([]int64, []string) error { t.Error("unexpected side effect"); return nil }, tool),
+		ReviewTools(func([]string) ([]kanban.PreparationHit, error) { return nil, nil }, func(kanban.ReviewDeferral) ([]string, error) { t.Error("unexpected side effect"); return nil, nil }, tool),
+		Preparation(nil, func([]int64, []string) error { t.Error("unexpected side effect"); return nil }, tool),
 	} {
 		server := httptest.NewServer(handler)
 		out, err := resultCall(server.URL, "tools/list", `{}`)
@@ -212,7 +214,7 @@ func TestResultToolRemainingBudgetAndInterruptedValidation(t *testing.T) {
 	var checks int
 	validate := func(context.Context, json.RawMessage) error { checks++; return errors.New("still malformed") }
 	for _, limit := range []int{0, 2} {
-		tool, err := mcpapi.NewResultTool(json.RawMessage(testResultSchema), validate, limit)
+		tool, err := NewResultTool(json.RawMessage(testResultSchema), validate, limit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -228,18 +230,18 @@ func TestResultToolRemainingBudgetAndInterruptedValidation(t *testing.T) {
 			t.Fatalf("remaining budget reset: attempts=%d checks=%d limit=%d", tool.Attempts(), checks, limit)
 		}
 	}
-	if _, err := mcpapi.NewResultTool(json.RawMessage(testResultSchema), validate, 5); err == nil {
+	if _, err := NewResultTool(json.RawMessage(testResultSchema), validate, 5); err == nil {
 		t.Fatal("budget was allowed to increase")
 	}
 	checks = 0
-	tool, err := mcpapi.NewResultTool(json.RawMessage(testResultSchema), func(context.Context, json.RawMessage) error { checks++; return context.Canceled })
+	tool, err := NewResultTool(json.RawMessage(testResultSchema), func(context.Context, json.RawMessage) error { checks++; return context.Canceled })
 	if err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(tool.Handler())
 	defer server.Close()
 	out := callResult(t, server.URL, `{"outcome":"ready","summary":false}`)
-	if !out.Result.IsError || !errors.Is(tool.LastFailure(), mcpapi.ErrResultSchema) {
+	if !out.Result.IsError || !errors.Is(tool.LastFailure(), ErrResultSchema) {
 		t.Fatalf("schema rejection lost typed classification: %+v %v", out, tool.LastFailure())
 	}
 	for range 4 {
@@ -255,9 +257,9 @@ func TestResultToolRemainingBudgetAndInterruptedValidation(t *testing.T) {
 
 func TestResultToolObservesFailedBeforeSchemaValidation(t *testing.T) {
 	schema := json.RawMessage(`{"type":"object","properties":{"outcome":{"type":"string","enum":["failed","passed"]},"summary":{"type":"string"}},"required":["outcome","summary"],"additionalProperties":false}`)
-	var tool *mcpapi.ResultTool
+	var tool *ResultTool
 	var err error
-	tool, err = mcpapi.NewResultTool(schema, func(_ context.Context, raw json.RawMessage) error {
+	tool, err = NewResultTool(schema, func(_ context.Context, raw json.RawMessage) error {
 		if tool.SawFailedOutcome() && bytes.Contains(raw, []byte(`"passed"`)) {
 			return errors.New("cannot change failed verdict into passed")
 		}
@@ -289,10 +291,10 @@ func TestResultToolObservesFailedBeforeSchemaValidation(t *testing.T) {
 func TestResultToolStopsOperationalFailure(t *testing.T) {
 	leaseChanged := errors.New("claim lease changed")
 	var checks int
-	tool, err := mcpapi.NewResultTool(json.RawMessage(testResultSchema), func(context.Context, json.RawMessage) error {
+	tool, err := NewResultTool(json.RawMessage(testResultSchema), func(context.Context, json.RawMessage) error {
 		checks++
 		if checks == 1 {
-			return mcpapi.StopResultValidation(leaseChanged)
+			return StopResultValidation(leaseChanged)
 		}
 		return nil
 	})
@@ -312,5 +314,367 @@ func TestResultToolStopsOperationalFailure(t *testing.T) {
 	}
 	if _, ok := tool.Accepted(); ok {
 		t.Fatal("operational failure was overridden")
+	}
+}
+
+func TestResultToolBlockingValidatorKeepsObserversResponsiveAndLateSuccessCannotStage(t *testing.T) {
+	entered, release, lateDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	tool, err := NewResultTool(json.RawMessage(testResultSchema), func(ctx context.Context, _ json.RawMessage) error {
+		calls.Add(1)
+		close(entered)
+		<-release // deliberately ignores cancellation
+		defer close(lateDone)
+		return nil
+	}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool.validationTimeout = 400 * time.Millisecond
+	server := httptest.NewServer(tool.Handler())
+	defer server.Close()
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	type response struct {
+		out resultRPC
+		err error
+	}
+	completed := make(chan response, 1)
+	go func() {
+		out, err := resultCall(server.URL, "tools/call", `{"name":"submit_result","arguments":{"outcome":"ready","summary":"evidence"}}`)
+		completed <- response{out, err}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("validator never started")
+	}
+	observed := make(chan error, 1)
+	go func() {
+		_, accepted := tool.Accepted()
+		if accepted || tool.Attempts() != 1 || tool.LastFailure() != nil || tool.LastError() != "" || tool.Exhausted() {
+			observed <- errors.New("in-flight last attempt must not look accepted or exhausted")
+			return
+		}
+		observed <- nil
+	}()
+	select {
+	case err := <-observed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(150 * time.Millisecond):
+		t.Fatal("state observer blocked on validator")
+	}
+	select {
+	case response := <-completed:
+		if response.err != nil || response.out.Error != nil || !response.out.Result.IsError || len(response.out.Result.Content) != 1 || !strings.Contains(response.out.Result.Content[0].Text, ErrResultValidationTimeout.Error()) {
+			t.Fatalf("timeout not returned as tool error: %+v", response)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocking callback held the HTTP response")
+	}
+	if !errors.Is(tool.LastFailure(), ErrResultValidationTimeout) || !tool.Exhausted() {
+		t.Fatalf("timeout not terminal: %v", tool.LastFailure())
+	}
+	close(release)
+	select {
+	case <-lateDone:
+	case <-time.After(time.Second):
+		t.Fatal("late callback did not return")
+	}
+	if _, ok := tool.Accepted(); ok {
+		t.Fatal("late validation success was staged after timeout")
+	}
+	out := callResult(t, server.URL, `{"outcome":"ready","summary":"second attempt"}`)
+	if !out.Result.IsError || calls.Load() != 1 || tool.Attempts() != 1 {
+		t.Fatalf("timeout allowed another validator: %+v calls=%d", out, calls.Load())
+	}
+}
+
+func TestResultToolSharedOperationGateTimeoutIsTerminal(t *testing.T) {
+	gate := newScopedOperationGate()
+	release, err := gate.acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	tool, err := NewResultTool(json.RawMessage(testResultSchema), func(context.Context, json.RawMessage) error { calls.Add(1); return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool.validationTimeout = 50 * time.Millisecond
+	request := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: json.RawMessage(`{"outcome":"ready","summary":"actual evidence"}`)}}
+	out, err := tool.submitWithGate(t.Context(), request, gate)
+	if err != nil || out == nil || !out.IsError || !errors.Is(tool.LastFailure(), ErrResultValidationTimeout) || !tool.Exhausted() || tool.Attempts() != 1 || calls.Load() != 0 {
+		t.Fatalf("shared gate timeout was not a terminal attempted submission: %+v err=%v state=%v attempts=%d", out, err, tool.LastFailure(), tool.Attempts())
+	}
+	release()
+	out, err = tool.submitWithGate(t.Context(), request, gate)
+	if err != nil || !out.IsError || calls.Load() != 0 {
+		t.Fatal("late shared gate availability allowed another receipt")
+	}
+}
+
+func TestResultToolCanceledConcurrentWaiterDoesNotOverrideActiveResult(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	tool, err := NewResultTool(json.RawMessage(testResultSchema), func(context.Context, json.RawMessage) error { close(entered); <-release; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool.validationTimeout = 2 * time.Second
+	request := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: json.RawMessage(`{"outcome":"ready","summary":"actual evidence"}`)}}
+	accepted := make(chan *mcp.CallToolResult, 1)
+	go func() { out, _ := tool.submit(t.Context(), request); accepted <- out }()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("validator never started")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	out, err := tool.submit(ctx, request)
+	if err != nil || out == nil || !out.IsError || tool.Attempts() != 1 || tool.Exhausted() {
+		close(release)
+		t.Fatalf("queued cancellation poisoned active submission: %+v err=%v attempts=%d", out, err, tool.Attempts())
+	}
+	close(release)
+	select {
+	case out := <-accepted:
+		if out == nil || out.IsError {
+			t.Fatal("valid active result did not succeed")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("active result did not finish")
+	}
+	if _, ok := tool.Accepted(); !ok || tool.Attempts() != 1 {
+		t.Fatal("valid first result not staged")
+	}
+}
+
+func TestResultToolHTTPDisconnectCancelsBusinessValidationAndDrain(t *testing.T) {
+	entered, canceled := make(chan struct{}), make(chan error, 1)
+	tool, err := NewResultTool(json.RawMessage(testResultSchema), func(ctx context.Context, _ json.RawMessage) error {
+		close(entered)
+		<-ctx.Done()
+		canceled <- context.Cause(ctx)
+		return context.Cause(ctx)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool.validationTimeout = 3 * time.Second
+	server := httptest.NewServer(tool.Handler())
+	defer server.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL}, &mcp.ClientSessionOptions{ProtocolVersion: "2026-07-28"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	completed := make(chan error, 1)
+	go func() {
+		_, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "submit_result", Arguments: map[string]any{"outcome": "ready", "summary": "actual evidence"}})
+		completed <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-completed:
+		t.Fatalf("MCP call returned before validator started: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("validator never started")
+	}
+	waitCtx, stopWait := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	if err := tool.Drain(waitCtx); !errors.Is(err, context.DeadlineExceeded) {
+		stopWait()
+		t.Fatalf("drain should wait only within owner deadline: %v", err)
+	}
+	stopWait()
+	cancel()
+	select {
+	case err := <-canceled:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("provider disconnect did not cancel validator: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("client disconnect did not propagate to callback")
+	}
+	select {
+	case <-completed:
+	case <-time.After(time.Second):
+		t.Fatal("HTTP request didn't finish")
+	}
+	drainCtx, stopDrain := context.WithTimeout(t.Context(), time.Second)
+	defer stopDrain()
+	if err := tool.Drain(drainCtx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tool.Accepted(); ok || !tool.Exhausted() || !errors.Is(tool.LastFailure(), context.Canceled) || tool.Attempts() != 1 {
+		t.Fatalf("disconnect lost terminal cause: accepted=%v exhausted=%v attempts=%d err=%v", ok, tool.Exhausted(), tool.Attempts(), tool.LastFailure())
+	}
+}
+
+func TestResultToolSealBeforeSDKHandlerDispatched(t *testing.T) {
+	tool, err := NewResultTool(json.RawMessage(testResultSchema), func(context.Context, json.RawMessage) error {
+		t.Error("sealed request reached business validation")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, release, completed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	h := tool.ObserveRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-release
+		req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: json.RawMessage(`{"outcome":"ready","summary":"evidence"}`)}}
+		result, err := tool.submit(r.Context(), req)
+		if err != nil || !result.IsError {
+			t.Error("late handler accepted")
+		}
+	}))
+	go func() {
+		defer close(completed)
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"submit_result","arguments":{"outcome":"failed"}}}`)))
+	}()
+	<-entered
+	if !tool.HasSubmission() || !tool.SawFailedOutcome() || tool.Attempts() != 0 {
+		t.Error("ingress not observed before SDK handler")
+	}
+	if err := tool.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	tool.Seal()
+	if !errors.Is(tool.LastFailure(), ErrResultValidationInterrupted) || !tool.Exhausted() {
+		t.Fatal("interrupted admission did not block fallback")
+	}
+	close(release)
+	<-completed
+	if _, ok := tool.Accepted(); ok || tool.Attempts() != 0 {
+		t.Fatal("late handler mutated sealed state")
+	}
+}
+
+func TestResultToolSealKeepsAcceptedAndRejectsLateIngress(t *testing.T) {
+	tool, err := NewResultTool(json.RawMessage(testResultSchema), func(context.Context, json.RawMessage) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := tool.Handler()
+	discovery := httptest.NewRecorder()
+	h.ServeHTTP(discovery, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`)))
+	if tool.HasSubmission() {
+		t.Fatal("discovery marked as submission")
+	}
+	req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: json.RawMessage(`{"outcome":"ready","summary":"evidence"}`)}}
+	if result, err := tool.submit(t.Context(), req); err != nil || result.IsError {
+		t.Fatal("direct valid result rejected")
+	}
+	tool.Seal()
+	recorder := httptest.NewRecorder()
+	h.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"submit_result","arguments":{"outcome":"failed"}}}`)))
+	if recorder.Code != http.StatusConflict || tool.SawFailedOutcome() || tool.Attempts() != 1 {
+		t.Fatal("late ingress modified sealed state")
+	}
+	if _, ok := tool.Accepted(); !ok || tool.LastFailure() != nil {
+		t.Fatal("seal altered accepted receipt")
+	}
+}
+
+func TestResultToolSealDuringActiveValidatorDiscardsSuccess(t *testing.T) {
+	entered, release, completed := make(chan struct{}), make(chan struct{}), make(chan *mcp.CallToolResult, 1)
+	tool, err := NewResultTool(json.RawMessage(testResultSchema), func(context.Context, json.RawMessage) error { close(entered); <-release; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		r, _ := tool.submit(context.Background(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: json.RawMessage(`{"outcome":"ready","summary":"evidence"}`)}})
+		completed <- r
+	}()
+	<-entered
+	tool.Seal()
+	if !errors.Is(tool.LastFailure(), ErrResultValidationInterrupted) {
+		t.Error("seal interrupted active validation without diagnostic")
+	}
+	close(release)
+	if r := <-completed; r == nil || !r.IsError {
+		t.Error("late success accepted")
+	}
+	if _, ok := tool.Accepted(); ok {
+		t.Error("late result staged")
+	}
+}
+
+func TestResultToolSealDistinguishesLegacyCompletedErrorAndUnprocessedCorrection(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		first, delayed bool
+	}{
+		{"legacy", false, false}, {"completed-format-rejection", true, false}, {"unprocessed-correction", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool, err := NewResultTool(json.RawMessage(testResultSchema), func(context.Context, json.RawMessage) error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.first {
+				server := httptest.NewServer(tool.Handler())
+				out := callResult(t, server.URL, `{"outcome":"ready","summary":false}`)
+				server.Close()
+				if !out.Result.IsError || !errors.Is(tool.LastFailure(), ErrResultSchema) {
+					t.Fatal("missing completed format failure")
+				}
+			}
+			if tc.delayed {
+				// SDK may close before dispatching a received correction; its HTTP
+				// handler has returned without ever entering the tool callback.
+				h := tool.ObserveRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
+				h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"submit_result","arguments":{"outcome":"ready","summary":"new evidence"}}}`)))
+			}
+			tool.Seal()
+			if tool.HasSubmission() != tc.first {
+				t.Fatal("wrong legacy fallback eligibility")
+			}
+			if errors.Is(tool.LastFailure(), ErrResultValidationInterrupted) != tc.delayed || errors.Is(tool.LastFailure(), ErrResultSchema) != tc.first {
+				t.Fatalf("wrong sealed error classification: %v", tool.LastFailure())
+			}
+		})
+	}
+}
+
+func TestResultToolSealObservesLegacyBatchBeforeSDK(t *testing.T) {
+	tool, err := NewResultTool(json.RawMessage(testResultSchema), func(context.Context, json.RawMessage) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two result calls and unrelated discovery. Only the first result callback
+	// completes; the second has arrived in the same batch but is undispatched.
+	batch := `[{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}},{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"submit_result","arguments":{"outcome":"ready","summary":false}}},{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"submit_result","arguments":{"outcome":"failed"}}}]`
+	var dispatched atomic.Int32
+	h := tool.ObserveRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dispatched.Add(1)
+		result, err := tool.submit(r.Context(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: json.RawMessage(`{"outcome":"ready","summary":false}`)}})
+		if err != nil || !result.IsError {
+			t.Error("invalid receipt unexpectedly accepted")
+		}
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", strings.NewReader(batch)))
+	if !tool.HasSubmission() || !tool.SawFailedOutcome() || tool.Attempts() != 1 {
+		t.Fatal("batch ingress did not track all results")
+	}
+	tool.Seal()
+	if !errors.Is(tool.LastFailure(), ErrResultValidationInterrupted) {
+		t.Fatal("second undispatched batch receipt not detected")
+	}
+	response := httptest.NewRecorder()
+	h.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(batch)))
+	if response.Code != http.StatusConflict || dispatched.Load() != 1 || tool.Attempts() != 1 {
+		t.Fatal("sealed batch dispatch escaped gate")
 	}
 }

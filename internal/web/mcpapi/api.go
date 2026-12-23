@@ -3,7 +3,12 @@
 package mcpapi
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	jsonv2 "encoding/json/v2"
+	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -168,9 +173,20 @@ func (a API) serverFor(r *http.Request) *mcp.Server {
 	return s
 }
 
+// Per-run tool sets are immutable, unlike the shared board MCP server. Do
+// not advertise tools/list_changed, which makes recent stateless SDK clients
+// open a long-lived subscriptions/listen POST even though nothing can change.
+func newScopedToolServer() *mcp.Server {
+	return mcp.NewServer(&mcp.Implementation{Name: "slate", Version: "1"}, &mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}})
+}
+
+func scopedToolHTTP(s *mcp.Server) http.Handler {
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, PropagateRequestCancellation: true, MaxRequestBodyBytes: 256 << 10})
+}
+
 // Preparation exposes only missing fields for a single claimed card.
 func Preparation(search func([]string) ([]kanban.PreparationHit, error), update func([]int64, []string) error, results ...*ResultTool) http.Handler {
-	s := mcp.NewServer(&mcp.Implementation{Name: "slate", Version: "1"}, nil)
+	s := newScopedToolServer()
 	if search != nil {
 		type query struct {
 			Keywords []string `json:"keywords"`
@@ -190,28 +206,141 @@ func Preparation(search func([]string) ([]kanban.PreparationHit, error), update 
 	for _, result := range results {
 		result.register(s)
 	}
-	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	handler := scopedToolHTTP(s)
+	for _, result := range results {
+		if result != nil {
+			handler = result.ObserveRequests(handler)
+		}
+	}
+	return handler
 }
 
-// ReviewTools cannot approve, deliver, edit arbitrary cards or choose column IDs.
+// ReviewTools is the compatible local static tool entry point.
 func ReviewTools(search func([]string) ([]kanban.PreparationHit, error), block func(kanban.ReviewDeferral) ([]string, error), results ...*ResultTool) http.Handler {
-	s := mcp.NewServer(&mcp.Implementation{Name: "slate", Version: "1"}, nil)
+	h, _ := ReviewToolsScoped(func(_ context.Context, words []string) ([]kanban.PreparationHit, error) { return search(words) }, func(_ context.Context, in kanban.ReviewDeferral) ([]string, error) { return block(in) }, ReviewToolHooks{}, results...)
+	return h
+}
+
+// ReviewToolsScoped cannot approve, deliver, edit arbitrary cards or choose
+// column IDs. Serialize only business callbacks: discovery, SSE subscriptions,
+// malformed requests and client disconnects must never own the operation gate.
+// The returned drain function lets the owner cancel and wait for a business
+// callback to finish before inspecting state or publishing any handoff.
+type ReviewToolHooks struct {
+	BeforeDefer      func()
+	DeferGateFailure func(error)
+}
+
+func ReviewToolsScoped(search func(context.Context, []string) ([]kanban.PreparationHit, error), block func(context.Context, kanban.ReviewDeferral) ([]string, error), hooks ReviewToolHooks, results ...*ResultTool) (http.Handler, func(context.Context) error) {
+	return reviewToolsScoped(newScopedToolServer(), search, block, hooks, results...)
+}
+
+func reviewToolsScoped(s *mcp.Server, search func(context.Context, []string) ([]kanban.PreparationHit, error), block func(context.Context, kanban.ReviewDeferral) ([]string, error), hooks ReviewToolHooks, results ...*ResultTool) (http.Handler, func(context.Context) error) {
+	gate := newScopedOperationGate()
 	type query struct {
 		Keywords []string `json:"keywords"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "search_cards", Description: "Find existing prerequisites on this board by title or description."}, func(_ context.Context, _ *mcp.CallToolRequest, in query) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "search_cards", Description: "Find existing prerequisites on this board by title or description."}, func(ctx context.Context, _ *mcp.CallToolRequest, in query) (*mcp.CallToolResult, any, error) {
 		if len(in.Keywords) == 0 {
 			return nil, nil, kanban.ErrInvalidInput
 		}
-		hits, err := search(in.Keywords)
+		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		release, err := gate.acquire(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer release()
+		hits, err := search(ctx, in.Keywords)
 		return nil, hits, err
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "defer_review", Description: "Atomically reuse existing_ids, create necessary todos, append dependencies and evidence, and pause this review. Resume must be review or development."}, func(_ context.Context, _ *mcp.CallToolRequest, in kanban.ReviewDeferral) (*mcp.CallToolResult, any, error) {
-		keys, err := block(in)
+	mcp.AddTool(s, &mcp.Tool{Name: "defer_review", Description: "Atomically reuse existing_ids, create necessary todos, append dependencies and evidence, and pause this review. Resume must be review or development."}, func(ctx context.Context, _ *mcp.CallToolRequest, in kanban.ReviewDeferral) (*mcp.CallToolResult, any, error) {
+		if hooks.BeforeDefer != nil {
+			hooks.BeforeDefer()
+		}
+		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		release, err := gate.acquire(ctx)
+		if err != nil {
+			if hooks.DeferGateFailure != nil {
+				hooks.DeferGateFailure(err)
+			}
+			return nil, nil, err
+		}
+		defer release()
+		keys, err := block(ctx, in)
+		if err != nil && hooks.DeferGateFailure != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || ctx.Err() != nil) {
+			hooks.DeferGateFailure(err)
+		}
 		return nil, map[string]any{"waiting_for": keys}, err
 	})
 	for _, result := range results {
-		result.register(s)
+		result.register(s, gate)
 	}
-	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	drain := func(ctx context.Context) error {
+		release, err := gate.acquire(ctx)
+		if err == nil {
+			release()
+		}
+		return err
+	}
+	handler := scopedToolHTTP(s)
+	for _, result := range results {
+		if result != nil {
+			handler = result.ObserveRequests(handler)
+		}
+	}
+	if hooks.BeforeDefer != nil {
+		handler = observeReviewDeferral(handler, hooks.BeforeDefer)
+	}
+	return handler, drain
+}
+
+// Mark an explicit deferral attempt before SDK scheduling or waiting for the
+// business gate. A client that times out before that callback runs must not
+// be able to report a passing review as though it never requested deferral.
+func observeReviewDeferral(next http.Handler, observed func()) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Body == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		const limit = 256 << 10
+		raw, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+		_ = r.Body.Close()
+		if err != nil {
+			var tooBig *http.MaxBytesError
+			if errors.As(err, &tooBig) {
+				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			} else {
+				http.Error(w, "invalid request body", http.StatusBadRequest)
+			}
+			return
+		}
+		if len(raw) > limit {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		calls := []json.RawMessage{raw}
+		if bytes.HasPrefix(bytes.TrimSpace(raw), []byte("[")) {
+			if jsonv2.Unmarshal(raw, &calls) != nil {
+				calls = nil
+			}
+		}
+		for _, call := range calls {
+			var req struct {
+				JSONRPC string `json:"jsonrpc"`
+				Method  string `json:"method"`
+				Params  struct {
+					Name string `json:"name"`
+				} `json:"params"`
+			}
+			if jsonv2.Unmarshal(call, &req) == nil && req.JSONRPC == "2.0" && req.Method == "tools/call" && req.Params.Name == "defer_review" {
+				observed()
+				break
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
