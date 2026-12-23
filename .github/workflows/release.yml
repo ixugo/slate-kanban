@@ -8,6 +8,10 @@ on:
     types: [published]
   workflow_dispatch:
     inputs:
+      intel_verifier:
+        description: Run the same macOS desktop tests on Intel when ARM runners are unavailable
+        type: boolean
+        default: false
       tag:
         description: 要补充程序包的 release tag，例如 v1.2.3
         required: true
@@ -33,6 +37,7 @@ jobs:
     permissions:
       contents: read
     with:
+      intel_verifier: ${{ inputs.intel_verifier || false }}
       ref: ${{ github.event.release.tag_name || inputs.tag }}
 
   assets:

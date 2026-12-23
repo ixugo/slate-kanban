@@ -5,6 +5,10 @@ on:
   pull_request:
   workflow_call:
     inputs:
+      intel_verifier:
+        description: Run the same macOS desktop tests on Intel when ARM runners are unavailable
+        type: boolean
+        default: false
       ref:
         description: Exact revision to verify before packaging
         type: string
@@ -60,7 +64,7 @@ jobs:
           if-no-files-found: ignore
 
   macos-desktop:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.intel_verifier && 'macos-15-intel' || 'macos-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
