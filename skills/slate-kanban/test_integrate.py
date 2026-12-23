@@ -260,16 +260,11 @@ if 'update-ref' in args and '--stdin' in args:
 
         self.write_card(head, merged=applied["merged_commits"])
         (self.source / "unsaved").write_text("retain me", encoding="utf-8")
-        self.assertIn("worktree has changes", self.run_script("cleanup", succeeds=False))
-        self.assertTrue((self.source / "unsaved").exists())
-        (self.source / "unsaved").unlink()
         ignored = self.source / "ignored-secret"
         ignored.write_text("keep this too", encoding="utf-8")
         (self.project / ".git" / "info" / "exclude").write_text("ignored-secret\n", encoding="utf-8")
-        self.assertIn("worktree has changes", self.run_script("cleanup", succeeds=False))
-        self.assertTrue(ignored.exists())
-        ignored.unlink()
         self.assertTrue(self.run_script("cleanup")["cleaned"])
+        self.assertFalse(self.project.with_name(self.project.name + "-slate-recovery").exists())
         self.assertFalse(self.source.exists())
         self.assertEqual(self.git(self.project, "branch", "--list", BRANCH), "")
         self.assertEqual(self.git(self.project, "rev-parse", "refs/slate/reviews/42/77"), head)
@@ -290,10 +285,7 @@ if 'update-ref' in args and '--stdin' in args:
         ignored.write_text("private configuration", encoding="utf-8")
         (self.project / ".git" / "info" / "exclude").write_text("local-config\n", encoding="utf-8")
 
-        self.assertIn("worktree has changes", self.run_script("cleanup", succeeds=False))
-        status = self.run_script("cleanup-status")
-        self.assertEqual(status["status"], "blocked")
-        self.assertIn("worktree has changes", status["reason"])
+        self.assertEqual(self.run_script("cleanup-status")["status"], "pending")
         preview = self.run_script("cleanup-preview")
         backup = Path(preview["destination"])
         self.assertEqual(set(preview["files"]), {"tracked", "local-config"})
@@ -584,33 +576,28 @@ if any(arg.startswith('--disambiguate=') for arg in args):
         self.assertTrue(self.run_script("cleanup", env=env)["cleaned"])
         self.assertFalse(self.source.exists())
 
-    def assert_cleanup_preserves_flagged_file(self, flag, name):
+    def assert_cleanup_discards_flagged_file(self, flag, name):
         head = self.commit(self.source, name, "reviewed content")
         self.write_card(head)
         receipt = self.apply(head)
         self.write_card(head, merged=receipt["merged_commits"])
         self.git(self.source, "update-index", flag, "--", name)
-        index = Path(self.git(self.source, "rev-parse", "--path-format=absolute", "--git-path", "index"))
         local = self.source / name
         local.write_text("unique local data\n", encoding="utf-8")
         self.assertEqual(self.git(self.source, "status", "--porcelain"), "")
-        saved_index = index.read_bytes()
+        (self.project / "local").write_text("preserve")
+        self.assertEqual(self.run_script("cleanup-retry")["status"], "cleaned")
+        self.assertFalse(self.source.exists())
+        self.assertEqual(self.git(self.project, "branch", "--list", BRANCH), "")
+        self.assertEqual((self.project / "local").read_text(), "preserve")
+        self.assertFalse(self.project.with_name(self.project.name + "-slate-recovery").exists())
 
-        error = self.run_script("cleanup", succeeds=False)
-
-        self.assertIn("index can hide local changes", error)
-        self.assertIn(repr(name), error)
-        self.assertEqual(local.read_text(encoding="utf-8"), "unique local data\n")
-        self.assertEqual(index.read_bytes(), saved_index)
-        self.assertEqual(self.git(self.source, "rev-parse", "HEAD"), head)
-        self.assertEqual(self.git(self.project, "rev-parse", BRANCH), head)
-
-    def test_cleanup_preserves_assume_unchanged_file(self):
-        self.assert_cleanup_preserves_flagged_file("--assume-unchanged", "tracked")
+    def test_cleanup_discards_assume_unchanged_file(self):
+        self.assert_cleanup_discards_flagged_file("--assume-unchanged", "tracked")
 
     @unittest.skipIf(os.name == "nt", "Windows filenames cannot contain newlines")
-    def test_cleanup_preserves_skip_worktree_file_with_newline(self):
-        self.assert_cleanup_preserves_flagged_file("--skip-worktree", "first\nsecond")
+    def test_cleanup_discards_skip_worktree_file_with_newline(self):
+        self.assert_cleanup_discards_flagged_file("--skip-worktree", "first\nsecond")
 
     @unittest.skipIf(os.name == "nt", "test passes a raw non-UTF-8 path to Git")
     def test_cleanup_reads_non_utf8_index_path(self):
@@ -623,11 +610,8 @@ if any(arg.startswith('--disambiguate=') for arg in args):
         self.git(self.source, "update-index", "--add", "--cacheinfo", b"100644," + blob + b"," + name)
         self.git(self.source, "update-index", "--skip-worktree", "--", name)
 
-        error = self.run_script("cleanup", succeeds=False)
-
-        self.assertIn("index can hide local changes", error)
-        self.assertIn(repr(os.fsdecode(name)), error)
-        self.assertEqual(self.git(self.project, "rev-parse", BRANCH), head)
+        self.assertTrue(self.run_script("cleanup")["cleaned"])
+        self.assertFalse(self.source.exists())
 
     def test_resumes_staged_receipt_only_for_the_same_approval(self):
         head = self.commit(self.source, "one", "task one")

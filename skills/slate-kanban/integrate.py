@@ -489,20 +489,21 @@ def cleanup(args, project, receipt_path, task_path, branch_ref):
     if source is not None:
         identity = worktree_identity(task_path)
         with lock_index(task_path):
-            require_visible_index_entries(task_path)
             if "cleanup_worktree" not in receipt:
                 if tip is None or source["HEAD"] != reviewed or "locked" in source:
                     raise IntegrationError("task worktree is locked or has changed since review")
-                require_clean(task_path, include_ignored=True)
+                require_idle_git(task_path)
                 receipt["cleanup_worktree"] = identity
                 write_receipt(receipt_path, receipt)
             if receipt["cleanup_worktree"] != identity:
                 raise IntegrationError("task worktree is no longer the checkout recorded for cleanup")
             prepare_worktree_removal(project, receipt, receipt_path.parent, task_path, branch_ref, source)
-            require_clean(task_path, include_ignored=True)
+            require_idle_git(task_path)
             if worktree_identity(task_path) != identity:
                 raise IntegrationError("task worktree changed before removal")
-            git(project, "worktree", "remove", str(task_path))
+            # Only the reviewed, integrated checkout may discard local changes.
+            # Never use double force: an external lock must still block removal.
+            git(project, "worktree", "remove", "--force", "--", str(task_path))
     if (cleanup_worktree(project, branch_ref, task_path) is not None
             or git(project, "rev-parse", "--verify", branch_ref, check=False) is not None):
         raise IntegrationError("task branch or worktree is still present after cleanup")
@@ -563,7 +564,7 @@ def prepare_worktree_removal(project, receipt, state, task_path, branch_ref, sou
                 current = cleanup_worktree(project, branch_ref, task_path)
                 if current is None or current.get("branch") != branch_ref:
                     raise IntegrationError("task worktree no longer occupies the reviewed branch")
-                require_clean(task_path, include_ignored=True)
+                require_idle_git(task_path)
         if git(task_path, "symbolic-ref", "-q", "HEAD", check=False) == branch_ref:
             # Restore a detached HEAD at the same commit without changing any files or index.
             command = f"option no-deref\nupdate HEAD {reviewed}"
@@ -856,8 +857,7 @@ def cleanup_local(args, project, state, task, branch_ref):
                     index_path = Path(git(task, "rev-parse", "--path-format=absolute", "--git-path", "index"))
                     if index_path.with_name(index_path.name + ".lock").exists():
                         raise IntegrationError(f"another Git operation holds the index: {task}")
-                    require_visible_index_entries(task)
-                    require_clean(task, include_ignored=True)
+                    require_idle_git(task)
             except (IntegrationError, OSError) as error:
                 result = {"status": "blocked", "reason": str(error)}
         return result

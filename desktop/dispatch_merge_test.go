@@ -280,19 +280,18 @@ func TestDesktopDispatchConflictIsResolvedByRebaseAndMerged(t *testing.T) {
 	}
 }
 
-// 不是专属分支、或分支没有领先提交的任务不合并，沿用原来的做法直接完成，卡片不带合并记录。
-func TestDesktopDispatchReviewSkipsIntegrationWithoutNewCommits(t *testing.T) {
+func TestDesktopDispatchReviewBlocksDeliveryWithoutNewCommits(t *testing.T) {
 	core, human, board, flow := setupMergeTest(t)
 	card, _ := newMergeTestCard(t, core, human, board, flow)
 	host, _ := newReviewHost("passed")
 	run := dispatchRun{core: core, host: host, sessions: t.TempDir()}
 	job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
-	if err := run.handle(t.Context(), job, nil); err != nil {
-		t.Fatal(err)
+	if err := run.handle(t.Context(), job, nil); err == nil {
+		t.Fatal("expected a missing merge receipt error")
 	}
 	got, err := core.GetCardDetail(t.Context(), card.ID)
-	if err != nil || !got.PendingAcceptance || !got.Done || len(got.MergedCommits) != 0 {
-		t.Fatalf("task without commits should complete without a merge record: %v, %v", got, err)
+	if err != nil || got.PendingAcceptance || got.Done || got.ColumnID != flow.review || len(got.MergedCommits) != 0 {
+		t.Fatalf("task without commits must stay in review: %v, %v", got, err)
 	}
 }
 

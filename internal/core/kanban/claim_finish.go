@@ -111,7 +111,7 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 	if err := u.setScope(ctx, card, in.DeliveryScope); err != nil {
 		return err
 	}
-	if in.NoCode && (len(in.MergedCommits) != 0 || card.Branch != "" && ext == "") {
+	if in.NoCode && (len(in.MergedCommits) != 0 || card.dedicatedDevelopment() || card.Branch != "" && ext == "") {
 		return invalidf("有关联分支的任务不能跳过合并")
 	}
 	if len(in.MergedCommits) > 0 || in.NoCode {

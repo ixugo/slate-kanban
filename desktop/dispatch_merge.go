@@ -155,21 +155,13 @@ func (d *dispatchRun) completeReviewPassed(ctx context.Context, job dispatchJob,
 		if needsRepairCheck(card, false) {
 			return d.recordMergeFailure(ctx, job, errors.New("上一次合并后验证失败，修正迭代需要提交修复后再验证"), text)
 		}
+		if ownedTaskBranch(card.Key, card.Branch) || card.BaseSHA != "" {
+			return d.recordMergeFailure(ctx, job, errors.New("专属任务分支缺少合并回执，不能交付"), text)
+		}
 		// Finish clears our lease before reading the result. A heartbeat in
 		// that gap would cancel the read after a successful handoff.
 		stopRenew()
 		_, err := d.core.FinishCardWithExt(ctx, job.actor(), job.id, kanban.FinishCardInput{NoCode: true, Summary: summary, Version: &card.Version, HumanDigest: kanban.HumanDigest(card.Comments)}, markerExt(completedReview))
-		// A report-only iteration has no Git receipt. Release its dedicated
-		// clean checkout without force, preserving the branch and local files.
-		if err == nil && head == card.BaseSHA && card.BaseSHA != "" {
-			if dir, e := dispatchExistingWorktree(ctx, job.project, card.Key, card.Branch); e == nil {
-				if status, e := gitOutput(ctx, dir, "status", "--porcelain", "--ignored", "--untracked-files=all"); e == nil && status == "" {
-					if _, e := gitOutput(ctx, job.project, "worktree", "remove", "--", dir); e != nil {
-						slog.Warn("report worktree retained", "card", card.Key, "error", e)
-					}
-				}
-			}
-		}
 		return err
 	}
 	comment, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, summary+"\n\n"+approvalLine(base, head), fmt.Sprintf(`{%q:%q,"proof":%q}`, markerExtKey, reviewApproved, approvalProof(card, base, head)))
