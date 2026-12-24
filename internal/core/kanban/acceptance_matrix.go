@@ -82,12 +82,13 @@ type AcceptanceEvidenceInput struct {
 type AcceptanceEvidence struct {
 	ClaimVersion int64 `json:"claim_version,omitempty"`
 	AcceptanceEvidenceInput
-	Role       string `json:"role"`
-	EngineerID int64  `json:"engineer_id"`
-	Iteration  int    `json:"iteration"`
-	Actor      string `json:"actor"`
-	CommentID  int64  `json:"comment_id"`
-	SourceHash string `json:"source_hash"`
+	Role       string                        `json:"role"`
+	EngineerID int64                         `json:"engineer_id"`
+	Iteration  int                           `json:"iteration"`
+	Actor      string                        `json:"actor"`
+	CommentID  int64                         `json:"comment_id"`
+	SourceHash string                        `json:"source_hash"`
+	Correction *AcceptanceEvidenceCorrection `json:"correction,omitempty"`
 }
 
 type AcceptanceStatus struct {
@@ -109,10 +110,11 @@ type AcceptanceMatrix struct {
 }
 
 type acceptanceEvent struct {
-	Criterion                   *AcceptanceCriterion `json:"criterion,omitempty"`
-	Evidence                    *AcceptanceEvidence  `json:"evidence,omitempty"`
-	DescriptionCriterion        *AcceptanceCriterion `json:"description_criterion,omitempty"`
-	RetiredDescriptionCriterion string               `json:"retired_description_criterion,omitempty"`
+	Criterion                   *AcceptanceCriterion          `json:"criterion,omitempty"`
+	Evidence                    *AcceptanceEvidence           `json:"evidence,omitempty"`
+	DescriptionCriterion        *AcceptanceCriterion          `json:"description_criterion,omitempty"`
+	RetiredDescriptionCriterion string                        `json:"retired_description_criterion,omitempty"`
+	Correction                  *AcceptanceEvidenceCorrection `json:"correction,omitempty"`
 }
 
 type acceptanceExt struct {
@@ -162,6 +164,16 @@ func readAcceptanceState(comments []*Comment) (acceptanceState, error) {
 			r := *event.Evidence
 			r.CommentID = comment.ID
 			state.evidence = append(state.evidence, r)
+		}
+		if event.Correction != nil {
+			correction := *event.Correction
+			correction.CommentID = comment.ID
+			for i := range state.evidence {
+				if state.evidence[i].CommentID == correction.EvidenceID {
+					state.evidence[i].Correction = &correction
+					break
+				}
+			}
 		}
 	}
 	return state, nil
@@ -590,7 +602,7 @@ func acceptanceStatus(criterion AcceptanceCriterion, target *AcceptanceTarget, h
 		}
 		out := AcceptanceStatus{State: "unknown", Reason: reason}
 		for i := len(history) - 1; i >= 0; i-- {
-			if ev := history[i]; ev.Scope.CriterionID == criterion.ID && ev.Role == role {
+			if ev := history[i]; ev.Correction == nil && ev.Scope.CriterionID == criterion.ID && ev.Role == role {
 				out.Evidence = &ev
 				break
 			}
@@ -599,7 +611,7 @@ func acceptanceStatus(criterion AcceptanceCriterion, target *AcceptanceTarget, h
 	}
 	for i := len(history) - 1; i >= 0; i-- {
 		ev := history[i]
-		if ev.Scope.CriterionID != criterion.ID || ev.Role != role {
+		if ev.Correction != nil || ev.Scope.CriterionID != criterion.ID || ev.Role != role {
 			continue
 		}
 		// The newest recorded result for these exact conditions decides the
@@ -635,7 +647,7 @@ func acceptanceStatus(criterion AcceptanceCriterion, target *AcceptanceTarget, h
 		return out
 	}
 	for i := len(history) - 1; i >= 0; i-- {
-		if ev := history[i]; ev.Scope.CriterionID == criterion.ID && ev.Role == role {
+		if ev := history[i]; ev.Correction == nil && ev.Scope.CriterionID == criterion.ID && ev.Role == role {
 			return AcceptanceStatus{State: "invalid", Evidence: &ev, Reason: "断言或验收条件变化，需重新验证"}
 		}
 	}

@@ -18,6 +18,7 @@ import (
 // No arbitrary card, actor, or filesystem capability is exposed.
 type AcceptanceCore interface {
 	GetAcceptanceMatrix(context.Context, int64, *kanban.AcceptanceTarget) (kanban.AcceptanceMatrix, error)
+	CorrectAcceptanceEvidence(context.Context, kanban.Actor, kanban.CorrectAcceptanceEvidenceInput) (kanban.AcceptanceEvidenceCorrection, error)
 	PutAcceptanceCriterion(context.Context, kanban.Actor, int64, kanban.AcceptanceCriterion) error
 	RecordAcceptanceEvidenceWithSource(context.Context, kanban.Actor, int64, []kanban.AcceptanceEvidenceInput, string) ([]kanban.AcceptanceEvidence, error)
 	StartTestRun(context.Context, kanban.Actor, kanban.StartTestInput) (kanban.TestRun, error)
@@ -132,6 +133,11 @@ type scopedMatrixIn struct {
 	Full        bool                     `json:"full,omitempty" jsonschema:"Return full current-role proof once per snapshot; do not repeat a known matrix"`
 	CriterionID string                   `json:"criterion_id,omitempty" jsonschema:"Return detailed current-role proof for one known acceptance criterion"`
 	Recover     string                   `json:"recover,omitempty" jsonschema:"Only after actual context loss, use the recovery token returned by an unchanged response; one full recovery per unchanged snapshot"`
+}
+type scopedCorrectionIn struct {
+	CardID     int64                               `json:"card_id,omitempty"`
+	Version    int64                               `json:"version,omitempty"`
+	Correction kanban.AcceptanceEvidenceCorrection `json:"correction"`
 }
 type scopedStartBatchIn struct {
 	CardID int64                         `json:"card_id,omitempty"`
@@ -322,6 +328,13 @@ func (t *ResultTool) registerAcceptance(s *mcp.Server, gate scopedOperationGate)
 			m.History = nil
 		}
 		return a.projectMatrix(m, in)
+	})
+	scopedAcceptanceTool(s, t, gate, "correct_acceptance_evidence", "Only correct an explicitly misbound blocked proof from a successful run, using a current valid independent replacement proof in the same role. Never retract a real failed test. Slate binds card/version; old evidence is preserved.", true, func(in scopedCorrectionIn) int64 { return in.CardID }, func(ctx context.Context, in scopedCorrectionIn) (any, error) {
+		in.CardID = a.card
+		if in.Version == 0 {
+			in.Version = a.fence.ClaimVersion()
+		}
+		return a.core.CorrectAcceptanceEvidence(ctx, a.actor, kanban.CorrectAcceptanceEvidenceInput{CardID: in.CardID, Version: in.Version, Correction: in.Correction})
 	})
 	scopedAcceptanceTool(s, t, gate, "start_acceptance_batch", "Start actual test runs immediately before execution. Omit card_id and revision; Slate binds them. One real suite may bind additional_acceptance assertions sharing its target; only group separate runs which actually start together.", true, func(in scopedStartBatchIn) int64 { return in.CardID }, func(ctx context.Context, in scopedStartBatchIn) (any, error) {
 		for i := range in.Runs {

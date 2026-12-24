@@ -52,7 +52,7 @@ exit 1
 					t.Fatal(err)
 				}
 				raw := string(b)
-				for _, name := range []string{"start_acceptance_batch", "finish_acceptance_batch", "get_acceptance_matrix", "start_test_run", "finish_test_run", "record_acceptance_evidence"} {
+				for _, name := range []string{"start_acceptance_batch", "finish_acceptance_batch", "get_acceptance_matrix", "start_test_run", "finish_test_run", "record_acceptance_evidence", "correct_acceptance_evidence"} {
 					if strings.Contains(raw, name) != scoped {
 						t.Fatalf("%s scope=%t host did not fence %s: %s", host, scoped, name, raw)
 					}

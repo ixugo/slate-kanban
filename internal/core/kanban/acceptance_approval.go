@@ -29,7 +29,7 @@ func (u *unit) checkAcceptanceApproval(ctx context.Context, card *Card, comments
 	// Iterate in stored chronological order; later evidence supersedes an
 	// earlier outcome only under identical conditions and the same role.
 	for _, ev := range history {
-		if ev.Scope.Target.Revision != head || ev.Iteration != card.Iteration || assertions[ev.Scope.CriterionID] != ev.Scope.Assertion {
+		if ev.Correction != nil || ev.Scope.Target.Revision != head || ev.Iteration != card.Iteration || assertions[ev.Scope.CriterionID] != ev.Scope.Assertion {
 			continue
 		}
 		key := scopeKey{ev.Scope.CriterionID, ev.Scope.Target}

@@ -309,4 +309,5 @@ Go 黑盒测试涉及独立进程时，核对测试实际启动的二进制路�
 
 1. 优先使用本卡已由 Slate 准备的验收矩阵。仅确有必要时读取一次 `get_acceptance_matrix`；同角色、同实际提交/环境/制品/参数的有效证据可复用。研发完成不能代替独立审查，审查独立复验关键、缺失、失效或失败项和必要安全门禁；不重复已经有效的同角色检查。
 2. 实际检查开始前 `start_acceptance_batch`，真实结束后用一次 `finish_acceptance_batch` 提交本批实际 `run_id`、退出码或中断、断言/结果、简短 `source_body`。同一次真实套件覆盖多项验收时使用 additional_acceptance / additional_evidence；按真实并发分组，顺序检查不得提前登记；无真实开始和实际结果不得伪造。服务负责登记、耗时、来源与关联。精确重试沿用编号；主动重跑使用新键。
+   - 如果实际成功的运行误绑定了验收项并记录 blocked，须先真实独立执行正确条件并登记 passed，再用 `correct_acceptance_evidence` 引用原证据 ID、新证据 ID、真实 run_id、target 及具体原因。历史不会删除；真实失败必须同条件复验，不得借纠错绕过审查。
 3. 评论与交接只写关键场景、断言、真实结果、风险/缺口和必要证据来源。完整日志单独保留，不写机器 `Slate test:` 行、累计时长清单或重复口述结果。需要详细历史时用 `get_test_runs(card_id)` 或明确原评论 ID 查询；仅修正格式不重跑检查。仅旧服务缺少批量能力时使用兼容工具：`put_acceptance_criterion` 准备明确断言，`start_test_run` / `finish_test_run` 登记真实运行，`record_acceptance_evidence` 关联实际证据；或如实文字说明。不为填字段猜测任何记录。

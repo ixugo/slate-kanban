@@ -253,7 +253,7 @@ func (u *unit) newRootCauseProof(ctx context.Context, actor Actor, card *Card, r
 			return "", err
 		}
 		for _, ev := range history {
-			if ev.RunID != r.ID || ev.CardID != card.ID || ev.Role != EngineerReview || ev.Actor != actor.Name ||
+			if ev.Correction != nil || ev.RunID != r.ID || ev.CardID != card.ID || ev.Role != EngineerReview || ev.Actor != actor.Name ||
 				ev.EngineerID != card.ClaimEngineerID || ev.Iteration != card.Iteration || ev.Outcome != r.State {
 				continue
 			}

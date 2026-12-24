@@ -14,6 +14,9 @@ type AcceptanceFence struct {
 
 type acceptanceFenceKey struct{}
 
+// ClaimVersion exposes the immutable server-owned version to scoped adapters.
+func (f AcceptanceFence) ClaimVersion() int64 { return f.version }
+
 func NewAcceptanceFence(detail *CardDetail, actor Actor) AcceptanceFence {
 	return AcceptanceFence{
 		cardID: detail.ID, boardID: detail.BoardID, version: detail.Version, columnID: detail.ColumnID, engineerID: detail.ClaimEngineerID,
