@@ -143,6 +143,7 @@ type dispatchReply struct {
 	structured               *structuredDispatchReceipt
 	feedbackExpected         *kanban.CardDetail // trusted original or refreshed review fence for late feedback
 	feedbackRefs             reviewFeedbackRefs
+	feedbackSafeExit         bool
 	deferred                 bool
 	continuationExhausted    bool
 	hostCleanup              int

@@ -149,18 +149,20 @@ type dispatchJob struct {
 	project            string
 	projectDescription string
 	// retries 是这张任务此前已经自动放行重试的次数，来自它被屏蔽时的记录。
-	retries int
+	retries          int
+	feedbackRecovery *reviewFeedbackRecovery
 }
 
 // dispatchBlock 记录故障后的任务版本和已发生的事件，区分新变化和迟到通知。
-// retryAt 非零表示这是宿主进程故障造成的屏蔽，到点后自动放行一次；retries 是已经放行的次数。
+// retryAt 非零表示宿主故障或已证实的同会话新反馈可自动放行；retries 仅统计宿主故障次数。
 // 两者都为零的屏蔽只能由任务的新变化解除。
 type dispatchBlock struct {
-	actor   string // blocked worker; its own progress/comments do not wake the card.
-	version int64
-	seq     int64
-	retryAt time.Time
-	retries int
+	actor            string // blocked worker; its own progress/comments do not wake the card.
+	version          int64
+	seq              int64
+	retryAt          time.Time
+	retries          int
+	feedbackRecovery *reviewFeedbackRecovery
 }
 
 type dispatchCompletion struct {
@@ -679,7 +681,7 @@ func (d *dispatchRun) pickDispatchJob(boards []dispatchBoard, req dispatchWorkRe
 				job = dispatchJob{
 					id: card.ID, boardID: snapshot.ID, cardKey: card.Key, peers: snapshot,
 					review: req.review, guard: guard, guardProfiles: maps.Clone(d.config.Profiles), engineer: *snapshot.Engineers[index], profile: req.profile,
-					flow: board.flow, project: snapshot.ProjectPath, projectDescription: snapshot.Description, retries: blockRetries(blocked[card.ID]),
+					feedbackRecovery: blockFeedbackRecovery(blocked[card.ID], card.Version), flow: board.flow, project: snapshot.ProjectPath, projectDescription: snapshot.Description, retries: blockRetries(blocked[card.ID]),
 				}
 			}
 		}
@@ -698,6 +700,10 @@ func dispatchCardAvailable(card *kanban.CardView, flow dispatchFlow, req dispatc
 		return false
 	}
 	block := blocked[card.ID]
+	if recovery := blockFeedbackRecovery(block, card.Version); recovery != nil &&
+		(!recovery.sameReviewer(dispatchJob{review: req.review, engineer: req.engineer}) || recovery.profile.Host != req.profile.Host || recovery.profile.Model != req.profile.Model || req.profile.Effort != "" && recovery.profile.Effort != req.profile.Effort) {
+		return false
+	}
 	return kanban.FreshDispatchEligible(card, time.Now()) && !reserved[card.ID] &&
 		(block == nil || (block.version != 0 && card.Version > block.version) || block.retryDue()) &&
 		kanban.DispatchEngineerMatches(card.Card, &req.engineer, team, req.review)

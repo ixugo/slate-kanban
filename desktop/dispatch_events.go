@@ -196,3 +196,10 @@ func (changes dispatchCardChanges) apply(flow dispatchFlow, active map[int64]int
 		}
 	}
 }
+
+func blockFeedbackRecovery(block *dispatchBlock, version int64) *reviewFeedbackRecovery {
+	if block == nil || block.version != version || !block.retryDue() {
+		return nil
+	}
+	return block.feedbackRecovery
+}

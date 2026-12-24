@@ -45,8 +45,8 @@ func TestReviewFeedbackRechecksOriginalNativeSession(t *testing.T) {
 		t.Skip("fixture requires Python")
 	}
 	for _, tc := range []struct {
-		name                                                                                                                                          string
-		pre, repeated, nativeFailure, versionChanged, targetChanged, noSession, canceled, lateFeedback, firstLateFeedback, leaseChanged, lateBaseline bool
+		name                                                                                                                                                         string
+		pre, repeated, nativeFailure, versionChanged, targetChanged, noSession, canceled, lateFeedback, firstLateFeedback, leaseChanged, lateBaseline, recoveryFails bool
 	}{
 		{name: "before_acceptance", pre: true},
 		{name: "after_acceptance"},
@@ -58,6 +58,7 @@ func TestReviewFeedbackRechecksOriginalNativeSession(t *testing.T) {
 		{name: "explicit_cancel_stops", canceled: true},
 		{name: "second_feedback_at_approval_stops", lateFeedback: true},
 		{name: "first_feedback_at_approval_stops", firstLateFeedback: true},
+		{name: "fresh_lease_recovery_failure_is_bounded", firstLateFeedback: true, recoveryFails: true},
 		{name: "lease_change_keeps_fence", leaseChanged: true},
 		{name: "late_feedback_replaces_old_failure_baseline", firstLateFeedback: true, lateBaseline: true},
 	} {
@@ -74,6 +75,11 @@ func TestReviewFeedbackRechecksOriginalNativeSession(t *testing.T) {
 				t.Setenv("FEEDBACK_TIMING", "pre")
 			} else {
 				t.Setenv("FEEDBACK_TIMING", "post")
+			}
+			if tc.recoveryFails {
+				t.Setenv("FEEDBACK_RECOVERY_FAIL", "1")
+			} else {
+				t.Setenv("FEEDBACK_RECOVERY_FAIL", "")
 			}
 			if tc.repeated {
 				t.Setenv("FEEDBACK_REPEAT", "1")
@@ -92,7 +98,7 @@ func TestReviewFeedbackRechecksOriginalNativeSession(t *testing.T) {
 			}
 
 			const script = `#!/usr/bin/env python3
-import os,sys,pathlib,time,json,urllib.request,subprocess
+import os,sys,pathlib,time,json,urllib.request,urllib.error,subprocess
 p=pathlib.Path(os.environ["FEEDBACK_FIXTURE"]); args=sys.argv[1:]; prompt=sys.stdin.read()
 if "Slate preparation only." in prompt: sys.exit(0)
 session=args[args.index("--session-id")+1] if "--session-id" in args else args[args.index("--resume")+1]
@@ -100,7 +106,18 @@ url=json.loads(args[args.index("--mcp-config")+1])["mcpServers"]["slate"]["url"]
 calls=p/"calls"; first=not calls.exists(); prior=calls.read_text() if not first else ""
 with calls.open("a") as f:f.write(session+"\n")
 if not first:
- assert "--resume" in args and session==prior.strip() and "REVIEW FEEDBACK RECHECK 1/1" in prompt and "Accept the rare 20ms case" in prompt, prompt
+ assert "--resume" in args and session==prior.strip() and "REVIEW FEEDBACK RECHECK 1/1" in prompt, prompt
+ if os.environ["FEEDBACK_TIMING"]=="late":
+  old_url=(p/"old-url").read_text()
+  assert old_url!=url, "old receipt endpoint must not be reused"
+  try:
+   urllib.request.urlopen(urllib.request.Request(old_url,b'{}',{"Content-Type":"application/json"}),timeout=1)
+   raise AssertionError("old lease endpoint remains accessible")
+  except (OSError,urllib.error.URLError):pass
+  assert "Fresh-lease recovery" in prompt and "feedback digest" in prompt and "Important defect found" in prompt,prompt
+  if os.environ.get("FEEDBACK_RECOVERY_FAIL"):sys.exit(7)
+ else:assert "Accept the rare 20ms case" in prompt,prompt
+if first:(p/"old-url").write_text(url)
 subprocess.run(["sh","test-feature.sh"],check=True)
 def signal(name):
  (p/(name+"-ready")).write_text("yes")
@@ -219,8 +236,41 @@ if first and os.environ.get("FEEDBACK_NONZERO"):sys.exit(7)
 			} else if err != nil || !got.PendingAcceptance || !got.Done || got.ClaimActive {
 				t.Fatalf("focused review should deliver for user acceptance: %v %+v", err, got.Card)
 			}
+			if tc.firstLateFeedback && !tc.lateBaseline && block.retryAt.IsZero() {
+				t.Fatal("verified late feedback must schedule one fresh-lease recovery")
+			}
+			if (tc.nativeFailure || tc.noSession) && block != nil && !block.retryAt.IsZero() {
+				t.Fatal("unsafe native exit must not schedule a recovery")
+			}
 			if tc.firstLateFeedback && mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD") != mainBefore {
 				t.Fatal("late feedback must not merge")
+			}
+			if tc.firstLateFeedback && !tc.lateBaseline {
+				// Exercise the actual scheduler's fresh-lease selection,
+				// then run the native host again with the same thread ID.
+				snap, e := core.BoardSnapshot(ctx, board.ID)
+				if e != nil {
+					t.Fatal(e)
+				}
+				selected, ok := run.pickDispatchJob([]dispatchBoard{{snapshot: snap, flow: flow}}, dispatchWorkRequest{engineer: job.engineer, profile: job.profile, review: true}, map[int64]int64{}, map[int64]*dispatchBlock{card.ID: block})
+				if !ok || selected.feedbackRecovery == nil || selected.feedbackRecovery.releasedVersion != got.Version {
+					t.Fatalf("fresh-lease recovery unavailable: %+v", selected)
+				}
+				var nextBlock *dispatchBlock
+				nextErr := run.handle(ctx, selected, &nextBlock)
+				next := mustCard(t, core, card.ID)
+				again, _ := os.ReadFile(filepath.Join(fixture, "calls"))
+				ids := strings.Fields(string(again))
+				if len(ids) != 2 || ids[0] != ids[1] {
+					t.Fatalf("recovery did not resume exact native once: %v, %v", ids, nextErr)
+				}
+				if tc.recoveryFails {
+					if !errors.Is(nextErr, errReviewFeedbackUnconfirmed) || nextBlock == nil || !nextBlock.retryAt.IsZero() || next.ClaimActive || next.ColumnID != flow.review || mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD") != mainBefore {
+						t.Fatalf("failed recovery must park without another retry or merge: %+v %v %+v", next.Card, nextErr, nextBlock)
+					}
+				} else if nextErr != nil || !next.PendingAcceptance || !next.Done || next.ClaimActive {
+					t.Fatalf("fresh independent review did not deliver: %v %+v", nextErr, next.Card)
+				}
 			}
 			if tc.lateBaseline {
 				if baselineFixture.injectedSeq == 0 || block.seq <= baselineFixture.injectedSeq || block.supersededBy(baselineFixture.injectedSeq) {
@@ -293,5 +343,85 @@ func TestAppendedReviewFeedbackExcludesEditedOrRemovedInstructions(t *testing.T)
 				t.Fatal("invalid input qualified for same-session review recheck")
 			}
 		})
+	}
+}
+
+func TestReviewFeedbackRecoveryRejectsStaleClaimAndAuthority(t *testing.T) {
+	old := &kanban.CardDetail{
+		CardView: &kanban.CardView{Card: &kanban.Card{ID: 1, BoardID: 2, ColumnID: 3, Version: 4, ClaimedBy: "reviewer", ClaimEngineerID: 5, Branch: "task", TargetBranch: "main", BaseSHA: "base", Iteration: 1}, ClaimActive: true},
+		Comments: []*kanban.Comment{{ID: 1, AuthorKind: "human", Author: "owner", Body: "original acceptance"}},
+	}
+	session := dispatchSession{dir: t.TempDir(), structuredReceipt: true}
+	const native = "11111111-2222-4333-8444-555555555555"
+	if err := session.rememberThread(native); err != nil {
+		t.Fatal(err)
+	}
+	profile := testDispatchProfile("claude")
+	job := dispatchJob{review: true, profile: profile, engineer: kanban.Engineer{ID: 5, RoleID: 7, Name: "reviewer", Kind: kanban.EngineerReview}}
+	clone := func(from *kanban.CardDetail) *kanban.CardDetail {
+		next := *from
+		v := *from.CardView
+		c := *from.Card
+		v.Card = &c
+		next.CardView = &v
+		next.Comments = append([]*kanban.Comment{}, from.Comments...)
+		return &next
+	}
+	latest := clone(old)
+	latest.Comments = append(latest.Comments, &kanban.Comment{ID: 2, AuthorKind: "agent", Author: "guardian", Body: "new feedback"})
+	refs := reviewFeedbackRefs{"branch", "target"}
+	ticket := newReviewFeedbackRecovery(job, old, latest, refs, session, profile)
+	if ticket == nil {
+		t.Fatal("expected strict append-only recovery")
+	}
+	ticket.releasedVersion = 5
+	current := clone(latest)
+	current.Version = 6
+	if !ticket.validClaim(job, current, profile, session, refs) {
+		t.Fatal("valid new lease rejected")
+	}
+	for name, mutate := range map[string]func(*kanban.CardDetail){
+		"old lease":           func(c *kanban.CardDetail) { c.Version = 4 },
+		"intervening version": func(c *kanban.CardDetail) { c.Version = 7 },
+		"lease lost":          func(c *kanban.CardDetail) { c.ClaimActive = false },
+		"wrong claimant":      func(c *kanban.CardDetail) { c.ClaimEngineerID++ },
+		"new feedback": func(c *kanban.CardDetail) {
+			c.Comments = append(c.Comments, &kanban.Comment{ID: 3, AuthorKind: "human", Author: "owner", Body: "third instruction"})
+		},
+		"changed requirements":    func(c *kanban.CardDetail) { c.Description = "new requirements" },
+		"different evidence type": func(c *kanban.CardDetail) { c.EvidenceType = "ui" },
+	} {
+		c := clone(current)
+		mutate(c)
+		if ticket.validClaim(job, c, profile, session, refs) {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	peer := job
+	peer.engineer.ID, peer.engineer.Name = 9, "same role peer"
+	peerCard := clone(current)
+	peerCard.ClaimEngineerID, peerCard.ClaimedBy = peer.engineer.ID, peer.engineer.Name
+	if !ticket.validClaim(peer, peerCard, profile, session, refs) || !strings.Contains(ticket.prompt(peer, peerCard), "same role peer") {
+		t.Fatal("equivalent role new lease failed")
+	}
+	other := job
+	other.engineer.RoleID++
+	if ticket.validClaim(other, current, profile, session, refs) {
+		t.Fatal("cross-role recovery accepted")
+	}
+	otherHost := profile
+	otherHost.Model = "different"
+	if ticket.validClaim(job, current, otherHost, session, refs) {
+		t.Fatal("cross-model recovery accepted")
+	}
+	if ticket.validClaim(job, current, profile, dispatchSession{dir: t.TempDir()}, refs) {
+		t.Fatal("missing native recovery accepted")
+	}
+	if ticket.validClaim(job, current, profile, session, reviewFeedbackRefs{"different", "target"}) {
+		t.Fatal("changed Git refs accepted")
+	}
+	job.feedbackRecovery = ticket
+	if newReviewFeedbackRecovery(job, old, latest, refs, session, profile) != nil {
+		t.Fatal("another ticket issued after prior recovery")
 	}
 }

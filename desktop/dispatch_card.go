@@ -59,6 +59,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	var formalSeq int64
 	var releaseSnap kanban.ReleaseCardSnapshot
 	var releasedByReview bool
+	var feedbackRecovery *reviewFeedbackRecovery
 	defer func() {
 		if completion == nil || err == nil || errors.Is(err, context.Canceled) || errors.Is(err, errDispatchSuperseded) {
 			return
@@ -67,6 +68,11 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		defer stop()
 		*completion = d.bindFailureBaseline(release, job, failureBaseline, releaseSnap, formalInput, formalSeq)
 		d.scheduleHostRetry(*completion, err, job.retries)
+		if b := *completion; b != nil && feedbackRecovery != nil && releaseSnap.Changed && b.version == releaseSnap.Version && releaseSnap.Version == feedbackRecovery.expected.Version+1 {
+			feedbackRecovery.releasedVersion = releaseSnap.Version
+			b.feedbackRecovery = feedbackRecovery
+			b.retryAt = time.Now()
+		}
 	}()
 	card, err := d.core.GetCardDetail(ctx, job.id)
 	if err != nil {
@@ -76,6 +82,9 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		return nil
 	}
 	job.boardID, job.cardKey = card.BoardID, card.Key
+	if r := job.feedbackRecovery; r != nil && (card.Version != r.releasedVersion || kanban.DispatchFeedbackDigest(card.Comments, r.actor) != r.digest || !r.sameReviewer(job)) {
+		return errDispatchSuperseded
+	}
 
 	lease := kanban.ClaimCardInput{EngineerID: job.engineer.ID, LeaseMinutes: dispatchLeaseMinutes, DesktopDispatch: true}
 	card, err = d.core.ClaimCard(ctx, job.actor(), job.id, lease)
@@ -123,12 +132,14 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 				return d.recordMergeFailure(ctx, job, err, text)
 			}
 		}
-		if resumed, err := d.resumeApproved(ctx, job, card, text); resumed {
-			return err
+		if job.feedbackRecovery == nil {
+			if resumed, err := d.resumeApproved(ctx, job, card, text); resumed {
+				return err
+			}
 		}
 	}
 	// 关联上下文准备好以前，不移列也不创建工作树。内容变更或租约丢失时直接重排。
-	if recovery == nil {
+	if recovery == nil && job.feedbackRecovery == nil {
 		d.prepare(ctx, job, card)
 	}
 	card, err = d.checkDispatchInputs(ctx, job, card)
@@ -240,6 +251,31 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		session.mustResume = true
 		session.expectedNative = session.nativePromptIdentity(profile.Host)
 	}
+	if r := job.feedbackRecovery; r != nil {
+		refs, refErr := readReviewFeedbackRefs(ctx, job, card)
+		if refErr != nil || !r.validClaim(job, card, profile, session, refs) || checkoutUnchanged(ctx, workDir, before) != nil || refs.branch != before {
+			return d.recordDispatchPreparationFailure(ctx, job, errReviewFeedbackUnconfirmed, text.dispatchFeedbackUnconfirmed, &failureBaseline)
+		}
+		prompt = r.prompt(job, card)
+		if session.taskContext == "" {
+			session.taskContext = dispatchPrompt(job, card, related, text.dispatchOutputLanguage, d.structuredReceipts) + extra
+		}
+		session.mustResume = true
+		session.expectedNative = r.native
+	}
+	initialReviewCard := card
+	parkFeedback := func(latest *kanban.CardDetail, refs reviewFeedbackRefs, safe bool) error {
+		if safe && ctx.Err() == nil && checkoutUnchanged(ctx, workDir, before) == nil {
+			if currentRefs, refErr := readReviewFeedbackRefs(ctx, job, latest); refErr == nil && currentRefs == refs && refs.branch == before {
+				feedbackRecovery = newReviewFeedbackRecovery(job, initialReviewCard, latest, refs, session, profile)
+			}
+		}
+		message := text.dispatchFeedbackUnconfirmed
+		if feedbackRecovery != nil {
+			message = text.dispatchFeedbackRetry
+		}
+		return d.recordDispatchPreparationFailure(ctx, job, errReviewFeedbackUnconfirmed, message, &failureBaseline)
+	}
 	final, started, err := d.hostWithBackoff(ctx, job, workDir, prompt, false, session, card, phase)
 	samePromptFeedback := final.feedbackExpected == nil || final.feedbackExpected.Version == card.Version && sameDispatchFeedback(card.Comments, final.feedbackExpected.Comments, job.actor().Name)
 	if err == nil && samePromptFeedback && !final.deferred && anchor.Contract != "" && (final.Outcome == "ready" || final.Outcome == "reported" || final.Outcome == "passed" || final.Outcome == "failed") {
@@ -273,8 +309,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 					return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, latest, text, gitFence)
 				}
 			}
-			return d.recordDispatchPreparationFailure(ctx, job, errReviewFeedbackUnconfirmed,
-				text.dispatchFeedbackUnconfirmed, &failureBaseline)
+			return parkFeedback(formalInput, final.feedbackRefs, final.feedbackSafeExit)
 		}
 		// 宿主出错的同时人改了任务：宿主没看到新内容，当作"人改了任务"立即重排，不必等下一次变化。
 		if latest, changed := d.changedDuringRun(ctx, job, card); changed {
@@ -318,8 +353,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 				if refs, refErr := readReviewFeedbackRefs(ctx, job, latest); refErr == nil && refs == final.feedbackRefs && checkoutUnchanged(ctx, workDir, before) == nil {
 					formalInput = latest
 					failureBaseline = nil
-					return d.recordDispatchPreparationFailure(ctx, job, errReviewFeedbackUnconfirmed,
-						text.dispatchFeedbackUnconfirmed, &failureBaseline)
+					return parkFeedback(latest, final.feedbackRefs, final.feedbackSafeExit)
 				}
 			}
 		}
@@ -347,7 +381,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 				formalInput = current
 				formalSeq = max(formalSeq, observedSeq)
 				failureBaseline = nil // the parking note must replace any older failed write
-				err = d.recordDispatchPreparationFailure(ctx, job, errReviewFeedbackUnconfirmed, text.dispatchFeedbackUnconfirmed, &failureBaseline)
+				err = parkFeedback(current, final.feedbackRefs, final.feedbackSafeExit)
 			}
 		}()
 	}
@@ -1010,6 +1044,9 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 	continuations := 0
 	missingReceiptResumes := 0
 	feedbackResumes := 0
+	if job.feedbackRecovery != nil {
+		feedbackResumes = 1
+	}
 	var feedbackRefs reviewFeedbackRefs
 	var feedbackRefsOK bool
 	correctingReceipt := false
@@ -1058,7 +1095,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 						if _, appendOnly := appendedReviewFeedback(expected, latest, job.actor().Name); appendOnly {
 							refs, refErr := readReviewFeedbackRefs(ctx, job, latest)
 							if refErr == nil && refs == feedbackRefs && checkoutUnchanged(ctx, dir, before) == nil {
-								return dispatchReply{feedbackExpected: latest}, started, errReviewFeedbackUnconfirmed
+								return dispatchReply{feedbackExpected: latest, feedbackRefs: feedbackRefs, feedbackSafeExit: feedbackResumes > 0 && job.feedbackRecovery == nil}, started, errReviewFeedbackUnconfirmed
 							}
 						}
 					}
@@ -1339,8 +1376,8 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 					finish(errDispatchSuperseded)
 					return reply, started, errDispatchSuperseded
 				}
-				if feedbackResumes == 0 && saveErr == nil && (nativeFeedbackExit || (nativeAcceptedExit && err == nil && accepted)) &&
-					hasTrustedReviewSession(session, profile.Host) {
+				safeNativeExit := saveErr == nil && !isLocalMCPFault(err) && !errors.Is(err, errHostOutputPipes) && !errors.Is(err, errHostTerminalUnconfirmed) && !errors.Is(err, errHostCompletionStalled) && (nativeFeedbackExit || (nativeAcceptedExit && err == nil && accepted)) && hasTrustedReviewSession(session, profile.Host)
+				if feedbackResumes == 0 && safeNativeExit {
 					if nextPrompt, promptErr := reviewFeedbackPrompt(added, staging); promptErr == nil {
 						recordDispatchOutcome(hostCtx, outcomeContinue)
 						finish(nil)
@@ -1358,6 +1395,8 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				// A second feedback delta, failed native run or absent
 				// trustworthy session cannot silently restart the task.
 				reply.feedbackExpected = latest
+				reply.feedbackRefs = feedbackRefs
+				reply.feedbackSafeExit = safeNativeExit
 				finish(errReviewFeedbackUnconfirmed)
 				return reply, started, errReviewFeedbackUnconfirmed
 			}
@@ -1486,6 +1525,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 					// This fence authorizes parking only, never an old approval.
 					reply.feedbackExpected = expected
 					reply.feedbackRefs = feedbackRefs
+					reply.feedbackSafeExit = true
 				} else if feedbackResumes > 0 {
 					finish(errDispatchSuperseded)
 					return reply, started, errDispatchSuperseded
