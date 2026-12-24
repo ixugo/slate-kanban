@@ -151,6 +151,9 @@ func (u *unit) buildNewCard(ctx context.Context, actor Actor, boardID int64, in 
 	if err := u.commitImages(ctx, boardID, card.Description); err != nil {
 		return nil, "", err
 	}
+	if err := u.syncDescriptionAcceptance(ctx, actor, card); err != nil {
+		return nil, "", err
+	}
 	return card, target.Name, nil
 }
 
@@ -368,6 +371,9 @@ func (u *unit) updateCard(ctx context.Context, actor Actor, card *Card, in Updat
 func (u *unit) finishCardUpdate(ctx context.Context, actor Actor, card *Card, changed []string, before *Card) error {
 	var descriptionChangeID int64
 	if slices.Contains(changed, CardFieldDescription) {
+		if err := checkDescriptionAcceptanceChange(actor, before.Description, card.Description); err != nil {
+			return err
+		}
 		if actor.IsAgent() {
 			if err := CheckLocalImages(card.Description); err != nil {
 				return err
@@ -381,6 +387,9 @@ func (u *unit) finishCardUpdate(ctx context.Context, actor Actor, card *Card, ch
 			return err
 		}
 		descriptionChangeID = id
+		if err := u.syncDescriptionAcceptance(ctx, actor, card); err != nil {
+			return err
+		}
 	}
 	return u.emitCardUpdates(ctx, actor, card, changed, descriptionChangeID, before)
 }

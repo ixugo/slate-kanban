@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	json "encoding/json/v2"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -101,55 +102,88 @@ type AcceptanceMatrixItem struct {
 }
 
 type AcceptanceMatrix struct {
-	Items   []AcceptanceMatrixItem `json:"items"`
-	History []AcceptanceEvidence   `json:"history,omitempty"`
+	Items                      []AcceptanceMatrixItem `json:"items"`
+	History                    []AcceptanceEvidence   `json:"history,omitempty"`
+	UnpreparedDescriptionItems int                    `json:"unprepared_description_items,omitempty"`
 }
 
 type acceptanceEvent struct {
-	Criterion *AcceptanceCriterion `json:"criterion,omitempty"`
-	Evidence  *AcceptanceEvidence  `json:"evidence,omitempty"`
+	Criterion                   *AcceptanceCriterion `json:"criterion,omitempty"`
+	Evidence                    *AcceptanceEvidence  `json:"evidence,omitempty"`
+	DescriptionCriterion        *AcceptanceCriterion `json:"description_criterion,omitempty"`
+	RetiredDescriptionCriterion string               `json:"retired_description_criterion,omitempty"`
 }
 
 type acceptanceExt struct {
 	Acceptance *acceptanceEvent `json:"acceptance,omitempty"`
 }
 
-func recoverAcceptance(comments []*Comment) ([]AcceptanceCriterion, []AcceptanceEvidence, error) {
-	var criteria []AcceptanceCriterion
-	var evidence []AcceptanceEvidence
+type acceptanceState struct {
+	manual   []AcceptanceCriterion
+	derived  []AcceptanceCriterion
+	evidence []AcceptanceEvidence
+}
+
+func upsertAcceptanceCriterion(items []AcceptanceCriterion, criterion AcceptanceCriterion) []AcceptanceCriterion {
+	for i, old := range items {
+		if old.ID == criterion.ID {
+			items[i] = criterion
+			return items
+		}
+	}
+	return append(items, criterion)
+}
+
+func readAcceptanceState(comments []*Comment) (acceptanceState, error) {
+	var state acceptanceState
 	for _, comment := range comments {
 		if !strings.Contains(comment.Ext, `"acceptance"`) {
 			continue
 		}
-		// Other extension fields are not part of the matrix.
 		var ext acceptanceExt
 		if err := json.Unmarshal([]byte(comment.Ext), &ext); err != nil {
-			return nil, nil, err
+			return acceptanceState{}, err
 		}
 		if ext.Acceptance == nil {
 			continue
 		}
 		event := ext.Acceptance
 		if event.Criterion != nil {
-			changed := false
-			for i, old := range criteria {
-				if old.ID == event.Criterion.ID {
-					criteria[i] = *event.Criterion
-					changed = true
-					break
-				}
-			}
-			if !changed {
-				criteria = append(criteria, *event.Criterion)
-			}
+			state.manual = upsertAcceptanceCriterion(state.manual, *event.Criterion)
+		}
+		if event.DescriptionCriterion != nil {
+			state.derived = upsertAcceptanceCriterion(state.derived, *event.DescriptionCriterion)
+		}
+		if event.RetiredDescriptionCriterion != "" {
+			state.derived = slices.DeleteFunc(state.derived, func(item AcceptanceCriterion) bool { return item.ID == event.RetiredDescriptionCriterion })
 		}
 		if event.Evidence != nil {
 			r := *event.Evidence
 			r.CommentID = comment.ID
-			evidence = append(evidence, r)
+			state.evidence = append(state.evidence, r)
 		}
 	}
-	return criteria, evidence, nil
+	return state, nil
+}
+
+func (state acceptanceState) criteria() []AcceptanceCriterion {
+	items := slices.Clone(state.manual)
+	for _, derived := range state.derived {
+		if !slices.ContainsFunc(items, func(item AcceptanceCriterion) bool {
+			return item.ID == derived.ID || item.Assertion == derived.Assertion
+		}) {
+			items = append(items, derived)
+		}
+	}
+	return items
+}
+
+func recoverAcceptance(comments []*Comment) ([]AcceptanceCriterion, []AcceptanceEvidence, error) {
+	state, err := readAcceptanceState(comments)
+	if err != nil {
+		return nil, nil, err
+	}
+	return state.criteria(), state.evidence, nil
 }
 
 func (u *unit) appendAcceptance(ctx context.Context, actor Actor, card *Card, event acceptanceEvent) (*Comment, error) {
@@ -209,10 +243,25 @@ func (u *unit) putAcceptanceCriterion(ctx context.Context, actor Actor, card *Ca
 	if err != nil {
 		return wrapDB("读取验收项", err)
 	}
-	criteria, _, err := recoverAcceptance(comments)
+	state, err := readAcceptanceState(comments)
 	if err != nil {
 		return err
 	}
+	for _, existing := range state.derived {
+		if existing.ID == criterion.ID {
+			if existing == criterion {
+				return nil
+			}
+			return invalidf("描述中的验收项请通过修改任务描述进行变更")
+		}
+		if actor.IsAgent() && existing.Assertion == criterion.Assertion {
+			return invalidf("该验收断言已存在，请使用编号 %s", existing.ID)
+		}
+	}
+	if descriptionAcceptanceID.MatchString(criterion.ID) && !slices.ContainsFunc(state.manual, func(existing AcceptanceCriterion) bool { return existing.ID == criterion.ID }) {
+		return invalidf("该描述验收编号不存在或已失效，请读取当前验收矩阵")
+	}
+	criteria := state.criteria()
 	found := false
 	for _, existing := range criteria {
 		if existing.ID != criterion.ID {
@@ -452,7 +501,7 @@ func (u *unit) recordAcceptanceEvidence(ctx context.Context, actor Actor, card *
 			return AcceptanceEvidence{}, wrapDB("读取验收运行", err)
 		}
 		r := row.Run
-		if row.ID == "" || r.Agent != actor.Name || r.EngineerID != card.ClaimEngineerID || r.Iteration != card.Iteration || r.AcceptanceFingerprint != fp || r.AcceptanceRole != role || r.AcceptanceClaimVersion != card.Version || r.Revision != in.Scope.Target.Revision || r.Environment != in.Scope.Target.Environment {
+		if row.ID == "" || r.Agent != actor.Name || r.EngineerID != card.ClaimEngineerID || r.Iteration != card.Iteration || !r.matchesAcceptanceFingerprint(fp) || r.AcceptanceRole != role || r.AcceptanceClaimVersion != card.Version || r.Revision != in.Scope.Target.Revision || r.Environment != in.Scope.Target.Environment {
 			return AcceptanceEvidence{}, invalidf("验收运行必须由本轮当前工程师发起并匹配完整验收条件")
 		}
 		if (in.Outcome == "passed" && (r.State != "passed" || r.Exit != "0")) || (in.Outcome == "failed" && r.State != "failed") {
@@ -491,7 +540,8 @@ func (c Core) GetAcceptanceMatrix(ctx context.Context, cardID int64, target *Acc
 			return AcceptanceMatrix{}, err
 		}
 	}
-	if _, err := c.GetCard(ctx, cardID); err != nil {
+	card, err := c.GetCard(ctx, cardID)
+	if err != nil {
 		return AcceptanceMatrix{}, err
 	}
 	comments, err := c.store.Comment().ListByCard(ctx, cardID)
@@ -514,7 +564,15 @@ func (c Core) GetAcceptanceMatrix(ctx context.Context, cardID int64, target *Acc
 	for _, comment := range comments {
 		sources[comment.ID] = comment
 	}
-	out := AcceptanceMatrix{Items: make([]AcceptanceMatrixItem, 0, len(criteria)), History: evidence}
+	desired, omitted := descriptionAcceptance(card.Description)
+	for _, item := range desired {
+		if !slices.ContainsFunc(criteria, func(existing AcceptanceCriterion) bool {
+			return existing.ID == item.ID || existing.Assertion == item.Assertion
+		}) {
+			omitted++
+		}
+	}
+	out := AcceptanceMatrix{Items: make([]AcceptanceMatrixItem, 0, len(criteria)), History: evidence, UnpreparedDescriptionItems: omitted}
 	for _, criterion := range criteria {
 		out.Items = append(out.Items, AcceptanceMatrixItem{AcceptanceCriterion: criterion,
 			Development: acceptanceStatus(criterion, target, evidence, runs, sources, EngineerDev),
@@ -556,7 +614,7 @@ func acceptanceStatus(criterion AcceptanceCriterion, target *AcceptanceTarget, h
 		}
 		r, ok := runs[ev.RunID]
 		fp, _ := ev.Scope.fingerprint()
-		if !ok || r.AcceptanceFingerprint != fp || r.AcceptanceRole != role || r.Agent != ev.Actor || r.EngineerID != ev.EngineerID || r.Iteration != ev.Iteration || (ev.ClaimVersion != 0 && r.AcceptanceClaimVersion != ev.ClaimVersion) {
+		if !ok || !r.matchesAcceptanceFingerprint(fp) || r.AcceptanceRole != role || r.Agent != ev.Actor || r.EngineerID != ev.EngineerID || r.Iteration != ev.Iteration || (ev.ClaimVersion != 0 && r.AcceptanceClaimVersion != ev.ClaimVersion) {
 			out.Reason = "原始运行缺失或不匹配"
 			return out
 		}
@@ -590,6 +648,9 @@ func (m AcceptanceMatrix) Summary() string {
 			}
 		}
 		out.WriteByte('\n')
+	}
+	if m.UnpreparedDescriptionItems > 0 {
+		fmt.Fprintf(&out, "描述中 %d 条验收项未自动登记（长度或容量限制），仍以原描述为准。\n", m.UnpreparedDescriptionItems)
 	}
 	return out.String()
 }

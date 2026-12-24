@@ -226,7 +226,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		toolNames = []string{"submit_result"}
 	}
 	if session.resultTool.HasAcceptanceScope() {
-		toolNames = append(toolNames, "get_acceptance_matrix", "put_acceptance_criterion", "start_test_run", "finish_test_run", "record_acceptance_evidence")
+		toolNames = append(toolNames, "get_acceptance_matrix", "start_acceptance_batch", "finish_acceptance_batch", "put_acceptance_criterion", "start_test_run", "finish_test_run", "record_acceptance_evidence")
 	}
 	toolList, _ := json.Marshal(toolNames)
 	switch host {
@@ -302,7 +302,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			args = append(args, "--permission-mode", "dontAsk", "--strict-mcp-config", "--mcp-config", cfg, "--tools", "Read,Glob,Grep", "--allowedTools", "Read,Glob,Grep,mcp__slate__"+strings.Join(toolNames, ",mcp__slate__"))
 		} else if readOnly {
 			if session.resultURL != "" {
-				args = append(args, "--permission-mode", "dontAsk", "--strict-mcp-config", "--mcp-config", fmt.Sprintf(`{"mcpServers":{"slate":{"type":"http","url":%q}}}`, url), "--tools", "Read,Glob,Grep", "--allowedTools", "Read,Glob,Grep,mcp__slate__submit_result")
+				args = append(args, "--permission-mode", "dontAsk", "--strict-mcp-config", "--mcp-config", fmt.Sprintf(`{"mcpServers":{"slate":{"type":"http","url":%q}}}`, url), "--tools", "Read,Glob,Grep", "--allowedTools", "Read,Glob,Grep,mcp__slate__"+strings.Join(toolNames, ",mcp__slate__"))
 			} else {
 				args = append(args, "--permission-mode", "plan")
 			}

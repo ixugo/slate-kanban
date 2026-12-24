@@ -50,6 +50,15 @@ type TestRun struct {
 	CommentID              int64  `json:"comment_id"`
 }
 
+// Single assertion records remain unchanged. Suite records encode the
+// complete server-validated fingerprint set, never a wildcard.
+func (r TestRun) matchesAcceptanceFingerprint(fingerprint string) bool {
+	if fingerprint == "" {
+		return false
+	}
+	return slices.Contains(strings.Split(r.AcceptanceFingerprint, ","), fingerprint)
+}
+
 // TestReport 分开累计命令工作量和真实时间，未结束的记录只列状态。
 type TestReport struct {
 	Runs          []TestRun        `json:"runs"`

@@ -89,11 +89,15 @@ func TestScopedAcceptanceMatrixMCP(t *testing.T) {
 		t.Fatalf("invalid evidence: %v", result)
 	}
 	batchScope := map[string]any{"criterion_id": "batch", "assertion": "批量独立断言", "target": target}
-	batchStart := map[string]any{"card_id": card.ID, "runs": []map[string]any{{"request_id": "batch", "command": "unit", "scope": "batch", "acceptance": batchScope}}}
+	batchStart := map[string]any{"card_id": card.ID, "runs": []map[string]any{{"request_id": "batch", "command": "unit", "scope": "batch", "acceptance": batchScope, "additional_acceptance": []map[string]any{{"id": "suite-second", "assertion": "第二个实际 suite 断言"}}}}}
 	foreignStart := map[string]any{"card_id": other.ID, "runs": batchStart["runs"]}
 	deny("start_acceptance_batch", foreignStart)
 	batchRun := items(t, ok(t, scoped, "start_acceptance_batch", batchStart).Data, "runs")[0]
-	batchFinish := map[string]any{"card_id": card.ID, "source_body": "真实独立断言通过", "runs": []map[string]any{{"run_id": batchRun["run_id"], "exit_code": 0, "scope": batchScope, "outcome": "passed"}}}
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", "test 1 = 1 && test 2 = 2")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	batchFinish := map[string]any{"card_id": card.ID, "source_body": "实际执行两个断言的同一命令，均通过", "runs": []map[string]any{{"run_id": batchRun["run_id"], "exit_code": cmd.ProcessState.ExitCode(), "scope": batchScope, "outcome": "passed", "additional_evidence": []map[string]any{{"criterion_id": "suite-second", "assertion": "第二个实际 suite 断言", "outcome": "passed"}}}}}
 	// The public agent entry cannot finish a scoped desktop run.
 	if got := call(t, sess, "finish_acceptance_batch", batchFinish); !got.IsError {
 		t.Fatal("public agent finished a desktop run")
@@ -102,7 +106,7 @@ func TestScopedAcceptanceMatrixMCP(t *testing.T) {
 	deny("finish_acceptance_batch", batchFinish)
 	stale = false
 	finished := items(t, ok(t, scoped, "finish_acceptance_batch", batchFinish).Data, "runs")
-	if len(finished) != 1 || finished[0]["state"] != "passed" {
+	if len(finished) != 1 || finished[0]["state"] != "passed" || len(items(t, finished[0], "additional_evidence")) != 1 {
 		t.Fatal(finished)
 	}
 	stale = true

@@ -253,6 +253,9 @@ func (u *unit) claimIndex(ctx context.Context, card *Card) (*boardIndex, error) 
 // 同一个有效租约只更新到期时间，不涨版本号，也不追加事件：续租没有断过，就不重复记录。
 // 新领取才追加 card.claimed；盖掉的是一条已经到期的旧租约时，先追加一条租约到期（expireClaim），再追加新的领取。
 func (u *unit) grantClaim(ctx context.Context, actor Actor, card *Card, now time.Time, lease time.Duration, engineer *Engineer, desktopDispatch bool) error {
+	if err := u.syncDescriptionAcceptance(ctx, actor, card); err != nil {
+		return err
+	}
 	var engineerID int64
 	if engineer != nil {
 		engineerID = engineer.ID

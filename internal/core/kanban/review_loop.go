@@ -236,7 +236,7 @@ func (u *unit) newRootCauseProof(ctx context.Context, actor Actor, card *Card, r
 				continue
 			}
 			fp, err := ev.Scope.fingerprint()
-			if err != nil || fp != r.AcceptanceFingerprint {
+			if err != nil || !r.matchesAcceptanceFingerprint(fp) {
 				continue
 			}
 			if !slices.ContainsFunc(criteria, func(c AcceptanceCriterion) bool {

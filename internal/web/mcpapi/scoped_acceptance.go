@@ -74,12 +74,12 @@ func (t *ResultTool) registerAcceptance(s *mcp.Server, gate scopedOperationGate)
 		}
 		return m, err
 	})
-	scopedAcceptanceTool(s, t, gate, "start_acceptance_batch", "Atomically register missing assertions and start actual test runs immediately before execution. Only group tests which actually start together.", true, func(in kanban.StartAcceptanceBatchInput) int64 { return in.CardID }, func(ctx context.Context, in kanban.StartAcceptanceBatchInput) (any, error) {
+	scopedAcceptanceTool(s, t, gate, "start_acceptance_batch", "Atomically register missing assertions and start actual test runs immediately before execution. One real suite may bind additional_acceptance assertions sharing its target; only group separate runs which actually start together.", true, func(in kanban.StartAcceptanceBatchInput) int64 { return in.CardID }, func(ctx context.Context, in kanban.StartAcceptanceBatchInput) (any, error) {
 		in.Desktop = true
 		rows, err := a.core.StartAcceptanceBatch(ctx, a.actor, in)
 		return map[string]any{"runs": rows}, err
 	})
-	scopedAcceptanceTool(s, t, gate, "finish_acceptance_batch", "Atomically finish recorded test UUIDs and attach actual observations and assertion evidence; report real exit status, never invent test completion.", true, func(in kanban.FinishAcceptanceBatchInput) int64 { return in.CardID }, func(ctx context.Context, in kanban.FinishAcceptanceBatchInput) (any, error) {
+	scopedAcceptanceTool(s, t, gate, "finish_acceptance_batch", "Atomically finish recorded test UUIDs and attach actual observations and assertion evidence; For a real suite submit additional_evidence for each prebound assertion; report actual conclusions and real exit status, never invent test completion.", true, func(in kanban.FinishAcceptanceBatchInput) int64 { return in.CardID }, func(ctx context.Context, in kanban.FinishAcceptanceBatchInput) (any, error) {
 		in.Desktop = true
 		rows, err := a.core.FinishAcceptanceBatch(ctx, a.actor, in)
 		return map[string]any{"runs": rows}, err

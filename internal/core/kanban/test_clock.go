@@ -3,7 +3,9 @@ package kanban
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/ixugo/goddd/pkg/orm"
@@ -31,15 +33,16 @@ type TimedTestStorer interface {
 
 // StartTestInput 只接收脱敏标签，禁止传入原始命令和文件路径。
 type StartTestInput struct {
-	Acceptance  *AcceptanceRunScope `json:"acceptance,omitempty" jsonschema:"本次运行需验证的验收项、断言与完整条件"`
-	Desktop     bool                `json:"-"`
-	CardID      int64               `json:"card_id"`
-	RequestID   string              `json:"request_id" jsonschema:"同一次运行请求重试时保持不变，主动重跑更换标识"`
-	Revision    string              `json:"revision" jsonschema:"实际测试的完整提交编号"`
-	Command     string              `json:"command" jsonschema:"脱敏命令标签，不传原始命令"`
-	Environment string              `json:"environment"`
-	Scope       string              `json:"scope"`
-	Rerun       bool                `json:"rerun,omitempty"`
+	Acceptance           *AcceptanceRunScope   `json:"acceptance,omitempty" jsonschema:"本次运行需验证的验收项、断言与完整条件"`
+	AdditionalAcceptance []AcceptanceCriterion `json:"-"` // 同一次真实 suite 的其他断言，继承主验收条件。
+	Desktop              bool                  `json:"-"`
+	CardID               int64                 `json:"card_id"`
+	RequestID            string                `json:"request_id" jsonschema:"同一次运行请求重试时保持不变，主动重跑更换标识"`
+	Revision             string                `json:"revision" jsonschema:"实际测试的完整提交编号"`
+	Command              string                `json:"command" jsonschema:"脱敏命令标签，不传原始命令"`
+	Environment          string                `json:"environment"`
+	Scope                string                `json:"scope"`
+	Rerun                bool                  `json:"rerun,omitempty"`
 }
 
 // FinishTestInput 要求退出码与中断二选一，缺失信息不能推断通过。
@@ -132,23 +135,61 @@ func validateStartTestInput(in StartTestInput) (string, error) {
 	if !fullCommit.MatchString(in.Revision) || !testToken.MatchString(in.Command) || !testToken.MatchString(in.Environment) || !testToken.MatchString(in.Scope) || !testToken.MatchString(in.RequestID) {
 		return "", invalidf("请提供完整提交和 1 到 48 位脱敏标识，仅限字母数字开头及点、下划线、短横线")
 	}
-	var fingerprint string
-	if in.Acceptance != nil {
-		var err error
-		fingerprint, err = in.Acceptance.fingerprint()
+	if in.Acceptance == nil {
+		if len(in.AdditionalAcceptance) != 0 {
+			return "", invalidf("同一次测试的附加断言需要主验收条件")
+		}
+		return "", nil
+	}
+	if in.Acceptance.Target.Revision != in.Revision || in.Acceptance.Target.Environment != in.Environment {
+		return "", invalidf("运行与验收条件的版本和环境必须一致")
+	}
+	scopes := acceptanceScopes(in)
+	if len(scopes) > maxAcceptanceCriteria {
+		return "", invalidf("同一次实际测试最多验证 %d 个断言", maxAcceptanceCriteria)
+	}
+	fingerprints := make([]string, 0, len(scopes))
+	seen := map[string]bool{}
+	for _, scope := range scopes {
+		if seen[scope.CriterionID] {
+			return "", invalidf("同一次测试中的验收编号不能重复")
+		}
+		seen[scope.CriterionID] = true
+		fp, err := scope.fingerprint()
 		if err != nil {
 			return "", err
 		}
-		if in.Acceptance.Target.Revision != in.Revision || in.Acceptance.Target.Environment != in.Environment {
-			return "", invalidf("运行与验收条件的版本和环境必须一致")
-		}
+		fingerprints = append(fingerprints, fp)
 	}
-	return fingerprint, nil
+	slices.Sort(fingerprints)
+	return strings.Join(fingerprints, ","), nil
 }
+
+// All assertions in a real suite share its exact revision, environment,
+// binary and parameters; the model cannot assign independent machine times.
+func acceptanceScopes(in StartTestInput) []AcceptanceRunScope {
+	if in.Acceptance == nil {
+		return nil
+	}
+	out := []AcceptanceRunScope{*in.Acceptance}
+	for _, criterion := range in.AdditionalAcceptance {
+		out = append(out, AcceptanceRunScope{CriterionID: criterion.ID, Assertion: criterion.Assertion, Target: in.Acceptance.Target})
+	}
+	return out
+}
+
 func startClock(ctx context.Context, actor Actor, in StartTestInput, fingerprint string) func(*unit, *Card, TimedTest) (TimedTest, error) {
 	return func(u *unit, card *Card, row TimedTest) (TimedTest, error) {
 		role := ""
 		if fingerprint != "" {
+			// Compatibility: the old single-run tool also prepares its explicit
+			// missing assertion before minting the real run, in this transaction.
+			for _, scope := range acceptanceScopes(in) {
+				criterion := AcceptanceCriterion{ID: scope.CriterionID, Assertion: scope.Assertion}
+				if err := u.putAcceptanceCriterion(ctx, actor, card, criterion); err != nil {
+					return TimedTest{}, err
+				}
+			}
 			var err error
 			role, err = acceptanceRole(ctx, u, card)
 			if err != nil {

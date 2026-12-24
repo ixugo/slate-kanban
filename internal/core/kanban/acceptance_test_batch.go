@@ -14,11 +14,12 @@ type StartAcceptanceBatchInput struct {
 	Runs    []AcceptanceBatchStart `json:"runs" jsonschema:"即将实际开始的1到32个测试；顺序运行的测试应逐次开始"`
 }
 type AcceptanceBatchStart struct {
-	RequestID  string             `json:"request_id" jsonschema:"同一运行请求重试保持不变，重新执行换新标识"`
-	Command    string             `json:"command" jsonschema:"脱敏命令标签"`
-	Scope      string             `json:"scope" jsonschema:"脱敏运行范围标签"`
-	Acceptance AcceptanceRunScope `json:"acceptance"`
-	Rerun      bool               `json:"rerun,omitempty"`
+	RequestID            string                `json:"request_id" jsonschema:"同一运行请求重试保持不变，重新执行换新标识"`
+	Command              string                `json:"command" jsonschema:"脱敏命令标签"`
+	Scope                string                `json:"scope" jsonschema:"脱敏运行范围标签"`
+	Acceptance           AcceptanceRunScope    `json:"acceptance"`
+	AdditionalAcceptance []AcceptanceCriterion `json:"additional_acceptance,omitempty" jsonschema:"同一真实suite验证的其他断言，继承主断言的完整版本、环境、制品及参数；不能用于假装多个命令同时运行"`
+	Rerun                bool                  `json:"rerun,omitempty"`
 }
 type AcceptanceBatchStarted struct {
 	RequestID string `json:"request_id"`
@@ -32,18 +33,31 @@ type FinishAcceptanceBatchInput struct {
 	SourceBody string                  `json:"source_body,omitempty" jsonschema:"本批实际观测，最多1000字，与逐项已有source_comment_id二选一"`
 }
 type AcceptanceBatchFinish struct {
-	RunID           string             `json:"run_id" jsonschema:"服务端实际开始返回的UUID"`
-	ExitCode        *int               `json:"exit_code,omitempty"`
-	Interrupted     bool               `json:"interrupted,omitempty"`
-	Scope           AcceptanceRunScope `json:"scope" jsonschema:"与实际开始完全一致的验收条件"`
-	Outcome         string             `json:"outcome" jsonschema:"实际断言结果 passed、failed 或 blocked；通过必须退出0"`
-	SourceCommentID int64              `json:"source_comment_id,omitempty"`
+	RunID              string                       `json:"run_id" jsonschema:"服务端实际开始返回的UUID"`
+	ExitCode           *int                         `json:"exit_code,omitempty"`
+	Interrupted        bool                         `json:"interrupted,omitempty"`
+	Scope              AcceptanceRunScope           `json:"scope" jsonschema:"与实际开始完全一致的验收条件"`
+	Outcome            string                       `json:"outcome" jsonschema:"实际断言结果 passed、failed 或 blocked；通过必须退出0"`
+	SourceCommentID    int64                        `json:"source_comment_id,omitempty"`
+	AdditionalEvidence []AcceptanceBatchObservation `json:"additional_evidence,omitempty" jsonschema:"同一实际suite其他预绑定断言的具体结论，继承主断言的完整验收条件与实际退出状态"`
 }
-type AcceptanceBatchFinished struct {
-	RunID             string `json:"run_id"`
-	State             string `json:"state"`
+type AcceptanceBatchObservation struct {
+	CriterionID     string `json:"criterion_id"`
+	Assertion       string `json:"assertion"`
+	Outcome         string `json:"outcome"`
+	SourceCommentID int64  `json:"source_comment_id,omitempty"`
+}
+type AcceptanceBatchObservationRecorded struct {
+	CriterionID       string `json:"criterion_id"`
 	EvidenceCommentID int64  `json:"evidence_comment_id"`
 	SourceCommentID   int64  `json:"source_comment_id"`
+}
+type AcceptanceBatchFinished struct {
+	RunID              string                               `json:"run_id"`
+	State              string                               `json:"state"`
+	EvidenceCommentID  int64                                `json:"evidence_comment_id"`
+	SourceCommentID    int64                                `json:"source_comment_id"`
+	AdditionalEvidence []AcceptanceBatchObservationRecorded `json:"additional_evidence,omitempty"`
 }
 
 // withAcceptanceBatch verifies the same holder/lease and server-owned run
@@ -95,11 +109,15 @@ func (c Core) StartAcceptanceBatch(ctx context.Context, actor Actor, in StartAcc
 	type preparedRun struct {
 		start       StartTestInput
 		fingerprint string
-		criterion   AcceptanceCriterion
 	}
 	prepared := make([]preparedRun, 0, len(in.Runs))
 	seen := make(map[string]bool, len(in.Runs))
+	criteriaCount := 0
 	for i, r := range in.Runs {
+		criteriaCount += 1 + len(r.AdditionalAcceptance)
+		if criteriaCount > maxAcceptanceCriteria {
+			return nil, invalidf("一批实际测试最多验证 %d 个断言", maxAcceptanceCriteria)
+		}
 		if seen[r.RequestID] {
 			return nil, invalidf("runs[%d].request_id 在本批重复", i)
 		}
@@ -108,19 +126,16 @@ func (c Core) StartAcceptanceBatch(ctx context.Context, actor Actor, in StartAcc
 		if err := validateAcceptanceCriterion(criterion); err != nil {
 			return nil, acceptanceItemError("runs", i, err)
 		}
-		start := StartTestInput{CardID: in.CardID, Desktop: in.Desktop, RequestID: r.RequestID, Revision: r.Acceptance.Target.Revision, Environment: r.Acceptance.Target.Environment, Command: r.Command, Scope: r.Scope, Rerun: r.Rerun, Acceptance: &r.Acceptance}
+		start := StartTestInput{CardID: in.CardID, Desktop: in.Desktop, RequestID: r.RequestID, Revision: r.Acceptance.Target.Revision, Environment: r.Acceptance.Target.Environment, Command: r.Command, Scope: r.Scope, Rerun: r.Rerun, Acceptance: &r.Acceptance, AdditionalAcceptance: r.AdditionalAcceptance}
 		fp, err := validateStartTestInput(start)
 		if err != nil {
 			return nil, acceptanceItemError("runs", i, err)
 		}
-		prepared = append(prepared, preparedRun{start, fp, criterion})
+		prepared = append(prepared, preparedRun{start, fp})
 	}
 	out := make([]AcceptanceBatchStarted, 0, len(prepared))
 	err := c.withAcceptanceBatch(ctx, actor, in.CardID, func(u *unit, card *Card) error {
 		for i, r := range prepared {
-			if err := u.putAcceptanceCriterion(ctx, actor, card, r.criterion); err != nil {
-				return acceptanceItemError("runs", i, err)
-			}
 			key := clockKey{card: card.ID, request: r.start.RequestID, desktop: in.Desktop}
 			run, err := u.withClock(ctx, actor, card, key, startClock(ctx, actor, r.start, r.fingerprint))
 			if err != nil {
@@ -146,6 +161,8 @@ func (c Core) FinishAcceptanceBatch(ctx context.Context, actor Actor, in FinishA
 	type preparedRun struct {
 		finish      FinishTestInput
 		state, exit string
+		inputIndex  int
+		inputCount  int
 	}
 	prepared := make([]preparedRun, 0, len(in.Runs))
 	inputs := make([]AcceptanceEvidenceInput, 0, len(in.Runs))
@@ -163,13 +180,30 @@ func (c Core) FinishAcceptanceBatch(ctx context.Context, actor Actor, in FinishA
 		if _, err = r.Scope.fingerprint(); err != nil {
 			return nil, acceptanceItemError("runs", i, err)
 		}
-		// Same outcome contract as the old evidence writer. An inconclusive
-		// assertion may be blocked after a real execution, but never passed.
-		if r.Outcome != "blocked" && (r.Outcome != "passed" && r.Outcome != "failed" || r.Outcome != state) {
-			return nil, invalidf("runs[%d].outcome 与实际退出状态不一致", i)
+		// Each assertion needs its own actual conclusion, not an automatic
+		// inference from a successful suite exit. Existing state/exit gates
+		// apply to every scope in the same real run.
+		observations := []AcceptanceBatchObservation{{CriterionID: r.Scope.CriterionID, Assertion: r.Scope.Assertion, Outcome: r.Outcome, SourceCommentID: r.SourceCommentID}}
+		observations = append(observations, r.AdditionalEvidence...)
+		if len(inputs)+len(observations) > maxAcceptanceCriteria {
+			return nil, invalidf("一批验收证据最多 %d 个断言", maxAcceptanceCriteria)
 		}
-		prepared = append(prepared, preparedRun{finish, state, exit})
-		inputs = append(inputs, AcceptanceEvidenceInput{CardID: in.CardID, Scope: r.Scope, Outcome: r.Outcome, RunID: r.RunID, SourceCommentID: r.SourceCommentID})
+		prepared = append(prepared, preparedRun{finish, state, exit, len(inputs), len(observations)})
+		seenCriteria := map[string]bool{}
+		for _, observation := range observations {
+			if observation.Outcome != "blocked" && (observation.Outcome != "passed" && observation.Outcome != "failed" || observation.Outcome != state) {
+				return nil, invalidf("runs[%d] 的断言结果与实际退出状态不一致", i)
+			}
+			if seenCriteria[observation.CriterionID] {
+				return nil, invalidf("runs[%d] 同一次测试中的验收编号不能重复", i)
+			}
+			seenCriteria[observation.CriterionID] = true
+			scope := AcceptanceRunScope{CriterionID: observation.CriterionID, Assertion: observation.Assertion, Target: r.Scope.Target}
+			if _, err := scope.fingerprint(); err != nil {
+				return nil, acceptanceItemError("runs", i, err)
+			}
+			inputs = append(inputs, AcceptanceEvidenceInput{CardID: in.CardID, Scope: scope, Outcome: observation.Outcome, RunID: r.RunID, SourceCommentID: observation.SourceCommentID})
+		}
 	}
 	source, err := validateAcceptanceEvidenceBatch(inputs, in.SourceBody)
 	if err != nil {
@@ -195,9 +229,13 @@ func (c Core) FinishAcceptanceBatch(ctx context.Context, actor Actor, in FinishA
 		if err != nil {
 			return err
 		}
-		for i, p := range evidence {
+		for i, r := range prepared {
+			p := evidence[r.inputIndex]
 			out[i].EvidenceCommentID = p.CommentID
 			out[i].SourceCommentID = p.SourceCommentID
+			for _, proof := range evidence[r.inputIndex+1 : r.inputIndex+r.inputCount] {
+				out[i].AdditionalEvidence = append(out[i].AdditionalEvidence, AcceptanceBatchObservationRecorded{CriterionID: proof.Scope.CriterionID, EvidenceCommentID: proof.CommentID, SourceCommentID: proof.SourceCommentID})
+			}
 		}
 		return nil
 	})
