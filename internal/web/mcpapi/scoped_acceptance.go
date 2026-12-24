@@ -40,6 +40,9 @@ type acceptanceScope struct {
 	reviewMatrix    bool
 	lastMatrix      [32]byte
 	lastMatrixSet   bool
+	lastFullMatrix  [32]byte
+	lastFullSet     bool
+	recoveryUsed    bool
 }
 
 // ScopeAcceptance is configured before serving the formal run, never during
@@ -123,10 +126,12 @@ func (a *acceptanceScope) lookup(run string) (kanban.AcceptanceRunScope, bool) {
 // Scoped inputs need not repeat the card identity or the previously bound test
 // scope at finish. Explicit legacy fields are still accepted for this task.
 type scopedMatrixIn struct {
-	CardID  int64                    `json:"card_id,omitempty"`
-	Target  *kanban.AcceptanceTarget `json:"target,omitempty"`
-	History bool                     `json:"history,omitempty"`
-	Full    bool                     `json:"full,omitempty" jsonschema:"Return the current role matrix even if unchanged; use after context compaction"`
+	CardID      int64                    `json:"card_id,omitempty"`
+	Target      *kanban.AcceptanceTarget `json:"target,omitempty"`
+	History     bool                     `json:"history,omitempty"`
+	Full        bool                     `json:"full,omitempty" jsonschema:"Return full current-role proof once per snapshot; do not repeat a known matrix"`
+	CriterionID string                   `json:"criterion_id,omitempty" jsonschema:"Return detailed current-role proof for one known acceptance criterion"`
+	Recover     string                   `json:"recover,omitempty" jsonschema:"Only after actual context loss, use the recovery token returned by an unchanged response; one full recovery per unchanged snapshot"`
 }
 type scopedStartBatchIn struct {
 	CardID int64                         `json:"card_id,omitempty"`
@@ -172,6 +177,16 @@ func scopedAcceptanceTool[I any](s *mcp.Server, t *ResultTool, gate scopedOperat
 			return nil, nil, err
 		}
 		out, err := call(kanban.WithAcceptanceFence(ctx, t.acceptance.fence), in)
+		if err == nil && name == "get_acceptance_matrix" && t.acceptance.compactMatrix {
+			// Text-only is the interoperable MCP tool response. The scoped
+			// model tool does not advertise an outputSchema that would require
+			// structuredContent. Public and legacy tools remain unchanged.
+			raw, err := json.Marshal(out)
+			if err != nil {
+				return nil, nil, err
+			}
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}, nil, nil
+		}
 		return nil, out, err
 	})
 }
@@ -193,29 +208,101 @@ func compactRoleMatrix(m kanban.AcceptanceMatrix, review bool) kanban.Acceptance
 	return m
 }
 
+// summarizeRoleMatrix omits duplicated identity/fence metadata from the
+// model-facing view. The exact current-role target is retained, including dirty
+// status, so the model can request an authoritative match, never infer reuse.
+func summarizeRoleMatrix(m kanban.AcceptanceMatrix, review bool) map[string]any {
+	status := func(s kanban.AcceptanceStatus, own bool) map[string]any {
+		out := map[string]any{"state": s.State}
+		if s.Reason != "" {
+			out["reason"] = s.Reason
+		}
+		if p := s.Evidence; p != nil {
+			evidence := map[string]any{"outcome": p.Outcome, "run_id": p.RunID, "source_comment_id": p.SourceCommentID}
+			if own {
+				evidence["scope"] = map[string]any{"target": p.Scope.Target}
+			}
+			out["evidence"] = evidence
+		}
+		return out
+	}
+	items := make([]map[string]any, 0, len(m.Items))
+	for _, item := range m.Items {
+		items = append(items, map[string]any{"id": item.ID, "assertion": item.Assertion,
+			"development": status(item.Development, !review), "review": status(item.Review, review)})
+	}
+	return map[string]any{"items": items, "unprepared_description_items": m.UnpreparedDescriptionItems}
+}
+
 func (a *acceptanceScope) projectMatrix(m kanban.AcceptanceMatrix, in scopedMatrixIn) (any, error) {
-	if in.History || !a.compactMatrix {
+	if !a.compactMatrix {
 		return m, nil
 	}
-	m = compactRoleMatrix(m, a.reviewMatrix)
-	// A repeated no-target query is frequently byte-for-byte identical.
-	// Refresh Core first (above), and only elide a validated identical response.
-	// Never elide a targeted proof lookup or an explicit full/history request.
+	if in.CriterionID != "" {
+		// Detail is explicitly scoped to one known criterion. No evidence is
+		// rewritten and no criterion can be selected outside the claimed card.
+		for _, item := range m.Items {
+			if item.ID != in.CriterionID {
+				continue
+			}
+			detail := kanban.AcceptanceMatrix{Items: []kanban.AcceptanceMatrixItem{item}, UnpreparedDescriptionItems: m.UnpreparedDescriptionItems}
+			if in.History {
+				for _, e := range m.History {
+					if e.Scope.CriterionID == item.ID {
+						detail.History = append(detail.History, e)
+					}
+				}
+				return detail, nil
+			}
+			return compactRoleMatrix(detail, a.reviewMatrix), nil
+		}
+		return nil, kanban.ErrInvalidInput.WithMsg("unknown acceptance criterion")
+	}
+	if in.History {
+		return m, nil
+	}
+	detail := compactRoleMatrix(m, a.reviewMatrix)
 	if in.Target != nil {
-		return m, nil
-	}
-	raw, err := json.Marshal(m)
+		return detail, nil
+	} // authoritative exact lookup, never elide
+	raw, err := json.Marshal(detail)
 	if err != nil {
 		return nil, err
 	}
 	digest := sha256.Sum256(raw)
+	token := fmt.Sprintf("%x", digest[:12])
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !in.Full && a.lastMatrixSet && a.lastMatrix == digest {
-		return map[string]any{"unchanged": true, "items_count": len(m.Items), "message": "Reuse the previous matrix in this conversation; request full=true if it is no longer in context."}, nil
+	if !a.lastMatrixSet || a.lastMatrix != digest {
+		a.lastMatrix, a.lastMatrixSet = digest, true
+		a.lastFullSet, a.recoveryUsed = false, false
+		if in.Full {
+			a.lastFullMatrix, a.lastFullSet = digest, true
+			return detail, nil
+		}
+		return summarizeRoleMatrix(m, a.reviewMatrix), nil
 	}
-	a.lastMatrix, a.lastMatrixSet = digest, true
-	return m, nil
+	if in.Recover != "" {
+		if in.Recover == token && !a.recoveryUsed {
+			a.recoveryUsed = true
+			a.lastFullMatrix, a.lastFullSet = digest, true
+			return detail, nil
+		}
+	}
+	if in.Full && (!a.lastFullSet || a.lastFullMatrix != digest) {
+		a.lastFullMatrix, a.lastFullSet = digest, true
+		return detail, nil
+	}
+	marker := map[string]any{"unchanged": true, "items_count": len(m.Items), "message": "Reuse the previous matrix; if context was lost use recover once, or query a specific criterion_id."}
+	if !a.recoveryUsed {
+		marker["recovery_token"] = token
+	}
+	ids := make([]string, 0, len(m.Items))
+	for _, item := range m.Items {
+		ids = append(ids, item.ID)
+	}
+	marker["criterion_ids"] = ids
+	return marker, nil
 }
 
 func (t *ResultTool) registerAcceptance(s *mcp.Server, gate scopedOperationGate) {
@@ -223,7 +310,7 @@ func (t *ResultTool) registerAcceptance(s *mcp.Server, gate scopedOperationGate)
 	if a == nil {
 		return
 	}
-	scopedAcceptanceTool(s, t, gate, "get_acceptance_matrix", "Read the role-local acceptance matrix. Omit card_id; supply actual binary/parameters/environment for proof reuse (Slate binds Git revision). Identical repeated untargeted reads may return unchanged; full=true restores the matrix, history=true includes full peer evidence.", false, func(in scopedMatrixIn) int64 { return in.CardID }, func(ctx context.Context, in scopedMatrixIn) (any, error) {
+	scopedAcceptanceTool(s, t, gate, "get_acceptance_matrix", "Read minimal current-role acceptance summary; omit card_id. For exact proof reuse provide target (Slate binds Git revision); criterion_id fetches one full current-role proof; history=true includes peer evidence. Repeated full reads return unchanged. Only after actual context loss use the returned recovery_token as recover once.", false, func(in scopedMatrixIn) int64 { return in.CardID }, func(ctx context.Context, in scopedMatrixIn) (any, error) {
 		if err := a.bindTarget(ctx, in.Target); err != nil {
 			return nil, err
 		}
