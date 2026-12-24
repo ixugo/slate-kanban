@@ -60,7 +60,7 @@ exit "$status"' slate-check go test ./...
 
 ### 新版守护、手动交接（优先于下文旧入口）
 
-服务提供 `submit_development_receipt` 和 `submit_review_receipt` 时使用这两个角色专用结构化工具；桌面正式派发仍用 `submit_result`，共用角色 Schema。领取后读 `get_card(delta=true)`，保存 version、claim_engineer_id、feedback_digest。回执带 card_id、version、engineer_id、feedback_digest、receipt；只有当前有效领取可以提交。上传本轮实际截图后，将 `upload_image` 返回 token 填 screenshots.filename，caption 写明截图内容，不传本地路径。研发 ready/reported 全部任务项已完成才交审，failed 审查原子写阻塞证据并退回；passed 有分支时另填完整 base/head，返回 approval 后仍走原合并和交付回执门禁；无代码通过使用既有无代码交付门禁。blocked/continue/waiting 只表示进度，调度者须继续推进或按真实外部阻塞处置领取，不能当交接成功。格式错误只在原子 agent 会话纠正回执，最多三次，不重做已完成工作、不伪造证据、不将实际失败改为通过；版本、权限、实际缺证据不属于格式纠正。最终失败如实在任务评论记录错误及恢复方式。仅当服务工具清单确实不具备新版工具才按下文旧版方式办理，校验失败禁止降级。守护的事件 dispatch_id JSON 仅确认事件轮次，不能代替卡片回执。
+服务提供 `submit_development_receipt` 和 `submit_review_receipt` 时使用这两个角色专用结构化工具；桌面正式派发仍用 `submit_result`，共用角色 Schema。领取后读 `get_card(delta=true)`，保存 version、claim_engineer_id、feedback_digest。回执带 card_id、version、engineer_id、feedback_digest、receipt；只有当前有效领取可以提交。上传本轮实际截图后，将 `upload_image` 返回 token 填 screenshots.filename，caption 写明截图内容，不传本地路径。研发 ready/reported 的 task_items 只列本阶段真实完成项（全部 done=true）；未完成研发用 continue/blocked，禁止虚勾。允许延后的独立验收证据只列 delivery_scope.unverified，卡片要求运行截图时必须按现有门禁使用 runtime_screenshot_deferral；最终审查不豁免。研发 ready/reported 全部任务项已完成才交审，failed 审查原子写阻塞证据并退回；passed 有分支时另填完整 base/head，返回 approval 后仍走原合并和交付回执门禁；无代码通过使用既有无代码交付门禁。blocked/continue/waiting 只表示进度，调度者须继续推进或按真实外部阻塞处置领取，不能当交接成功。格式错误只在原子 agent 会话纠正回执，最多三次，不重做已完成工作、不伪造证据、不将实际失败改为通过；版本、权限、实际缺证据不属于格式纠正。最终失败如实在任务评论记录错误及恢复方式。仅当服务工具清单确实不具备新版工具才按下文旧版方式办理，校验失败禁止降级。守护的事件 dispatch_id JSON 仅确认事件轮次，不能代替卡片回执。
 
 ## 一、先确认能用
 

@@ -54,6 +54,8 @@ func TestStructuredReceiptNativeCLI(t *testing.T) {
 		{"invalid_then_json", "claude", true, 2, true},
 		{"mixed_budget", "claude", true, 2, false},
 		{"claude_dev_tool", "claude", false, 1, true},
+		{"dev_unchecked_corrected", "claude", false, 1, true},
+		{"dev_unchecked_exhausted", "claude", false, 1, false},
 		{"exhaust", "claude", true, 1, false},
 		{"failed_cannot_pass", "claude", true, 2, false},
 		{"process_fault", "claude", true, 1, false},
@@ -132,7 +134,7 @@ def submit(receipt):return rpc("tools/call",{"name":"submit_result","arguments":
 tools=rpc("tools/list")["tools"]
 assert "submit_result" in [t["name"] for t in tools],tools
 schema=next(t["inputSchema"] for t in tools if t["name"]=="submit_result")
-assert "result" in schema["properties"] and len(schema["properties"]["result"]["anyOf"])==(2 if case in ("codex_fallback","codex_tool","claude_dev_tool") else 3)
+assert "result" in schema["properties"] and len(schema["properties"]["result"]["anyOf"])==(2 if case in ("codex_fallback","codex_tool","claude_dev_tool","dev_unchecked_corrected","dev_unchecked_exhausted") else 3)
 if n>1 and host=="claude": assert "--resume" in argv and "FORMAT CORRECTION" in prompt and "--permission-mode" in argv and argv[argv.index("--permission-mode")+1]=="dontAsk"
 r=dict(version=2,outcome="failed",summary="Observed result",solution="",evidence="Actual assertion failed",risks="",preview="",task_items=None,blockers=[dict(id="R1-01",text="Observed distinct actual defect")],replies=None,return_kind="defect",delivery_scope=None,regression=None,screenshots=None,tests=None,decision_replies=None,runtime_screenshot_deferral=None)
 if case in ("tool_repair","invalid_then_json","pi_tool","test_id_collision","stale_error_after_tool"):
@@ -188,14 +190,30 @@ elif case=="stale_error_after_tool":
   print(json.dumps(dict(type="assistant",message=dict(role="assistant",content=[dict(type="text",text="Later normal message")]))))
   sys.exit(0)
  else:assert not submit(project(r)).get("isError")
-elif case in ("codex_fallback","codex_tool","claude_dev_tool"):
+elif case in ("codex_fallback","codex_tool","claude_dev_tool","dev_unchecked_corrected","dev_unchecked_exhausted"):
  if host=="codex":
   assert "--output-schema" not in argv and "--output-last-message" not in argv
   if n>1: assert "resume" in argv and "MISSING RECEIPT RECOVERY" in prompt
  pathlib.Path("fixture.txt").write_text("implemented")
  scope=dict(kind="full",unverified=None,follow_up_of=None,regression_of=None,verifies=None)
  dev=dict(r,outcome="ready",blockers=None,return_kind=None,evidence="Verified fixture",task_items=[dict(text="Implemented",done=True)],delivery_scope=scope,replies=[dict(id="R1-01",text="Applied fix and verified fresh assertion 42")],decision_replies=[dict(id=int(os.environ["SLATE_TEST_DECISION"]),text="Actual original evidence retained")])
- if case=="claude_dev_tool":
+ if case in ("dev_unchecked_corrected","dev_unchecked_exhausted"):
+  dev["task_items"].append(dict(text="Independent runtime visual check",done=False))
+  dev["delivery_scope"]=dict(kind="limited",unverified=[dict(item="Independent runtime visual verification",owner="QA")],follow_up_of=None,regression_of=None,verifies=None)
+  repair=submit(project(dev))
+  assert repair["isError"] and "task_items[1].done" in json.dumps(repair,ensure_ascii=False),repair
+  assert pathlib.Path("fixture.txt").read_text()=="implemented"
+  if case=="dev_unchecked_corrected":
+   # This is not a false positive: move the genuinely independent review
+   # requirement to its explicit scope instead of marking it done.
+   dev["task_items"].pop()
+   assert not submit(project(dev)).get("isError")
+  else:
+   for i in range(3):
+    assert submit(project(dev))["isError"]
+   time.sleep(60)
+   sys.exit(3)
+ elif case=="claude_dev_tool":
   shutil.copy(p/"proof.png",pathlib.Path((p/"staging").read_text())/"proof.png")
   dev["screenshots"]=[dict(filename="proof.png",caption="Observed runtime proof")]
   dev["preview"]="## Actual preview heading\nObserved UI"
@@ -286,6 +304,18 @@ else:print(final)
 				}
 				if err == nil || got.ColumnID != want || body == "" || got.Done {
 					t.Fatalf("invalid result was accepted or silent: err=%v col=%d body=%q", err, got.ColumnID, body)
+				}
+				if tc.name == "dev_unchecked_exhausted" {
+					// Failed format corrections are not a new development run.
+					// The actual implementation remains in its isolated task checkout.
+					worktree := filepath.Join(filepath.Dir(board.ProjectPath), filepath.Base(board.ProjectPath)+"-"+strings.ToLower(got.Key))
+					data, e := os.ReadFile(filepath.Join(worktree, "fixture.txt"))
+					if e != nil || string(data) != "implemented" {
+						t.Fatalf("rejected handoff lost actual development: %q %v", data, e)
+					}
+					if !strings.Contains(body, "task_items[1].done") {
+						t.Fatalf("actionable correction missing: %s", body)
+					}
 				}
 				if tc.name == "exhaust" {
 					checkpoints, err := filepath.Glob(filepath.Join(run.sessions, "*", "*", "review", "claude", "unaccepted-receipt-*"))

@@ -555,6 +555,15 @@ func (r StructuredReceipt) Render(review bool) (ReceiptReply, error) {
 			if r.DeliveryScope == nil || len(r.TaskItems) == 0 {
 				return ReceiptReply{}, structuredFormat("ready/reported require delivery_scope and task_items")
 			}
+			// A completed development receipt must match the desktop and
+			// server's existing finished-checklist gate before acceptance. Do
+			// not accept a contradictory ready result and then lose the same
+			// native session when the later handoff refuses its incomplete work.
+			for i, item := range r.TaskItems {
+				if !item.Done {
+					return ReceiptReply{}, structuredFormat(fmt.Sprintf("task_items[%d].done is false; ready/reported require only actually completed development items. Do not mark unfinished work done. Use continue/blocked if development is incomplete; only legitimately deferred independent acceptance evidence goes in delivery_scope.unverified (include runtime_screenshot_deferral when required by the card). Correct the receipt without rerunning completed work.", i))
+				}
+			}
 			if err := kanban.ValidateDeliveryScopeCoverage(r.DeliveryScope); err != nil {
 				return ReceiptReply{}, formatReceiptError(err)
 			}
