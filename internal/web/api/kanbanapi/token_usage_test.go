@@ -42,20 +42,23 @@ func TestTokenUsageRESTSummary(t *testing.T) {
 		})
 	}
 	wg.Wait()
+	// A crashed invocation has useful tool observations and a provisional
+	// token snapshot for diagnostics, but no authoritative provider total.
+	save(kanban.TokenUsageRun{ID: uuid.NewString(), BoardID: b1.ID, CardID: c1.ID, Phase: "review", Host: "claude", StartedAt: next.UTC(), Revision: 1, TokenUsage: kanban.TokenUsage{Source: "claude.assistant_observed", InputTokens: new(int64(999999)), OutputTokens: new(int64(111)), CacheReadTokens: new(int64(10)), ToolCalls: new(int64(3))}})
 	save(kanban.TokenUsageRun{ID: uuid.NewString(), BoardID: b2.ID, CardID: c2.ID, Phase: "review", Host: "pi", StartedAt: next.UTC(), Revision: 1})
 	read := func(path string) kanban.TokenUsageSummary {
 		return decode[kanban.TokenUsageSummary](t, s.human(t, http.MethodGet, path, nil))
 	}
 	got := read("/usage?all=1&to=2026-01-11")
-	if got.Total.Runs != 4 || got.Total.KnownRuns != 3 || *got.Total.InputTokens != 140 || *got.Total.OutputTokens != 32 || *got.Total.CacheReadTokens != 50 || *got.Total.CacheWriteTokens != 10 || *got.Total.ReasoningTokens != 10 || *got.Total.CacheEligibleInputTokens != 140 || got.Total.CacheEligibleRuns != 3 || got.Total.Reported["reasoning_tokens"] != 1 || len(got.Days) != 2 || got.Days[0].Day != "2026-01-10" || got.Days[0].Usage.Runs != 1 || got.Days[1].Usage.Runs != 3 || len(got.Groups) != 4 {
+	if got.Total.Runs != 5 || got.Total.KnownRuns != 3 || *got.Total.InputTokens != 140 || *got.Total.OutputTokens != 32 || *got.Total.CacheReadTokens != 50 || *got.Total.CacheWriteTokens != 10 || *got.Total.ReasoningTokens != 10 || *got.Total.CacheEligibleInputTokens != 140 || got.Total.CacheEligibleRuns != 3 || got.Total.Reported["reasoning_tokens"] != 1 || len(got.Days) != 2 || got.Days[0].Day != "2026-01-10" || got.Days[0].Usage.Runs != 1 || got.Days[1].Usage.Runs != 4 || len(got.Groups) != 4 || got.Total.Reported["input_tokens"] != 3 || got.Total.Sources["claude.assistant_observed"] != 1 || *got.Total.ToolCalls != 3 {
 		t.Fatalf("bad summary: %+v / %+v / %+v", got.Total, got.Days, got.Groups)
 	}
 	card := read("/usage?card_id=" + id(c1.ID) + "&to=2026-01-11")
-	if card.Total.Runs != 3 || card.Total.KnownRuns != 3 || len(card.Groups) != 3 {
+	if card.Total.Runs != 4 || card.Total.KnownRuns != 3 || len(card.Groups) != 3 {
 		t.Fatalf("card scope: %+v", card)
 	}
 	day := read("/usage?board_id=" + id(b1.ID) + "&from=2026-01-11&to=2026-01-11")
-	if day.Total.Runs != 2 || *day.Total.InputTokens != 20 || len(day.Days) != 1 || day.Total.ReasoningTokens != nil {
+	if day.Total.Runs != 3 || *day.Total.InputTokens != 20 || len(day.Days) != 1 || day.Total.ReasoningTokens != nil || day.Total.KnownRuns != 2 || *day.Total.ToolCalls != 3 {
 		t.Fatalf("day: %+v", day)
 	}
 	unknown := read("/usage?board_id=" + id(b2.ID) + "&from=2026-01-11&to=2026-01-11")

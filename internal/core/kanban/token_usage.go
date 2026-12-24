@@ -108,8 +108,14 @@ func addKnown(dst **int64, src *int64) {
 
 func (t *UsageTotals) add(u TokenUsage) {
 	t.Runs++
-	if u.InputTokens != nil || u.UncachedInputTokens != nil || u.OutputTokens != nil || u.CacheReadTokens != nil || u.CacheWriteTokens != nil || u.ReasoningTokens != nil {
-		t.KnownRuns++
+	finalReport := providerFinalReport(u.Source)
+	if finalReport {
+		for _, n := range []*int64{u.InputTokens, u.UncachedInputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.ReasoningTokens} {
+			if n != nil && *n >= 0 {
+				t.KnownRuns++
+				break
+			}
+		}
 	}
 	if t.Reported == nil {
 		t.Reported = make(map[string]int64)
@@ -123,39 +129,43 @@ func (t *UsageTotals) add(u TokenUsage) {
 	}
 	t.Sources[source]++
 	for _, f := range []struct {
-		name string
-		dst  **int64
-		src  *int64
+		name  string
+		dst   **int64
+		src   *int64
+		token bool
 	}{
-		{"input_tokens", &t.InputTokens, u.InputTokens},
-		{"uncached_input_tokens", &t.UncachedInputTokens, u.UncachedInputTokens},
-		{"output_tokens", &t.OutputTokens, u.OutputTokens},
-		{"cache_read_tokens", &t.CacheReadTokens, u.CacheReadTokens},
-		{"cache_write_tokens", &t.CacheWriteTokens, u.CacheWriteTokens},
-		{"reasoning_tokens", &t.ReasoningTokens, u.ReasoningTokens},
-		{"tool_calls", &t.ToolCalls, u.ToolCalls},
-		{"mcp_calls", &t.MCPCalls, u.MCPCalls},
-		{"command_calls", &t.CommandCalls, u.CommandCalls},
-		{"other_tool_calls", &t.OtherToolCalls, u.OtherToolCalls},
-		{"tool_input_bytes", &t.ToolInputBytes, u.ToolInputBytes},
-		{"tool_output_bytes", &t.ToolOutputBytes, u.ToolOutputBytes},
+		{"input_tokens", &t.InputTokens, u.InputTokens, true},
+		{"uncached_input_tokens", &t.UncachedInputTokens, u.UncachedInputTokens, true},
+		{"output_tokens", &t.OutputTokens, u.OutputTokens, true},
+		{"cache_read_tokens", &t.CacheReadTokens, u.CacheReadTokens, true},
+		{"cache_write_tokens", &t.CacheWriteTokens, u.CacheWriteTokens, true},
+		{"reasoning_tokens", &t.ReasoningTokens, u.ReasoningTokens, true},
+		{"tool_calls", &t.ToolCalls, u.ToolCalls, false},
+		{"mcp_calls", &t.MCPCalls, u.MCPCalls, false},
+		{"command_calls", &t.CommandCalls, u.CommandCalls, false},
+		{"other_tool_calls", &t.OtherToolCalls, u.OtherToolCalls, false},
+		{"tool_input_bytes", &t.ToolInputBytes, u.ToolInputBytes, false},
+		{"tool_output_bytes", &t.ToolOutputBytes, u.ToolOutputBytes, false},
 	} {
+		if f.token && !finalReport {
+			continue
+		}
 		if f.src != nil && *f.src >= 0 {
 			addKnown(f.dst, f.src)
 			t.Reported[f.name]++
 		}
 	}
-	if completeCacheReport(u.Source) && u.InputTokens != nil && u.CacheReadTokens != nil && *u.CacheReadTokens >= 0 && *u.CacheReadTokens <= *u.InputTokens {
+	if finalReport && u.InputTokens != nil && u.CacheReadTokens != nil && *u.CacheReadTokens >= 0 && *u.CacheReadTokens <= *u.InputTokens {
 		t.CacheEligibleRuns++
 		addKnown(&t.CacheEligibleInputTokens, u.InputTokens)
 		addKnown(&t.CacheEligibleReadTokens, u.CacheReadTokens)
 	}
 }
 
-// Observed assistant/message snapshots may not cover a complete CLI run.
-// Their reported numeric totals remain visible, but must not dilute or inflate
-// the completed-run cache rate. Unknown sources are intentionally excluded.
-func completeCacheReport(source string) bool {
+// Only final provider event counters contribute to user-visible token totals.
+// Interim observations remain persisted for diagnostics and source coverage;
+// tool observations are independently aggregated and not attributed to tokens.
+func providerFinalReport(source string) bool {
 	switch source {
 	case "claude.result_top_level", "codex.turn_completed", "pi.agent_end":
 		return true

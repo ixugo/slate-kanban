@@ -11,10 +11,10 @@ import { UsageNumber } from './UsageViews'
 import { cacheRate, nonHitInput, partial, tokenTotal, totalPartial, type UsageSummary, type UsageTotals } from './usageApi'
 
 const totals: UsageTotals = {
-  runs: 3, known_runs: 2,
-  input_tokens: 1300, uncached_input_tokens: 800, output_tokens: 100, reasoning_tokens: 40, cache_read_tokens: 500, cache_write_tokens: null,
+  runs: 3, known_runs: 1,
+  input_tokens: 1000, uncached_input_tokens: 500, output_tokens: 100, reasoning_tokens: 40, cache_read_tokens: 500, cache_write_tokens: null,
   tool_calls: 0, mcp_calls: 0, command_calls: 0, other_tool_calls: 0, tool_input_bytes: 0, tool_output_bytes: 0,
-  reported: { input_tokens: 2, output_tokens: 2, cache_read_tokens: 1, reasoning_tokens: 1, tool_calls: 3 },
+  reported: { input_tokens: 1, output_tokens: 1, cache_read_tokens: 1, reasoning_tokens: 1, tool_calls: 3 },
   cache_eligible_runs: 1, cache_eligible_input_tokens: 1000, cache_eligible_read_tokens: 500,
   sources: { 'claude.result_top_level': 1, 'pi.message_end_observed': 1, unknown: 1 },
 }
@@ -45,7 +45,7 @@ describe('usage accounting', () => {
     expect(screen.getByText(en.usage.unknown)).toBeInTheDocument()
   })
   it('adds only input and output, and uses same-coverage inputs for cache rate', () => {
-    expect(tokenTotal(totals)).toBe(1400)
+    expect(tokenTotal(totals)).toBe(1100)
     expect(totalPartial(totals)).toBe(true)
     expect(cacheRate(totals)).toBe(.5)
     expect(nonHitInput(totals)).toBe(500)
@@ -56,7 +56,7 @@ describe('usage accounting', () => {
     expect(cacheRate({ ...totals, cache_eligible_read_tokens: 0 })).toBe(0)
     expect(tokenTotal({ ...totals, input_tokens: null, output_tokens: null })).toBeNull()
   })
-  it('shows observed tokens, missing values, dates and filter-specific results', async () => {
+  it('shows only final reported tokens, missing values, dates and filter-specific results', async () => {
     const api = installFakeApi({
       'GET /api/v1/boards': [makeBoard({ id: 8, name: 'Slate' })],
       'GET /api/v1/usage': summary,
@@ -64,12 +64,15 @@ describe('usage accounting', () => {
     renderApp(<UsagePage />)
     expect(await screen.findByRole('heading', { name: en.usage.title })).toBeInTheDocument()
     expect(await screen.findByText('50%')).toBeInTheDocument()
-    expect(screen.getAllByText('1.4K', { exact: false }).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('1.1K', { exact: false }).length).toBeGreaterThan(0)
     expect(screen.getAllByText(en.usage.unknown).length).toBeGreaterThan(0)
     expect(screen.getAllByText(en.usage.partial).length).toBeGreaterThan(0)
     expect(screen.getByText(en.usage.nonHitInput)).toBeInTheDocument()
     expect(screen.getByText('2026-12-23', {selector:'th'})).toBeInTheDocument()
     expect(screen.getByText('claude.result_top_level')).toBeInTheDocument()
+    expect(screen.getByText('pi.message_end_observed')).toBeInTheDocument()
+    expect(screen.getByText(en.usage.sourceHint)).toBeInTheDocument()
+    expect(screen.getAllByText('Final Token report coverage: 1 / 3 runs', { exact: false }).length).toBeGreaterThan(0)
     expect(screen.getByText('Asia/Shanghai', {exact:false})).toBeInTheDocument()
     expect(screen.getByText(en.usage.dailyHint,{exact:false})).toBeInTheDocument()
     await userEvent.selectOptions(screen.getByLabelText(en.nav.boards), '8')

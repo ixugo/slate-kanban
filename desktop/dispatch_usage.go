@@ -358,6 +358,12 @@ func (c *dispatchUsageCollector) piEvent(e usageJSONObject) {
 	case "agent_start":
 		c.toolsObserved = true
 		if c.piCurrent.count > 0 {
+			if !c.piFinal {
+				// A new loop began without an authoritative end for the
+				// preceding observed loop. Do not promote its provisional
+				// counts into the final provider totals.
+				c.piPartial = true
+			}
 			c.piPast.add(c.piCurrent.value)
 		}
 		c.piCurrent = usageBatch{}

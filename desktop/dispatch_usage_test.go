@@ -265,3 +265,15 @@ func TestCodexUsageCountsFileChangesAndGenericToolsOnce(t *testing.T) {
 		t.Fatal("file change/MCP incomplete parameters are unknown")
 	}
 }
+
+func TestDispatchUsagePiIncompletePreviousLoopNotPromoted(t *testing.T) {
+	c := newDispatchUsageCollector("pi", nil)
+	first := `{"role":"assistant","timestamp":1,"usage":{"input":100,"output":4,"cacheRead":0,"cacheWrite":0}}`
+	second := `{"role":"assistant","timestamp":2,"usage":{"input":3,"output":2,"cacheRead":7,"cacheWrite":0}}`
+	usageFeed(t, c, `{"type":"agent_start"}`, fmt.Sprintf(`{"type":"message_end","message":%s}`, first), `{"type":"agent_start"}`, fmt.Sprintf(`{"type":"agent_end","messages":[%s]}`, second))
+	v := c.Finish()
+	usageWant(t, v.InputTokens, 110)
+	if v.Source != "pi.partial_observed" {
+		t.Fatalf("provisional earlier loop was promoted to final: %+v", v)
+	}
+}
