@@ -1,6 +1,6 @@
 import { useTranslation } from '@/i18n/react'
 import type { TFunction } from '@/i18n/types'
-import { cacheRate, nonHitInput, partial, tokenTotal, totalPartial, type UsageField, type UsageSummary, type UsageTotals } from './usageApi'
+import { cacheRate, nonHitInput, partial, tokenFields, tokenTotal, totalPartial, type UsageField, type UsageSummary, type UsageTotals } from './usageApi'
 
 const labels = {
   input_tokens: 'usage.input', uncached_input_tokens: 'usage.uncachedInput', output_tokens: 'usage.output', cache_read_tokens: 'usage.cacheRead',
@@ -17,14 +17,18 @@ function phaseText(phase: string, t: TFunction) {
   return Object.hasOwn(phases, phase) ? t(phases[phase as keyof typeof phases]) : t('usage.auxiliary')
 }
 
-export function UsageNumber({ value, incomplete = false, percent = false }: { value: number | null | undefined; incomplete?: boolean; percent?: boolean }) {
+export function UsageNumber({ value, incomplete = false, percent = false, token = false }: { value: number | null | undefined; incomplete?: boolean; percent?: boolean; token?: boolean }) {
   const { t, i18n } = useTranslation()
   if (value == null) return <span className="text-muted-foreground" title={t('usage.unknown')}>{t('usage.unknown')}</span>
-  const text = new Intl.NumberFormat(i18n.language, percent ? { style: 'percent', maximumFractionDigits: 1 } : {}).format(value)
-  return <span className="tabular-nums whitespace-nowrap" title={incomplete ? t('usage.partialHint') : undefined}>{text}{incomplete && <span className="ms-1 text-[0.7rem] text-muted-foreground">{t('usage.partial')}</span>}</span>
+  const unit = token && value >= 1_000_000 ? 'M' : token && value >= 1_000 ? 'K' : ''
+  const divisor = unit === 'M' ? 1_000_000 : unit === 'K' ? 1_000 : 1
+  const text = new Intl.NumberFormat(i18n.language, percent ? { style: 'percent', maximumFractionDigits: 1 } : { maximumFractionDigits: 2 }).format(value / divisor) + unit
+  const exact = unit ? new Intl.NumberFormat(i18n.language).format(value) : undefined
+  const title = [exact, incomplete ? t('usage.partialHint') : undefined].filter(Boolean).join(' · ') || undefined
+  return <span className="tabular-nums whitespace-nowrap" title={title}>{text}{incomplete && <span className="ms-1 text-[0.7rem] text-muted-foreground">{t('usage.partial')}</span>}</span>
 }
 function FieldValue({ usage, field }: { usage: UsageTotals; field: UsageField }) {
-  return <UsageNumber value={usage[field]} incomplete={partial(usage, field)} />
+  return <UsageNumber value={usage[field]} token={tokenFields.some(tokenField => tokenField === field)} incomplete={partial(usage, field)} />
 }
 
 export function UsageMetrics({ usage, compact = false }: { usage: UsageTotals; compact?: boolean }) {
@@ -32,14 +36,14 @@ export function UsageMetrics({ usage, compact = false }: { usage: UsageTotals; c
   const rate = cacheRate(usage)
   return <div className="space-y-3">
     <dl className={`grid grid-cols-2 gap-2 ${compact ? '' : 'sm:grid-cols-4'}`}>
-      <div className="rounded-xl border bg-card px-3 py-3"><dt className="text-xs text-muted-foreground">{t('usage.total')}</dt><dd className="mt-1 text-xl font-semibold tracking-tight"><UsageNumber value={tokenTotal(usage)} incomplete={totalPartial(usage)} /></dd></div>
+      <div className="rounded-xl border bg-card px-3 py-3"><dt className="text-xs text-muted-foreground">{t('usage.total')}</dt><dd className="mt-1 text-xl font-semibold tracking-tight"><UsageNumber value={tokenTotal(usage)} token incomplete={totalPartial(usage)} /></dd></div>
       <div className="rounded-xl border bg-card px-3 py-3"><dt className="text-xs text-muted-foreground">{t('usage.input')}</dt><dd className="mt-1 text-xl font-semibold tracking-tight"><FieldValue usage={usage} field="input_tokens" /></dd></div>
       <div className="rounded-xl border bg-card px-3 py-3"><dt className="text-xs text-muted-foreground">{t('usage.output')}</dt><dd className="mt-1 text-xl font-semibold tracking-tight"><FieldValue usage={usage} field="output_tokens" /></dd></div>
       <div className="min-w-0 rounded-xl border bg-card px-3 py-3"><dt className="text-xs text-muted-foreground" title={t('usage.cacheRateHint')}>{t('usage.cacheRate')}</dt><dd className="mt-1 text-xl font-semibold tracking-tight"><UsageNumber value={rate} percent /></dd></div>
     </dl>
     <p className="text-xs text-muted-foreground">{t('usage.coverage', { known: usage.known_runs, runs: usage.runs })} · {t('usage.cacheRateHint')}</p>
     <dl className={`grid grid-cols-2 gap-x-4 gap-y-2 rounded-xl border px-3 py-3 text-ui ${compact ? '' : 'sm:grid-cols-3'}`}>
-      <div className="min-w-0"><dt className="text-xs text-muted-foreground">{t('usage.nonHitInput')}</dt><dd className="mt-0.5 font-medium"><UsageNumber value={nonHitInput(usage)} incomplete={(usage.cache_eligible_runs ?? 0) < usage.runs} /></dd></div>
+      <div className="min-w-0"><dt className="text-xs text-muted-foreground">{t('usage.nonHitInput')}</dt><dd className="mt-0.5 font-medium"><UsageNumber value={nonHitInput(usage)} token incomplete={(usage.cache_eligible_runs ?? 0) < usage.runs} /></dd></div>
       {(['uncached_input_tokens', 'cache_read_tokens', 'cache_write_tokens', 'reasoning_tokens', 'tool_calls', 'mcp_calls', 'command_calls', 'other_tool_calls', 'tool_input_bytes', 'tool_output_bytes'] as const).map(field => <div key={field} className="min-w-0"><dt className="text-xs text-muted-foreground">{t(labels[field])}</dt><dd className="mt-0.5 font-medium"><FieldValue usage={usage} field={field} /></dd></div>)}
     </dl>
     <p className="text-xs leading-relaxed text-muted-foreground">{t('usage.accountingHint')}</p>
@@ -73,7 +77,7 @@ export function UsageGroups({ groups, boards, showBoard = true }: { groups: Usag
           <div className="break-words text-xs font-normal text-muted-foreground">{group.model || t('chat.modelDefault')}{showBoard && ` · ${boards?.get(group.board_id) ?? `#${group.board_id}`}`}</div>
           <div className="text-xs font-normal text-muted-foreground">{t('usage.coverage', { known: group.usage.known_runs, runs: group.usage.runs })}</div>
         </th>
-        <td className="p-2 font-medium"><UsageNumber value={tokenTotal(group.usage)} incomplete={totalPartial(group.usage)} /></td>
+        <td className="p-2 font-medium"><UsageNumber value={tokenTotal(group.usage)} token incomplete={totalPartial(group.usage)} /></td>
         {tableFields.map(field => <td key={field} className="p-2"><FieldValue usage={group.usage} field={field} /></td>)}
       </tr>)}</tbody>
     </table>
@@ -93,7 +97,7 @@ export function UsageDays({ days }: { days: UsageSummary['days'] }) {
       </tr></thead>
       <tbody>{days.map(({ day, usage }) => <tr className="border-t border-border/70" key={day}>
         <th scope="row" className="p-2 font-medium tabular-nums">{day}</th>
-        <td className="min-w-32 p-2"><UsageNumber value={tokenTotal(usage)} incomplete={totalPartial(usage)} />
+        <td className="min-w-32 p-2"><UsageNumber value={tokenTotal(usage)} token incomplete={totalPartial(usage)} />
           {tokenTotal(usage) != null && <div aria-hidden className="mt-1 h-1 rounded-full bg-secondary"><div className="h-1 rounded-full bg-primary/65" style={{ width: `${(tokenTotal(usage) ?? 0) / max * 100}%` }} /></div>}
         </td>
         {(['input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'reasoning_tokens'] as const).map(field => <td key={field} className="p-2"><FieldValue usage={usage} field={field} /></td>)}

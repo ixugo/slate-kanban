@@ -7,6 +7,7 @@ import { makeBoard } from '@/test/factories'
 import { en } from '@/i18n/locales/en'
 import { CardUsage } from './CardUsage'
 import UsagePage from './UsagePage'
+import { UsageNumber } from './UsageViews'
 import { cacheRate, nonHitInput, partial, tokenTotal, totalPartial, type UsageSummary, type UsageTotals } from './usageApi'
 
 const totals: UsageTotals = {
@@ -24,6 +25,20 @@ const summary: UsageSummary = {
 }
 
 describe('usage accounting', () => {
+  it('uses K and M only for token counts and preserves the exact value', () => {
+    renderApp(<>
+      {[0, 999, 1000, 1234, 999999, 1000000, 1234567].map(value => <UsageNumber key={value} value={value} token />)}
+      <UsageNumber value={1234} />
+      <UsageNumber value={null} token />
+      <UsageNumber value={0.5} percent />
+    </>)
+    for (const label of ['0', '999', '1K', '1.23K', '1,000K', '1M', '1.23M', '1,234', '50%']) {
+      expect(screen.getByText(label, { exact: true })).toBeInTheDocument()
+    }
+    expect(screen.getByText('1.23K')).toHaveAttribute('title', '1,234')
+    expect(screen.getByText('1.23M')).toHaveAttribute('title', '1,234,567')
+    expect(screen.getByText(en.usage.unknown)).toBeInTheDocument()
+  })
   it('adds only input and output, and uses same-coverage inputs for cache rate', () => {
     expect(tokenTotal(totals)).toBe(1400)
     expect(totalPartial(totals)).toBe(true)
@@ -44,7 +59,7 @@ describe('usage accounting', () => {
     renderApp(<UsagePage />)
     expect(await screen.findByRole('heading', { name: en.usage.title })).toBeInTheDocument()
     expect(await screen.findByText('50%')).toBeInTheDocument()
-    expect(screen.getAllByText('1,400', { exact: false }).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('1.4K', { exact: false }).length).toBeGreaterThan(0)
     expect(screen.getAllByText(en.usage.unknown).length).toBeGreaterThan(0)
     expect(screen.getAllByText(en.usage.partial).length).toBeGreaterThan(0)
     expect(screen.getByText(en.usage.nonHitInput)).toBeInTheDocument()

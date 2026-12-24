@@ -13,7 +13,7 @@ export function CardUsage({ boardId, cardId }: { boardId: number; cardId: number
   const data = query.data
   return <details className="rounded-2xl border" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer rounded-2xl px-3 py-3 text-ui font-medium focus-visible:ring-2 focus-visible:ring-ring">
-      {t('usage.title')}{data && <> · <UsageNumber value={tokenTotal(data.total)} incomplete={totalPartial(data.total)} /></>}
+      {t('usage.title')}{data && <> · <UsageNumber value={tokenTotal(data.total)} token incomplete={totalPartial(data.total)} /></>}
     </summary>
     {open && <div className="space-y-4 px-3 pb-3">
       {query.isPending && <p role="status" className="text-ui text-muted-foreground">{t('common.loading')}</p>}
