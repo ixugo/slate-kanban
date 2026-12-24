@@ -24,7 +24,7 @@ func TestDesktopVersionedNodeDiscovery(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		exe, err := lookupDesktopHost(id)
+		exe, err := lookupDesktopHostIn(id, desktopToolDirsWithSystem(nil))
 		if err != nil || exe != filepath.Join(dir, id) {
 			t.Fatal(exe, err)
 		}

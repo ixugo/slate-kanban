@@ -116,6 +116,27 @@ func TestReviewDigestRolling(t *testing.T) {
 		if err != nil || len(report.Runs) != round {
 			t.Fatalf("lost test record: %d %v", len(report.Runs), err)
 		}
+		// Real fourth-and-later technical failures now freeze ordinary
+		// dispatch. Resolve the explicit guard lease before continuing
+		// the digest fixture; never bypass the production gate.
+		if round >= 4 {
+			if detail.ReviewLoop == nil || !detail.ReviewLoop.GuardPending {
+				t.Fatalf("technical failure %d should enter guard: %+v", round, detail.ReviewLoop)
+			}
+			if round == len(counts) {
+				continue
+			}
+			guard := kanban.Actor{Kind: kanban.ActorAgent, Name: "digest-fixture-guard"}
+			held, e := core.ClaimReviewGuard(ctx, guard, card.ID, kanban.ClaimReviewGuardInput{EngineerID: board.Engineers[2].ID})
+			if e != nil || held == nil {
+				t.Fatalf("cannot claim explicit guard: %+v %v", held, e)
+			}
+			in := kanban.ResolveReviewGuardInput{Version: held.ReviewLoop.GuardLeaseVersion, EngineerID: board.Engineers[2].ID, FeedbackDigest: kanban.DispatchFeedbackDigest(held.Comments, guard.Name), Decision: kanban.ReviewGuardDecision{
+				Action: "continue", Reason: fmt.Sprintf("Known fixture issue %d independently recoverable", round), RootCause: fmt.Sprintf("Reproduce exact issue %d on committed fixture", round), EvidenceIDs: []int64{last.ID}, Targets: []string{fmt.Sprintf("R%d-01", round)}, EstimatedTokens: 100, SuccessProbability: 80}}
+			if e = core.ResolveReviewGuard(ctx, guard, card.ID, in); e != nil {
+				t.Fatal(e)
+			}
+		}
 	}
 }
 

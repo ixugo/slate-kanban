@@ -41,6 +41,12 @@ type availableHost struct {
 
 // lookupDesktopHost 从 PATH 和 Finder 启动应用时常见的安装目录查找工具。
 func lookupDesktopHost(id string) (string, error) {
+	return lookupDesktopHostIn(id, desktopToolDirs())
+}
+
+// Explicit directory injection lets host discovery fixtures test isolated
+// versioned installs without accidentally finding the owner's real tools.
+func lookupDesktopHostIn(id string, dirs []string) (string, error) {
 	spec := dispatchHostSpec(id)
 	if spec == nil {
 		return "", errHostUnavailable
@@ -49,7 +55,7 @@ func lookupDesktopHost(id string) (string, error) {
 		if executable, err := exec.LookPath(name); err == nil {
 			return executable, nil
 		}
-		for _, dir := range desktopToolDirs() {
+		for _, dir := range dirs {
 			if executable, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
 				return executable, nil
 			}
@@ -59,7 +65,10 @@ func lookupDesktopHost(id string) (string, error) {
 }
 
 func desktopToolDirs() []string {
-	dirs := []string{"/opt/homebrew/bin", "/usr/local/bin"}
+	return desktopToolDirsWithSystem([]string{"/opt/homebrew/bin", "/usr/local/bin"})
+}
+func desktopToolDirsWithSystem(system []string) []string {
+	dirs := slices.Clone(system)
 	if home, err := os.UserHomeDir(); err == nil {
 		for _, sub := range []string{".local/bin", ".npm-global/bin", ".npm/bin", ".volta/bin", ".bun/bin", ".local/share/pnpm", "Library/pnpm", ".yarn/bin", ".asdf/shims", ".local/share/mise/shims", "AppData/Roaming/npm", "AppData/Local/pnpm"} {
 			dirs = append(dirs, filepath.Join(home, sub))

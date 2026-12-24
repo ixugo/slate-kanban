@@ -63,9 +63,20 @@ func TestChatTaskCreatesInSelectedBoardThroughMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	if detail.BoardID != board.ID || detail.ColumnID != flow.todo || detail.ColumnID == flow.dev ||
-		len(detail.Comments) != 0 || !strings.Contains(detail.Description, "实施方案：Keep the sidebar mounted") || !detail.HumanOnly || detail.Risk != "high" || !strings.Contains(detail.Description, "- [ ] Given a project") ||
+		!strings.Contains(detail.Description, "实施方案：Keep the sidebar mounted") || !detail.HumanOnly || detail.Risk != "high" || !strings.Contains(detail.Description, "- [ ] Given a project") ||
 		!strings.Contains(detail.Description, "Slate chat: codex/session") || len(snapshot.Cards) != 1 {
-		t.Fatalf("unexpected persisted card: %+v", detail)
+		t.Fatalf("unexpected persisted card: board=%d column=%d human=%t risk=%s cards=%d description=%q", detail.BoardID, detail.ColumnID, detail.HumanOnly, detail.Risk, len(snapshot.Cards), detail.Description)
+	}
+	// CreateCard now prepares the machine acceptance definition, which is
+	// a hidden event rather than a user-visible progress comment.
+	for _, comment := range detail.Comments {
+		if strings.TrimSpace(comment.Body) != "" || !strings.Contains(comment.Ext, `"description_criterion"`) {
+			t.Fatalf("unexpected visible or non-acceptance comment: %+v", comment)
+		}
+	}
+	matrix, e := core.GetAcceptanceMatrix(t.Context(), detail.ID, nil)
+	if e != nil || len(matrix.Items) != 1 || matrix.Items[0].Assertion != request.Acceptance[0] {
+		t.Fatalf("task acceptance was not prepared: %+v %v", matrix, e)
 	}
 }
 
