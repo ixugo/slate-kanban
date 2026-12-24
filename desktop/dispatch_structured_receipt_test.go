@@ -55,6 +55,7 @@ func TestStructuredReceiptNativeCLI(t *testing.T) {
 		{"mixed_budget", "claude", true, 2, false},
 		{"claude_dev_tool", "claude", false, 1, true},
 		{"dev_unchecked_corrected", "claude", false, 1, true},
+		{"dev_unchecked_continue", "claude", false, 2, true},
 		{"dev_unchecked_exhausted", "claude", false, 1, false},
 		{"exhaust", "claude", true, 1, false},
 		{"failed_cannot_pass", "claude", true, 2, false},
@@ -134,8 +135,11 @@ def submit(receipt):return rpc("tools/call",{"name":"submit_result","arguments":
 tools=rpc("tools/list")["tools"]
 assert "submit_result" in [t["name"] for t in tools],tools
 schema=next(t["inputSchema"] for t in tools if t["name"]=="submit_result")
-assert "result" in schema["properties"] and len(schema["properties"]["result"]["anyOf"])==(2 if case in ("codex_fallback","codex_tool","claude_dev_tool","dev_unchecked_corrected","dev_unchecked_exhausted") else 3)
-if n>1 and host=="claude": assert "--resume" in argv and "FORMAT CORRECTION" in prompt and "--permission-mode" in argv and argv[argv.index("--permission-mode")+1]=="dontAsk"
+assert "result" in schema["properties"] and len(schema["properties"]["result"]["anyOf"])==(2 if case in ("codex_fallback","codex_tool","claude_dev_tool","dev_unchecked_corrected","dev_unchecked_continue","dev_unchecked_exhausted") else 3)
+if n>1 and host=="claude":
+ if case=="dev_unchecked_continue":
+  assert "--resume" in argv and "CONTINUATION" in prompt and "--dangerously-skip-permissions" in argv,argv
+ else: assert "--resume" in argv and "FORMAT CORRECTION" in prompt and "--permission-mode" in argv and argv[argv.index("--permission-mode")+1]=="dontAsk"
 r=dict(version=2,outcome="failed",summary="Observed result",solution="",evidence="Actual assertion failed",risks="",preview="",task_items=None,blockers=[dict(id="R1-01",text="Observed distinct actual defect")],replies=None,return_kind="defect",delivery_scope=None,regression=None,screenshots=None,tests=None,decision_replies=None,runtime_screenshot_deferral=None)
 if case in ("tool_repair","invalid_then_json","pi_tool","test_id_collision","stale_error_after_tool"):
  shutil.copy(p/"proof.png",pathlib.Path((p/"staging").read_text())/"proof.png")
@@ -190,14 +194,28 @@ elif case=="stale_error_after_tool":
   print(json.dumps(dict(type="assistant",message=dict(role="assistant",content=[dict(type="text",text="Later normal message")]))))
   sys.exit(0)
  else:assert not submit(project(r)).get("isError")
-elif case in ("codex_fallback","codex_tool","claude_dev_tool","dev_unchecked_corrected","dev_unchecked_exhausted"):
+elif case in ("codex_fallback","codex_tool","claude_dev_tool","dev_unchecked_corrected","dev_unchecked_continue","dev_unchecked_exhausted"):
  if host=="codex":
   assert "--output-schema" not in argv and "--output-last-message" not in argv
   if n>1: assert "resume" in argv and "MISSING RECEIPT RECOVERY" in prompt
- pathlib.Path("fixture.txt").write_text("implemented")
+ if case=="dev_unchecked_continue" and n>1:
+  assert pathlib.Path("fixture.txt").read_text()=="implemented"
+  pathlib.Path("fixture.txt").write_text("implemented and finished next step")
+ else:
+  pathlib.Path("fixture.txt").write_text("implemented")
  scope=dict(kind="full",unverified=None,follow_up_of=None,regression_of=None,verifies=None)
  dev=dict(r,outcome="ready",blockers=None,return_kind=None,evidence="Verified fixture",task_items=[dict(text="Implemented",done=True)],delivery_scope=scope,replies=[dict(id="R1-01",text="Applied fix and verified fresh assertion 42")],decision_replies=[dict(id=int(os.environ["SLATE_TEST_DECISION"]),text="Actual original evidence retained")])
- if case in ("dev_unchecked_corrected","dev_unchecked_exhausted"):
+ if case=="dev_unchecked_continue":
+  if n==1:
+   dev["task_items"].append(dict(text="Actual missing implementation",done=False))
+   denied=submit(project(dev))
+   assert denied["isError"] and "task_items[1].done" in json.dumps(denied,ensure_ascii=False),denied
+   progress=dict(dev,outcome="continue",summary="Observed progress. Next: implement the missing isolated behavior.",task_items=None,delivery_scope=None,replies=None,decision_replies=None)
+   assert not submit(project(progress)).get("isError")
+  else:
+   dev["task_items"].append(dict(text="Actual missing implementation now completed",done=True))
+   assert not submit(project(dev)).get("isError")
+ elif case in ("dev_unchecked_corrected","dev_unchecked_exhausted"):
   dev["task_items"].append(dict(text="Independent runtime visual check",done=False))
   dev["delivery_scope"]=dict(kind="limited",unverified=[dict(item="Independent runtime visual verification",owner="QA")],follow_up_of=None,regression_of=None,verifies=None)
   repair=submit(project(dev))
