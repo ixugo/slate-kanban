@@ -167,8 +167,14 @@ func (f *developmentGitFence) readyCommit(ctx context.Context, dir, message stri
 		ancestor = f.target
 		rewritten = true
 	}
+	// Ordinary ready-without-work retains the existing undelivered semantics.
+	// A rewritten or otherwise changed Git result gets the distinct Git diagnosis.
+	unchanged := head == f.before && dispatchUnchanged(ctx, dir, f.branch, f.before) == nil
 	head, err = dispatchReadyCommit(ctx, dir, f.branch, f.before, ancestor, f.fork, message)
 	if err != nil {
+		if unchanged {
+			return "", err
+		}
 		return "", gitHandoffError("task result must be a clean commit on its owned branch with verified history")
 	}
 	if verifyTaskWorktree(ctx, f.project, dir, f.branch) != nil {
