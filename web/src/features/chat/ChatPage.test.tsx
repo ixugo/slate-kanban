@@ -16,7 +16,7 @@ const webSource={...source,id:'c'.repeat(32),host:'chatgpt',title:'Imported Chat
 const hosts=[{id:'codex',name:'Codex',available:true,efforts:['low','high']},{id:'pi',name:'Pi',available:true,efforts:['high']},{id:'chatgpt',name:'ChatGPT',available:false,efforts:[]}]
 afterEach(()=>vi.unstubAllGlobals())
 
-function setup(route='/chat?board=1', profile={host:'',model:'',effort:''}, installed=hosts) {
+function setup(route='/chat?board=1', profile={host:'',model:'',effort:''}, installed=hosts, quickBoard?:number) {
   vi.stubGlobal('slateDesktopChat','/chat-bridge')
   const board=makeBoard({id:1,name:'Slate',project_path:'/project'})
   const api=installFakeApi({
@@ -38,12 +38,12 @@ function setup(route='/chat?board=1', profile={host:'',model:'',effort:''}, inst
       ...((call.body as {task_board_id?:number}).task_board_id ? {tasks:[{id:4,key:'SLATE-4',board_id:1,title:'Build navigation'},{id:5,key:'SLATE-5',board_id:1,title:'Export report',moved_to:'To do'}]} : {}),
     }}),
   })
-  renderApp(<Routes>
+  const ui=renderApp(<Routes>
     <Route path="/start" element={<Navigate to="/chat?board=1" state={{starter:profile,newSession:true}}/>}/>
-    <Route path="/chat" element={<ChatPage/>}/>
+    <Route path="/chat" element={<ChatPage quickBoard={quickBoard}/>}/>
     <Route path="/b/1" element={<p>First project board</p>}/>
   </Routes>,{route})
-  return api
+  return {...api, unmount:ui.unmount}
 }
 
 async function selectOption(label: string, option: string) {
@@ -59,13 +59,57 @@ async function setChatModel() {
 }
 
 describe('Chat workspace',()=>{
+  it('restores independent project shortcut input and one global conversation input', async () => {
+    const global=setup()
+    const prompt=()=>screen.getByRole('textbox',{name:en.chat.prompt})
+    fireEvent.change(prompt(),{target:{value:'全局草稿\n下一行'}})
+    global.unmount()
+    const first=setup('/chat?board=1',undefined,hosts,1)
+    expect(prompt()).toHaveValue('')
+    fireEvent.change(prompt(),{target:{value:'项目一'}})
+    first.unmount()
+    const second=setup('/chat?board=2',undefined,hosts,2)
+    expect(prompt()).toHaveValue('')
+    fireEvent.change(prompt(),{target:{value:'项目二'}})
+    second.unmount()
+    const restored=setup('/chat?board=1',undefined,hosts,1)
+    expect(prompt()).toHaveValue('项目一')
+    fireEvent.change(prompt(),{target:{value:''}})
+    restored.unmount()
+    const cleared=setup('/chat?board=1',undefined,hosts,1)
+    expect(prompt()).toHaveValue('')
+    cleared.unmount()
+    const other=setup('/chat?board=2',undefined,hosts,2)
+    expect(prompt()).toHaveValue('项目二')
+    other.unmount()
+    setup('/chat?board=2')
+    expect(prompt()).toHaveValue('全局草稿\n下一行')
+  })
+
+  it('keeps the global input while switching conversation and clears it after successful send', async () => {
+    const api=setup('/chat?board=1',{host:'codex',model:'model-test',effort:''})
+    const prompt=screen.getByRole('textbox',{name:en.chat.prompt})
+    fireEvent.change(prompt,{target:{value:'同一个草稿'}})
+    await userEvent.click(await screen.findByRole('button',{name:/Discuss navigation/}))
+    expect(screen.getByRole('textbox',{name:en.chat.prompt})).toHaveValue('同一个草稿')
+    await userEvent.click(screen.getByRole('button',{name:en.chat.new}))
+    expect(screen.getByRole('textbox',{name:en.chat.prompt})).toHaveValue('同一个草稿')
+    await waitFor(()=>expect(screen.getByRole('button',{name:en.chat.send})).toBeEnabled())
+    await userEvent.click(screen.getByRole('button',{name:en.chat.send}))
+    await screen.findByText('The navigation plan is ready.')
+    api.unmount()
+    setup()
+    expect(screen.getByRole('textbox',{name:en.chat.prompt})).toHaveValue('')
+  })
+
   it('never sends without a project, even through a legacy task=0 URL', async () => {
     const api=setup('/chat?task=0', {host:'codex',model:'model-test',effort:''})
     const prompt = await screen.findByRole('textbox',{name:en.chat.prompt})
-    await userEvent.type(prompt,'Build a form{Enter}')
-    expect(screen.getByRole('button',{name:en.chat.send})).toBeDisabled()
+    await userEvent.type(prompt,'Build a form')
+    expect(screen.getByRole('button',{name:en.chat.send})).toBeEnabled()
+    await userEvent.keyboard('{Enter}')
     expect(api.count('POST /chat-bridge')).toBe(0)
-    await selectOption(en.chat.selectProject,'Slate')
+    await userEvent.click(await screen.findByRole('option',{name:'Slate'}))
     await userEvent.click(screen.getByRole('button',{name:en.chat.send}))
     await waitFor(()=>expect(api.calls.find(c=>c.method==='POST')?.body).toMatchObject({task_board_id:1}))
   })
@@ -222,8 +266,14 @@ describe('Chat workspace',()=>{
     expect(input).toHaveValue('/design-review ')
     expect(screen.getByText('/design-review', {selector:'span'})).toBeVisible()
     await userEvent.type(input,'Create a card for navigation')
-    expect(screen.getByRole('button',{name:en.chat.send})).toBeDisabled()
-    await setChatModel()
+    const send=screen.getByRole('button',{name:en.chat.send})
+    expect(send).toBeEnabled()
+    await userEvent.click(send)
+    expect(await screen.findByRole('combobox',{name:en.chat.tool})).toBeVisible()
+    expect(api.count('POST /chat-bridge')).toBe(0)
+    await selectOption(en.chat.tool, 'Codex')
+    await userEvent.click(screen.getByRole('button',{name:'model-test'}))
+    await userEvent.keyboard('{Escape}')
     await userEvent.click(screen.getByRole('button',{name:en.chat.send}))
     await waitFor(()=>expect(api.count('POST /chat-bridge')).toBe(1))
     expect(api.calls.find(c=>c.method==='POST'&&c.path==='/chat-bridge')?.body).toMatchObject({
@@ -253,7 +303,7 @@ describe('task draft data',()=>{
   })
 })
 
-it.each([['codex','Codex'],['claude','Claude Code']])('refreshes %s availability on hover and explains a disabled send button', async (host,name) => {
+it.each([['codex','Codex'],['claude','Claude Code']])('refreshes %s availability only on send and opens model guidance', async (host,name) => {
   const api = setup('/chat?board=1',{host,model:'model-test',effort:''},[{id:host,name,available:true,efforts:[]}])
   let available = true
   api.set('GET /chat-bridge', (call:FakeCall) => {
@@ -261,6 +311,7 @@ it.each([['codex','Codex'],['claude','Claude Code']])('refreshes %s availability
       case 'hosts': return {body:[{id:host,name,available,efforts:[]}]}
       case 'profile': return {body:{host,model:'model-test',effort:''}}
       case 'history': return {body:{items:[],more:false}}
+      case 'messages': return {body:{item:source,messages:[{role:'user',text:'Plan a task'},{role:'assistant',text:'The navigation plan is ready.'}],more:false}}
       default: return {body:[]}
     }
   })
@@ -269,12 +320,18 @@ it.each([['codex','Codex'],['claude','Claude Code']])('refreshes %s availability
   const send = screen.getByRole('button',{name:en.chat.send})
   await waitFor(()=>expect(send).toBeEnabled())
   available = false
-  await userEvent.hover(send.parentElement!)
-  expect(await screen.findByRole('tooltip')).toHaveTextContent(name+' is unavailable.')
-  expect(send).toBeDisabled()
-  await userEvent.unhover(send.parentElement!)
-  available = true
-  await userEvent.hover(send.parentElement!)
-  await waitFor(()=>expect(send).toBeEnabled())
+  const previousHostRequests=api.calls.filter(call=>call.query.get('action')==='hosts').length
+  await userEvent.hover(send)
+  expect(api.calls.filter(call=>call.query.get('action')==='hosts')).toHaveLength(previousHostRequests)
   expect(screen.queryByRole('tooltip')).toBeNull()
+  await userEvent.click(send)
+  expect(await screen.findByRole('alert')).toHaveTextContent(name+' is unavailable.')
+  expect(screen.getByRole('combobox',{name:en.chat.tool})).toBeVisible()
+  expect(api.count('POST /chat-bridge')).toBe(0)
+  expect(prompt).toHaveValue('Plan a task')
+  await userEvent.keyboard('{Escape}')
+  available = true
+  await userEvent.click(send)
+  await waitFor(()=>expect(api.count('POST /chat-bridge')).toBe(1))
+  await screen.findByText('The navigation plan is ready.')
 })

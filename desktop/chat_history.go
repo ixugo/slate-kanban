@@ -67,7 +67,6 @@ func chatRoots(home, _ string) []chatSourceRoot {
 	}
 	return []chatSourceRoot{
 		{"codex", filepath.Join(envDir("CODEX_HOME", ".codex"), "sessions")},
-		{"codex", filepath.Join(envDir("CODEX_HOME", ".codex"), "archived_sessions")},
 		{"claude", filepath.Join(envDir("CLAUDE_CONFIG_DIR", ".claude"), "projects")},
 		{"pi", filepath.Join(envDir("PI_CODING_AGENT_DIR", ".pi/agent"), "sessions")},
 		{"on-my-pi", filepath.Join(home, ".omp", "agent", "sessions")},
@@ -458,7 +457,8 @@ func cachedChatHistory(roots []chatSourceRoot, cache map[string]chatIndexEntry) 
 	var files []chatFile
 	titles := codexSessionTitles(roots)
 	for _, root := range roots {
-		if dispatchHostSpec(root.host) == nil || !filepath.IsAbs(root.path) {
+		if dispatchHostSpec(root.host) == nil || !filepath.IsAbs(root.path) ||
+			(root.host == "codex" && filepath.Base(root.path) == "archived_sessions") {
 			continue
 		}
 		_ = filepath.WalkDir(root.path, func(path string, d fs.DirEntry, err error) error {
@@ -525,7 +525,7 @@ func cachedChatHistory(roots []chatSourceRoot, cache map[string]chatIndexEntry) 
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Updated.After(items[j].Updated) })
 
-	return items
+	return hideArchivedCodexChats(roots, items)
 }
 
 // Dispatch conversations retain their task ownership. They are inspectable from

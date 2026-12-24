@@ -35,9 +35,10 @@ interface Props {
   boardId: number
   setBoardId: (id: number) => void
   busy: boolean
-  refreshHosts: () => void
+  refreshHosts: () => Promise<ChatHost[] | undefined>
   canSend: boolean
-  send: () => void
+  send: (hostAvailable?: boolean) => void
+  guideSession: () => void
   stop: () => void
   usage?: ChatUsage
 }
@@ -77,6 +78,11 @@ export function ChatComposer(p: Props) {
   const [active, setActive] = useState(0)
   const editingModel = useRef(false)
   const [modelOpen, setModelOpen] = useState(false)
+  const [projectOpen, setProjectOpen] = useState(false)
+  const validatingHost = useRef(false)
+  const current = useRef(p)
+  useLayoutEffect(() => { current.current = p }, [p])
+  const [checkingHost, setCheckingHost] = useState(false)
   function commitProfile(profile: DispatchProfile) {
     editingModel.current = false
     p.setProfile({ ...profile, model: profile.model.trim() })
@@ -96,6 +102,7 @@ export function ChatComposer(p: Props) {
   const activeIndex = Math.min(active, Math.max(0, matches.length - 1))
   const list = useRef<HTMLDivElement>(null)
   const mirror = useRef<HTMLDivElement>(null)
+  const mirrorText = useRef<HTMLDivElement>(null)
   const names = p.skills.map(skill => skill.name)
   const parts = skillParts(p.prompt, names)
   useLayoutEffect(() => {
@@ -108,13 +115,32 @@ export function ChatComposer(p: Props) {
     else if (rect.top < bounds.top) menu.scrollTop -= bounds.top - rect.top
   }, [showSkills, activeIndex, matches.length])
 
-  // Mirror the native control so IME composition, selection and undo stay native.
+  // Only the native textarea paints glyphs, preserving IME, selection and
+  // undo. The clipped layer behind it paints skill backgrounds, not text.
+  // Translate the content instead of scrolling a second element: its scroll
+  // height can differ from a native textarea and clamp to the wrong offset.
+  function scrollMirror() {
+    const area = input.current
+    const content = mirrorText.current
+    if (area && content) content.style.transform = 'translate(' + -area.scrollLeft + 'px, ' + -area.scrollTop + 'px)'
+  }
   function alignMirror() {
     const area = input.current
     const layer = mirror.current
-    if (!area || !layer) return
+    const content = mirrorText.current
+    if (!area || !layer || !content) return
+    const style = getComputedStyle(area)
     layer.style.width = area.clientWidth + 'px'
-    layer.scrollTop = area.scrollTop
+    layer.style.height = area.clientHeight + 'px'
+    Object.assign(content.style, {
+      boxSizing: 'border-box', width: layer.style.width, padding: style.padding,
+      fontFamily: style.fontFamily, fontSize: style.fontSize, fontWeight: style.fontWeight,
+      fontStyle: style.fontStyle, fontVariant: style.fontVariant,
+      lineHeight: style.lineHeight, letterSpacing: style.letterSpacing, wordSpacing: style.wordSpacing,
+      whiteSpace: 'pre-wrap', overflowWrap: style.overflowWrap, wordBreak: style.wordBreak,
+      tabSize: style.tabSize, textIndent: style.textIndent, textAlign: style.textAlign, direction: style.direction,
+    })
+    scrollMirror()
   }
   useLayoutEffect(() => {
     if (!mirror.current || !input.current) return
@@ -161,8 +187,45 @@ export function ChatComposer(p: Props) {
   const projectName = p.boards.find(board => board.id === p.boardId)?.name ?? t('chat.selectProject')
   const selectedTool = p.tools.find(tool => tool.id === p.profile.host)
   const toolAvailable = !!selectedTool?.available
-  const [sendHovered, setSendHovered] = useState(false)
   const unavailable = selectedTool && !toolAvailable ? t('chat.agentUnavailable', { name: selectedTool.name }) : ''
+  function hasInput() {
+    return !!p.prompt.trim() || (!p.busy && p.files.length > 0)
+  }
+  async function attemptSend() {
+    if (!hasInput() || validatingHost.current) return
+    if (p.busy) {
+      if (p.canSend) p.send()
+      return
+    }
+    if (!p.boards.some(board => board.id === p.boardId)) {
+      setProjectOpen(true)
+      return
+    }
+    if (!p.profile.host || !p.profile.model.trim()) {
+      setModelOpen(true)
+      if (p.profile.host) void p.refreshHosts()
+      return
+    }
+    if (!p.canSend) {
+      p.guideSession()
+      return
+    }
+    validatingHost.current = true
+    setCheckingHost(true)
+    try {
+      const fresh = await p.refreshHosts()
+      const latest = current.current
+      if (!input.current || latest.prompt !== p.prompt || latest.files !== p.files || latest.boardId !== p.boardId ||
+          latest.profile.host !== p.profile.host || latest.profile.model !== p.profile.model || latest.profile.effort !== p.profile.effort || latest.busy || !latest.canSend) return
+      if (fresh?.some(tool => tool.id === p.profile.host && tool.available)) latest.send(true)
+      else setModelOpen(true)
+    } catch {
+      if (input.current) setModelOpen(true)
+    } finally {
+      validatingHost.current = false
+      setCheckingHost(false)
+    }
+  }
   const usageLabel = p.usage
     ? (p.usage.limit ? t('chat.tokenBudget', { used: p.usage.used.toLocaleString(), limit: p.usage.limit.toLocaleString() }) : t('chat.tokensUsed', { used: p.usage.used.toLocaleString() }))
     : t('chat.tokensUnknown')
@@ -170,7 +233,7 @@ export function ChatComposer(p: Props) {
   return <form className="relative rounded-[26px] border border-border/60 bg-card px-3 py-2.5 shadow-card dark:bg-[#303030]"
     onDragOver={event => event.preventDefault()}
     onDrop={event => { event.preventDefault(); attach(event.dataTransfer.files) }}
-    onSubmit={event => { event.preventDefault(); p.send() }}>
+    onSubmit={event => { event.preventDefault(); void attemptSend() }}>
     {showSkills && <div className="absolute inset-x-0 bottom-[calc(100%+8px)] z-20 overflow-hidden rounded-2xl border bg-popover p-1.5 shadow-float">
       <div className="px-2.5 py-1.5 text-xs font-medium text-muted-foreground">{t('chat.localSkills')}</div>
       {catalog.isPending && <p className="px-2.5 py-2 text-xs text-muted-foreground">{t('common.loading')}</p>}
@@ -202,18 +265,20 @@ export function ChatComposer(p: Props) {
         </div>)}</div>
     </div>}
     <div className="relative">
-      {names.length > 0 && <div ref={mirror} aria-hidden className="pointer-events-none absolute inset-0 z-10 overflow-hidden px-2 pt-1.5 pb-2 text-base whitespace-pre-wrap text-transparent [overflow-wrap:break-word] md:text-ui">
-        {parts.map((part, i) => i % 2
-          ? <span key={i} className="rounded bg-blue-500/10 text-blue-600 dark:text-blue-300">{part}</span>
-          : part)}{'\u200b'}
+      {names.length > 0 && <div ref={mirror} aria-hidden className="pointer-events-none absolute left-0 top-0 overflow-hidden">
+        <div ref={mirrorText} className="absolute left-0 top-0 text-transparent">
+          {parts.map((part, i) => i % 2
+            ? <span key={i} className="rounded bg-blue-500/15">{part}</span>
+            : part)}{'\u200b'}
+        </div>
       </div>}
-    <Textarea autoFocus={p.autoFocus} ref={input} onScroll={alignMirror}
+    <Textarea autoFocus={p.autoFocus} ref={input} onScroll={scrollMirror}
       onPaste={event => {
         if (event.clipboardData.files.length) {
           event.preventDefault()
           attach(event.clipboardData.files)
         }
-      }} rows={2} className="max-h-48 min-h-14 resize-none border-0 bg-transparent px-2 pt-1.5 shadow-none focus-visible:ring-0"
+      }} rows={2} className="relative z-10 max-h-48 min-h-14 resize-none border-0 bg-transparent px-2 pt-1.5 shadow-none focus-visible:ring-0 text-body md:text-body leading-6 font-[450]"
       placeholder={t(p.busy ? 'chat.steer' : 'chat.prompt')} aria-label={t('chat.prompt')} value={p.prompt}
       aria-controls={showSkills ? listId : undefined} aria-activedescendant={showSkills && matches.length && p.skills.length < 4 ? listId+'-'+activeIndex : undefined}
       onSelect={event => setCaret(event.currentTarget.selectionStart)}
@@ -246,7 +311,7 @@ export function ChatComposer(p: Props) {
         }
         if (event.key === 'Enter' && !event.shiftKey) {
           event.preventDefault()
-          if (!showSkills) p.send()
+          if (!showSkills) void attemptSend()
         }
       }} />
     </div>
@@ -260,7 +325,7 @@ export function ChatComposer(p: Props) {
       <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/10 px-2.5 py-1.5 text-ui text-blue-700 dark:text-blue-300">
         <ListChecksIcon className="size-4" aria-hidden />{t('chat.taskMode')}
       </span>
-      <Select value={p.boardId ? String(p.boardId) : ''} disabled={p.busy} onValueChange={value => p.setBoardId(Number(value))}>
+      <Select open={projectOpen} onOpenChange={setProjectOpen} value={p.boardId ? String(p.boardId) : ''} disabled={p.busy || checkingHost} onValueChange={value => p.setBoardId(Number(value))}>
         <SelectTrigger size="sm" aria-label={t('chat.selectProject')}
           className="max-w-48 min-w-0 justify-start gap-1.5 rounded-full border-transparent bg-transparent px-2.5 py-0 font-medium hover:bg-secondary data-[state=open]:bg-secondary [&>svg:last-child]:size-3">
           <FolderIcon className="size-3.5 text-muted-foreground" aria-hidden />
@@ -302,7 +367,7 @@ export function ChatComposer(p: Props) {
           setModelOpen(open)
         }}>
           <Popover.Trigger asChild>
-            <Button type="button" size="sm" variant="ghost" className="max-w-60 gap-1 rounded-full px-1.5 text-ui font-medium" disabled={p.busy} aria-label={t('chat.model')}>
+            <Button type="button" size="sm" variant="ghost" className="max-w-60 gap-1 rounded-full px-1.5 text-ui font-medium" disabled={p.busy || checkingHost} aria-label={t('chat.model')}>
               <span className="truncate">{modelLabel(p.profile.model) || t('chat.chooseModel')}</span>
               {p.profile.model && p.profile.effort && <span className="text-muted-foreground">{effortLabel(p.profile.effort)}</span>}
             </Button>
@@ -310,6 +375,7 @@ export function ChatComposer(p: Props) {
           <Popover.Portal>
             <Popover.Content side="top" align="end" sideOffset={10} collisionPadding={12}
               className="z-50 w-64 space-y-2.5 rounded-2xl border bg-popover p-3 shadow-float">
+              {unavailable && <p role="alert" className="text-xs text-destructive">{unavailable}</p>}
               <div className="grid gap-1 text-xs font-medium">{t('chat.tool')}
                 <Select value={p.profile.host} onValueChange={host => commitProfile({ host, model: '', effort: '' })}>
                   <SelectTrigger aria-label={t('chat.tool')} className="w-full rounded-xl">
@@ -348,24 +414,11 @@ export function ChatComposer(p: Props) {
           </Popover.Portal>
         </Popover.Root>
         {p.busy && <Button size="icon" variant="secondary" type="button" className="size-9 rounded-full" aria-label={t('chat.stop')} onClick={p.stop}><SquareIcon /></Button>}
-        <TooltipProvider>
-          <Tooltip open={!p.busy && sendHovered && !!unavailable}>
-            <TooltipTrigger asChild>
-              <span className="inline-flex rounded-full" tabIndex={!p.busy && unavailable ? 0 : undefined}
-                onPointerEnter={() => { setSendHovered(true); if (!p.busy && p.profile.host) p.refreshHosts() }}
-                onPointerLeave={() => setSendHovered(false)}
-                onFocus={() => setSendHovered(true)} onBlur={() => setSendHovered(false)}
-                onKeyDown={e => { if (e.key === 'Escape') setSendHovered(false) }}>
-                <Button size={p.busy ? 'sm' : 'icon'} type="submit"
-                  className={cn('h-9 rounded-full bg-[#1677ff] text-white hover:bg-[#0067f5] disabled:bg-[#549bff] disabled:opacity-100', !p.busy && 'w-9')}
-                  aria-label={t(p.busy ? 'chat.steer' : 'chat.send')} disabled={!p.canSend || (!p.prompt.trim() && (p.busy || !p.files.length))}>
-                  {p.busy ? t('chat.steer') : <ArrowUpIcon />}
-                </Button>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent sideOffset={6}>{unavailable}</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
+        <Button size={p.busy ? 'sm' : 'icon'} type="submit"
+          className={cn('h-9 rounded-full bg-[#1677ff] text-white hover:bg-[#0067f5] disabled:bg-[#549bff] disabled:opacity-100', !p.busy && 'w-9')}
+          aria-label={t(p.busy ? 'chat.steer' : 'chat.send')} disabled={checkingHost || !hasInput() || (p.busy && !p.canSend)}>
+          {p.busy ? t('chat.steer') : <ArrowUpIcon />}
+        </Button>
       </div>
     </div>
   </form>

@@ -58,7 +58,7 @@ func TestChatAttachmentCommands(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if slices.Contains(args, files[1].path) || slices.Contains(args, "--image") != (host == "codex") || slices.Contains(args, files[0].path) != (host == "codex") || slices.Contains(args, dir) != (host == "claude") {
+			if slices.Contains(args, files[1].path) || slices.Contains(args, "--image") || slices.Contains(args, files[0].path) || slices.Contains(args, dir) != (host == "claude") {
 				t.Fatalf("unexpected %s command %v", host, args)
 			}
 		}

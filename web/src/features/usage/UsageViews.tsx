@@ -22,8 +22,8 @@ export function UsageNumber({ value, incomplete = false, percent = false, token 
   if (value == null) return <span className="text-muted-foreground" title={t('usage.unknown')}>{t('usage.unknown')}</span>
   const unit = token ? 'K' : ''
   const divisor = token ? 1_000 : 1
-  const formatter = new Intl.NumberFormat(i18n.language, percent ? { style: 'percent', maximumFractionDigits: 1 } : { maximumFractionDigits: 2 })
-  const text = token && value > 0 && value < 10 ? '<' + formatter.format(0.01) + unit : formatter.format(value / divisor) + unit
+  const formatter = new Intl.NumberFormat(i18n.language, percent ? { style: 'percent', maximumFractionDigits: 1 } : { maximumFractionDigits: token ? 0 : 2 })
+  const text = token && value > 0 && value < 1_000 ? '<' + formatter.format(1) + unit : formatter.format(value / divisor) + unit
   const exact = token ? new Intl.NumberFormat(i18n.language).format(value) : undefined
   const title = [exact, incomplete ? t('usage.partialHint') : undefined].filter(Boolean).join(' · ') || undefined
   return <span className="tabular-nums whitespace-nowrap" title={title}>{text}{incomplete && <span className="ms-1 text-[0.7rem] text-muted-foreground">{t('usage.partial')}</span>}</span>

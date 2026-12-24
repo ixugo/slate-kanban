@@ -132,28 +132,12 @@ func chatCommandWithTask(profile dispatchProfile, source *chatHistoryItem, dir, 
 	var args []string
 	switch profile.Host {
 	case "codex":
-		mcpConfig := `mcp_servers={}`
-		if taskURL != "" {
-			mcpConfig = fmt.Sprintf(`mcp_servers={slate={url=%q,enabled_tools=["submit_task_batch"],tools={submit_task_batch={approval_mode="approve"}}}}`, taskURL)
-		}
-		args = []string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`, "-c", mcpConfig, "exec"}
-		if source != nil {
-			args = append(args, "resume")
-		}
-		args = append(args, profile.modelArgs()...)
-		args = append(args, "--json", "--skip-git-repo-check")
-		for _, file := range files {
-			if file.picture {
-				args = append(args, "--image", file.path)
-			}
-		}
 		if source != nil {
 			if _, err := uuid.Parse(source.NativeID); err != nil {
 				return nil, err
 			}
-			args = append(args, source.NativeID)
 		}
-		args = append(args, "-")
+		args = codexChatArgs(dir, taskURL)
 	case "claude":
 		mode, config := "plan", `{"mcpServers":{}}`
 		if taskURL != "" {
@@ -225,7 +209,7 @@ func chatReply(host string, raw []byte) (id, reply string) {
 			id = stringValue(row, "thread_id")
 		case "item.completed":
 			item := mapValue(row, "item")
-			if stringValue(item, "type") == "agent_message" {
+			if stringValue(item, "type") == "agent_message" && stringValue(item, "phase") != "commentary" {
 				reply = stringValue(item, "text")
 			}
 		case "message_end":
@@ -368,6 +352,7 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 			}
 		}
 	}
+	piRPC := input.Profile.Host == "pi" && chatPiRPCSupported(ctx, exe)
 	automatic := input.Profile.Host == "codex" && input.Profile.Effort == ""
 	if automatic && source != nil {
 		input.Profile.Effort = b.recoveredEfforts[chatEffortKey{source.NativeID, input.Profile.Model}]
@@ -425,27 +410,65 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 			interrupt()
 			return chatTurnResult{}, err
 		}
+		var nativeGuidance piChatGuidance
+		if piRPC {
+			args, err = piChatRPCArgs(args)
+			if err != nil {
+				stopTool()
+				interrupt()
+				return chatTurnResult{}, err
+			}
+		}
 		b.mu.Lock()
 		guidance.cancel = interrupt
-		if len(guidance.pending) > 0 {
+		if piRPC && taskStage == nil {
+			guidance.cancel = nil
+			nativeGuidance = piChatGuidance{
+				take: func() []string {
+					b.mu.Lock()
+					defer b.mu.Unlock()
+					pending := guidance.pending
+					guidance.pending = nil
+					return pending
+				},
+				restore: func(pending []string) {
+					b.mu.Lock()
+					defer b.mu.Unlock()
+					guidance.pending = append(pending, guidance.pending...)
+				},
+			}
+		} else if len(guidance.pending) > 0 {
 			interrupt()
 		}
 		b.mu.Unlock()
-		cmd := exec.CommandContext(attempt, exe, args...)
-		configureDispatchProcess(cmd)
-		cmd.Dir = dir
-		cmd.Env = append(cmd.Environ(), "PATH="+desktopHostPath(exe))
-		cmd.Stdin = strings.NewReader(input.Prompt)
-		cmd.WaitDelay = 5 * time.Second
 		out = newDispatchOutput()
 		stderr := newDispatchOutput()
-		cmd.Stdout = out
 		live := chatStream{emit: input.emit, activity: input.activity}
+		var stdout io.Writer = out
 		if input.emit != nil {
-			cmd.Stdout = io.MultiWriter(out, &live)
+			stdout = io.MultiWriter(out, &live)
 		}
-		cmd.Stderr = stderr
-		err = cmd.Run()
+		if input.Profile.Host == "codex" {
+			err = runCodexChat(attempt, exe, dir, args, source, input, attemptFiles, stdout, stderr)
+		} else {
+			cmd := exec.CommandContext(attempt, exe, args...)
+			configureDispatchProcess(cmd)
+			cmd.Dir = dir
+			cmd.Env = append(cmd.Environ(), "PATH="+desktopHostPath(exe))
+			cmd.Stdin = strings.NewReader(input.Prompt)
+			cmd.WaitDelay = 5 * time.Second
+			cmd.Stdout = stdout
+			cmd.Stderr = stderr
+			if piRPC {
+				expectedNative := ""
+				if source != nil {
+					expectedNative = source.NativeID
+				}
+				err = runPiChatRPC(attempt, cmd, input.Prompt, expectedNative, nativeGuidance)
+			} else {
+				err = cmd.Run()
+			}
+		}
 		stopTool()
 		interrupt()
 		b.mu.Lock()
@@ -552,6 +575,12 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 			break
 		}
 		if ctx.Err() == nil && automatic && input.Profile.Effort == "" && fallback != "" {
+			if input.Profile.Host == "codex" {
+				source = chatCorrectionSession("codex", codexThreadID(out.first.String()), dir, piDir, source)
+				if source == nil {
+					return chatTurnResult{}, chatRunError(ctx, input, err, detail)
+				}
+			}
 			input.Profile.Effort = fallback
 			b.mu.Lock()
 			b.steering = guidance
@@ -597,10 +626,13 @@ func chatNativeTurnID(host, id string, source *chatHistoryItem, piDir string, ou
 	if id == "" && host == "codex" {
 		id = codexThreadID(out.first.String())
 	}
+	if id == "" && host == "pi" {
+		id = piChatNativeID(out.first.Bytes())
+	}
 	if source != nil && id == "" {
 		id = source.NativeID
 	}
-	if piDir != "" {
+	if piDir != "" && id == "" {
 		items := discoverChatHistory([]chatSourceRoot{{host, piDir}})
 		if len(items) > 0 {
 			id = items[0].NativeID
