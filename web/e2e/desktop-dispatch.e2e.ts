@@ -274,11 +274,10 @@ test('native chat persists a conversation and resumes the same thread after relo
   const prompt=page.getByRole('textbox',{name:en.chat.prompt})
   const send=page.getByRole('button',{name:en.chat.send})
   async function selectChatModel() {
-    await expect(send).toBeDisabled()
-    await page.getByRole('button',{name:en.chat.model,exact:true}).click()
+    await expect(send).toBeEnabled()
+    await send.click()
     await page.getByRole('combobox',{name:en.chat.tool,exact:true}).click()
     await page.getByRole('option',{name:'Codex',exact:true}).click()
-    await expect(send).toBeDisabled()
     await page.getByRole('button',{name:'fixture-model',exact:true}).click()
     await page.keyboard.press('Escape')
     await expect(send).toBeEnabled()
@@ -577,8 +576,8 @@ test('quick chat expands inline below the toolbar and keeps the current route', 
   await expect(prompt).toBeFocused()
   await prompt.fill('Fixture quick background')
   const send=chat.getByRole('button',{name:en.chat.send})
-  if (await send.isDisabled()) {
-    await chat.getByRole('button',{name:en.chat.model,exact:true}).click()
+  if ((await chat.getByRole('button',{name:en.chat.model,exact:true}).textContent())?.trim() === en.chat.chooseModel) {
+    await send.click()
     await page.getByRole('combobox',{name:en.chat.tool,exact:true}).click()
     await page.getByRole('option',{name:'Codex',exact:true}).click()
     await page.getByRole('button',{name:'fixture-model',exact:true}).click()

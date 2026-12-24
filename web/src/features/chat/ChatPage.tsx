@@ -149,7 +149,7 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
   const prior=messages.data?.pages.slice().reverse().flatMap(p=>p.messages)??[]
   const entries=history.data?.pages.flatMap(p=>p.items).filter(row=>nativeHosts.has(row.host))??[]
   const resume=item?.resumable && item.host===profile.host && !transfer
-  const canSend=!!tool?.available && !!profile.model.trim() && !busy && !!board && (!sessionId||resume||transfer)
+  const canSend=!!profile.model.trim() && !busy && !!board && (!sessionId||resume||transfer)
   const taskParam: Record<string,string> = {task:'1'}
   const currentTurn=lastTurn?.id===sessionId ? lastTurn : undefined
   const usage=messages.data?.pages[0]?.usage
@@ -178,7 +178,7 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
     if (!profile.model.trim()) setSelection(undefined)
   }
 
-  async function send(text:string) {
+  async function send(text:string, hostAvailable = !!tool?.available) {
     if (busy) {
       const active = turn.current
       const signal = controller.current?.signal
@@ -209,7 +209,7 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
       }
       return
     }
-    if((!text.trim()&&!files.length)||!canSend||controller.current) return
+    if((!text.trim()&&!files.length)||!canSend||!hostAvailable||controller.current) return
     const active: ActiveTurn = {id:crypto.randomUUID(), sending:false, guidance:[]}
     turn.current=active
     const draft = text
@@ -272,6 +272,10 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
       }
     }
     finally {setBusy(false);controller.current=null}
+  }
+  function openHandoff() {
+    setTransfer(true)
+    setHandoff(prior.filter(m=>m.role==='user'||m.role==='assistant').map(m=>m.role+': '+m.text).join('\n\n').slice(-12000))
   }
   async function approve() {
     if(creating||!board||!columnId) return
@@ -364,7 +368,7 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
           </Button>
         </div>}
         {item&&!transfer&&(!item.resumable||(profile.host&&!resume))&&<div className="flex flex-wrap items-center gap-2 rounded-lg border p-2 text-xs text-muted-foreground"><span>{t('chat.readOnlyHistory')}</span>
-          <Button size="sm" variant="outline" disabled={busy} onClick={()=>{setTransfer(true);setHandoff(prior.filter(m=>m.role==='user'||m.role==='assistant').map(m=>`${m.role}: ${m.text}`).join('\n\n').slice(-12000))}}>{t('chat.handoff')}</Button></div>}
+          <Button size="sm" variant="outline" disabled={busy} onClick={openHandoff}>{t('chat.handoff')}</Button></div>}
         {transfer&&<label className="grid gap-1 text-xs">{t('chat.handoffHint')}<Textarea rows={3} value={handoff} onChange={e=>setHandoff(e.target.value)} maxLength={12000}/></label>}
         {showGuide && <div className="flex items-center gap-3 rounded-xl bg-muted p-3 text-sm">
           <span className="flex-1">{t('setup.compose')}</span>
@@ -373,8 +377,8 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
         <ChatComposer autoFocus={!!quickBoard} bridge={bridge} prompt={prompt} setPrompt={setPrompt} tools={nativeTools??[]} models={models.data??[]}
           files={files} setFiles={setFiles} profile={profile} setProfile={setProfile} efforts={efforts} skills={skills} setSkills={setSkills}
           boards={quickBoard ? boards.filter(b=>b.id===quickBoard) : boards} boardId={boardId} setBoardId={setBoardId}
-          refreshHosts={() => void hosts.refetch({cancelRefetch:false})} busy={busy} canSend={!steering && (busy || canSend)} usage={shownUsage} send={()=>void send(prompt)} stop={()=>controller.current?.abort()}/>
-        {!board&&<p className="text-center text-xs text-muted-foreground">{t('chat.taskProjectRequired')}</p>}
+          refreshHosts={async () => { const refreshed=await hosts.refetch({cancelRefetch:false}); return refreshed.isError ? undefined : refreshed.data?.filter(h=>nativeHosts.has(h.id)) }}
+          busy={busy} canSend={!steering && (busy || canSend)} usage={shownUsage} send={available=>void send(prompt,available)} guideSession={openHandoff} stop={()=>controller.current?.abort()}/>
       </div>
       </div>
     </div>
