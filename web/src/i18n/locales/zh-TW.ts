@@ -1374,7 +1374,7 @@ export const zhTW: Messages = {
     ErrEngineerNotFound: '找不到這位工程師。',
     ErrEngineerBusy: '這位工程師正在做別的任務。',
     ErrNoIdleEngineer: '工程師都在忙，請排隊等待。',
-    ErrEngineerBound: '這個任務綁定了另一位工程師。',
+    ErrEngineerBound: '這個任務綁定了其他職位。',
     ErrRuleNotFound: '這條自動化規則已經不存在。',
     ErrRuleLimit: '這個專案的自動化規則數已達上限。',
     ErrWebhookNotFound: '這條活動通知 webhook 已經不存在。',

@@ -656,7 +656,7 @@ func (d *dispatchRun) pickDispatchJob(boards []dispatchBoard, req dispatchWorkRe
 			continue
 		}
 		for _, card := range snapshot.Cards {
-			if !dispatchCardAvailable(card, board.flow, req, reserved, blocked) {
+			if !dispatchCardAvailable(card, board.flow, req, snapshot.Engineers, reserved, blocked) {
 				continue
 			}
 			if best == nil || compareDispatchCards(card, board.flow, best, job.flow) < 0 {
@@ -674,7 +674,7 @@ func (d *dispatchRun) pickDispatchJob(boards []dispatchBoard, req dispatchWorkRe
 
 // dispatchCardAvailable 保留原来的阶段、依赖、人工专线、工程师绑定和失败版本过滤规则；
 // 宿主进程故障造成的屏蔽到点后也放行一次。
-func dispatchCardAvailable(card *kanban.CardView, flow dispatchFlow, req dispatchWorkRequest, reserved map[int64]bool, blocked map[int64]*dispatchBlock) bool {
+func dispatchCardAvailable(card *kanban.CardView, flow dispatchFlow, req dispatchWorkRequest, team []*kanban.Engineer, reserved map[int64]bool, blocked map[int64]*dispatchBlock) bool {
 	if req.review {
 		if card.ColumnID != flow.review {
 			return false
@@ -685,7 +685,7 @@ func dispatchCardAvailable(card *kanban.CardView, flow dispatchFlow, req dispatc
 	block := blocked[card.ID]
 	return kanban.FreshDispatchEligible(card, time.Now()) && !reserved[card.ID] &&
 		(block == nil || (block.version != 0 && card.Version > block.version) || block.retryDue()) &&
-		kanban.DispatchEngineerMatches(card.Card, &req.engineer, req.review)
+		kanban.DispatchEngineerMatches(card.Card, &req.engineer, team, req.review)
 }
 
 // compareDispatchCards maps the desktop workflow into the shared automatic dispatch order.

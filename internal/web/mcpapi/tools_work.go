@@ -30,7 +30,7 @@ type nextCardIn struct {
 	ColumnIDs    []int64 `json:"column_ids,omitempty" jsonschema:"仅 fresh_only=true 时允许多个同板同角色工作列，共用自动调度的优先级；与 column_id 二选一"`
 	BoardID      int64   `json:"board_id" jsonschema:"看板编号，来自 list_boards"`
 	LeaseMinutes int     `json:"lease_minutes,omitempty" jsonschema:"领取的租约分钟数，默认 30，最多 1440"`
-	EngineerID   int64   `json:"engineer_id,omitempty" jsonschema:"由哪位工程师承担（按列提示词选择研发或测试），来自 get_board 的 engineers；不填则由服务端挑一位空闲的；看板没有工程师时忽略"`
+	EngineerID   int64   `json:"engineer_id,omitempty" jsonschema:"由哪位工程师承担（按列提示词选择研发或测试），来自 get_board 的 engineers；研发绑定允许同 role_id 的空闲成员；不填则优先绑定成员，忙则选择同岗位空闲成员；看板没有工程师时忽略"`
 }
 
 // claimCardIn 是 claim_card 的入参。
@@ -40,7 +40,7 @@ type claimCardIn struct {
 	contextCursor
 	CardID       int64 `json:"card_id" jsonschema:"任务编号，是数字 id，不是 SLATE-12 这样的 key"`
 	LeaseMinutes int   `json:"lease_minutes,omitempty" jsonschema:"领取的租约分钟数，默认 30，最多 1440"`
-	EngineerID   int64 `json:"engineer_id,omitempty" jsonschema:"由哪位工程师承担，来自 get_board 的 engineers，按列提示词选择研发类或测试类型；不填则任务绑定的优先，否则服务端挑一位空闲的；看板没有工程师时忽略"`
+	EngineerID   int64 `json:"engineer_id,omitempty" jsonschema:"由哪位工程师承担，来自 get_board 的 engineers，按列提示词选择研发类或测试类型；研发绑定允许同 role_id 的空闲成员；不填则优先绑定成员，忙则选择同岗位空闲成员，无绑定随机挑空闲成员；看板没有工程师时忽略"`
 }
 
 // finishCardIn 是 finish_card 的入参。
@@ -96,7 +96,7 @@ type createCardAdminIn struct {
 	EvidenceType string `json:"evidence_type,omitempty" jsonschema:"验收证据类型：auto、ui、interaction、backend、cli、config、docs、mixed；明确界面改动仍需独立运行截图"`
 	Priority     int    `json:"priority,omitempty" jsonschema:"优先级：0 未设置，1 低，2 中，3 高"`
 	HumanOnly    bool   `json:"human_only,omitempty" jsonschema:"为 true 表示只能由人处理，agent 不会领取"`
-	EngineerID   int64  `json:"engineer_id,omitempty" jsonschema:"绑定一位研发类工程师（全栈、前端、后端、UI，来自 get_board 的 engineers），领取时由他承担；不填表示领取时随机分配"`
+	EngineerID   int64  `json:"engineer_id,omitempty" jsonschema:"绑定一位研发类工程师（全栈、前端、后端、UI，来自 get_board 的 engineers），领取时由他或同 role_id 的空闲成员承担；不填表示领取时随机分配"`
 	DueAt        string `json:"due_at,omitempty" jsonschema:"到期时间，RFC3339 格式，例如 2026-12-01T18:00:00+08:00"`
 	StartedAt    string `json:"started_at,omitempty" jsonschema:"开始时间，RFC3339 格式；通常由自动化规则写入"`
 	FinishedAt   string `json:"finished_at,omitempty" jsonschema:"完成时间，RFC3339 格式；通常由自动化规则写入"`

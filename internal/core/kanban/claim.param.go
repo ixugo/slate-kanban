@@ -5,7 +5,7 @@ type ClaimCardInput struct {
 	// FreshOnly 供新派发排除有效租约，防止同名会话重复开工。
 	FreshOnly    bool `json:"-" form:"-"`
 	LeaseMinutes int  `json:"lease_minutes"`
-	// EngineerID 是由哪位工程师承担这次领取，0 表示由服务端挑：任务绑定了就用绑定的，否则随机挑一位空闲的。
+	// EngineerID 是由哪位工程师承担这次领取，0 表示由服务端挑：优先绑定成员，忙则选同岗位空闲成员；无绑定时随机挑空闲成员。
 	EngineerID int64 `json:"engineer_id"`
 	// DesktopDispatch 由桌面调度设置，只领取空闲任务，并在事件中保存工程师名称。
 	DesktopDispatch bool `json:"-" form:"-"`

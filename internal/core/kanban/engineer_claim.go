@@ -64,7 +64,7 @@ func (p *engineerPool) free(id, cardID int64) bool {
 }
 
 // engineerFor 决定这次领取由哪位工程师承担，返回他的主键；0 表示不涉及工程师。
-// 优先级：调用方指定的 requested → 任务上已绑定的研发工程师（研发时）→ 随机一位空闲的同类型工程师。
+// 优先级：调用方指定的 requested → 任务上已绑定的研发工程师（研发时）→ 同岗位空闲成员（绑定者忙时）→ 无绑定才随机一位空闲的同类型工程师。
 // 自动派发在标准阶段明确要求角色；普通领取或自定义阶段由 agent 按列提示词选择。工程师必须在名册且空闲，研发还要符合绑定；
 // 同类型的工程师全在忙时返回 ErrNoIdleEngineer，调用方应当排队等一等。
 // 看板里没有这种类型的工程师（例如简单模板没有测试）时不要求工程师。
@@ -86,7 +86,17 @@ func (p *engineerPool) engineerFor(card *Card, requested int64, role string) (in
 	case requested != 0:
 		return p.checkChoice(card, kind, requested, bound)
 	case bound != 0:
-		return p.checkChoice(card, kind, bound, 0)
+		// Prefer the original assigned slot, but another idle slot of that
+		// same reusable role can take unclaimed work while it is busy.
+		if p.free(bound, card.ID) {
+			return p.checkChoice(card, kind, bound, bound)
+		}
+		for _, e := range p.all {
+			if stageOf(e.Kind) == kind && p.free(e.ID, card.ID) && dispatchBindingMatches(bound, e, p.all) {
+				return e.ID, nil
+			}
+		}
+		return p.checkChoice(card, kind, bound, bound)
 	}
 	id, err := p.randomFree(card, kind)
 	if err == nil && id == 0 && role != "" {
@@ -104,9 +114,9 @@ func (p *engineerPool) checkChoice(card *Card, kind string, id, bound int64) (in
 	if stageOf(e.Kind) != kind {
 		return 0, invalidf("%s 的类型不符：这个任务现在要 %s 工程师", e.Name, kindLabel(kind))
 	}
-	if !dispatchBindingMatches(bound, id, kind == EngineerReview) {
+	if kind != EngineerReview && !dispatchBindingMatches(bound, e, p.all) {
 		if engineer := p.find(bound); engineer != nil {
-			return 0, ErrEngineerBound.WithMsg(fmt.Sprintf("任务绑定了 %s，只能由他承担", engineer.Name))
+			return 0, ErrEngineerBound.WithMsg(fmt.Sprintf("任务绑定了 %s，只能由其所属岗位的成员承担", engineer.Name))
 		}
 		return 0, ErrEngineerBound
 	}

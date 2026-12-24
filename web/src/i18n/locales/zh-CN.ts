@@ -1373,7 +1373,7 @@ export const zhCN: Messages = {
     ErrEngineerNotFound: '找不到这位工程师。',
     ErrEngineerBusy: '这位工程师正在做别的任务。',
     ErrNoIdleEngineer: '工程师都在忙，请排队等待。',
-    ErrEngineerBound: '这个任务绑定了另一位工程师。',
+    ErrEngineerBound: '这个任务绑定了其他岗位。',
     ErrRuleNotFound: '这条自动化规则已经不存在。',
     ErrRuleLimit: '这个项目的自动化规则数已经到上限。',
     ErrWebhookNotFound: '这条活动通知 webhook 已经不存在。',

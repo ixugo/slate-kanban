@@ -1379,7 +1379,7 @@ export const ja: Messages = {
     ErrEngineerNotFound: 'このエンジニアが見つかりません。',
     ErrEngineerBusy: 'このエンジニアは別のタスクを担当中です。',
     ErrNoIdleEngineer: '手の空いているエンジニアがいません。順番をお待ちください。',
-    ErrEngineerBound: 'このタスクは別のエンジニアに割り当てられています。',
+    ErrEngineerBound: 'このタスクは別のロールに割り当てられています。',
     ErrRuleNotFound: 'この自動化ルールはもう存在しません。',
     ErrRuleLimit: 'このプロジェクトの自動化ルール数が上限に達しています。',
     ErrWebhookNotFound: 'この活動通知 webhook は存在しません。',

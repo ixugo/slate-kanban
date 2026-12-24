@@ -96,8 +96,8 @@ var (
 	// ErrNoIdleEngineer 同类型的工程师都在忙，没有空闲名额，要排队等。
 	ErrNoIdleEngineer = reason.NewError("ErrNoIdleEngineer", "没有空闲的工程师，请排队等待").WithHTTPStatus(409)
 
-	// ErrEngineerBound 任务绑定了某位工程师，不能由另一位承担。
-	ErrEngineerBound = reason.NewError("ErrEngineerBound", "任务绑定了另一位工程师").WithHTTPStatus(409)
+	// ErrEngineerBound 任务绑定了某一岗位，研发不能由其他岗位成员承担。
+	ErrEngineerBound = reason.NewError("ErrEngineerBound", "任务绑定了其他岗位").WithHTTPStatus(409)
 
 	// ErrRuleNotFound 自动化规则不存在，可能已经被删除。
 	ErrRuleNotFound = reason.NewError("ErrRuleNotFound", "规则不存在").WithHTTPStatus(404)

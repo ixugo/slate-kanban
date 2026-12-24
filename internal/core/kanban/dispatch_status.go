@@ -231,7 +231,7 @@ func (r *DispatchReport) workerReason(v *CardView, team []*Engineer, busy map[in
 	local := r.Desktop == "online" && r.MCP != "online"
 	matched := false
 	for _, e := range team {
-		if review != (e.Kind == EngineerReview) || !review && v.EngineerID != 0 && v.EngineerID != e.ID {
+		if !DispatchEngineerMatches(v.Card, e, team, review) {
 			continue
 		}
 		if local && !p.Ready[e.ID] {

@@ -2,6 +2,7 @@ package kanban
 
 import (
 	"cmp"
+	"slices"
 	"time"
 )
 
@@ -35,15 +36,23 @@ func FreshDispatchEligible(card *CardView, now time.Time) bool {
 		!card.Done && !card.Waiting && checkFreshLease(card.ClaimActive, card.AutoClaimAfter, now) == nil
 }
 
-// DispatchEngineerMatches checks the common role and binding rule. The caller
-// still must verify board membership and availability in its own transaction.
-func DispatchEngineerMatches(card *Card, engineer *Engineer, review bool) bool {
+// DispatchEngineerMatches checks stage and binding against the current team's
+// reusable roles. The caller still verifies membership and active leases.
+func DispatchEngineerMatches(card *Card, engineer *Engineer, team []*Engineer, review bool) bool {
 	return engineer != nil && (stageOf(engineer.Kind) == EngineerReview) == review &&
-		dispatchBindingMatches(card.EngineerID, engineer.ID, review)
+		(review || dispatchBindingMatches(card.EngineerID, engineer, team))
 }
 
-func dispatchBindingMatches(bound, engineerID int64, review bool) bool {
-	return review || bound == 0 || bound == engineerID
+func dispatchBindingMatches(boundID int64, engineer *Engineer, team []*Engineer) bool {
+	if boundID == 0 || boundID == engineer.ID {
+		return true
+	}
+	if engineer.RoleID == 0 {
+		return false // Legacy slots without role metadata only match their own ID.
+	}
+	return slices.ContainsFunc(team, func(bound *Engineer) bool {
+		return bound.ID == boundID && bound.RoleID == engineer.RoleID
+	})
 }
 
 // checkAutomaticColumn prevents new automated claims from the intake or done

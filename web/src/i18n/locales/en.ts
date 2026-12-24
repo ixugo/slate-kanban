@@ -1377,7 +1377,7 @@ export const en = {
     ErrEngineerNotFound: 'This engineer was not found.',
     ErrEngineerBusy: 'This engineer is working on another task.',
     ErrNoIdleEngineer: 'All engineers are busy. Please wait in line.',
-    ErrEngineerBound: 'This task is bound to another engineer.',
+    ErrEngineerBound: 'This task is bound to a different role.',
     ErrRuleNotFound: 'That automation rule no longer exists.',
     ErrRuleLimit: 'This project has reached its automation rule limit.',
     ErrWebhookNotFound: 'That notification webhook no longer exists.',

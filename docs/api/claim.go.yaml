@@ -41,7 +41,7 @@ paths:
                   description: 领取的时长（分钟），不填默认 30，最长 1440
                 engineer_id:
                   type: integer
-                  description: 由哪位工程师承担：不填则任务绑定的优先，否则随机挑一位空闲的；指定的工程师在忙返回 409 ErrEngineerBusy，同类型的工程师都在忙返回 409 ErrNoIdleEngineer，和任务绑定的不一致返回 409 ErrEngineerBound
+                  description: 由哪位工程师承担：不填则优先绑定成员，忙时挑选同 role_id 的空闲成员；无绑定则随机挑一位空闲的；指定的成员在忙返回 409 ErrEngineerBusy，同类型的工程师都在忙返回 409 ErrNoIdleEngineer，不同岗位返回 409 ErrEngineerBound
       responses:
         "200":
           description: 成功
@@ -99,7 +99,7 @@ paths:
                   description: 领取的时长（分钟），不填默认 30，最长 1440
                 engineer_id:
                   type: integer
-                  description: 由哪位工程师承担：不填则任务绑定的优先，否则随机挑一位空闲的；指定的工程师在忙返回 409 ErrEngineerBusy，同类型的工程师都在忙返回 409 ErrNoIdleEngineer，和任务绑定的不一致返回 409 ErrEngineerBound
+                  description: 由哪位工程师承担：不填则优先绑定成员，忙时挑选同 role_id 的空闲成员；无绑定则随机挑一位空闲的；指定的成员在忙返回 409 ErrEngineerBusy，同类型的工程师都在忙返回 409 ErrNoIdleEngineer，不同岗位返回 409 ErrEngineerBound
       responses:
         "200":
           description: 成功

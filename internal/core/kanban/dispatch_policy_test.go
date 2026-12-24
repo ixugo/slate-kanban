@@ -61,7 +61,7 @@ func TestFreshDispatchSnapshotParity(t *testing.T) {
 	}
 	var winner *kanban.CardView
 	for _, c := range snap.Cards {
-		if c.ColumnID != e.col(colDoing) || !kanban.FreshDispatchEligible(c, claimNow) || !kanban.DispatchEngineerMatches(c.Card, dev, false) {
+		if c.ColumnID != e.col(colDoing) || !kanban.FreshDispatchEligible(c, claimNow) || !kanban.DispatchEngineerMatches(c.Card, dev, snap.Engineers, false) {
 			continue
 		}
 		if winner == nil || kanban.CompareDispatchCards(c.Card, false, true, winner.Card, false, true) < 0 {

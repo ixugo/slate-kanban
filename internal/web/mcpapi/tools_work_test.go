@@ -543,3 +543,44 @@ func TestAgentDependencyAndRenewal(t *testing.T) {
 		t.Fatal(renewed)
 	}
 }
+
+// Guard uses the same automatic binding policy as desktop, through MCP.
+func TestClaimSameRoleThroughMCP(t *testing.T) {
+	s := newStack(t)
+	b := s.seed(t, "SLATE")
+	ctx := t.Context()
+	first := b.Engineers[0]
+	team, err := s.core.RecruitEngineer(ctx, humanActor, b.ID, first.RoleID, "second slot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var other int64
+	for _, m := range team {
+		if m.ID != first.ID && m.RoleID == first.RoleID {
+			other = m.ID
+		}
+	}
+	if other == 0 {
+		t.Fatal("missing second slot")
+	}
+	busy, free := s.card(t, b, b.doing, "busy"), s.card(t, b, b.doing, "free")
+	for _, card := range []*kanban.Card{busy, free} {
+		if _, err := s.core.UpdateCard(ctx, humanActor, card.ID, kanban.UpdateCardInput{EngineerID: new(first.ID)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sess := s.agent(t, "guardian")
+	ok(t, sess, "claim_card", map[string]any{"card_id": busy.ID, "engineer_id": first.ID, "fresh_only": true})
+	fails(t, call(t, sess, "claim_card", map[string]any{"card_id": busy.ID, "engineer_id": other, "fresh_only": true}), "ErrCardClaimed")
+	ok(t, sess, "next_card", map[string]any{"board_id": b.ID, "column_id": b.doing, "engineer_id": other, "fresh_only": true})
+	got, err := s.core.GetCardDetail(ctx, free.ID)
+	if err != nil || !got.ClaimActive || got.ClaimEngineerID != other || got.EngineerID != first.ID {
+		t.Fatalf("MCP next_card did not use same role's vacant slot: %+v, %v", got, err)
+	}
+	ok(t, sess, "release_card", map[string]any{"card_id": free.ID})
+	ok(t, sess, "claim_card", map[string]any{"card_id": free.ID, "engineer_id": other, "fresh_only": true})
+	got, err = s.core.GetCardDetail(ctx, free.ID)
+	if err != nil || got.ClaimEngineerID != other {
+		t.Fatalf("MCP claim_card did not use same role's vacant slot: %+v, %v", got, err)
+	}
+}
