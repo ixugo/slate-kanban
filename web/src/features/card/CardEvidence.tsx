@@ -5,12 +5,13 @@ import { useTranslation } from '@/i18n/react'
 import { Markdown } from '@/lib/markdown'
 import type { CardDetail } from '@/lib/api/types'
 import { reportArchiveTarget } from './timeline'
+import { visibleCommentBody } from './commentDisplay'
 
 const evidencePattern = /(?:test(?:s|ing)?\b|verification|verify|build\b|screenshot|video|benchmark|commit|diff\b|测试|驗證|验证|截图|截圖|视频|影片|构建|建置|提交|テスト|検証|スクリーンショット|動画|ビルド|コミット|https?:\/\/|!\[)/i
 
 /** Curate reported proof without claiming that a comment is a verified result. */
 export function cardEvidence(card:CardDetail) {
-  return card.comments.filter(c=>reportArchiveTarget(c)===undefined&&evidencePattern.test(c.body))
+  return card.comments.filter(c=>reportArchiveTarget(c)===undefined&&evidencePattern.test(visibleCommentBody(c)))
 }
 
 export function CardEvidence({card}:{card:CardDetail}) {
@@ -30,7 +31,7 @@ export function CardEvidence({card}:{card:CardDetail}) {
       </div>}
       {comments.map(c=><article key={c.id} className="space-y-1 rounded-2xl border p-3">
         <div className="text-xs text-muted-foreground">{c.author} · {new Date(c.created_at).toLocaleString()}</div>
-        <Markdown source={c.body}/>
+        <Markdown source={visibleCommentBody(c)}/>
       </article>)}
     </>}
   </section>

@@ -20,6 +20,7 @@ import { useErrorToast } from '@/lib/useErrorToast'
 import { formatDateTime, formatRelative, parseTime } from '@/lib/format'
 import { useCardActivity } from './useCardActivity'
 import { decisionIndex } from './decisionIndex'
+import { visibleCommentBody } from './commentDisplay'
 import { buildTimeline, reportArchiveTarget, splitReportArchive, type TimelineItem } from './timeline'
 
 interface CardTimelineProps {
@@ -153,7 +154,7 @@ export function CardTimeline({ cardId, boardId, comments, engineers, renderCardR
       {target !== undefined && <div className="mb-2 text-xs text-muted-foreground">
         {commentIds.has(target) ? <button type="button" className="text-primary underline underline-offset-2" onClick={() => setFocus({ id: target })}>{t('card.timeline.archivedBy', { id: target })}</button> : t('card.timeline.archivedBy', { id: target })}
       </div>}
-      <Markdown source={item.comment.body} renderCardReference={renderCardReference} />
+      <Markdown source={visibleCommentBody(item.comment)} renderCardReference={renderCardReference} />
     </li>
   }
 
