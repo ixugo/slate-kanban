@@ -212,8 +212,23 @@ print(json.dumps({"type":"result","subtype":"success","stop_reason":"end_turn","
 				if scenario == "transaction-rejected" {
 					expected, reason = "1", "simulated persistence rejection"
 				}
-				if err == nil || got.ColumnID != flow.review || string(calls) != expected || !strings.Contains(body, reason) || block == nil || !block.retryAt.IsZero() {
+				if err == nil || got.ColumnID != flow.review || string(calls) != expected || !strings.Contains(body, reason) {
 					t.Fatalf("fault silently lost or retried: err=%v col=%d calls=%s block=%+v body=%q", err, got.ColumnID, calls, block, body)
+				}
+				if scenario == "duplicate-exhausted" || scenario == "failed-cannot-pass" {
+					// The fourth deterministic receipt rejection now transitions
+					// to the durable validation guard, not a local retry block.
+					// The prior two real review reports remain separate.
+					if got.ReviewLoop == nil {
+						t.Fatal("validation guard was not persisted")
+					}
+					v := got.ReviewLoop.Validation
+					round, _ := kanban.ReviewBatch(got.Comments)
+					if block != nil || !got.ReviewLoop.GuardPending || v == nil || v.Attempts != kanban.ValidationGuardAttempts || v.Phase != "review" || v.EvidenceID == 0 || round != 3 {
+						t.Fatalf("invalid program-validation guard, or inflated technical review count: block=%+v loop=%+v round=%d", block, got.ReviewLoop, round)
+					}
+				} else if block == nil || !block.retryAt.IsZero() || (got.ReviewLoop != nil && got.ReviewLoop.GuardPending) {
+					t.Fatalf("non-format storage/persistence error incorrectly retried or guarded: block=%+v loop=%+v", block, got.ReviewLoop)
 				}
 				if scenario == "transaction-rejected" && (failing.attempts != 1 || !errors.Is(err, kanban.ErrInvalidInput)) {
 					t.Fatalf("rejection attempts=%d err=%v", failing.attempts, err)
