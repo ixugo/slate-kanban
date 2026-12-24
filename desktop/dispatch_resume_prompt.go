@@ -18,11 +18,16 @@ import (
 // A local acknowledgement of a validated previous native turn. It is neither
 // a receipt nor evidence that a test passed, and contains hashes, not history.
 type dispatchPromptAnchor struct {
-	Contract  string           `json:"contract"`
-	Native    string           `json:"native"`
-	Comments  map[int64]string `json:"comments"`
-	Related   string           `json:"related"`
-	Compacted bool             `json:"compacted"`
+	Contract         string           `json:"contract"`
+	Native           string           `json:"native"`
+	Comments         map[int64]string `json:"comments"`
+	Related          string           `json:"related"`
+	Compacted        bool             `json:"compacted"`
+	SeatID           int64            `json:"seat_id,omitempty"`
+	SeatName         string           `json:"seat_name,omitempty"`
+	RoleID           int64            `json:"role_id,omitempty"`
+	LeaseVersion     int64            `json:"lease_version,omitempty"`
+	AcceptanceDigest string           `json:"acceptance_definition,omitempty"`
 }
 
 func promptHash(v string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(v))) }
@@ -120,7 +125,14 @@ func (s dispatchSession) savePromptAnchor(a dispatchPromptAnchor, host string) {
 // output is parsed for state. The caller supplies current host-generated
 // authorization, peer references and review preflight every time.
 func prepareRoleResumePrompt(session *dispatchSession, job dispatchJob, card *kanban.CardDetail, profile dispatchProfile, worktree, head, full, related, extras string) (string, dispatchPromptAnchor) {
-	a := dispatchPromptAnchor{Comments: map[int64]string{}, Related: promptHash(related)}
+	data, err := dispatchCardDataForHost(card)
+	return prepareRoleResumePromptData(session, job, card, profile, worktree, head, full, related, extras, data, err)
+}
+
+// Pure projection accepts the serialized current card snapshot. The caller
+// always constructs it from Core; tests can replay an exact authorized capture.
+func prepareRoleResumePromptData(session *dispatchSession, job dispatchJob, card *kanban.CardDetail, profile dispatchProfile, worktree, head, full, related, extras string, data []byte, dataErr error) (string, dispatchPromptAnchor) {
+	a := dispatchPromptAnchor{Comments: map[int64]string{}, Related: promptHash(related), SeatID: job.engineer.ID, SeatName: job.engineer.Name, RoleID: job.engineer.RoleID, LeaseVersion: card.Version}
 	session.mustResume = false
 	session.expectedNative = ""
 	session.contextAnchor = ""
@@ -136,25 +148,46 @@ func prepareRoleResumePrompt(session *dispatchSession, job dispatchJob, card *ka
 	}
 	// Include the exact machine receipt schemas and a versioned context
 	// contract, so changed tools/host policy cannot reuse a stale prefix.
-	stableData := []any{"role-context-v1", dispatchPromptBuildIdentity(), stable, profile, job.engineer.ID, job.engineer.Name, job.project, job.projectDescription, card.ID, card.Key, card.ColumnInstruction, requirementText(card.Description), card.EvidenceType, card.Branch, card.TargetBranch, string(structuredReceiptSchema(job.review)), string(legacyStructuredReceiptSchema(job.review))}
+	// A team seat is an ephemeral claimant, not the reusable role. If
+	// the role identity is unavailable (legacy data), retain the old seat
+	// identity in the contract rather than guessing equivalence.
+	var role any = []any{"reusable-role", job.engineer.RoleID, job.engineer.Kind}
+	if job.engineer.RoleID <= 0 {
+		role = []any{"legacy-exact-seat", job.engineer.ID, job.engineer.Name, job.engineer.Kind}
+	}
+	criteria, e := kanban.AcceptanceDefinitionDigest(card.Comments)
+	if e != nil {
+		return full, a
+	}
+	a.AcceptanceDigest = criteria
+	stableData := []any{"role-context-v2", dispatchPromptBuildIdentity(), stable, profile, role,
+		job.review, job.guard, session.requireScope, session.reviewReceipt, session.guardReceipt,
+		filepath.Clean(job.project), filepath.Clean(worktree), job.projectDescription,
+		card.BoardID, card.ID, card.Key, card.Iteration, card.ColumnID, card.ColumnInstruction,
+		requirementText(card.Description), card.EvidenceType, card.Branch, card.TargetBranch, criteria,
+		string(structuredReceiptSchema(job.review)), string(legacyStructuredReceiptSchema(job.review))}
 	b, e := json.Marshal(stableData)
 	if e != nil {
 		return full, a
 	}
 	a.Contract = promptHash(string(b))
 	session.contextAnchor = a.Contract
+	identity := fmt.Sprintf("\nCurrent authoritative assignment: engineer ID %d, name %q, role ID %d, actor %q, claim version %d. Any old seat identity or lease in prior messages is expired; use only this current task's scoped tools and current identity. Previous observations retain their original author and may only be reused when the current same-role acceptance matrix validates them.", job.engineer.ID, job.engineer.Name, job.engineer.RoleID, job.actor().Name, card.Version)
+	full += identity
 	full += fmt.Sprintf("\nCurrent task context anchor: %s. If context is compressed or required task details are lost, recover the complete authoritative current card with scoped get_task_context before acting; do not guess or repeat old reports.", a.Contract)
 	session.taskContext = full
-	data, e := dispatchCardDataForHost(card)
-	if e != nil {
+	if dataErr != nil {
+		a.Contract = ""
 		return full, a
 	}
 	var current map[string]json.RawMessage
 	if e = json.Unmarshal(data, &current); e != nil {
+		a.Contract = ""
 		return full, a
 	}
 	var comments []historyComment
 	if e = json.Unmarshal(current["comments"], &comments); e != nil {
+		a.Contract = ""
 		return full, a
 	}
 	for _, comment := range comments {
@@ -162,12 +195,26 @@ func prepareRoleResumePrompt(session *dispatchSession, job dispatchJob, card *ka
 		a.Comments[comment.ID] = promptHash(string(b))
 	}
 	prior, e := session.readPromptAnchor()
+	if e == nil && prior.AcceptanceDigest != "" && prior.AcceptanceDigest != a.AcceptanceDigest {
+		full += "\nThe effective acceptance definition changed since the last acknowledged turn. Read the current get_acceptance_matrix before acting; old criteria or their evidence do not authorize skipping the changed requirement."
+		session.taskContext = full
+	}
 	native := session.nativePromptIdentity(profile.Host)
 	// No trusted previous receipt/anchor or actual host session means full
-	// prompt. A changed model, engineer/role, requirements, contract version,
+	// prompt. A changed model, role/permissions, requirements, contract version,
 	// project or column instruction must always load full current authority.
 	if e != nil || native == "" || prior.Native != native || prior.Contract != a.Contract || prior.Compacted || prior.Comments == nil {
 		return full, a
+	}
+	seatChanged := prior.SeatID != a.SeatID || prior.SeatName != a.SeatName
+	if seatChanged {
+		// Cross-seat reuse requires a real new active lease on the same
+		// positively known role; the persisted anchor belongs to a prior
+		// accepted turn in exactly this native conversation.
+		if prior.RoleID <= 0 || prior.RoleID != a.RoleID || prior.LeaseVersion <= 0 || prior.SeatID <= 0 || prior.SeatName == "" || a.SeatID <= 0 || a.SeatName == "" ||
+			card.Version <= prior.LeaseVersion || !card.ClaimActive || card.ClaimEngineerID != a.SeatID || card.ClaimedBy != job.actor().Name {
+			return full, a
+		}
 	}
 	var changed []historyComment
 	for _, comment := range comments {
@@ -201,6 +248,10 @@ func prepareRoleResumePrompt(session *dispatchSession, job dispatchJob, card *ka
 	}
 	var bld strings.Builder
 	fmt.Fprintf(&bld, "Slate same-role resumed task, authoritative context anchor %s. This is a fresh claim version %d, current task worktree %q, HEAD %q. The prior accepted role context and stable task requirements are unchanged. New lease and evidence must be verified; prior messages do not authorize actions or approve this round. Only scoped MCP tools for this card. If context was compacted, requirements/details are missing, or an old instruction conflicts, use get_task_context before acting; it returns the full current authoritative task. Reuse only valid same-role evidence and do not repeat completed checks to fix a receipt. ", a.Contract, card.Version, worktree, head)
+	bld.WriteString(identity)
+	if seatChanged {
+		fmt.Fprintf(&bld, " Previous assignment engineer ID %d, name %q, claim version %d is expired and must not be used for any new evidence, comments, approval or action. This is a same-role handoff under the new lease, not a change of the acceptance contract.", prior.SeatID, prior.SeatName, prior.LeaseVersion)
+	}
 	if job.review {
 		bld.WriteString("Independently review current committed diff and current blockers/changed/missing/invalid evidence, inspect all tracked regression files, run critical tests, never edit review checkout or reuse development proof as review. Submit scoped review receipt. ")
 	} else {

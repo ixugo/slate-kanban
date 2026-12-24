@@ -199,6 +199,23 @@ func recoverAcceptance(comments []*Comment) ([]AcceptanceCriterion, []Acceptance
 	return state.criteria(), state.evidence, nil
 }
 
+// AcceptanceDefinitionDigest fingerprints the effective active criteria only.
+// New pass/fail evidence or corrections are dynamic observations, not a change
+// to what must be accepted. The formal role prompt can reuse its stable contract
+// only while this definition is unchanged.
+func AcceptanceDefinitionDigest(comments []*Comment) (string, error) {
+	criteria, _, err := recoverAcceptance(comments)
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(criteria)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(raw)
+	return hex.EncodeToString(digest[:]), nil
+}
+
 func (u *unit) appendAcceptance(ctx context.Context, actor Actor, card *Card, event acceptanceEvent) (*Comment, error) {
 	raw, err := json.Marshal(acceptanceExt{Acceptance: &event})
 	if err != nil {

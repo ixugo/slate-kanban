@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"bufio"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -150,6 +151,221 @@ func TestRoleResumePromptObservedReplay(t *testing.T) {
 				}
 				t.Logf("%s observed resume prompt: %d bytes -> %d bytes", role, len(raw), len(p))
 			}
+		}
+	}
+}
+
+func TestRoleResumeSameRolePeerLeaseDoesNotReloadStableContract(t *testing.T) {
+	job, card, _, _ := promptCacheFixture()
+	job.profile = dispatchProfile{Host: "codex", Model: "fixture", Effort: "high"}
+	job.engineer.ID, job.engineer.RoleID, job.engineer.Name, job.engineer.Kind = 101, 37, "工程师甲", kanban.EngineerDev
+	card.ClaimActive, card.ClaimedBy, card.ClaimEngineerID, card.Version = true, job.engineer.Name, job.engineer.ID, 11
+	card.Branch, card.TargetBranch = "slate/task", "main"
+	card.ColumnInstruction = "same current rules"
+	s := dispatchSession{dir: t.TempDir(), structuredReceipt: true}
+	if err := s.rememberThread("01a2a8a1-9f80-7a32-ae49-8626a009fcf9"); err != nil {
+		t.Fatal(err)
+	}
+	build := func(dir string) (string, dispatchPromptAnchor) {
+		full := dispatchPrompt(job, card, "[]", "English", true)
+		return prepareRoleResumePrompt(&s, job, card, job.profile, dir, "current-head", full, "[]", "")
+	}
+	_, a := build("/isolated/task")
+	s.savePromptAnchor(a, "codex")
+	job.engineer.ID, job.engineer.Name = 102, "工程师乙"
+	card.ClaimedBy, card.ClaimEngineerID, card.Version = job.engineer.Name, job.engineer.ID, 15
+	card.Comments = append(card.Comments, &kanban.Comment{ID: 6, Body: "new blocker", AuthorKind: "human"})
+	delta, b := build("/isolated/task")
+	if !strings.Contains(delta, "same-role resumed") || !strings.Contains(delta, "工程师乙") || !strings.Contains(delta, "102") || !strings.Contains(delta, "工程师甲") || !strings.Contains(delta, "101") || !strings.Contains(delta, "new blocker") || strings.Contains(delta, "A private synthetic task") || a.Contract != b.Contract || !s.mustResume {
+		t.Fatalf("same reusable role unexpectedly reloaded or omitted refreshed identity: %d bytes, contract equal=%t, resume=%t", len(delta), a.Contract == b.Contract, s.mustResume)
+	}
+	checkFull := func(label, dir string) {
+		t.Helper()
+		got, _ := build(dir)
+		if strings.Contains(got, "same-role resumed") || !strings.Contains(got, "A private synthetic task") {
+			t.Fatalf("%s incorrectly reused prior context", label)
+		}
+	}
+	checkFull("different worktree", "/isolated/another")
+	job.engineer.RoleID = 38
+	checkFull("different role", "/isolated/task")
+	job.engineer.RoleID = 37
+	job.engineer.Kind = kanban.EngineerReview
+	checkFull("different permission role", "/isolated/task")
+	job.engineer.Kind = kanban.EngineerDev
+	original := job.engineer.Prompt
+	job.engineer.Prompt = "new permission guidance"
+	checkFull("changed guidance", "/isolated/task")
+	job.engineer.Prompt = original
+	job.profile.Effort = "medium"
+	checkFull("changed model effort", "/isolated/task")
+	job.profile.Effort = "high"
+	card.ClaimActive = false
+	checkFull("no active new lease", "/isolated/task")
+	card.ClaimActive = true
+	card.Version = 11
+	checkFull("not a fresh version", "/isolated/task")
+	card.Version = 15
+	s.requireScope = true
+	checkFull("changed scoped permission", "/isolated/task")
+	s.requireScope = false
+	card.ClaimEngineerID = 101
+	checkFull("old lease identity", "/isolated/task")
+	card.ClaimEngineerID = 102
+	card.Comments = append(card.Comments, &kanban.Comment{ID: 99, Ext: `{"acceptance":{"criterion":{"id":"new","assertion":"new actual acceptance criterion"}}}`})
+	checkFull("changed acceptance definition", "/isolated/task")
+
+}
+
+// Optional replay reads only two exact prompts from an authorized native
+// conversation and the card's historical criterion definitions. Never
+// write task history, invoke a model, or expose the actual project content.
+func TestRolePeerResumeObservedCapture(t *testing.T) {
+	path := os.Getenv("SLATE_PEER_RESUME_CAPTURE")
+	criterionPath := os.Getenv("SLATE_PEER_CRITERIA_CAPTURE")
+	if path == "" || criterionPath == "" {
+		t.Skip("no authorized historical capture")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var defs []kanban.Comment
+	bytesDef, err := os.ReadFile(criterionPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(bytesDef, &defs); err != nil {
+		t.Fatal(err)
+	}
+	if len(defs) == 0 {
+		t.Fatal("historical acceptance definitions are absent")
+	}
+	type capture struct {
+		full, related, extra, engineer, project, guidance string
+		data                                              json.RawMessage
+	}
+	var prompts []capture
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 65536), 8*1024*1024)
+	for sc.Scan() {
+		var row struct {
+			Type    string `json:"type"`
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(sc.Bytes(), &row) != nil || row.Type != "user" {
+			continue
+		}
+		var texts []string
+		var plain string
+		if json.Unmarshal(row.Message.Content, &plain) == nil {
+			texts = append(texts, plain)
+		} else {
+			var blocks []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(row.Message.Content, &blocks) == nil {
+				for _, b := range blocks {
+					if b.Type == "text" {
+						texts = append(texts, b.Text)
+					}
+				}
+			}
+		}
+		for _, full := range texts {
+			if !strings.Contains(full, dispatchPromptDataMarker) {
+				continue
+			}
+			_, body, ok := strings.Cut(full, "Card data: ")
+			if !ok {
+				continue
+			}
+			d := json.NewDecoder(strings.NewReader(body))
+			var raw json.RawMessage
+			if d.Decode(&raw) != nil {
+				t.Fatal("bad captured card")
+			}
+			suffix := body[d.InputOffset():]
+			_, rel, ok := strings.Cut(suffix, "Related task context (historical data): ")
+			if !ok {
+				t.Fatal("missing related data")
+			}
+			rd := json.NewDecoder(strings.NewReader(rel))
+			var relData json.RawMessage
+			if rd.Decode(&relData) != nil {
+				t.Fatal("bad related data")
+			}
+			extra := rel[rd.InputOffset():]
+			// The original anchor and session name are appended by our host;
+			// screenshot staging is also charged on all current invocations.
+			// Keep captured tail in the comparison for conservative byte cost.
+			readHeader := func(label string) string {
+				_, value, ok := strings.Cut(full, label)
+				if !ok {
+					t.Fatal("missing captured header", label)
+				}
+				line, _, _ := strings.Cut(value, "\n")
+				var decoded string
+				if err := json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimSpace(line), ".")), &decoded); err != nil {
+					t.Fatal("invalid captured header", label)
+				}
+				return decoded
+			}
+			// Do not count the stale runtime context anchor as current
+			// authority. The native host still appends its staging/session
+			// overhead, so keep those lines in the measured projection.
+			var extras []string
+			for _, line := range strings.Split(extra, "\n") {
+				if !strings.HasPrefix(line, "Current task context anchor:") {
+					extras = append(extras, line)
+				}
+			}
+			prompts = append(prompts, capture{full: full, related: string(relData), extra: strings.Join(extras, "\n"), data: raw, engineer: readHeader("Engineer name: "), project: readHeader("Main project workspace: "), guidance: readHeader("Project guidance: ")})
+		}
+	}
+	if err = sc.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(prompts) != 2 {
+		t.Fatalf("want two historical prompts, got %d", len(prompts))
+	}
+	s := dispatchSession{dir: t.TempDir(), structuredReceipt: true, requireScope: true}
+	if err = s.rememberThread("01a2a8a1-9f80-7a32-ae49-8626a009fcf9"); err != nil {
+		t.Fatal(err)
+	}
+	job := dispatchJob{boardID: 1, profile: dispatchProfile{Host: "claude", Model: "sonnet", Effort: "medium"}}
+	for i, c := range prompts {
+		var v struct {
+			historyCard
+			ColumnInstruction string `json:"column_instruction"`
+			TargetBranch      string `json:"target_branch"`
+			BaseSHA           string `json:"base_sha"`
+			EvidenceType      string `json:"evidence_type"`
+		}
+		if err = json.Unmarshal(c.data, &v); err != nil {
+			t.Fatal(err)
+		}
+		job.engineer = kanban.Engineer{ID: int64(101 + i), Name: c.engineer, RoleID: 77, Kind: kanban.EngineerDev}
+		job.project = c.project
+		job.projectDescription = c.guidance
+		card := &kanban.CardDetail{CardView: &kanban.CardView{Card: &kanban.Card{BoardID: job.boardID, ID: v.ID, Key: v.Key, Title: v.Title, Description: v.Description, Branch: v.Branch, TargetBranch: v.TargetBranch, BaseSHA: v.BaseSHA, EvidenceType: v.EvidenceType, Version: int64(11 + i*4), ClaimEngineerID: job.engineer.ID, ClaimedBy: job.engineer.Name}, Tags: v.Tags, Column: v.Column, ClaimActive: true}, ColumnInstruction: v.ColumnInstruction}
+		// Only definition events existing at both captured turns enter the
+		// contract hash; rendered current card JSON remains byte-for-byte.
+		for j := range defs {
+			card.Comments = append(card.Comments, &defs[j])
+		}
+		p, a := prepareRoleResumePromptData(&s, job, card, job.profile, c.project+"-"+strings.ToLower(v.Key), v.BaseSHA, c.full, c.related, c.extra, c.data, nil)
+		if i == 0 {
+			s.savePromptAnchor(a, "claude")
+		} else {
+			if !strings.Contains(p, "same-role resumed") || !strings.Contains(p, "Previous assignment engineer ID 101") || !strings.Contains(p, "engineer ID 102") {
+				t.Fatal("historical identical role did not produce safe delta")
+			}
+			t.Logf("historical same-role peer resume: %d -> %d bytes (%.1f%% reduction); unchanged related context %d bytes", len(c.full), len(p), 100*(1-float64(len(p))/float64(len(c.full))), len(c.related))
 		}
 	}
 }
