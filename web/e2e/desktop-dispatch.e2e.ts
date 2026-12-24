@@ -298,7 +298,7 @@ test('native chat persists a conversation and resumes the same thread after relo
   await page.context().grantPermissions(['clipboard-read','clipboard-write'])
   await error.getByRole('button', {name:en.common.copy}).click()
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-    'Codex · fixture-model (exit status 1) — 401 Unauthorized: expired credentials ' + en.chat.hint_auth)
+    'Codex · fixture-model (Codex app-server turn failed) — 401 Unauthorized: expired credentials ' + en.chat.hint_auth)
   await prompt.fill('Fixture native conversation')
   const originals = await prompt.evaluate(async el => {
     const canvas = document.createElement('canvas')
