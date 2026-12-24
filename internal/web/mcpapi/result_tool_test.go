@@ -792,3 +792,31 @@ func TestResultToolLastRejectedIsBoundedAndNeverAccepted(t *testing.T) {
 		t.Fatalf("oversized diagnostic retained: %v", err)
 	}
 }
+
+func TestResultToolIgnoresOnlyMatchingBoundCard(t *testing.T) {
+	tool, err := NewResultTool(json.RawMessage(testResultSchema), func(_ context.Context, raw json.RawMessage) error {
+		if bytes.Contains(raw, []byte(`"card_id"`)) {
+			t.Fatal("untrusted routing field forwarded")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool.BindCard(123)
+	server := httptest.NewServer(tool.Handler())
+	defer server.Close()
+	if out := callResult(t, server.URL, `{"card_id":124,"outcome":"ready","summary":"actual"}`); !out.Result.IsError {
+		t.Fatal("foreign card accepted")
+	}
+	if out := callResult(t, server.URL, `{"card_id":123,"other":true,"outcome":"ready","summary":"actual"}`); !out.Result.IsError {
+		t.Fatal("arbitrary extra property accepted")
+	}
+	if out := callResult(t, server.URL, `{"card_id":123,"outcome":"ready","summary":"actual"}`); out.Result.IsError {
+		t.Fatalf("matching redundant card rejected: %+v", out)
+	}
+	got, ok := tool.Accepted()
+	if !ok || bytes.Contains(got, []byte(`"card_id"`)) {
+		t.Fatalf("unexpected staged receipt: %s", got)
+	}
+}

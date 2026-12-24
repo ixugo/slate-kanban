@@ -1075,6 +1075,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				finish(setupErr)
 				return dispatchReply{}, started, setupErr
 			}
+			result.BindCard(job.id)
 			if core, ok := d.core.(mcpapi.AcceptanceCore); ok && !correctingReceipt && !correctingImages && expected != nil {
 				result.ScopeAcceptance(core, job.id, job.actor(), kanban.NewAcceptanceFence(expected, job.actor()), func(callCtx context.Context) error {
 					if runHostCtx.Err() != nil {

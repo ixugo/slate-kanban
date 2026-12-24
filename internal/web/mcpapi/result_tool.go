@@ -81,6 +81,7 @@ func (e stoppedResultValidation) Unwrap() error { return e.cause }
 // accepted data after the host has finished.
 type ResultTool struct {
 	acceptance        *acceptanceScope
+	boundCardID       int64
 	mu                sync.Mutex
 	serial            scopedOperationGate
 	validationTimeout time.Duration
@@ -147,6 +148,10 @@ func NewCompatibleResultTool(schema, legacySchema json.RawMessage, validate func
 	}
 	return tool, nil
 }
+
+// BindCard configures the trusted run-local card before starting the transport.
+// A redundant matching card_id is harmless; a foreign card can never be selected.
+func (t *ResultTool) BindCard(id int64) { t.boundCardID = id }
 
 // Accepted returns a copy of the first valid receipt, if one was staged.
 func (t *ResultTool) Accepted() (json.RawMessage, bool) {
@@ -450,7 +455,10 @@ func (t *ResultTool) submitWithGate(parent context.Context, req *mcp.CallToolReq
 	}
 	// Capture a failed outcome during strict JSON decoding, independent of
 	// other schema fields. Observe it even if another operation is blocking.
-	validationErr := t.validateShape(raw)
+	raw, validationErr := t.normalizeBoundCard(raw)
+	if validationErr == nil {
+		validationErr = t.validateShape(raw)
+	}
 	if validationErr == nil {
 		unblock, gateErr := gate.acquire(ctx)
 		if gateErr != nil {
@@ -508,6 +516,27 @@ func (t *ResultTool) rejectedLocked() *mcp.CallToolResult {
 		return t.result(false, message)
 	}
 	return nil
+}
+
+func (t *ResultTool) normalizeBoundCard(raw json.RawMessage) (json.RawMessage, error) {
+	if t.boundCardID <= 0 || len(raw) == 0 || len(raw) > ReceiptObservationLimit || raw[0] != '{' {
+		return raw, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := jsonv2.Unmarshal(raw, &fields); err != nil {
+		return raw, fmt.Errorf("%w: invalid JSON: %v", ErrResultSchema, err)
+	}
+	value, exists := fields["card_id"]
+	if !exists {
+		return raw, nil
+	}
+	var id int64
+	if err := json.Unmarshal(value, &id); err != nil || id != t.boundCardID {
+		return raw, fmt.Errorf("%w: card_id does not match this bound task; omit card_id", ErrResultSchema)
+	}
+	delete(fields, "card_id")
+	clean, err := json.Marshal(fields)
+	return clean, err
 }
 
 func (t *ResultTool) validateShape(raw json.RawMessage) error {
