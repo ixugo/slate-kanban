@@ -161,3 +161,48 @@ func TestCleanupReconcilesVerifiedReceiptAfterRestart(t *testing.T) {
 		t.Fatal("completed receipt remains pending")
 	}
 }
+
+func TestCleanupFenceRejectsReopenedCardAfterLocks(t *testing.T) {
+	core, human, board, flow := setupMergeTest(t)
+	card, source := newMergeTestCard(t, core, human, board, flow)
+	head := mergeTestCommit(t, source, "feature", "reviewed")
+	actor := kanban.Actor{Kind: kanban.ActorAgent, Name: "tester"}
+	held, err := core.ClaimCard(t.Context(), actor, card.ID, kanban.ClaimCardInput{EngineerID: board.Engineers[2].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval, err := core.AddComment(t.Context(), actor, card.ID, approvalLine(card.BaseSHA, head))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := localAgentTools(core, &dispatchTranscripts{}, nil)
+	merged, err := tools.Merge(t.Context(), actor, mcpapi.MergeRequest{CardID: card.ID, Version: held.Version, Approval: approval.ID, Base: card.BaseSHA, Head: head})
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := merged.(integrationReceipt)
+	delivered, err := core.FinishCard(t.Context(), actor, card.ID, kanban.FinishCardInput{Version: &held.Version, Summary: "reviewed", MergedCommits: receipt.MergedCommits})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := cleanupFence(t.Context(), core, board.ProjectPath, delivered)
+	called := 0
+	_, err = runIntegrateChecked(t.Context(), board.ProjectPath, delivered, 0, func() error {
+		called++
+		if called == 1 {
+			if _, err := core.ReviewDelivery(t.Context(), human, card.ID, kanban.DeliveryReviewInput{Decision: "return", Reason: "needs another change", Version: &delivered.Version}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return check()
+	}, "cleanup-reconcile")
+	if called != 1 || err == nil || !strings.Contains(err.Error(), "card changed") {
+		t.Fatalf("stale cleanup: called=%d err=%v", called, err)
+	}
+	if _, err := os.Stat(source); err != nil {
+		t.Fatalf("reopened checkout disappeared: %v", err)
+	}
+	if mergeTestGit(t, board.ProjectPath, "rev-parse", card.Branch) != head {
+		t.Fatal("reopened branch was deleted")
+	}
+}

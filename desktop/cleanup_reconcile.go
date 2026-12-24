@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -24,13 +25,43 @@ func eligibleWorktreeCleanup(card *kanban.CardDetail) bool {
 // Both native dispatch and local MCP invoke the same exact-receipt recovery.
 // The merge is already recorded; cancellation cannot undo it, and a bounded
 // cleanup failure never turns a successful handoff into a failed handoff.
-func cleanupFinishedCard(ctx context.Context, project string, card *kanban.CardDetail) {
+type cleanupCore interface {
+	GetCardDetail(context.Context, int64) (*kanban.CardDetail, error)
+	ListBoards(context.Context) ([]*kanban.Board, error)
+}
+
+func cleanupFence(ctx context.Context, core cleanupCore, project string, expected *kanban.CardDetail) func() error {
+	return func() error {
+		current, err := core.GetCardDetail(ctx, expected.ID)
+		if err != nil {
+			return err
+		}
+		if !eligibleWorktreeCleanup(current) || current.Version != expected.Version ||
+			current.BoardID != expected.BoardID || current.Key != expected.Key ||
+			current.Branch != expected.Branch || current.TargetBranch != expected.TargetBranch ||
+			!slices.Equal(current.MergedCommits, expected.MergedCommits) {
+			return errors.New("card changed before worktree cleanup")
+		}
+		boards, err := core.ListBoards(ctx)
+		if err != nil {
+			return err
+		}
+		for _, board := range boards {
+			if board.ID == current.BoardID && board.ProjectPath == project {
+				return nil
+			}
+		}
+		return errors.New("project changed before worktree cleanup")
+	}
+}
+
+func cleanupFinishedCard(ctx context.Context, core cleanupCore, project string, card *kanban.CardDetail) {
 	if !eligibleWorktreeCleanup(card) || !filepath.IsAbs(project) {
 		return
 	}
 	run, stop := context.WithTimeout(context.WithoutCancel(ctx), cleanupAttemptTimeout)
 	defer stop()
-	if _, err := runIntegrate(run, project, card, 0, "cleanup-reconcile"); err != nil {
+	if _, err := runIntegrateChecked(run, project, card, 0, cleanupFence(run, core, project, card), "cleanup-reconcile"); err != nil {
 		slog.Warn("could not reconcile merged task worktree", "card", card.Key, "error", err)
 	}
 }
@@ -45,7 +76,7 @@ func cleanupRecordedCard(ctx context.Context, core kanban.Core, card *kanban.Car
 	if err != nil {
 		return
 	}
-	cleanupFinishedCard(run, b.ProjectPath, card)
+	cleanupFinishedCard(run, core, b.ProjectPath, card)
 }
 
 type pendingCleanupReceipt struct {
@@ -121,7 +152,7 @@ func reconcileWorktreeCleanups(ctx context.Context, core kanban.Core) {
 			// Repository lock and all destructive-step identity checks are
 			// shared with the interactive integration script.
 			run, stop := context.WithTimeout(ctx, cleanupAttemptTimeout)
-			if _, err := runIntegrate(run, board.ProjectPath, card, 0, "cleanup-reconcile"); err != nil && run.Err() == nil {
+			if _, err := runIntegrateChecked(run, board.ProjectPath, card, 0, cleanupFence(run, core, board.ProjectPath, card), "cleanup-reconcile"); err != nil && run.Err() == nil {
 				slog.Warn("could not reconcile pending worktree cleanup", "card", card.Key, "error", err)
 			}
 			stop()

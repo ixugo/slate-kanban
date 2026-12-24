@@ -308,6 +308,75 @@ if 'update-ref' in args and '--stdin' in args:
         self.assertFalse(self.source.exists())
         self.assertEqual(self.run_script("cleanup-reconcile")["status"], "cleaned")
 
+    @unittest.skipIf(os.name == "nt", "interrupted archive rename is tested on POSIX")
+    def test_automatic_archive_resumes_after_original_move(self):
+        head = self.commit(self.source, "tracked", "reviewed")
+        self.write_card(head)
+        receipt = self.apply(head)
+        self.write_card(head, merged=receipt["merged_commits"])
+        (self.project / ".git" / "info" / "exclude").write_text("dist/\n")
+        (self.source / "dist").mkdir()
+        (self.source / "dist" / "artifact").write_text("keep")
+        code = """
+import os
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(sys.argv[1]).parent))
+import integrate
+sys.argv = sys.argv[1:]
+original = integrate.rename_without_replacement
+def interrupt(source, destination):
+    original(source, destination)
+    if destination.name == 'files':
+        os._exit(93)
+integrate.rename_without_replacement = interrupt
+sys.exit(integrate.main())
+"""
+        args = [str(SCRIPT), "--project", str(self.project), "--card-id", "42",
+                "--key", KEY, "--branch", BRANCH, "--card-json", str(self.card_json),
+                "cleanup-reconcile"]
+        result = subprocess.run([sys.executable, "-c", code, *args], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 93, result.stderr)
+        self.assertFalse(self.source.exists())
+        state = self.run_script("cleanup-reconcile")
+        self.assertEqual(state["status"], "cleaned", state)
+        self.assertEqual((Path(state["destination"]) / "files" / "dist" / "artifact").read_text(), "keep")
+        self.assertFalse(self.source.exists())
+
+    def test_automatic_cleanup_rejects_foreign_gitdir(self):
+        head = self.commit(self.source, "tracked", "reviewed")
+        self.write_card(head)
+        receipt = self.apply(head)
+        self.write_card(head, merged=receipt["merged_commits"])
+        foreign = self.root / "foreign"
+        self.git(self.project, "worktree", "add", "--detach", str(foreign))
+        foreign_git = (foreign / ".git").read_text()
+        original = self.source / ".git"
+        original.write_text(foreign_git)
+        state = self.run_script("cleanup-reconcile")
+        self.assertEqual(state["status"], "blocked")
+        self.assertTrue(foreign.exists())
+        self.assertEqual((foreign / ".git").read_text(), foreign_git)
+        self.assertTrue(self.source.exists())
+        self.assertEqual(self.git(self.project, "rev-parse", BRANCH), head)
+
+    def test_automatic_archive_reports_oversize_without_repeated_hashes(self):
+        head = self.commit(self.source, "tracked", "reviewed")
+        self.write_card(head)
+        receipt = self.apply(head)
+        self.write_card(head, merged=receipt["merged_commits"])
+        (self.project / ".git" / "info" / "exclude").write_text("dist/\n")
+        dist = self.source / "dist"
+        dist.mkdir()
+        with (dist / "large").open("wb") as file:
+            file.truncate(129 * 1024 * 1024)
+        state = self.run_script("cleanup-reconcile")
+        self.assertEqual(state["status"], "blocked")
+        self.assertIn("safety limit",state["reason"])
+        self.assertEqual(self.run_script("cleanup-reconcile"),state)
+        self.assertTrue((dist / "large").exists())
+        self.assertFalse(self.project.with_name(self.project.name+"-slate-recovery").exists())
+
     def test_automatic_cleanup_rejects_changed_target_without_deleting(self):
         head = self.commit(self.source, "tracked", "reviewed")
         self.write_card(head)

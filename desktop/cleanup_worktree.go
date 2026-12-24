@@ -225,11 +225,17 @@ func runIntegrationScript(ctx context.Context, project string, card *kanban.Card
 		} else if candidate != nil && strings.HasPrefix(first, "SLATE_CHECK_PUBLICATION") {
 			err = errors.New("missing candidate verification")
 		}
-		if err == nil && (first == "SLATE_CHECK_PUBLICATION\n" || first == "SLATE_CHECK_PUBLICATION\r\n") {
+		for err == nil && (first == "SLATE_CHECK_PUBLICATION\n" || first == "SLATE_CHECK_PUBLICATION\r\n") {
 			first = ""
 			err = check()
 			if err == nil {
 				_, err = io.WriteString(input, "publish\n")
+			}
+			if err == nil {
+				first, lineErr = reader.ReadString('\n')
+				if lineErr != nil && !errors.Is(lineErr, io.EOF) {
+					err = lineErr
+				}
 			}
 		}
 		_ = input.Close()
