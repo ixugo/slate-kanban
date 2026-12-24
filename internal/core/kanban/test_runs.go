@@ -26,6 +26,7 @@ var testToken = regexp.MustCompile(TestReceiptLabelPattern)
 
 // TestRun 是一次真实运行的自报记录。成功状态也需要回查原始证据。
 type TestRun struct {
+	BaselineComparison     bool   `json:"baseline_comparison,omitempty"`
 	AcceptanceClaimVersion int64  `json:"acceptance_claim_version,omitempty"`
 	AcceptanceRole         string `json:"acceptance_role,omitempty"`
 	AcceptanceFingerprint  string `json:"acceptance_fingerprint,omitempty"`

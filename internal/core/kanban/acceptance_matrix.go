@@ -82,13 +82,16 @@ type AcceptanceEvidenceInput struct {
 type AcceptanceEvidence struct {
 	ClaimVersion int64 `json:"claim_version,omitempty"`
 	AcceptanceEvidenceInput
-	Role       string                        `json:"role"`
-	EngineerID int64                         `json:"engineer_id"`
-	Iteration  int                           `json:"iteration"`
-	Actor      string                        `json:"actor"`
-	CommentID  int64                         `json:"comment_id"`
-	SourceHash string                        `json:"source_hash"`
-	Correction *AcceptanceEvidenceCorrection `json:"correction,omitempty"`
+	Role                   string                         `json:"role"`
+	EngineerID             int64                          `json:"engineer_id"`
+	Iteration              int                            `json:"iteration"`
+	Actor                  string                         `json:"actor"`
+	CommentID              int64                          `json:"comment_id"`
+	SourceHash             string                         `json:"source_hash"`
+	Correction             *AcceptanceEvidenceCorrection  `json:"correction,omitempty"`
+	BaselineClassification *BaselineFailureClassification `json:"baseline_classification,omitempty"`
+	ComparisonCommand      string                         `json:"comparison_command,omitempty"` // Read-side labels from the failed actual run.
+	ComparisonScope        string                         `json:"comparison_scope,omitempty"`
 }
 
 type AcceptanceStatus struct {
@@ -110,11 +113,12 @@ type AcceptanceMatrix struct {
 }
 
 type acceptanceEvent struct {
-	Criterion                   *AcceptanceCriterion          `json:"criterion,omitempty"`
-	Evidence                    *AcceptanceEvidence           `json:"evidence,omitempty"`
-	DescriptionCriterion        *AcceptanceCriterion          `json:"description_criterion,omitempty"`
-	RetiredDescriptionCriterion string                        `json:"retired_description_criterion,omitempty"`
-	Correction                  *AcceptanceEvidenceCorrection `json:"correction,omitempty"`
+	BaselineClassification      *BaselineFailureClassification `json:"baseline_classification,omitempty"`
+	Criterion                   *AcceptanceCriterion           `json:"criterion,omitempty"`
+	Evidence                    *AcceptanceEvidence            `json:"evidence,omitempty"`
+	DescriptionCriterion        *AcceptanceCriterion           `json:"description_criterion,omitempty"`
+	RetiredDescriptionCriterion string                         `json:"retired_description_criterion,omitempty"`
+	Correction                  *AcceptanceEvidenceCorrection  `json:"correction,omitempty"`
 }
 
 type acceptanceExt struct {
@@ -164,6 +168,16 @@ func readAcceptanceState(comments []*Comment) (acceptanceState, error) {
 			r := *event.Evidence
 			r.CommentID = comment.ID
 			state.evidence = append(state.evidence, r)
+		}
+		if event.BaselineClassification != nil {
+			classification := *event.BaselineClassification
+			classification.CommentID = comment.ID
+			for i := range state.evidence {
+				if state.evidence[i].CommentID == classification.FailedEvidenceID {
+					state.evidence[i].BaselineClassification = &classification
+					break
+				}
+			}
 		}
 		if event.Correction != nil {
 			correction := *event.Correction
@@ -590,6 +604,16 @@ func (c Core) GetAcceptanceMatrix(ctx context.Context, cardID int64, target *Acc
 	for _, row := range rows {
 		runs[row.ID] = row.Run
 	}
+	// A resumed independent reviewer can copy the actual opaque labels of
+	// a failed run rather than guess them or load another long history.
+	for i := range evidence {
+		ev := &evidence[i]
+		if ev.Role == EngineerReview && ev.Outcome == "failed" && ev.BaselineClassification == nil {
+			if r, ok := runs[ev.RunID]; ok && r.State == "failed" {
+				ev.ComparisonCommand, ev.ComparisonScope = r.Command, r.Scope
+			}
+		}
+	}
 	sources := map[int64]*Comment{}
 	for _, comment := range comments {
 		sources[comment.ID] = comment
@@ -658,6 +682,10 @@ func acceptanceStatus(criterion AcceptanceCriterion, target *AcceptanceTarget, h
 		case ev.Outcome == "failed" && r.State == "failed":
 			out.State = "invalid"
 			out.Reason = "验收未通过"
+			if ev.BaselineClassification != nil && ev.BaselineClassification.FailedEvidenceID == ev.CommentID {
+				out.State = "known_baseline"
+				out.Reason = "独审记录历史基线相同诊断；原运行仍失败，不等于通过"
+			}
 		default:
 			out.Reason = "运行未证明通过"
 		}

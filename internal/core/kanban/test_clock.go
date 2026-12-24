@@ -33,6 +33,7 @@ type TimedTestStorer interface {
 
 // StartTestInput 只接收脱敏标签，禁止传入原始命令和文件路径。
 type StartTestInput struct {
+	BaselineComparison   bool                  `json:"baseline_comparison,omitempty" jsonschema:"Only independent review of the actual fixed card base SHA in a separate clean checkout; reviewer-reported."`
 	Acceptance           *AcceptanceRunScope   `json:"acceptance,omitempty" jsonschema:"本次运行需验证的验收项、断言与完整条件"`
 	AdditionalAcceptance []AcceptanceCriterion `json:"-"` // 同一次真实 suite 的其他断言，继承主验收条件。
 	Desktop              bool                  `json:"-"`
@@ -181,6 +182,14 @@ func acceptanceScopes(in StartTestInput) []AcceptanceRunScope {
 func startClock(ctx context.Context, actor Actor, in StartTestInput, fingerprint string) func(*unit, *Card, TimedTest) (TimedTest, error) {
 	return func(u *unit, card *Card, row TimedTest) (TimedTest, error) {
 		role := ""
+		if in.BaselineComparison {
+			if in.Acceptance == nil || card.BaseSHA == "" || in.Revision != card.BaseSHA || in.Acceptance.Target.WorktreeDirty || !claimActive(card, u.now()) || card.ClaimedBy != actor.Name {
+				return TimedTest{}, invalidf("基线对照只允许当前独立审查在固定干净基线提交上执行")
+			}
+			if r, err := acceptanceRole(ctx, u, card); err != nil || r != EngineerReview {
+				return TimedTest{}, invalidf("基线对照仅允许独立审查")
+			}
+		}
 		if fingerprint != "" {
 			// Compatibility: the old single-run tool also prepares its explicit
 			// missing assertion before minting the real run, in this transaction.
@@ -196,12 +205,12 @@ func startClock(ctx context.Context, actor Actor, in StartTestInput, fingerprint
 				return TimedTest{}, err
 			}
 		}
-		r := TestRun{AcceptanceClaimVersion: card.Version, AcceptanceRole: role, AcceptanceFingerprint: fingerprint, Desktop: in.Desktop, CardID: card.ID, EngineerID: card.ClaimEngineerID, Agent: actor.Name, Iteration: card.Iteration, Command: in.Command, Scope: in.Scope, Environment: in.Environment, Revision: in.Revision, Intent: "normal"}
+		r := TestRun{BaselineComparison: in.BaselineComparison, AcceptanceClaimVersion: card.Version, AcceptanceRole: role, AcceptanceFingerprint: fingerprint, Desktop: in.Desktop, CardID: card.ID, EngineerID: card.ClaimEngineerID, Agent: actor.Name, Iteration: card.Iteration, Command: in.Command, Scope: in.Scope, Environment: in.Environment, Revision: in.Revision, Intent: "normal"}
 		if in.Rerun {
 			r.Intent = "rerun"
 		}
 		if row.ID != "" {
-			if row.Run.sameTest() != r.sameTest() || row.Run.Intent != r.Intent || row.Run.AcceptanceFingerprint != r.AcceptanceFingerprint || row.Run.AcceptanceRole != r.AcceptanceRole {
+			if row.Run.sameTest() != r.sameTest() || row.Run.Intent != r.Intent || row.Run.AcceptanceFingerprint != r.AcceptanceFingerprint || row.Run.AcceptanceRole != r.AcceptanceRole || row.Run.BaselineComparison != r.BaselineComparison {
 				return TimedTest{}, invalidf("请求编号已用于其他测试")
 			}
 			return row, nil

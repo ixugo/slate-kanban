@@ -18,6 +18,7 @@ import (
 // No arbitrary card, actor, or filesystem capability is exposed.
 type AcceptanceCore interface {
 	GetAcceptanceMatrix(context.Context, int64, *kanban.AcceptanceTarget) (kanban.AcceptanceMatrix, error)
+	ClassifyBaselineFailure(context.Context, kanban.Actor, kanban.ClassifyBaselineFailureInput) (kanban.BaselineFailureClassification, error)
 	CorrectAcceptanceEvidence(context.Context, kanban.Actor, kanban.CorrectAcceptanceEvidenceInput) (kanban.AcceptanceEvidenceCorrection, error)
 	PutAcceptanceCriterion(context.Context, kanban.Actor, int64, kanban.AcceptanceCriterion) error
 	RecordAcceptanceEvidenceWithSource(context.Context, kanban.Actor, int64, []kanban.AcceptanceEvidenceInput, string) ([]kanban.AcceptanceEvidence, error)
@@ -329,6 +330,13 @@ func (t *ResultTool) registerAcceptance(s *mcp.Server, gate scopedOperationGate)
 		}
 		return a.projectMatrix(m, in)
 	})
+	scopedAcceptanceTool(s, t, gate, "classify_baseline_failure", "Independent review only: retain actual failed target and recorded fixed baseline runs; compare complete machine-generated normalized diagnostic identity multisets, not counts. Provide another actual passed assertion proof; keep source logs. Slate binds card/version. Reviewer-reported, not host-captured.", true, func(in kanban.ClassifyBaselineFailureInput) int64 { return in.CardID }, func(ctx context.Context, in kanban.ClassifyBaselineFailureInput) (any, error) {
+		in.CardID = a.card
+		if in.Version == 0 {
+			in.Version = a.fence.ClaimVersion()
+		}
+		return a.core.ClassifyBaselineFailure(ctx, a.actor, in)
+	})
 	scopedAcceptanceTool(s, t, gate, "correct_acceptance_evidence", "Only correct an explicitly misbound blocked proof from a successful run, using a current valid independent replacement proof in the same role. Never retract a real failed test. Slate binds card/version; old evidence is preserved.", true, func(in scopedCorrectionIn) int64 { return in.CardID }, func(ctx context.Context, in scopedCorrectionIn) (any, error) {
 		in.CardID = a.card
 		if in.Version == 0 {
@@ -415,13 +423,17 @@ func (t *ResultTool) registerAcceptance(s *mcp.Server, gate scopedOperationGate)
 	scopedAcceptanceTool(s, t, gate, "put_acceptance_criterion", "Register a stable assertion from the current task requirements.", true, func(in acceptanceCriterionIn) int64 { return in.CardID }, func(ctx context.Context, in acceptanceCriterionIn) (any, error) {
 		return map[string]any{"criterion": in.Criterion}, a.core.PutAcceptanceCriterion(ctx, a.actor, a.card, in.Criterion)
 	})
-	scopedAcceptanceTool(s, t, gate, "start_test_run", "Record an actual test start; supply acceptance scope before running the test.", true, func(in kanban.StartTestInput) int64 { return in.CardID }, func(ctx context.Context, in kanban.StartTestInput) (any, error) {
+	scopedAcceptanceTool(s, t, gate, "start_test_run", "Record an actual test start; supply acceptance scope before running. For independent fixed base comparison only set baseline_comparison=true with the actual clean fixed card BaseSHA tested in a separate checkout; explicitly reviewer-reported.", true, func(in kanban.StartTestInput) int64 { return in.CardID }, func(ctx context.Context, in kanban.StartTestInput) (any, error) {
 		in.Desktop, in.CardID = true, a.card
 		in.RequestID = acceptanceMachineLabel("request", in.RequestID)
 		in.Command = acceptanceMachineLabel("command", in.Command)
 		in.Scope = acceptanceMachineLabel("scope", in.Scope)
 		if in.Acceptance != nil {
-			if err := a.bindTarget(ctx, &in.Acceptance.Target); err != nil {
+			if in.BaselineComparison {
+				// This is explicitly reviewer-reported fixed-base comparison, not a
+				// current-worktree assertion. Core independently checks fixed BaseSHA.
+				in.Acceptance.Target.Environment = acceptanceEnvironmentLabel(in.Acceptance.Target.Environment)
+			} else if err := a.bindTarget(ctx, &in.Acceptance.Target); err != nil {
 				return nil, err
 			}
 			in.Revision, in.Environment = in.Acceptance.Target.Revision, in.Acceptance.Target.Environment

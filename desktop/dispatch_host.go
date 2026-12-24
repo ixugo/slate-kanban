@@ -241,7 +241,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		toolNames = append(toolNames, "get_task_context")
 	}
 	if session.resultTool.HasAcceptanceScope() {
-		toolNames = append(toolNames, "get_acceptance_matrix", "start_acceptance_batch", "finish_acceptance_batch", "put_acceptance_criterion", "start_test_run", "finish_test_run", "record_acceptance_evidence", "correct_acceptance_evidence")
+		toolNames = append(toolNames, "get_acceptance_matrix", "start_acceptance_batch", "finish_acceptance_batch", "put_acceptance_criterion", "start_test_run", "finish_test_run", "record_acceptance_evidence", "correct_acceptance_evidence", "classify_baseline_failure")
 	}
 	toolList, _ := json.Marshal(toolNames)
 	switch host {

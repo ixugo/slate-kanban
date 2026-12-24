@@ -46,7 +46,7 @@ func (u *unit) checkAcceptanceApproval(ctx context.Context, card *Card, comments
 		return ev != nil && (ev.Outcome == "failed" || ev.Outcome == "blocked")
 	}
 	for key, latest := range scopes {
-		if failed(latest.review) {
+		if failed(latest.review) && !u.knownBaselineFailure(ctx, card, head, latest.review, history, comments) {
 			return invalidf("审查验收项 %s 在当前版本和条件下未通过或被阻塞，不能批准", key.criterion)
 		}
 	}
