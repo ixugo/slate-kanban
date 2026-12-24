@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"slate-kanban/internal/core/kanban"
 	"slate-kanban/internal/web/mcpapi"
@@ -421,7 +422,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	} else {
 		var head string
 		var err error
-		message := dispatchCommitMessage(latest.Key, latest.Title)
+		message := dispatchHandoffCommitMessage(latest, final)
 		if gitFence != nil {
 			head, err = gitFence.readyCommit(ctx, workDir, message)
 		} else {
@@ -1838,6 +1839,30 @@ func commitPendingChanges(ctx context.Context, dir, message string) error {
 // 与 skills/slate-kanban/integrate.py 保持一致。卡片关联由合并回执保存。
 var conventionalSubject = regexp.MustCompile(`^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]+\))?!?:\s+\S`)
 var fixSubject = regexp.MustCompile(`(?i)^(fix(es)?\b|bug\b|修复|修正|修復|解决|解決|纠正)`)
+
+// The model can describe the change, but never controls git arguments or gates.
+// A missing/invalid subject cannot block a correct handoff. Rework fallbacks
+// include the trusted failed-review round, rather than repeating the feature title.
+func dispatchHandoffCommitMessage(card *kanban.CardDetail, reply dispatchReply) string {
+	fallback := dispatchCommitMessage(card.Key, card.Title)
+	round, _ := kanban.ReviewBatch(card.Comments)
+	if reply.structured != nil {
+		message := strings.TrimSpace(reply.structured.CommitMessage)
+		if message != "" && len([]rune(message)) <= maxCommitSubjectRunes &&
+			!strings.ContainsFunc(reply.structured.CommitMessage, func(r rune) bool {
+				return unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
+			}) &&
+			conventionalSubject.MatchString(message) &&
+			(round <= 1 || message != fallback) {
+			return message
+		}
+	}
+	if round > 1 {
+		_, title, _ := strings.Cut(fallback, ": ")
+		return dispatchCommitMessage("", fmt.Sprintf("fix: 第%d轮返工：%s", round-1, title))
+	}
+	return fallback
+}
 
 func dispatchCommitMessage(key, title string) string {
 	title, _, _ = strings.Cut(strings.TrimSpace(title), "\n")

@@ -43,6 +43,7 @@ summary="Reviewed by claude"
 if outcome=="ready":
  summary="Implemented by claude"
  result.update(task_items=[dict(text="Add feature",done=True)],replies=[],delivery_scope=dict(kind="full",unverified=[],follow_up_of=[],regression_of=[],verifies=[]),decision_replies=[],runtime_screenshot_deferral=None)
+ if "FAKE_CLAUDE_COMMIT_MESSAGE" in os.environ: result["commit_message"]=os.environ["FAKE_CLAUDE_COMMIT_MESSAGE"]
 elif outcome=="passed":
  result["regression"]=[dict(kind="file",path="test-feature.sh",reason="")]
 elif outcome=="failed":
@@ -147,6 +148,7 @@ func waitCardColumn(t *testing.T, core kanban.Core, id, column int64, timeout ti
 // 桌面端代为提交后交接到审查列；审查工程师再启动 claude 审查，通过后桌面端把提交合并进项目分支，
 // 任务进入完成列并清理工作树和分支。全过程用生产代码里的 localDispatchHost，不替换任何一环。
 func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
+	t.Setenv("FAKE_CLAUDE_COMMIT_MESSAGE", "feat: implement and verify fixture feature")
 	log := installFakeClaudeMCP(t)
 	ctx := t.Context()
 	core, human, board, flow := setupMergeTest(t)
@@ -179,7 +181,7 @@ func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
 	if !slices.Equal(got.MergedCommits, []string{head[:6]}) {
 		t.Fatalf("merged commits %v, project head %s", got.MergedCommits, head)
 	}
-	if subject := mergeTestGit(t, board.ProjectPath, "log", "-1", "--format=%s"); subject != "feat: Add feature file" {
+	if subject := mergeTestGit(t, board.ProjectPath, "log", "-1", "--format=%s"); subject != "feat: implement and verify fixture feature" {
 		t.Fatalf("unexpected merged commit subject %q", subject)
 	}
 	if data, err := os.ReadFile(filepath.Join(board.ProjectPath, "feature.txt")); err != nil || string(data) != "from claude\n" {

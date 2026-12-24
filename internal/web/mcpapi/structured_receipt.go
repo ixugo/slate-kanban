@@ -59,6 +59,7 @@ type StructuredReceipt struct {
 	Version                   int                    `json:"version"`
 	Outcome                   string                 `json:"outcome"`
 	Summary                   string                 `json:"summary"`
+	CommitMessage             string                 `json:"commit_message,omitempty"`
 	Solution                  string                 `json:"solution"`
 	Evidence                  string                 `json:"evidence"`
 	Risks                     string                 `json:"risks"`
@@ -81,7 +82,9 @@ type StructuredReceipt struct {
 
 func LegacyStructuredReceiptSchema(review bool) json.RawMessage {
 	outcomes := `["ready","reported","blocked","continue"]`
+	commitProperty := `,"commit_message":{"type":["string","null"],"description":"Optional one-line conventional Git subject for this development change, e.g. fix: correct cached nickname. Slate commits; invalid or missing subject falls back without blocking."}`
 	if review {
+		commitProperty = ""
 		outcomes = `["passed","failed","waiting","blocked","continue"]`
 	}
 	return json.RawMessage(fmt.Sprintf(`{
@@ -106,7 +109,7 @@ func LegacyStructuredReceiptSchema(review bool) json.RawMessage {
  "failure_keys":{"type":"array","maxItems":16,"items":{"type":"string","minLength":1,"maxLength":128}},
  "root_cause_evidence":{"type":"string","maxLength":1000,"description":"Optional, only actual new root-cause evidence corroborated by root_cause_test_id. Omit both if none; preserve failed verdict."},"root_cause_test_id":{"type":"string","maxLength":48,"description":"Optional actual current-card review server UUID returned by start_acceptance_batch and completed by finish_acceptance_batch (or old start_test_run/finish_test_run), NOT tests[].id. Omit with root_cause_evidence if none; never invent or reuse unrelated tests."},
  "runtime_screenshot_deferral":{"type":["string","null"]},"decision_replies":{"type":["array","null"],"maxItems":20,"items":{"type":"object","additionalProperties":false,"required":["id","text"],"properties":{"id":{"type":"integer"},"text":{"type":"string","minLength":1,"maxLength":1000}}}}
- }}`, outcomes, kanban.TestReceiptLabelPattern, kanban.TestReceiptRevisionPattern))
+ %[4]s}}`, outcomes, kanban.TestReceiptLabelPattern, kanban.TestReceiptRevisionPattern, commitProperty))
 }
 
 // StructuredReceiptSchema advertises only the current role's machine contract.
@@ -159,8 +162,10 @@ func StructuredReceiptSchema(review bool) json.RawMessage {
 			branch([]string{"waiting", "blocked", "continue"}),
 		}}
 	} else {
+		completed := branch([]string{"ready", "reported"}, "task_items", "replies", "delivery_scope", "decision_replies", "runtime_screenshot_deferral")
+		completed["properties"].(object)["commit_message"] = v2.Properties["commit_message"]
 		properties["result"] = object{"anyOf": []object{
-			branch([]string{"ready", "reported"}, "task_items", "replies", "delivery_scope", "decision_replies", "runtime_screenshot_deferral"),
+			completed,
 			branch([]string{"blocked", "continue"}),
 		}}
 	}

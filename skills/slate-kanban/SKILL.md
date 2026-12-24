@@ -282,7 +282,7 @@ Go 黑盒测试涉及独立进程时，核对测试实际启动的二进制路�
 
 建卡前明确选择 evidence_type：界面选 ui、交互选 interaction、前后端均需验收选 mixed，服务/API 选 backend，命令行/配置/文档按对应类型选，确实未知才选 auto。仅 ui、interaction、mixed 强制截图，不允许领取后自行修改类型规避门禁。工具支持时，建后续卡用 `create_card.delivery_scope` 的 `follow_up_of`（后续）、`regression_of`（回归）或 `verifies`（补验）关联同板已有任务的数字 ID 数组。不改原卡，关联不代替 `waits_on`。手动交接时在 `submit_for_review.delivery_scope` 填写 `kind`，可选 `prototype`（原型）、`full`（完整）、`limited`（受限）、`integration`（待联验）。每个未验项写入 `unverified` 数组，使用 `item` 和 `owner` 说明内容及负责人或承接卡。完整交付不能留未验项，受限和待联验必须有归属。必要门禁失败仍不得通过。
 
-桌面正式派发：只按本轮 `submit_result` 工具公布的角色和结果 Schema 提交（无工具时返回同一 JSON）；不适用字段由宿主补齐，不写旧 Markdown 机器标记。下列人工直接调用看板 MCP 的字段和标记不用于桌面回执。
+桌面正式派发：只按本轮 `submit_result` 工具公布的角色和结果 Schema 提交（无工具时返回同一 JSON）；不适用字段由宿主补齐，不写旧 Markdown 机器标记。研发 ready 可选填 result.commit_message（本轮实际变更的单行 Conventional Commit 标题，最多 72 字符，例如 fix: 修正昵称缓存）；由 Slate 安全提交，缺失或不合规范自动兜底，不阻塞交审。下列人工直接调用看板 MCP 的字段和标记不用于桌面回执。
 
 手动调用 `submit_for_review` 时，`replies` 为返工回应数组，例如 `[{"id":"R1-01","text":"实际修复内容；本轮命令、断言和实测结果"}]`，每个本轮阻塞编号恰好一条，无待回应则省略或为 null；`delivery_scope` 为对象，例如 `{"kind":"full","unverified":[],"follow_up_of":null,"regression_of":null,"verifies":null}`，受限范围中的未验项须标注责任人。未完成或仍需自主执行的工作不得调用交审工具。summary 仅给人阅读，已有 `replies` 时不能再写返工回应清单，也不能把 `delivery_scope` 再嵌入 summary。核心提交事务会确定性地生成可见回复清单。仅旧回执兼容围栏外独立行 `- [x] R1-01 修复与新证据` 和旧 Slate scope 末行，不能与新参数同时使用。不要只写评论引用、占位符、标点、重复编号或照抄旧证据。交接前格式校验失败时桌面将实际错误反馈给同一会话，仅纠正回执，最多重试 3 次，不重做已完成的实现与测试，不编造证据；仍不合规时在原任务评论明确错误、次数、成果保留情况和恢复方法，释放领取并留在进行中。手动使用 MCP 时若 `submit_for_review` 同步返回格式校验错误，按具体错误更正并重调，最多 3 次；不要删除已成功的历史评论。确有实现或实测证据缺口时，先处理可独立解决的下一步；只有外部条件确实不足才按真实阻塞处理，不能以格式修正假装完成。
 
