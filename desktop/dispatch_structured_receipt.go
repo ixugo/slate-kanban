@@ -484,6 +484,9 @@ func validateStructuredAgainstCard(reply dispatchReply, expected *kanban.CardDet
 		return structuredFormat("submit_result or the final role-specific JSON object is required")
 	}
 	r := reply.structured
+	if err := kanban.ValidateTestReceiptLines(reply.Summary, expected.Comments...); err != nil {
+		return newFormatError(err)
+	}
 	if !review && (reply.Outcome == outcomeReady || reply.Outcome == outcomeReported) {
 		if err := validateReceiptScopeIDs(r.DeliveryScope, expected); err != nil {
 			return err
@@ -513,7 +516,7 @@ func structuredReceiptPrompt(review bool) string {
 	if review {
 		role = "Failed needs distinct actual blockers with IDs, reproduction, expected/actual, fix and retest. Passed needs independent evidence and regression declarations for changed code. Waiting/blocked explain the external blocker in summary/evidence, never blockers. Continue is for remaining independently actionable checks."
 	}
-	return "Submit the final result using scoped submit_result (stages only; no card movement), or return the same role-specific JSON object if unavailable. Follow exactly one nested result branch. Host supplies version and inapplicable fields. Correct specific field errors in this session without repeating work. Human text has no machine labels, checkboxes or local image links. Use actual staged screenshot filenames/captions, actual test checkpoints (full Git SHA; single-token labels (start alphanumeric, then letters, digits, . _ -, max 48); Unix seconds; exit string). Never invent evidence or change an actual failure to passing. " + role + "\nJSON schema: " + string(structuredReceiptSchema(review))
+	return "Submit the final result using scoped submit_result (stages only; no card movement), or return the same role-specific JSON object if unavailable. Follow exactly one nested result branch. Host supplies version and inapplicable fields. Correct specific field errors in this session without repeating work. Human text has no machine labels, checkboxes or local image links. Use actual staged screenshot filenames/captions, actual test checkpoints (full Git SHA; single-token labels (start alphanumeric, then letters, digits, . _ -, max 48); Unix seconds; exit string; use a distinct run ID for each real execution, including role when needed). Never invent evidence or change an actual failure to passing. " + role + "\nJSON schema: " + string(structuredReceiptSchema(review))
 }
 
 func resultAlreadySubmitted(s dispatchSession) bool {

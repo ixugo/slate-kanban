@@ -986,7 +986,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 					err = newFormatError(fmt.Errorf("%w: a failed review cannot become passed during receipt-only correction; complete a fresh independent review first", errReceiptFields))
 				} else {
 					if reply.structured == nil {
-						err = validateReviewReceipt(reply)
+						err = validateReviewReceipt(reply, expected.Comments)
 					} else if reply.Outcome == outcomeContinue {
 						err = validateContinuationReceipt(reply)
 					}

@@ -50,6 +50,7 @@ func TestStructuredReceiptNativeCLI(t *testing.T) {
 		accepted   bool
 	}{
 		{"tool_repair", "claude", true, 1, true},
+		{"test_id_collision", "claude", true, 1, true},
 		{"invalid_then_json", "claude", true, 2, true},
 		{"mixed_budget", "claude", true, 2, false},
 		{"claude_dev_tool", "claude", false, 1, true},
@@ -76,6 +77,12 @@ func TestStructuredReceiptNativeCLI(t *testing.T) {
 				card, source = newMergeTestCard(t, core, human, board, flow)
 				mergeTestCommit(t, source, "feature.txt", "implementation\n")
 				engineer = *board.Engineers[2]
+				if tc.name == "test_id_collision" {
+					ext := `{"test_runs":["check1 ` + strings.Repeat("a", 40) + ` fixture go-test suite 10 20 passed 0 normal old-log"]}`
+					if _, err := core.AddCommentWithExt(t.Context(), kanban.Actor{Kind: kanban.ActorAgent, Name: "previous-dev"}, card.ID, "previous real test", ext); err != nil {
+						t.Fatal(err)
+					}
+				}
 			} else {
 				kind := "auto"
 				if tc.name == "claude_dev_tool" {
@@ -128,7 +135,7 @@ schema=next(t["inputSchema"] for t in tools if t["name"]=="submit_result")
 assert "result" in schema["properties"] and len(schema["properties"]["result"]["anyOf"])==(2 if case in ("codex_fallback","claude_dev_tool") else 3)
 if n>1 and host=="claude": assert "--resume" in argv and "FORMAT CORRECTION" in prompt and "--permission-mode" in argv and argv[argv.index("--permission-mode")+1]=="dontAsk"
 r=dict(version=2,outcome="failed",summary="Observed result",solution="",evidence="Actual assertion failed",risks="",preview="",task_items=None,blockers=[dict(id="R1-01",text="Observed distinct actual defect")],replies=None,return_kind="defect",delivery_scope=None,regression=None,screenshots=None,tests=None,decision_replies=None,runtime_screenshot_deferral=None)
-if case in ("tool_repair","invalid_then_json","pi_tool"):
+if case in ("tool_repair","invalid_then_json","pi_tool","test_id_collision"):
  shutil.copy(p/"proof.png",pathlib.Path((p/"staging").read_text())/"proof.png")
  r["screenshots"]=[dict(filename="proof.png",caption="Observed proof")]
  r["preview"]="## Actual preview heading\nHuman description"
@@ -139,6 +146,11 @@ bad=dict(r,blockers="invalid")
 final="ordinary text after a tool result"
 if case=="tool_repair":
  for i in range(3):assert submit(bad if i==0 else project(bad))["isError"]
+ assert not submit(project(r)).get("isError")
+elif case=="test_id_collision":
+ rejected=submit(project(r))
+ assert rejected["isError"] and "check1" in json.dumps(rejected,ensure_ascii=False),rejected
+ r["tests"][0]["id"]="review-check1"
  assert not submit(project(r)).get("isError")
 elif case=="invalid_then_json":
  if n==1:
@@ -228,7 +240,11 @@ else:print(final)
 						t.Fatalf("typed screenshot invalid: %v", err)
 					}
 					report, err := core.CardTestRuns(t.Context(), card.ID)
-					if err != nil || len(report.Runs) != 1 || report.Runs[0].State != "failed" {
+					wantRuns := 1
+					if tc.name == "test_id_collision" {
+						wantRuns = 2
+					}
+					if err != nil || len(report.Runs) != wantRuns || report.Runs[0].State != "failed" {
 						t.Fatalf("typed test receipt missing: %+v %v", report, err)
 					}
 				} else {

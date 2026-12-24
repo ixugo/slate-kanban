@@ -122,10 +122,10 @@ func TestReceiptLine(r TestReceipt) (string, error) {
 	return testPrefix + " " + raw, nil
 }
 
-// ValidateTestReceiptLines preflights only the existing textual test contract.
-// Duplicate historical run IDs, real execution evidence and ownership remain
-// authoritative transaction/business checks.
-func ValidateTestReceiptLines(summary string) error {
+// ValidateTestReceiptLines checks syntax and, when history is supplied, uses the
+// same merge rule as the comment transaction. It never records a test.
+func ValidateTestReceiptLines(summary string, comments ...*Comment) error {
+	var runs map[string]TestRun
 	n := 0
 	parts := strings.Split(summary, "\n")
 	for _, i := range plainCommentLines(parts) {
@@ -137,7 +137,17 @@ func ValidateTestReceiptLines(summary string) error {
 		if n > maxTestLines {
 			return invalidf("每条评论最多记录 4 个长测，请拆分记录")
 		}
-		if _, err := parseTestRun(strings.TrimSpace(strings.TrimPrefix(line, testPrefix))); err != nil {
+		r, err := parseTestRun(strings.TrimSpace(strings.TrimPrefix(line, testPrefix)))
+		if err != nil {
+			return err
+		}
+		if runs == nil {
+			runs, err = recoverTestRuns(comments)
+			if err != nil {
+				return fmt.Errorf("读取已有测试记录失败: %w", err)
+			}
+		}
+		if err := mergeTestRun(runs, r); err != nil {
 			return err
 		}
 	}
@@ -154,7 +164,7 @@ func mergeTestRun(runs map[string]TestRun, r TestRun) error {
 	if old, ok := runs[r.ID]; ok {
 		if old.sameTest() != r.sameTest() || old.Start != r.Start || old.Intent != r.Intent || old.Evidence != r.Evidence ||
 			(old.State != "running" && (old.State != r.State || old.Exit != r.Exit || old.End != r.End)) {
-			return invalidf("测试运行编号已使用，重跑请换新编号")
+			return invalidf("测试运行编号 %s 已使用；仅为本次不同的真实运行使用唯一编号，保留原测试结果和证据", r.ID)
 		}
 	}
 	runs[r.ID] = r
@@ -162,7 +172,7 @@ func mergeTestRun(runs map[string]TestRun, r TestRun) error {
 }
 
 // buildTestReport 按评论顺序恢复检查点，再按起始时间统计，耗时 O(评论字节数 + n log n)。
-func buildTestReport(comments []*Comment) (TestReport, error) {
+func recoverTestRuns(comments []*Comment) (map[string]TestRun, error) {
 	runs := map[string]TestRun{}
 	for _, c := range comments {
 		if !strings.Contains(c.Ext, `"test_runs"`) || c.AuthorKind != string(ActorAgent) {
@@ -172,18 +182,26 @@ func buildTestReport(comments []*Comment) (TestReport, error) {
 			Lines []string `json:"test_runs"`
 		}
 		if err := json.Unmarshal([]byte(c.Ext), &meta); err != nil {
-			return TestReport{}, err
+			return nil, err
 		}
 		for _, line := range meta.Lines {
 			r, err := parseTestRun(line)
 			if err != nil {
-				return TestReport{}, err
+				return nil, err
 			}
 			r.CommentID = c.ID
 			if err := mergeTestRun(runs, r); err != nil {
-				return TestReport{}, err
+				return nil, err
 			}
 		}
+	}
+	return runs, nil
+}
+
+func buildTestReport(comments []*Comment) (TestReport, error) {
+	runs, err := recoverTestRuns(comments)
+	if err != nil {
+		return TestReport{}, err
 	}
 	return summarizeRuns(runs), nil
 }

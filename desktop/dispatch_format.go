@@ -54,8 +54,8 @@ func developmentFormatError(err error) *dispatchReplyFormatError {
 	return nil
 }
 
-func validateReviewReceipt(reply dispatchReply) error {
-	if err := kanban.ValidateTestReceiptLines(reply.Summary); err != nil {
+func validateReviewReceipt(reply dispatchReply, comments []*kanban.Comment) error {
+	if err := kanban.ValidateTestReceiptLines(reply.Summary, comments...); err != nil {
 		return newFormatError(err)
 	}
 	if reply.DeliveryScope != nil || len(reply.Replies) > 0 {
@@ -83,7 +83,7 @@ func validateReviewReceipt(reply dispatchReply) error {
 }
 
 func validateDevelopmentReceipt(reply dispatchReply, comments []*kanban.Comment) error {
-	if err := kanban.ValidateTestReceiptLines(reply.Summary); err != nil {
+	if err := kanban.ValidateTestReceiptLines(reply.Summary, comments...); err != nil {
 		return newFormatError(err)
 	}
 	switch reply.Outcome {

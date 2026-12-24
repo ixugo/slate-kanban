@@ -45,3 +45,26 @@ func TestTestRunOverlap(t *testing.T) {
 		t.Fatal("不能改写终态")
 	}
 }
+
+func TestTestReceiptHistoryConflict(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	old := "BUILD " + sha + " arm go-test unit 100 120 passed 0 normal log1"
+	comments := []*Comment{{AuthorKind: string(ActorAgent), Ext: `{"test_runs":["` + old + `"]}`}}
+	fresh := "BUILD " + sha + " arm go-test unit 200 220 passed 0 normal log2"
+	for _, tc := range []struct {
+		name, summary string
+		bad           bool
+	}{
+		{"historical collision", testPrefix + " " + fresh, true},
+		{"same-run replay", testPrefix + " " + old, false},
+		{"corrected label", testPrefix + " " + strings.Replace(fresh, "BUILD", "DEV-BUILD", 1), false},
+		{"same submission collision", testPrefix + " " + strings.Replace(fresh, "BUILD", "NEW", 1) + "\n" + testPrefix + " " + strings.Replace(old, "BUILD", "NEW", 1), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateTestReceiptLines(tc.summary, comments...)
+			if (err != nil) != tc.bad {
+				t.Fatalf("bad=%t, error=%v", tc.bad, err)
+			}
+		})
+	}
+}
