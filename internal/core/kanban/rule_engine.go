@@ -237,7 +237,7 @@ func (r *ruleRun) removeTag(ctx context.Context, text string) (effect bool, skip
 	return changed, "", nil
 }
 
-// move 执行 move_to_column：把任务移到目标列末尾，追加 card.moved 事件（操作者是 system），
+// move 执行 move_to_column：把任务移到目标列顶部，追加 card.moved 事件（操作者是 system），
 // 再以更深一层继续触发离开原列和进入目标列的规则。目标列已经不存在时跳过并说明原因，
 // 任务本来就在目标列时什么都不做。规则不动任务的领取：agent 换列和完成交接在进入引擎前已经清掉，
 // 人换列时领取保留，规则只管列和位置，所以这里不用再清。
@@ -259,7 +259,11 @@ func (r *ruleRun) move(ctx context.Context, rule *Rule, a RuleAction, depth int)
 	case crossesHumanGate(ix.cols, from, to) || (r.card.Risk != "" && r.card.HumanOnly):
 		return false, "须经人工审核后移动", nil
 	}
-	pos, err := r.u.appendPosition(ctx, to.ID)
+	others, err := r.u.cardsExcept(ctx, to.ID, r.card.ID)
+	if err != nil {
+		return false, "", err
+	}
+	pos, _, err := r.u.placeCard(ctx, others, topRef(others, true, 0, 0), 0)
 	if err != nil {
 		return false, "", err
 	}

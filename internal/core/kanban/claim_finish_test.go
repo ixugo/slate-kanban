@@ -22,7 +22,7 @@ func (e *cardEnv) eventTypes(t *testing.T, from int) []string {
 }
 
 // TestFinishCard 验证 agent 完成交接的完整结果：总结作为评论、分支和链接写到任务上、
-// 任务去了下一列的末尾、领取清除、版本只涨一次，事件按评论、更新、移动的顺序且没有单独的释放事件。
+// 任务去了下一列的顶部、领取清除、版本只涨一次，事件按评论、更新、移动的顺序且没有单独的释放事件。
 func TestFinishCard(t *testing.T) {
 	ctx := context.Background()
 	e := newClaimEnv(t)
@@ -40,7 +40,7 @@ func TestFinishCard(t *testing.T) {
 		t.Fatalf("完成交接失败: %v", err)
 	}
 	if d.Column != "审查" || d.ClaimedBy != "" || d.ClaimActive || d.Branch != "feat/task" || d.URL != "https://example.com/pr/1" ||
-		d.Version != 3 || d.Position != 2048 || d.UpdatedBy != "claude" {
+		d.Version != 3 || d.Position != 0 || d.UpdatedBy != "claude" {
 		t.Fatalf("交接后的任务不对: %+v", d.CardView.Card)
 	}
 	if len(d.Comments) != 1 || d.Comments[0].Body != "已实现并通过测试" || d.Comments[0].Author != "claude" {

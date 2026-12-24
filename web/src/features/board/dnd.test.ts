@@ -225,6 +225,12 @@ describe('applyMoveToSnapshot', () => {
     expect(pos(next, 1)).toBe(2048 + POSITION_STEP)
   })
 
+  it('跨列不指定邻居时置顶，与服务端默认一致', () => {
+    const next = applyMoveToSnapshot(snapshot, 3, { columnId: 1 })
+    expect(pos(next, 3)).toBe(0)
+    expect(buildItems(next.columns, next.cards, null)[1]).toEqual([3, 1, 2])
+  })
+
   it('跨列插到两个任务之间：位置取中点，列名和完成状态同步', () => {
     const snap = makeSnapshot({
       cards: [

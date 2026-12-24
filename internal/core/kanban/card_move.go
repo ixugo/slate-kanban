@@ -24,7 +24,7 @@ func checkCardMovable(actor Actor, card *Card, now time.Time) error {
 
 // MoveCard 把任务移到目标列的指定位置，也用来在同一列里调整顺序。
 // 入参的 ColumnID 为零表示留在当前列；BeforeID 和 AfterID 最多给一个，表示放到那张卡的前面或后面，
-// 都不给就放到目标列末尾（Top 为真时放到最顶部）。人可以移动任何任务；agent 可以移动没有被别的 agent
+// 都不给时，换列放到目标列最顶部；同列默认放末尾（Top 为真时放顶部）。人可以移动任何任务；agent 可以移动没有被别的 agent
 // 持有的任务，界面任务交审或交付必须用带运行截图的交接入口，其他移动按列提示词约定执行。
 // 换列写 card.moved。agent 换列默认清除领取，桌面开始研发时可以保留自己的有效租约。
 // 人换列不动领取，同列调整顺序写 card.reordered。
@@ -118,7 +118,7 @@ func (u *unit) moveCard(ctx context.Context, actor Actor, card *Card, in MoveCar
 	}
 	// 当前下标必须在 placeCard 之前算：整列重排会改动其他任务的位置，之后再比较就不准了。
 	current := indexInColumn(others, card)
-	pos, idx, err := u.placeCard(ctx, others, topRef(others, in.Top, in.BeforeID, in.AfterID), in.AfterID)
+	pos, idx, err := u.placeCard(ctx, others, topRef(others, in.Top || from.ID != to.ID, in.BeforeID, in.AfterID), in.AfterID)
 	if err != nil {
 		return err
 	}

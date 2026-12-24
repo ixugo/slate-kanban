@@ -181,7 +181,7 @@ paths:
       tags:
         - admin/领取
       summary: 完成交接
-      description: 写总结、记录分支和链接、把任务移到下一列并清除领取。column_id 不填就移入当前列设置的下一列。领取、取下一个和完成交接是给 agent 用的动作；REST 固定以人的身份调用，所以对 agent 专用的接口会返回 403，网页上的人直接拖动任务来分配工作。
+      description: 写总结、记录分支和链接、把任务移到下一列并清除领取。column_id 不填就移入当前列设置的下一列；跨列且未指定位置时放到目标列顶部。领取、取下一个和完成交接是给 agent 用的动作；REST 固定以人的身份调用，所以对 agent 专用的接口会返回 403，网页上的人直接拖动任务来分配工作。
       operationId: finishCard
       parameters:
         - name: card_id

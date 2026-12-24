@@ -8,7 +8,7 @@ import (
 )
 
 // TestMoveCardTop 验证 MoveCardInput.Top：换列且没指定位置时放到目标列最顶部，
-// 指定了 BeforeID 或 AfterID 时以指定为准，不指定也不要求顶部时仍然放末尾。
+// 指定了 BeforeID 或 AfterID 时以指定为准，换列不指定时默认放顶部。
 func TestMoveCardTop(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
@@ -25,9 +25,9 @@ func TestMoveCardTop(t *testing.T) {
 		{"顶部但指定了前面", func(e *cardEnv, ids map[string]int64) kanban.MoveCardInput {
 			return kanban.MoveCardInput{ColumnID: e.col(colDoing), Top: true, BeforeID: ids["Y"]}
 		}, "X,M,Y"},
-		{"不要求顶部放末尾", func(e *cardEnv, _ map[string]int64) kanban.MoveCardInput {
+		{"不要求顶部仍默认置顶", func(e *cardEnv, _ map[string]int64) kanban.MoveCardInput {
 			return kanban.MoveCardInput{ColumnID: e.col(colDoing)}
-		}, "X,Y,M"},
+		}, "M,X,Y"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -73,7 +73,7 @@ func TestMoveCardTopEmptyAndSameColumn(t *testing.T) {
 	}
 }
 
-// TestFinishCardPlacement 验证交接的落点：默认放目标列末尾，Top 放最顶部，指定参照任务以指定为准。
+// TestFinishCardPlacement 验证交接的落点：默认放目标列顶部，Top 放最顶部，指定参照任务以指定为准。
 func TestFinishCardPlacement(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
@@ -81,7 +81,7 @@ func TestFinishCardPlacement(t *testing.T) {
 		in   func(ids map[string]int64) kanban.FinishCardInput
 		want string
 	}{
-		{"默认末尾", func(map[string]int64) kanban.FinishCardInput { return kanban.FinishCardInput{Summary: "做完了"} }, "X,Y,M"},
+		{"默认顶部", func(map[string]int64) kanban.FinishCardInput { return kanban.FinishCardInput{Summary: "做完了"} }, "M,X,Y"},
 		{"顶部", func(map[string]int64) kanban.FinishCardInput {
 			return kanban.FinishCardInput{Summary: "做完了", Top: true}
 		}, "M,X,Y"},

@@ -134,7 +134,7 @@ export function applyMoveToSnapshot(snapshot: Snapshot, cardId: number, plan: Mo
   const column = snapshot.columns.find((c) => c.id === plan.columnId)
   if (!card || !column) return snapshot
   const target = snapshot.cards.filter((c) => c.column_id === column.id && c.id !== cardId).sort(compareCards)
-  let index = target.length
+  let index = plan.beforeId === undefined && plan.afterId === undefined && column.id !== card.column_id ? 0 : target.length
   if (plan.beforeId !== undefined) {
     const found = target.findIndex((c) => c.id === plan.beforeId)
     if (found >= 0) index = found

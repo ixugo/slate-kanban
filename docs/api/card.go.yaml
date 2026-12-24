@@ -431,7 +431,7 @@ paths:
       tags:
         - admin/任务
       summary: 移动任务
-      description: 移动任务到某列，或者调整同一列里的顺序。before_id、after_id 指定放到哪个任务的前面或后面，最多填一个，都不填放到目标列末尾。
+      description: 移动任务到某列，或者调整同一列里的顺序。before_id、after_id 指定放到哪个任务的前面或后面，最多填一个，都不填时跨列置顶、同列放末尾。
       operationId: moveCard
       parameters:
         - name: card_id

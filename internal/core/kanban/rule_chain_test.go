@@ -15,7 +15,7 @@ func (e *cardEnv) moveRule(t *testing.T, name string, from, to int) *kanban.Rule
 	return e.enterRule(t, name, e.col(from), kanban.RuleAction{Type: kanban.ActionMoveToColumn, ColumnID: e.col(to)})
 }
 
-// TestRuleMoveToColumn 验证移动列动作：任务被移到目标列末尾，任务只保存一次（版本只加一），
+// TestRuleMoveToColumn 验证移动列动作：任务被移到目标列顶部，任务只保存一次（版本只加一），
 // 事件顺序是人的移动、规则的移动（操作者是 system）、规则的执行记录。
 func TestRuleMoveToColumn(t *testing.T) {
 	e := newClaimEnv(t)
@@ -25,10 +25,10 @@ func TestRuleMoveToColumn(t *testing.T) {
 	events := len(e.events(t))
 
 	moved := e.moveTo(t, testActor, c.ID, colDoing)
-	if moved.ColumnID != e.col(colReview) || moved.Position != 2048 || moved.Version != 2 {
-		t.Fatalf("应该在审查列末尾，版本只加一次: %+v", moved)
+	if moved.ColumnID != e.col(colReview) || moved.Position != 0 || moved.Version != 2 {
+		t.Fatalf("应该在审查列顶部，版本只加一次: %+v", moved)
 	}
-	if stored := e.stored(t, c.ID); stored.ColumnID != e.col(colReview) || stored.Position != 2048 {
+	if stored := e.stored(t, c.ID); stored.ColumnID != e.col(colReview) || stored.Position != 0 {
 		t.Fatalf("库里的任务不对: %+v", stored)
 	}
 	want := []string{kanban.EventCardMoved, kanban.EventCardMoved, kanban.EventAutomationFired}

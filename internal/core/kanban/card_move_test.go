@@ -24,7 +24,7 @@ func (e *cardEnv) titles(t *testing.T, column int) string {
 	return strings.Join(names, ",")
 }
 
-// TestMoveCardToAnotherColumn 验证换列：落到目标列末尾，版本加一，记录修改者，
+// TestMoveCardToAnotherColumn 验证换列：落到目标列顶部，版本加一，记录修改者，
 // 并追加 card.moved 事件，事件里有原列和目标列的主键与名称。
 func TestMoveCardToAnotherColumn(t *testing.T) {
 	ctx := context.Background()
@@ -36,10 +36,10 @@ func TestMoveCardToAnotherColumn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("移动失败: %v", err)
 	}
-	if got.ColumnID != e.col(colDoing) || got.Position != 2048 || got.Version != 2 || got.UpdatedBy != "admin" {
+	if got.ColumnID != e.col(colDoing) || got.Position != 0 || got.Version != 2 || got.UpdatedBy != "admin" {
 		t.Fatalf("返回的任务不对: %+v", got)
 	}
-	if e.titles(t, colDoing) != "已有,A" || e.titles(t, colTodo) != "" {
+	if e.titles(t, colDoing) != "A,已有" || e.titles(t, colTodo) != "" {
 		t.Fatalf("移动后各列的任务不对: 进行中=%s 待办=%s", e.titles(t, colDoing), e.titles(t, colTodo))
 	}
 	want := fmt.Sprintf(`{"from":"待办","from_id":%d,"key":"TST-1","title":"A","to":"进行中","to_id":%d}`, e.col(colTodo), e.col(colDoing))
@@ -48,14 +48,14 @@ func TestMoveCardToAnotherColumn(t *testing.T) {
 	}
 }
 
-// TestMoveCardPlacement 验证换列时按参照任务放置：不指定放末尾，指定前面或后面放到对应位置。
+// TestMoveCardPlacement 验证换列时按参照任务放置：不指定放顶部，指定前面或后面放到对应位置。
 func TestMoveCardPlacement(t *testing.T) {
 	cases := []struct {
 		name          string
 		before, after string // 参照任务的标题，空表示不指定
 		want          string
 	}{
-		{"不指定放到末尾", "", "", "X,Y,Z,M"},
+		{"不指定放到顶部", "", "", "M,X,Y,Z"},
 		{"放到第一张前面", "X", "", "M,X,Y,Z"},
 		{"放到中间一张前面", "Z", "", "X,Y,M,Z"},
 		{"放到第一张后面", "", "X", "X,M,Y,Z"},

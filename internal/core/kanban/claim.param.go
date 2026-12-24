@@ -45,7 +45,7 @@ type FinishCardInput struct {
 	// BeforeID、AfterID 指定任务在目标列里放到哪项任务的前面或后面，最多填一个。
 	BeforeID int64 `json:"before_id"`
 	AfterID  int64 `json:"after_id"`
-	// Top 为真且没有指定 BeforeID、AfterID 时放到目标列最顶部，否则放到列尾；只由 MCP 设置，不出现在 REST 的请求体里。
+	// Top 保留给旧内部调用方；跨列未指定参照时始终默认置顶。
 	Top bool `json:"-"`
 	// MergedCommits 和 Version 由 MCP 审查交接提供，REST 仍使用原有交接协议。
 	MergedCommits []string `json:"-"`

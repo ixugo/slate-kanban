@@ -22,7 +22,7 @@ func (e *cardEnv) enterRule(t *testing.T, name string, column int64, actions ...
 	})
 }
 
-// moveTo 以 actor 的身份把任务移到第 column 列的末尾，失败就终止测试。
+// moveTo 以 actor 的身份把任务移到第 column 列的顶部，失败就终止测试。
 func (e *cardEnv) moveTo(t *testing.T, actor kanban.Actor, id int64, column int) *kanban.Card {
 	t.Helper()
 	c, err := e.core.MoveCard(context.Background(), actor, id, kanban.MoveCardInput{ColumnID: e.col(column)})

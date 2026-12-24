@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// FinishCard 完成交接：写一条总结评论，记录分支和链接，把任务移到目标列的指定位置（默认末尾），清除领取。
+// FinishCard 完成交接：写一条总结评论，记录分支和链接，把任务移到目标列的指定位置（默认顶部），清除领取。
 // 这些都在同一个事务里，任何一步失败整体回滚，不会出现总结写了但任务还留在进行中的半成品。
 // 人可以完成任何任务；agent 只能完成自己持有的任务。目标列不指定时用当前列设置的下一列，
 // agent 显式指定的目标列不能是开启了 agent 领取的列，否则它能把任务重新放回队列，绕过人的评审。
@@ -277,7 +277,7 @@ func (u *unit) handOver(ctx context.Context, actor Actor, card *Card, from, to *
 	if err != nil {
 		return err
 	}
-	pos, _, err := u.placeCard(ctx, others, topRef(others, in.Top, in.BeforeID, in.AfterID), in.AfterID)
+	pos, _, err := u.placeCard(ctx, others, topRef(others, true, in.BeforeID, in.AfterID), in.AfterID)
 	if err != nil {
 		return err
 	}
