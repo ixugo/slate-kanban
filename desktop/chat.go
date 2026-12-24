@@ -134,7 +134,7 @@ func chatCommandWithTask(profile dispatchProfile, source *chatHistoryItem, dir, 
 	case "codex":
 		mcpConfig := `mcp_servers={}`
 		if taskURL != "" {
-			mcpConfig = fmt.Sprintf(`mcp_servers={slate={url=%q,enabled_tools=["submit_task_batch"]}}`, taskURL)
+			mcpConfig = fmt.Sprintf(`mcp_servers={slate={url=%q,enabled_tools=["submit_task_batch"],tools={submit_task_batch={approval_mode="approve"}}}}`, taskURL)
 		}
 		args = []string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`, "-c", mcpConfig, "exec"}
 		if source != nil {
@@ -508,7 +508,7 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		live.flush()
 		if err == nil {
 			id, reply = chatReply(input.Profile.Host, out.Bytes())
-			if reply != "" {
+			if reply != "" || taskStage != nil {
 				if taskStage != nil {
 					id = chatNativeTurnID(input.Profile.Host, id, source, piDir, out)
 					if id == "" {
@@ -539,8 +539,8 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 							b.mu.Unlock()
 							continue
 						}
-					} else if taskProblem != "" {
-						taskProblem += "; format correction limit exhausted (3/3)"
+					} else if problem, exhausted := taskStage.exhausted(taskEpoch); exhausted {
+						taskProblem = problem
 					}
 				}
 				break
@@ -562,7 +562,7 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 	}
 
 	id = chatNativeTurnID(input.Profile.Host, id, source, piDir, out)
-	if reply == "" && taskProblem == "" {
+	if reply == "" && taskProblem == "" && len(stagedTasks) == 0 {
 		return chatTurnResult{}, chatRunError(ctx, input, errors.New("no assistant message"), detail)
 	}
 	if id == "" {

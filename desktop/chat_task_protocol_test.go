@@ -87,7 +87,7 @@ func TestChatTaskHostCommandsLimitTools(t *testing.T) {
 		}
 		switch host {
 		case "codex":
-			if !strings.Contains(a, `sandbox_mode="read-only"`) || !strings.Contains(a, url) || !strings.Contains(a, `enabled_tools=["submit_task_batch"]`) {
+			if !strings.Contains(a, `sandbox_mode="read-only"`) || !strings.Contains(a, url) || !strings.Contains(a, `enabled_tools=["submit_task_batch"]`) || !strings.Contains(a, `tools={submit_task_batch={approval_mode="approve"}}`) || !strings.Contains(a, "-a never") {
 				t.Fatal(a)
 			}
 		case "claude":
@@ -271,6 +271,29 @@ func TestChatTaskNativeFixtureProcess(t *testing.T) {
 	if url == "" {
 		t.Fatal("missing isolated task MCP server")
 	}
+	if !strings.Contains(cmd, `tools={submit_task_batch={approval_mode="approve"}}`) {
+		// Simulate actual Codex permission gate, which runs before HTTP.
+		fmt.Println(`{"type":"thread.started","thread_id":"` + chatFixtureNativeID + `"}`)
+		fmt.Println(`{"type":"item.completed","item":{"type":"agent_message","text":"MCP tool call requires approval, but approval policy is never"}}`)
+		return
+	}
+	if scenario != "fenced-only" {
+		req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != 200 || !bytes.Contains(data, []byte(chatTaskTool)) {
+			t.Fatalf("scoped task discovery failed: %s %v", data, err)
+		}
+	}
 	if scenario == "rapid-invalid" {
 		// Emit the actual native ID before submitting four bad tool calls in
 		// the same process. Without active cancellation this host sleeps 60s.
@@ -299,7 +322,7 @@ func TestChatTaskNativeFixtureProcess(t *testing.T) {
 		time.Sleep(60 * time.Second)
 		t.Fatal("four bad calls did not stop the native process")
 	}
-	if (scenario != "missing" || n > 1) && scenario != "fenced-only" {
+	if (scenario != "missing" || n > 1) && scenario != "fenced-only" && scenario != "discovered-missing" {
 		request := chatTaskRequest{Turn: nonce, Title: "Fixture", Description: "plan", Acceptance: []string{"check"}, Risk: "low", After: []int{}, ExistingKeys: []string{}}
 		tasks := []chatTaskRequest{request}
 		if scenario == "empty" {
@@ -348,7 +371,9 @@ func TestChatTaskNativeFixtureProcess(t *testing.T) {
 	}
 	event, _ := json.Marshal(map[string]any{"type": "item.completed", "item": map[string]any{"type": "agent_message", "text": reply}})
 	fmt.Println(`{"type":"thread.started","thread_id":"` + chatFixtureNativeID + `"}`)
-	fmt.Println(string(event))
+	if scenario != "valid-no-prose" {
+		fmt.Println(string(event))
+	}
 }
 
 func TestChatTaskMCPNativeCorrectionAndCommit(t *testing.T) {
@@ -359,7 +384,7 @@ func TestChatTaskMCPNativeCorrectionAndCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, scenario := range []string{"valid", "malformed", "missing", "exhausted", "empty", "partial", "fenced-only", "rapid-invalid"} {
+	for _, scenario := range []string{"valid", "valid-no-prose", "malformed", "missing", "discovered-missing", "exhausted", "empty", "partial", "fenced-only", "rapid-invalid"} {
 		t.Run(scenario, func(t *testing.T) {
 			core, _, board, _ := newDispatchTestBoard(t)
 			root := t.TempDir()
@@ -410,8 +435,23 @@ func TestChatTaskMCPNativeCorrectionAndCommit(t *testing.T) {
 			switch scenario {
 			case "malformed", "missing":
 				wantCalls = 2
-			case "exhausted", "fenced-only":
+			case "exhausted":
 				wantCalls = 4
+				wantCards = 0
+				wantWrites = 0
+				wantError = true
+			case "fenced-only":
+				wantCards = 0
+				wantWrites = 0
+				wantError = true
+				if !strings.Contains(res.TaskError, "not discovered") {
+					t.Fatalf("expected startup diagnosis: %q", res.TaskError)
+				}
+			case "discovered-missing":
+				wantCalls = 2
+				if !strings.Contains(res.TaskError, "same-session recovery exhausted") {
+					t.Fatalf("missing one-shot recovery diagnosis: %q", res.TaskError)
+				}
 				wantCards = 0
 				wantWrites = 0
 				wantError = true
@@ -433,7 +473,7 @@ func TestChatTaskMCPNativeCorrectionAndCommit(t *testing.T) {
 			if n != wantCalls || writes != wantWrites || len(got.Cards) != wantCards || len(res.Tasks) != wantCards || (res.TaskError != "") != wantError || res.NativeID != chatFixtureNativeID {
 				t.Fatalf("calls=%d writes=%d cards=%d result=%+v", n, writes, len(got.Cards), res)
 			}
-			if (scenario == "exhausted" || scenario == "fenced-only") && !strings.Contains(res.TaskError, "3/3") {
+			if scenario == "exhausted" && !strings.Contains(res.TaskError, "3/3") {
 				t.Fatalf("budget not visible: %q", res.TaskError)
 			}
 			if scenario == "partial" && !strings.Contains(res.TaskError, "transaction error") {
