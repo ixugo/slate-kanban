@@ -5,7 +5,7 @@ export const zhTW: Messages = {
   usage: {
     averageInputHint: "只使用同時回報輸入量及模型請求次數的同一批執行，輸入量除以請求次數。",
     averageInput: "平均每次輸入量",
-    modelRequests: "模型請求次數",
+    modelRequests: "已回報模型請求次數",
     ordinaryInput: "普通輸入",
     uncachedInput: "供應商原始非快取輸入 Token",
     nonHitInput: "未命中快取輸入（含寫入）",
@@ -31,7 +31,7 @@ export const zhTW: Messages = {
     partial: "部分",
     partialHint: "部分執行未回報該值，僅加總已知部分。",
     coverage: "最終 Token 回報覆蓋：{{known}} / {{runs}} 次執行",
-    accountingHint: "僅統計最終回報；模型請求次數不等於 CLI 執行次數。舊紀錄或部分工具可能未提供相關資料；未知並非零，最終回報不一定涵蓋所有用量。",
+    accountingHint: "僅統計最終回報；Codex 請求次數基於有用量回報的唯一回應，失敗或未回報的請求可能遺漏；已回報請求不等於 CLI 執行次數。舊紀錄或部分工具可能未提供相關資料；未知並非零，最終回報不一定涵蓋所有用量。",
     breakdown: "依階段與 CLI 宿主統計",
     auxiliary: "輔助",
     stageModel: "階段 / CLI 宿主 / 實際模型",

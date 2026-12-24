@@ -382,10 +382,17 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	if host == "claude" && claudeExpectedID != "" {
 		usageCursor = beginClaudeUsageCursor(cmd.Dir, claudeUsageConfig(cmd.Env), claudeExpectedID)
 	}
+	var codexUsage *codexUsageCursor
+	if host == "codex" && session.dir != "" {
+		codexUsage = beginCodexUsageCursor(cmd.Dir, codexUsageConfig(cmd.Env), threadID)
+	}
 	outWriter, finishUsage := meteredDispatchOutput(ctx, outWriter, profile, toolNames, func(usage kanban.TokenUsage) kanban.TokenUsage {
 		if usageCursor != nil && claude.envelope != nil && claude.envelope.SessionID == claudeExpectedID &&
 			(claude.initializedSession == "" || claude.initializedSession == claudeExpectedID) {
 			return usageCursor.complete(usage, claude.envelope.SessionID)
+		}
+		if codexUsage != nil {
+			return codexUsage.complete(usage, stdout.first.String())
 		}
 		return usage
 	})

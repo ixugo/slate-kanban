@@ -5,7 +5,7 @@ export const zhCN: Messages = {
   usage: {
     averageInputHint: "只使用同时报告输入量和模型请求次数的同一批运行，输入量除以请求次数。",
     averageInput: "平均每次输入量",
-    modelRequests: "模型请求次数",
+    modelRequests: "已报告模型请求次数",
     ordinaryInput: "普通输入",
     uncachedInput: "提供商原始非缓存输入 Token",
     nonHitInput: "未命中缓存输入（含写入）",
@@ -31,7 +31,7 @@ export const zhCN: Messages = {
     partial: "部分",
     partialHint: "部分运行未报告该值，仅汇总已知部分。",
     coverage: "最终 Token 报告覆盖：{{known}} / {{runs}} 次运行",
-    accountingHint: "仅统计最终报告，模型请求次数不等于 CLI 运行次数。历史或部分工具可能未提供相关数据；未知不是零，最终报告不一定覆盖所有用量。",
+    accountingHint: "仅统计最终报告，Codex 请求次数基于有用量报告的唯一响应，失败或未报告的请求可能遗漏；已报告请求不等于 CLI 运行次数。历史或部分工具可能未提供相关数据；未知不是零，最终报告不一定覆盖所有用量。",
     breakdown: "按阶段与 CLI 宿主统计",
     auxiliary: "辅助",
     stageModel: "阶段 / CLI 宿主 / 实际模型",

@@ -5,7 +5,7 @@ export const ja: Messages = {
   usage: {
     averageInputHint: "入力とモデルリクエスト数の両方が報告された同じ実行の入力をリクエスト数で割ります。",
     averageInput: "リクエストあたりの平均入力",
-    modelRequests: "モデルリクエスト数",
+    modelRequests: "報告済みモデルリクエスト数",
     ordinaryInput: "通常入力",
     uncachedInput: "提供元の非キャッシュ入力トークン",
     nonHitInput: "キャッシュ未命中入力（書込込み）",
@@ -31,7 +31,7 @@ export const ja: Messages = {
     partial: "一部",
     partialHint: "一部の実行では未報告のため、既知の値のみを集計しています。",
     coverage: "最終トークン報告範囲：{{known}} / {{runs}} 回",
-    accountingHint: "最終報告のみを集計します。モデルリクエスト数と CLI 実行回数は異なります。過去の実行や一部のツールでは未報告の場合があります。不明はゼロではなく、最終報告が全使用量をカバーするとは限りません。",
+    accountingHint: "最終報告のみを集計します。Codex のリクエスト数は使用量が報告された一意の応答を数えます。失敗・未報告のリクエストは含まれない場合があり、CLI 実行回数とは異なります。過去の実行や一部のツールでは未報告の場合があります。不明はゼロではなく、最終報告が全使用量をカバーするとは限りません。",
     breakdown: "段階・CLI ホスト別",
     auxiliary: "補助",
     stageModel: "段階 / CLI ホスト / 実際のモデル",
