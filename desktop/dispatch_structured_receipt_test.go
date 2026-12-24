@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -55,7 +57,7 @@ func TestStructuredReceiptNativeCLI(t *testing.T) {
 		{"mixed_budget", "claude", true, 2, false},
 		{"claude_dev_tool", "claude", false, 1, true},
 		{"dev_unchecked_corrected", "claude", false, 1, true},
-		{"dev_unchecked_continue", "claude", false, 2, true},
+		{"dev_unchecked_continue", "claude", false, 3, true},
 		{"dev_unchecked_exhausted", "claude", false, 1, false},
 		{"exhaust", "claude", true, 1, false},
 		{"failed_cannot_pass", "claude", true, 2, false},
@@ -121,6 +123,8 @@ else:
 if "Slate preparation only." in prompt:
  if host=="claude":print(json.dumps({"type":"result","session_id":"` + continueThread + `","result":"","is_error":False}))
  sys.exit(0)
+if host=="claude":
+ print(json.dumps(dict(type="system",subtype="init",session_id=argv[argv.index("--resume")+1] if "--resume" in argv else argv[argv.index("--session-id")+1])),flush=True)
 stage=re.search(r'directly in ("[^"]+")',prompt)
 if stage: (p/"staging").write_text(json.loads(stage.group(1)))
 counter=p/"calls"; n=int(counter.read_text())+1 if counter.exists() else 1; counter.write_text(str(n))
@@ -135,10 +139,15 @@ def submit(receipt):return rpc("tools/call",{"name":"submit_result","arguments":
 tools=rpc("tools/list")["tools"]
 assert "submit_result" in [t["name"] for t in tools],tools
 schema=next(t["inputSchema"] for t in tools if t["name"]=="submit_result")
-assert "result" in schema["properties"] and len(schema["properties"]["result"]["anyOf"])==(2 if case in ("codex_fallback","codex_tool","claude_dev_tool","dev_unchecked_corrected","dev_unchecked_continue","dev_unchecked_exhausted") else 3)
+assert "result" in schema["properties"] and len(schema["properties"]["result"]["anyOf"])==(2 if case in ("codex_fallback","codex_tool","claude_dev_tool","dev_unchecked_corrected","dev_unchecked_continue","dev_unchecked_exhausted","dev_after_validation_guard") else 3)
 if n>1 and host=="claude":
  if case=="dev_unchecked_continue":
-  assert "--resume" in argv and "CONTINUATION" in prompt and "--dangerously-skip-permissions" in argv,argv
+  if n==2:
+   assert "--resume" in argv and "FORMAT CORRECTION" in prompt and "--permission-mode" in argv and argv[argv.index("--permission-mode")+1]=="dontAsk",argv
+  else:
+   assert "--resume" in argv and "CONTINUATION" in prompt and "--dangerously-skip-permissions" in argv,argv
+ elif case=="dev_after_validation_guard":
+  assert "--resume" in argv and "scheduler guard granted exactly one targeted recovery" in prompt and "--dangerously-skip-permissions" in argv,argv
  else: assert "--resume" in argv and "FORMAT CORRECTION" in prompt and "--permission-mode" in argv and argv[argv.index("--permission-mode")+1]=="dontAsk"
 r=dict(version=2,outcome="failed",summary="Observed result",solution="",evidence="Actual assertion failed",risks="",preview="",task_items=None,blockers=[dict(id="R1-01",text="Observed distinct actual defect")],replies=None,return_kind="defect",delivery_scope=None,regression=None,screenshots=None,tests=None,decision_replies=None,runtime_screenshot_deferral=None)
 if case in ("tool_repair","invalid_then_json","pi_tool","test_id_collision","stale_error_after_tool"):
@@ -194,22 +203,28 @@ elif case=="stale_error_after_tool":
   print(json.dumps(dict(type="assistant",message=dict(role="assistant",content=[dict(type="text",text="Later normal message")]))))
   sys.exit(0)
  else:assert not submit(project(r)).get("isError")
-elif case in ("codex_fallback","codex_tool","claude_dev_tool","dev_unchecked_corrected","dev_unchecked_continue","dev_unchecked_exhausted"):
+elif case in ("codex_fallback","codex_tool","claude_dev_tool","dev_unchecked_corrected","dev_unchecked_continue","dev_unchecked_exhausted","dev_after_validation_guard"):
  if host=="codex":
   assert "--output-schema" not in argv and "--output-last-message" not in argv
   if n>1: assert "resume" in argv and "MISSING RECEIPT RECOVERY" in prompt
  if case=="dev_unchecked_continue" and n>1:
   assert pathlib.Path("fixture.txt").read_text()=="implemented"
-  pathlib.Path("fixture.txt").write_text("implemented and finished next step")
+  if n==3: pathlib.Path("fixture.txt").write_text("implemented and finished next step")
+ elif case=="dev_after_validation_guard":
+  assert pathlib.Path("fixture.txt").read_text()=="implemented"
  else:
   pathlib.Path("fixture.txt").write_text("implemented")
  scope=dict(kind="full",unverified=None,follow_up_of=None,regression_of=None,verifies=None)
  dev=dict(r,outcome="ready",blockers=None,return_kind=None,evidence="Verified fixture",task_items=[dict(text="Implemented",done=True)],delivery_scope=scope,replies=[dict(id="R1-01",text="Applied fix and verified fresh assertion 42")],decision_replies=[dict(id=int(os.environ["SLATE_TEST_DECISION"]),text="Actual original evidence retained")])
- if case=="dev_unchecked_continue":
+ if case=="dev_after_validation_guard":
+  dev["delivery_scope"]=dict(kind="limited",unverified=[dict(item="Independent runtime visual verification",owner="QA")],follow_up_of=None,regression_of=None,verifies=None)
+  assert not submit(project(dev)).get("isError")
+ elif case=="dev_unchecked_continue":
   if n==1:
    dev["task_items"].append(dict(text="Actual missing implementation",done=False))
    denied=submit(project(dev))
    assert denied["isError"] and "task_items[1].done" in json.dumps(denied,ensure_ascii=False),denied
+  elif n==2:
    progress=dict(dev,outcome="continue",summary="Observed progress. Next: implement the missing isolated behavior.",task_items=None,delivery_scope=None,replies=None,decision_replies=None)
    assert not submit(project(progress)).get("isError")
   else:
@@ -333,6 +348,58 @@ else:print(final)
 					}
 					if !strings.Contains(body, "task_items[1].done") {
 						t.Fatalf("actionable correction missing: %s", body)
+					}
+					if got.ReviewLoop == nil || !got.ReviewLoop.GuardPending || got.ReviewLoop.Total != 0 || got.ReviewLoop.Validation == nil || got.ReviewLoop.Validation.Attempts != 4 {
+						t.Fatalf("fourth validation not atomically guarded: %+v", got.ReviewLoop)
+					}
+					reviewer := *board.Engineers[2]
+					snap, e := core.BoardSnapshot(t.Context(), board.ID)
+					if e != nil {
+						t.Fatal(e)
+					}
+					guardJob, ok := run.pickDispatchJob([]dispatchBoard{{snapshot: snap, flow: flow}}, dispatchWorkRequest{engineer: reviewer, review: true, profile: testDispatchProfile("codex")}, nil, nil)
+					if !ok || !guardJob.guard {
+						t.Fatal("ordinary review capacity did not select an independent program validation guard")
+					}
+					run.host = func(ctx context.Context, profile dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error) {
+						if !readOnly || !session.guardReceipt || profile.Host != "claude" || profile.Model != testDispatchProfile("claude").Model || !strings.Contains(prompt, "program-validation") {
+							t.Fatalf("wrong guard session/profile: %+v", profile)
+						}
+						raw := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"submit_result","arguments":{"action":"continue","reason":"Stage-owned implementation finished; independent visual check remains explicitly deferred","root_cause":"Do not mix review-only checks into a completed development checklist","evidence_ids":[%d],"targets":["program-validation"],"estimated_tokens":1000,"success_probability":90}}}`, got.ReviewLoop.Validation.EvidenceID)
+						req, e := http.NewRequestWithContext(ctx, http.MethodPost, session.resultURL, strings.NewReader(raw))
+						if e != nil {
+							return dispatchReply{}, e
+						}
+						req.Header.Set("Accept", "application/json, text/event-stream")
+						req.Header.Set("Content-Type", "application/json")
+						res, e := http.DefaultClient.Do(req)
+						if e != nil {
+							return dispatchReply{}, e
+						}
+						defer res.Body.Close()
+						var body map[string]any
+						if e = json.NewDecoder(res.Body).Decode(&body); e != nil {
+							return dispatchReply{}, e
+						}
+						if _, ok := session.resultTool.Accepted(); !ok {
+							t.Fatalf("guard receipt rejected: %v", body)
+						}
+						return dispatchReply{}, nil
+					}
+					if err = run.handle(t.Context(), guardJob, nil); err != nil {
+						t.Fatal(err)
+					}
+					t.Setenv("SLATE_TEST_CASE", "dev_after_validation_guard")
+					run.host = localDispatchHost
+					// Exactly one guard-authorized same-session recovery,
+					// retaining its files and no intervening development host.
+					if err = run.handle(t.Context(), job, nil); err != nil {
+						t.Fatal(err)
+					}
+					recovered, e := core.GetCardDetail(t.Context(), card.ID)
+					realCalls, _ := os.ReadFile(filepath.Join(fixture, "calls"))
+					if e != nil || recovered.ColumnID != flow.review || recovered.ClaimActive || string(realCalls) != "2" {
+						t.Fatalf("guard-approved recovery failed calls=%s card=%+v err=%v", realCalls, recovered, e)
 					}
 				}
 				if tc.name == "exhaust" {

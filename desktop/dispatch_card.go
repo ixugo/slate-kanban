@@ -98,6 +98,11 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	if !job.matches(card) {
 		return nil
 	}
+	recovery := validationGuardRecovery(card)
+	if recovery != nil && recovery.Profile.Model != "" {
+		profile := recovery.Profile
+		job.profile = dispatchProfile{Host: profile.Host, Model: profile.Model, Effort: profile.Effort}
+	}
 	// 每次派发读取当前界面语言，让正式执行和桌面端生成的留言使用同一种语言。
 	text := desktopTexts["en"]
 	if d.text != nil {
@@ -123,7 +128,9 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		}
 	}
 	// 关联上下文准备好以前，不移列也不创建工作树。内容变更或租约丢失时直接重排。
-	d.prepare(ctx, job, card)
+	if recovery == nil {
+		d.prepare(ctx, job, card)
+	}
 	card, err = d.checkDispatchInputs(ctx, job, card)
 	if err != nil {
 		return err
@@ -168,6 +175,9 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	if err != nil {
 		return d.recordDispatchPreparationFailure(ctx, job, err, text.dispatchSession, &failureBaseline)
 	}
+	if recovery != nil {
+		session.mustResume = true
+	}
 	workDir, branch, before, cleanup, err := prepareDispatchWorktree(ctx, job.project, card.Key, card.Branch, job.review, session, card.BaseSHA)
 	if err != nil {
 		return d.recordDispatchPreparationFailure(ctx, job, err, text.dispatchWorktree+" "+err.Error(), &failureBaseline)
@@ -200,6 +210,12 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	formalInput = card
 	prompt := dispatchPrompt(job, card, related, text.dispatchOutputLanguage, d.structuredReceipts) + peerNotice
 	extra := peerNotice
+	if recovery != nil {
+		decision, _ := json.Marshal(card.ReviewLoop.Decision)
+		recoveryPrompt := "\nResume the existing native session and preserved checkout. The scheduler guard granted exactly one targeted recovery for a deterministic program validation failure, not a full new development/review. Do not repeat finished checks or fabricate evidence. Only address the actual rejected validation and any mandatory missing work. If independent work is unfinished, continue from existing state. Prior validation error: " + recovery.Problem + "\nGuard decision: " + string(decision)
+		prompt += recoveryPrompt
+		extra += recoveryPrompt
+	}
 	if authorization := gitFence.prompt(); authorization != "" {
 		prompt = strings.Replace(prompt, dispatchPromptDataMarker, dispatchPromptDataMarker+authorization+"\n", 1)
 		extra = "\n" + authorization + "\n" + extra
@@ -218,6 +234,12 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	profile := job.formalProfile(ctx, phase)
 	job.profile = profile
 	prompt, anchor := prepareRoleResumePrompt(&session, job, card, profile, workDir, before, prompt, related, extra)
+	// A guard-authorized recovery is mandatory same-session work, even
+	// when there is no valid prompt anchor and full context must be restored.
+	if recovery != nil {
+		session.mustResume = true
+		session.expectedNative = session.nativePromptIdentity(profile.Host)
+	}
 	final, started, err := d.hostWithBackoff(ctx, job, workDir, prompt, false, session, card, phase)
 	samePromptFeedback := final.feedbackExpected == nil || final.feedbackExpected.Version == card.Version && sameDispatchFeedback(card.Comments, final.feedbackExpected.Comments, job.actor().Name)
 	if err == nil && samePromptFeedback && !final.deferred && anchor.Contract != "" && (final.Outcome == "ready" || final.Outcome == "reported" || final.Outcome == "passed" || final.Outcome == "failed") {
@@ -260,6 +282,25 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		}
 		var formatErr *dispatchReplyFormatError
 		if errors.As(err, &formatErr) {
+			// Initial validation plus three same-session corrections exhausted.
+			// Park atomically instead of treating a format error as a failed
+			// technical review or blindly rerunning the originating worker.
+			if formatErr.corrections >= dispatchFormatCorrections {
+				if guards, ok := d.core.(reviewGuardCore); ok && ctx.Err() == nil {
+					stopRenew()
+					p := job.profile // preserve configured effort; guard defaults to high.
+					latest, checkErr := d.checkJob(ctx, job)
+					if checkErr == nil && latest.Version == card.Version && sameDispatchFeedback(card.Comments, latest.Comments, job.actor().Name) {
+						failure := kanban.ParkValidationGuardInput{Version: latest.Version, EngineerID: job.engineer.ID, FeedbackDigest: kanban.DispatchFeedbackDigest(latest.Comments, job.actor().Name), Problem: formatErr.Error(), Attempts: kanban.ValidationGuardAttempts, Profile: *guardOriginProfile(p)}
+						if parkErr := guards.ParkValidationGuard(ctx, job.actor(), job.id, failure); parkErr == nil {
+							releasedByReview = true
+							return formatErr
+						} else if errors.Is(parkErr, kanban.ErrCardVersionConflict) || errors.Is(parkErr, kanban.ErrNotHolder) {
+							return errDispatchSuperseded
+						}
+					}
+				}
+			}
 			if job.review {
 				return d.recordReviewRejected(ctx, job, formatErr, text, &failureBaseline)
 			}
@@ -953,7 +994,7 @@ func dispatchCardDataForHost(card *kanban.CardDetail) ([]byte, error) {
 const dispatchUnconfirmedRetries = 2
 
 // Format-only corrections are separate from process failure recovery.
-const dispatchFormatCorrections = 3
+const dispatchFormatCorrections = kanban.ValidationGuardAttempts - 1
 const dispatchScreenshotCorrections = 3
 
 var dispatchBackoff = [...]time.Duration{5 * time.Minute, 10 * time.Minute, 15 * time.Minute, 30 * time.Minute}
@@ -1505,6 +1546,11 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			}
 			if formal && ctx.Err() == nil {
 				preserveRejectedReceipt(session, images, lastUnacceptedRaw)
+				if session.structuredReceipt && imageCorrections >= dispatchScreenshotCorrections {
+					exhausted := newFormatError(err)
+					exhausted.corrections = dispatchFormatCorrections
+					err = exhausted
+				}
 			}
 			return reply, started, err
 		}

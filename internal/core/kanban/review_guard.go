@@ -108,14 +108,20 @@ func (c Core) ClaimReviewGuard(ctx context.Context, actor Actor, cardID int64, i
 			return err
 		}
 		col := ix.columns[card.ColumnID]
-		if col == nil || col.HumanGate || col.IsDone || !automaticDevelopmentColumn(col) || card.HumanOnly || card.PendingAcceptance {
+		if col == nil || col.HumanGate || col.IsDone || card.HumanOnly || card.PendingAcceptance {
+			return ErrCardHumanOnly
+		}
+		state := card.ReviewLoop
+		// Program validation may fail in the development or review stage.
+		// It is a scheduling failure, never a technical review return.
+		if state.Validation == nil && !automaticDevelopmentColumn(col) ||
+			state.Validation != nil && (state.Validation.ColumnID != col.ID || !(automaticDevelopmentColumn(col) || deliveryReviewColumn(col, ix.cols))) {
 			return ErrCardHumanOnly
 		}
 		if err = checkFreshLease(claimActive(card, ix.now), card.AutoClaimAfter, ix.now); err != nil {
 			return err
 		}
-		state := card.ReviewLoop
-		if state.Total == 0 {
+		if state.Total == 0 && state.Validation == nil {
 			// Upgrade blocked legacy cards from trusted failure metadata, not
 			// their consecutive-signature counter. Never guard a third round.
 			rows, err := u.comment.ListByCard(ctx, card.ID)
@@ -269,13 +275,16 @@ func (c Core) ResolveReviewGuard(ctx context.Context, actor Actor, cardID int64,
 			}
 		}
 		if d.Action == "continue" {
+			if state.Validation != nil && !slices.Contains(d.EvidenceIDs, state.Validation.EvidenceID) {
+				return invalidf("守卫必须引用当前程序校验失败的真实评论")
+			}
 			ids := slices.Clone(d.Targets)
 			slices.Sort(ids)
 			if len(slices.Compact(slices.Clone(ids))) != len(ids) {
 				return ErrInvalidInput
 			}
 			for _, id := range ids {
-				if !slices.ContainsFunc(state.Targets, func(r ReworkItem) bool { return r.ID == id }) {
+				if !slices.ContainsFunc(state.GuardTargets(), func(r ReworkItem) bool { return r.ID == id }) {
 					return invalidf("守卫目标必须为当前真实阻塞编号")
 				}
 			}
@@ -284,6 +293,9 @@ func (c Core) ResolveReviewGuard(ctx context.Context, actor Actor, cardID int64,
 			root := normalizedFailureText(d.RootCause)
 			if root == "" {
 				return invalidf("根因必须包含可验证内容")
+			}
+			if state.Validation != nil {
+				root = "program-validation:" + root
 			}
 			fingerprint := reviewFingerprint(root)
 			if slices.Contains(state.DecisionFingerprints, fingerprint) {
@@ -339,6 +351,9 @@ func (c Core) ResolveReviewGuard(ctx context.Context, actor Actor, cardID int64,
 		state.Decision = &d
 		state.GuardPending, state.Blocked = false, false
 		body := fmt.Sprintf("调度守卫（累计 %d 次审查失败）：%s\n%s", state.Total, d.Action, d.Reason)
+		if state.Validation != nil {
+			body = fmt.Sprintf("调度守卫（程序校验 %d 次拒绝，不计入技术审查失败）：%s\n%s", state.Validation.Attempts, d.Action, d.Reason)
+		}
 		if d.Action == "continue" {
 			body += fmt.Sprintf("\n单轮定向方案；根因/可验证假设：%s\n目标：%s；预计 token：%d；估计成功率：%d%%。", d.RootCause, strings.Join(d.Targets, "、"), d.EstimatedTokens, d.SuccessProbability)
 			for _, id := range d.EvidenceIDs {

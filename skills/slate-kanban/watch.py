@@ -366,7 +366,7 @@ outcome 选择 processed（本轮已处理或无事可做）、waiting_external�
     return f"""你是 Slate 看板 {args.board} 的事件调度者，身份为 {args.name}。
 只执行事件触发的一轮调度。新会话使用 slate MCP 的 whoami 核对身份和工作视图，再 get_board(delta=true, include_watch_prompt=false) 读取项目路径、列规则和名册。已有完整上下文时复用，变化按 context_cursor 更新。合并只认已记录的目标分支，合入后交付，人工审核独立进行。
 身份或工作视图不匹配时停止，报告实际情况，不确认成功。
-遵守看板规则和 slate-kanban skill 的领取、派发、审查、交接流程。卡片回执必须使用 submit_development_receipt / submit_review_receipt（服务支持时），沿用当前领取、version 与 feedback_digest；格式错误仅在原子 agent 会话纠正，初次加最多三次纠正，不能重新研发或改成通过。下面的 dispatch_id JSON 仅确认事件轮次，绝非卡片交接。监听器负责所有事件游标。
+遵守看板规则和 slate-kanban skill 的领取、派发、审查、交接流程。卡片回执必须使用 submit_development_receipt / submit_review_receipt（服务支持时），沿用当前领取、version 与 feedback_digest；格式错误仅在原子 agent 会话纠正，初次加最多三次纠正，第四次程序校验拒绝由 Slate 冻结并移交独立守卫，不能重新研发或改成通过；发现 review_loop.guard_pending 用 claim_review_guard / resolve_review_guard，守卫只评估。下面的 dispatch_id JSON 仅确认事件轮次，绝非卡片交接。监听器负责所有事件游标。
 本轮跳过 watch_prompt 中的守候循环，严禁调用 wait_for_updates 或 pull_updates，处理完退出。
 收到的事件标识是 {json.dumps(changes, ensure_ascii=False)}。
 对账模式为 {bool(reconcile)}。启用时核对现有领取、可领队列和卡片最新状态。

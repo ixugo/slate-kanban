@@ -19,15 +19,16 @@ type ReviewLoopState struct {
 	Blocked   bool           `json:"blocked,omitempty"`
 	Evidence  []string       `json:"evidence,omitempty"`
 	// Total is a card-wide budget; changing failure signatures and adding evidence never reset it.
-	Total                int                  `json:"total,omitzero"`
-	ReviewerID           int64                `json:"reviewer_id,omitzero"`
-	Profile              *ReviewGuardProfile  `json:"profile,omitempty"`
-	GuardPending         bool                 `json:"guard_pending,omitzero"`
-	GuardAttempts        int                  `json:"guard_attempts,omitzero"`
-	GuardLeaseVersion    int64                `json:"guard_lease_version,omitzero"`
-	Targets              []ReworkItem         `json:"targets,omitempty"`
-	Decision             *ReviewGuardDecision `json:"decision,omitempty"`
-	DecisionFingerprints []string             `json:"decision_fingerprints,omitempty"`
+	Total                int                     `json:"total,omitzero"`
+	ReviewerID           int64                   `json:"reviewer_id,omitzero"`
+	Profile              *ReviewGuardProfile     `json:"profile,omitempty"`
+	GuardPending         bool                    `json:"guard_pending,omitzero"`
+	GuardAttempts        int                     `json:"guard_attempts,omitzero"`
+	GuardLeaseVersion    int64                   `json:"guard_lease_version,omitzero"`
+	Targets              []ReworkItem            `json:"targets,omitempty"`
+	Decision             *ReviewGuardDecision    `json:"decision,omitempty"`
+	Validation           *ValidationGuardFailure `json:"validation_guard,omitempty"`
+	DecisionFingerprints []string                `json:"decision_fingerprints,omitempty"`
 }
 
 func (c *Card) ReviewLoopBlocked() bool {

@@ -89,12 +89,16 @@ func TestGuardianFailedReceiptCannotBecomePass(t *testing.T) {
 		}
 	}
 	got := call(t, a, "submit_review_receipt", args)
-	if !got.IsError || !strings.Contains(got.Text, "exhausted") {
-		t.Fatalf("no correction budget: %+v", got)
+	if !got.IsError {
+		t.Fatalf("exhausted correction lease was allowed to write: %+v", got)
 	}
 	card := ok(t, a, "get_card", M{"card_id": c.ID}).Data
 	if card["column_id"] != float64(b.review) {
 		t.Fatalf("changed state: %v", card)
+	}
+	state, ok := card["review_loop"].(map[string]any)
+	if !ok || state["guard_pending"] != true || state["validation_guard"] == nil || card["claim_active"] == true {
+		t.Fatalf("fourth rejected validation was not guarded: %v", card)
 	}
 }
 
@@ -279,5 +283,46 @@ func TestGuardianAutoVisualWordsAndFigmaNoScreenshot(t *testing.T) {
 	out := ok(t, r, "submit_review_receipt", M{"card_id": id, "version": snap["version"], "engineer_id": b.Engineers[1].ID, "feedback_digest": snap["feedback_digest"], "receipt": review, "base": strings.Repeat("a", 40), "head": strings.Repeat("b", 40)}).Data
 	if out["merge_required"] != true {
 		t.Fatal(out)
+	}
+}
+
+func TestGuardianProgramValidationFourthRejection(t *testing.T) {
+	s := newStack(t)
+	b := s.seed(t, "SLATE")
+	c := s.card(t, b, b.doing, "Validation guard")
+	a := s.agent(t, "development")
+	held := ok(t, a, "claim_card", M{"card_id": c.ID, "engineer_id": b.Engineers[0].ID, "delta": true}).Data
+	bad := guardianDevReceipt()
+	bad["result"].(M)["task_items"] = []M{{"text": "Actual unfinished implementation", "done": false}}
+	args := M{"card_id": c.ID, "version": held["version"], "engineer_id": b.Engineers[0].ID, "feedback_digest": held["feedback_digest"], "receipt": bad}
+	for i := 1; i <= 4; i++ {
+		res := call(t, a, "submit_development_receipt", args)
+		if !res.IsError || !strings.Contains(res.Text, "task_items[0].done") {
+			t.Fatalf("missing actual problem %d: %+v", i, res)
+		}
+		now := ok(t, a, "get_card", M{"card_id": c.ID}).Data
+		if i < 4 {
+			if now["claim_active"] != true {
+				t.Fatal("early release before correction budget expired")
+			}
+		} else {
+			if !strings.Contains(res.Text, "independent scheduling guard") {
+				t.Fatal(res.Text)
+			}
+			state := now["review_loop"].(map[string]any)
+			if now["claim_active"] == true || state["guard_pending"] != true || state["total"] != nil {
+				t.Fatalf("not independently frozen: %+v", now)
+			}
+		}
+	}
+	guard := s.agent(t, "scheduler-guard")
+	claim := ok(t, guard, "claim_review_guard", M{"card_id": c.ID, "engineer_id": b.Engineers[1].ID}).Data
+	if claim["guard_lease_version"] == nil || claim["guard_targets"] == nil {
+		t.Fatalf("guard missing typed fence/target: %+v", claim)
+	}
+	ok(t, guard, "resolve_review_guard", M{"card_id": c.ID, "version": claim["guard_lease_version"], "engineer_id": b.Engineers[1].ID, "feedback_digest": claim["feedback_digest"], "decision": M{"action": "inbox", "reason": "No viable additional investigation in this task"}})
+	got := ok(t, a, "get_card", M{"card_id": c.ID}).Data
+	if got["claim_active"] == true || got["column_id"] == float64(b.doing) {
+		t.Fatalf("guard decision not applied: %+v", got)
 	}
 }

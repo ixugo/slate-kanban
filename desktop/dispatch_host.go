@@ -432,6 +432,20 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	}
 	lastAssistant := flushOut()
 	flushErr()
+	// A bounded program-validation shutdown cancels this invocation before
+	// native EOF. Persist only a positively observed session identity first
+	// so a later guard-authorized continuation can resume the same context.
+	if completion != nil && host == "claude" && claudeExpectedID != "" &&
+		(claude.initializedSession == claudeExpectedID || (claude.envelope != nil && claude.envelope.SessionID == claudeExpectedID)) {
+		if err := session.rememberThread(claudeExpectedID); err != nil {
+			return dispatchReply{}, errors.Join(runErr, err)
+		}
+	}
+	if completion != nil && host == "codex" {
+		if err := session.rememberThread(codexThreadID(stdout.first.String())); err != nil {
+			return dispatchReply{}, errors.Join(runErr, err)
+		}
+	}
 	if ctx.Err() != nil {
 		return dispatchReply{}, ctx.Err()
 	}
@@ -464,14 +478,6 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		}
 	}
 	raw := stdout.Bytes()
-	// Preserve the known native session even if its termination is not
-	// confirmed, so a later user-directed recovery need not start over.
-	if completion != nil && host == "claude" && claudeExpectedID != "" &&
-		(claude.initializedSession == claudeExpectedID || (claude.envelope != nil && claude.envelope.SessionID == claudeExpectedID)) {
-		if err := session.rememberThread(claudeExpectedID); err != nil {
-			return dispatchReply{}, errors.Join(runErr, err)
-		}
-	}
 	if session.structuredReceipt && errors.Is(runErr, exec.ErrWaitDelay) {
 		return dispatchReply{}, errors.Join(errHostOutputPipes, runErr)
 	}

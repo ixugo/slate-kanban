@@ -16,11 +16,12 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"slate-kanban/internal/core/kanban"
 )
 
 // The first submission and at most three corrections share one budget. A new
 // ResultTool must never be constructed merely to retry the same dispatch run.
-const ResultToolMaxAttempts = 4
+const ResultToolMaxAttempts = kanban.ValidationGuardAttempts
 
 // ReceiptObservationLimit bounds strict verdict inspection before accepting or rejecting.
 const ReceiptObservationLimit = 256 << 10

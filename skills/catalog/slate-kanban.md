@@ -4,9 +4,9 @@
 
 仅旧服务未提供结构化回执时，研发交审和返工用 `submit_for_review` 并填写 `delivery_scope`，每个未验项都要写明负责人或承接卡。仅在刷新后确认旧服务缺少该工具时，才用 `finish_card` 兼容交接。校验失败不得降级。返工用 `replies` 数组（每项 `id`、`text`），交付范围用 `delivery_scope` 对象，正文不重复这些字段；旧回执兼容独立 Markdown 回复行和 Slate scope 行，但不得混用。格式校验失败按具体错误纠正并重试，最多 3 次，仍不合规则评论写明错误、次数、保留成果和恢复方法；可独立解决的环境准备或剩余验证不要立即停卡；桌面正式研发/审查可返回 outcome=continue，summary 写已做和下一步，items/replies/scope 为空，同领取、会话和 worktree 最多继续3次并核对反馈及租约，不算交审或审批。格式纠正预算另计。真正外部阻塞不得伪装继续或假装完成。手动 MCP 仍用原持卡与子 agent 会话推进，不把 continue 作为交付参数。审查通过后的交付回执仍用 `finish_card`。
 
-守护/手动子 agent 新版优先使用 `submit_development_receipt` / `submit_review_receipt`，使用与桌面 `submit_result` 相同的角色 Schema；读取 `get_card(delta=true)` 获得 version、claim_engineer_id、feedback_digest，将它们与 card_id、receipt 同传。新上传运行截图时把 `upload_image` 返回的 token 写入 screenshots.filename，caption 写说明，禁止本地路径。研发 ready/reported 的 task_items 只列本阶段真实完成项（全部 done=true）；未完成研发用 continue/blocked，禁止虚勾。允许延后的独立验收证据只列 delivery_scope.unverified，卡片要求运行截图时必须按现有门禁使用 runtime_screenshot_deferral；最终审查不豁免。研发交审提交后不另写重复总结；审查 failed 原子提交阻塞证据并退回；passed 有分支时附完整 base/head，返回 approval 后仍按既有 merge_card 和 finish_card 签发合入回执，无分支通过走既有无代码交付。blocked/continue/waiting 仅进度，不表示已交接。格式错误在同一子 agent/MCP 会话依错误纠正（初次 + 3 次），禁止重新研发/审查或把已见失败改成通过；实际证据、权限、版本冲突不属于格式纠正。只有服务工具清单确实不含新版工具才能用下文旧入口，校验失败禁止降级。事件轮次 dispatch_id 回执与卡片回执独立。
+守护/手动子 agent 新版优先使用 `submit_development_receipt` / `submit_review_receipt`，使用与桌面 `submit_result` 相同的角色 Schema；读取 `get_card(delta=true)` 获得 version、claim_engineer_id、feedback_digest，将它们与 card_id、receipt 同传。新上传运行截图时把 `upload_image` 返回的 token 写入 screenshots.filename，caption 写说明，禁止本地路径。研发 ready/reported 的 task_items 只列本阶段真实完成项（全部 done=true）；未完成研发用 continue/blocked，禁止虚勾。允许延后的独立验收证据只列 delivery_scope.unverified，卡片要求运行截图时必须按现有门禁使用 runtime_screenshot_deferral；最终审查不豁免。研发交审提交后不另写重复总结；审查 failed 原子提交阻塞证据并退回；passed 有分支时附完整 base/head，返回 approval 后仍按既有 merge_card 和 finish_card 签发合入回执，无分支通过走既有无代码交付。blocked/continue/waiting 仅进度，不表示已交接。格式错误在同一子 agent/MCP 会话依错误纠正（初次 + 3 次），第四次拒绝由服务原子冻结并移交独立守卫；真实未完成的研发回 continue 在原会话继续实际动作，不虚勾或重新研发/审查或把已见失败改成通过；实际证据、权限、版本冲突不属于格式纠正。只有服务工具清单确实不含新版工具才能用下文旧入口，校验失败禁止降级。事件轮次 dispatch_id 回执与卡片回执独立。
 
-**调度守卫**：累计前三次真实审查退回（不同故障同样累计）不启动守卫。第三次退回后先根因复盘，按 review_loop.targets 的当前阻塞编号只补失效项，独立审查仍保留关键门禁；第四次及以后失败冻结普通领取。守护在快照中发现 review_loop.guard_pending 时调用 claim_review_guard，另启独立子会话，沿用刚失败的审查模型/供应商（默认至少 high，显式档位不变），不得改代码或审批。使用 resolve_review_guard 提交实际领取返回的 guard_lease_version（作为 version）、engineer_id、feedback_digest 及 decision：continue 须给新可验证根因、真实评论 evidence_ids、当前 targets、预计 estimated_tokens、success_probability（1–100），仅允许下一轮；dependency 使用未交付同板依赖 ID 或带标题/具体验收描述的新依赖；inbox 写明不可行依据。守卫故障或取消用 release_review_guard 对同一版本释放；重复基础设施故障安全返回收件箱，不是审查通过。不用普通领取、续租、评论或合并工具操作守卫租约。
+**调度守卫**：累计前三次真实审查退回（不同故障同样累计）不启动守卫。第三次退回后先根因复盘，按 review_loop.targets 的当前阻塞编号只补失效项，独立审查仍保留关键门禁；第四次及以后真实审查失败冻结普通领取。确定性程序校验在原会话初次+3次均拒绝时同样冻结，保留实际错误与成果、但不增加真实审查失败次数；review_loop.validation_guard 精确说明失败阶段、第四次错误及证据评论。守护在快照中发现 review_loop.guard_pending 时调用 claim_review_guard，另启独立子会话，沿用来源执行的模型/供应商（默认至少 high，显式档位不变），不得改代码或审批。使用 resolve_review_guard 提交实际领取返回的 guard_lease_version（作为 version）、engineer_id、feedback_digest 及 decision：continue 须给新可验证根因、真实评论 evidence_ids、领取结果的 guard_targets（程序校验只针对 program-validation，引用当前实际错误评论）、预计 estimated_tokens、success_probability（1–100），仅允许下一轮；dependency 使用未交付同板依赖 ID 或带标题/具体验收描述的新依赖；inbox 写明不可行依据。守卫故障或取消用 release_review_guard 对同一版本释放；重复基础设施故障安全返回收件箱，不是审查通过。不用普通领取、续租、评论或合并工具操作守卫租约。
 
 
 ## 接入与定位
@@ -44,7 +44,7 @@
 
 任务范围、验收或授权需要人决定时，先 `comment_card` 写疑问及当前理解，评论成功后按列规则移回澄清列（默认收件箱），继续其他任务。不能只 release 后反复领取。看板确认不替代宿主权限；缺少权限时只暂停相关动作。
 
-被拒绝时改做法：`ErrNotHolder` 立即停工；`ErrCardVersionConflict` 用 `get_card` 重读；`ErrProjectPathLocked` 由人调整；`ErrCardClaimed`、`ErrCardWaiting`、`ErrEngineerBusy`、`ErrNoIdleEngineer`、`ErrEngineerBound`、`ErrCardHumanOnly` 按持有、依赖、名额、绑定和人工安排跳过、等待或调整；`ErrServiceUnavailable` 稍后再试。交接格式错误最多纠正三次；其他相同错误最多重试两次。上下文快满时在卡片评论交接。
+被拒绝时改做法：`ErrNotHolder` 立即停工；`ErrCardVersionConflict` 用 `get_card` 重读；`ErrProjectPathLocked` 由人调整；`ErrCardClaimed`、`ErrCardWaiting`、`ErrEngineerBusy`、`ErrNoIdleEngineer`、`ErrEngineerBound`、`ErrCardHumanOnly` 按持有、依赖、名额、绑定和人工安排跳过、等待或调整；`ErrServiceUnavailable` 稍后再试。交接格式错误最多纠正三次，第四次拒绝后停止普通领取等待独立守卫；其他相同错误最多重试两次。上下文快满时在卡片评论交接。
 
 ## 按场景读取
 

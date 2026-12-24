@@ -90,8 +90,22 @@ func (a API) registerCardReceiptTools(s *mcp.Server) {
 			if attempt.accepted {
 				return cardReceiptToolError("already accepted; read the current card before continuing"), nil
 			}
-			if attempt.failures >= 4 {
-				return cardReceiptToolError("receipt_format: original receipt and three corrections exhausted; report exact error and stop this run"), nil
+			if attempt.failures >= kanban.ValidationGuardAttempts {
+				return cardReceiptToolError("receipt_format: original receipt and three corrections exhausted; stop ordinary execution and read guard state"), nil
+			}
+			// Count only server-observed deterministic validations of the
+			// exact active lease, never a supplied counter, stale identity,
+			// provider failure, permission problem or actual technical failure.
+			reject := func(problem string) *mcp.CallToolResult {
+				attempt.failures++
+				if attempt.failures < kanban.ValidationGuardAttempts {
+					return cardReceiptToolError(fmt.Sprintf("%s (validation %d/%d). Correct in the same conversation; do not repeat finished work.", problem, attempt.failures, kanban.ValidationGuardAttempts))
+				}
+				parkErr := a.core.ParkValidationGuard(ctx, actor, in.CardID, kanban.ParkValidationGuardInput{Version: in.Version, EngineerID: in.EngineerID, FeedbackDigest: in.Feedback, Problem: problem, Attempts: attempt.failures})
+				if parkErr != nil {
+					return cardReceiptToolError(problem + "; correction exhausted; guard transition rejected: " + toolError(ctx, parkErr).Error())
+				}
+				return cardReceiptToolError(problem + "; fourth validation rejected; task frozen for independent scheduling guard, original lease released. Stop this ordinary run.")
 			}
 			if role.review && ReceiptObservedFailedOutcome(in.Receipt) {
 				attempt.sawFailure = true
@@ -99,16 +113,16 @@ func (a API) registerCardReceiptTools(s *mcp.Server) {
 			if attempt.sawFailure {
 				reply, _ := ParseStructuredReceipt(in.Receipt, role.review)
 				if reply.Outcome == "passed" {
-					attempt.failures++
-					return cardReceiptToolError("receipt_format: an observed failed result cannot be changed to passed in the same run"), nil
+					return reject("receipt_format: an observed failed result cannot be changed to passed in the same run"), nil
 				}
 			}
 			out, err := a.submitCardReceipt(ctx, actor, in, role.review)
 			if err != nil {
-				if strings.Contains(toolError(ctx, err).Error(), "receipt_format:") {
-					attempt.failures++
+				problem := toolError(ctx, err).Error()
+				if strings.Contains(problem, "receipt_format:") {
+					return reject(problem), nil
 				}
-				return cardReceiptToolError(toolError(ctx, err).Error()), nil
+				return cardReceiptToolError(problem), nil
 			}
 			if result, ok := out.(map[string]any); !ok || result["handoff"] != false {
 				attempt.accepted = true

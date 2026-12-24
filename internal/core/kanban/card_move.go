@@ -205,6 +205,12 @@ func (u *unit) reorderCard(ctx context.Context, actor Actor, card *Card, pos flo
 func (u *unit) commitMove(ctx context.Context, actor Actor, card *Card, from, to *Column, in MoveCardInput) error {
 	if from.ID != to.ID {
 		card.AutoClaimAfter = 0
+		// Only a real stage transition can retire a successful validation recovery.
+		if card.ReviewLoop != nil && !card.ReviewLoop.GuardPending && card.ReviewLoop.Validation != nil &&
+			card.ReviewLoop.Decision != nil && card.ReviewLoop.Decision.Action != "inbox" {
+			card.ReviewLoop.Validation = nil
+			card.ReviewLoop.Decision = nil
+		}
 	}
 	payload := movedPayload(from, to)
 	if in.ReturnReason != "" {
