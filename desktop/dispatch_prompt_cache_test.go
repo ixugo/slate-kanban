@@ -70,3 +70,24 @@ func TestDispatchPromptStablePrefixAndShortRetries(t *testing.T) {
 	}
 	t.Logf("after: common=%d prefix=%d sha=%x initial_a=%d initial_b=%d correction=%d continuation=%d screenshot=%d", commonPromptBytes(pa, pb), len(prefix), sha256.Sum256([]byte(prefix)), len(pa), len(pb), len(correction), len(next), len(shot))
 }
+
+func TestTypedDispatchPromptUsesBatchAndCompactReceipt(t *testing.T) {
+	job, card, _, _ := promptCacheFixture()
+	for _, review := range []bool{false, true} {
+		job.review = review
+		prompt := dispatchPrompt(job, card, "[]", "English", true)
+		for _, want := range []string{"start_acceptance_batch", "finish_acceptance_batch", "advertised inputSchema", "omit tests", "independent", "actual"} {
+			if !strings.Contains(prompt, want) {
+				t.Fatalf("review=%t missing %q", review, want)
+			}
+		}
+		for _, old := range []string{"put_acceptance_criterion", "record_acceptance_evidence", "JSON schema:", "Slate test: ID FULL_GIT_SHA"} {
+			if strings.Contains(prompt, old) {
+				t.Fatalf("review=%t duplicated legacy workflow %q", review, old)
+			}
+		}
+		if review && (!strings.Contains(prompt, "result.regression_paths") || !strings.Contains(prompt, "result.regression_exemption") || strings.Contains(prompt, "Regression file: relative/path")) {
+			t.Fatal("review must use actual paths without hand classification")
+		}
+	}
+}
