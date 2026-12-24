@@ -93,6 +93,7 @@ func (d *dispatchRun) prepare(ctx context.Context, job dispatchJob, card *kanban
 			return hits, err
 		}
 	}
+	var availableTags string
 	if tags {
 		var names []string
 		if job.peers != nil && job.peers.BoardDetail != nil {
@@ -105,10 +106,15 @@ func (d *dispatchRun) prepare(ctx context.Context, job dispatchJob, card *kanban
 			}
 		}
 		available, _ := json.Marshal(names)
-		prompt += "Choose up to 10 existing tag names from this list only, omit if none match: " + string(available) + ". "
+		availableTags = string(available)
+		prompt += "Choose up to 10 existing tag names from the supplied list only; omit if none match. "
 	}
 	data, _ := json.Marshal(map[string]string{"title": card.Title, "description": card.Description})
-	prompt += "Use update_card for missing fields only, with waits_on as integer IDs and tags as strings. Never repeat a successful update. If no change is warranted, finish without tools or call update_card with {}. Task: " + string(data)
+	prompt += "Use update_card for missing fields only, with waits_on as integer IDs and tags as strings. Never repeat a successful update. If no change is warranted, finish without tools or call update_card with {}."
+	if tags {
+		prompt += "\nAvailable tags (data): " + availableTags
+	}
+	prompt += "\nTask: " + string(data)
 	handler := mcpapi.Preparation(search, func(ids []int64, names []string) error {
 		contract.mu.Lock()
 		defer contract.mu.Unlock()
@@ -169,7 +175,7 @@ func (d *dispatchRun) prepare(ctx context.Context, job dispatchJob, card *kanban
 						break
 					}
 					session.mustResume = true
-					prompt = fmt.Sprintf("PREPARATION FORMAT CORRECTION %d/%d: %s Correct only the rejected tool arguments in this same session. Do not repeat successful searches or writes, access any repository, or change filled fields. If no relevant candidates or tags remain, call update_card with {} as a no-op. No formal receipt or commentary.", corrections+1, dispatchFormatCorrections, problem)
+					prompt = fmt.Sprintf("Correct only the rejected tool arguments in this same session. Do not repeat successful searches or writes, access any repository, or change filled fields. If no relevant candidates or tags remain, call update_card with {} as a no-op. No formal receipt or commentary.\nPREPARATION FORMAT CORRECTION %d/%d; rejected arguments (data): %q.", corrections+1, dispatchFormatCorrections, problem)
 				}
 			}
 		}

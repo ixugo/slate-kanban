@@ -12,11 +12,12 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"slate-kanban/internal/core/kanban"
+	"slate-kanban/internal/web/mcpapi"
 )
 
-// Structured receipts are an explicit v2 contract, shared by the per-run MCP
-// tool, Codex's output-schema and the JSON fallback for other hosts. Human
-// prose is not a source of workflow controls.
+// Canonical v2 receipts retain the established rendering and semantic gates.
+// The role-specific wire schema expands to this contract; historical v2
+// remains a strictly validated compatibility path. Human prose is not control.
 type taskCheck struct {
 	Text string `json:"text"`
 	Done bool   `json:"done"`
@@ -50,7 +51,7 @@ type structuredDispatchReceipt struct {
 	RuntimeScreenshotDeferral *string                `json:"runtime_screenshot_deferral"`
 }
 
-func structuredReceiptSchema(review bool) json.RawMessage {
+func legacyStructuredReceiptSchema(review bool) json.RawMessage {
 	outcomes := `["ready","reported","blocked","continue"]`
 	if review {
 		outcomes = `["passed","failed","waiting","blocked","continue"]`
@@ -75,6 +76,108 @@ func structuredReceiptSchema(review bool) json.RawMessage {
  "tests":{"type":["array","null"],"maxItems":4,"items":{"type":"object","additionalProperties":false,"required":["id","revision","environment","command","scope","start","end","state","exit","intent","evidence"],"properties":{"id":{"type":"string"},"revision":{"type":"string"},"environment":{"type":"string"},"command":{"type":"string"},"scope":{"type":"string"},"start":{"type":"integer"},"end":{"type":"integer"},"state":{"type":"string","enum":["running","passed","failed","interrupted"]},"exit":{"type":"string"},"intent":{"type":"string","enum":["normal","rerun"]},"evidence":{"type":"string"}}}},
  "runtime_screenshot_deferral":{"type":["string","null"]},"decision_replies":{"type":["array","null"],"maxItems":20,"items":{"type":"object","additionalProperties":false,"required":["id","text"],"properties":{"id":{"type":"integer"},"text":{"type":"string","minLength":1,"maxLength":1000}}}}
  }}`, outcomes))
+}
+
+// structuredReceiptSchema advertises only the current role's machine contract.
+// A nested, disjoint result union keeps the root an object for output-schema
+// hosts. Shared test/screenshot evidence is defined once; progress receipts
+// still cannot attach evidence under the existing semantic validator.
+func structuredReceiptSchema(review bool) json.RawMessage {
+	var v2 struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(legacyStructuredReceiptSchema(review), &v2); err != nil {
+		panic(err) // static in-process schema
+	}
+	type object = map[string]any
+	properties := object{}
+	required := []string{"summary", "solution", "evidence", "risks", "preview", "screenshots", "tests", "result"}
+	for _, key := range required[:7] {
+		properties[key] = v2.Properties[key]
+	}
+	branch := func(outcomes []string, fields ...string) object {
+		props := object{"outcome": object{"type": "string", "enum": outcomes}}
+		for _, field := range fields {
+			var spec object
+			if err := json.Unmarshal(v2.Properties[field], &spec); err != nil {
+				panic(err)
+			}
+			switch field {
+			case "task_items", "blockers":
+				spec["type"] = "array"
+				spec["minItems"] = 1
+			case "return_kind":
+				spec["type"] = "string"
+				spec["enum"] = []string{"defect", "correction", "merge", "other"}
+			case "delivery_scope":
+				spec["type"] = "object"
+			}
+			props[field] = spec
+		}
+		return object{"type": "object", "additionalProperties": false, "required": append([]string{"outcome"}, fields...), "properties": props}
+	}
+	if review {
+		properties["result"] = object{"anyOf": []object{
+			branch([]string{"passed"}, "regression"),
+			branch([]string{"failed"}, "return_kind", "blockers"),
+			branch([]string{"waiting", "blocked", "continue"}),
+		}}
+	} else {
+		properties["result"] = object{"anyOf": []object{
+			branch([]string{"ready", "reported"}, "task_items", "replies", "delivery_scope", "decision_replies", "runtime_screenshot_deferral"),
+			branch([]string{"blocked", "continue"}),
+		}}
+	}
+	raw, err := json.Marshal(object{"type": "object", "additionalProperties": false, "required": required, "properties": properties})
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}
+
+// expandStructuredReceipt validates the compact wire contract and fills only
+// version and fields fixed by the selected role/outcome. Explicit legacy v2
+// uses its original strict contract. Mixed envelopes are not accepted.
+func expandStructuredReceipt(raw []byte, shape any, review bool) ([]byte, error) {
+	fields, ok := shape.(map[string]any)
+	if !ok {
+		return nil, structuredFormat("expected one receipt JSON object")
+	}
+	if _, legacy := fields["version"]; legacy {
+		return raw, nil
+	}
+	var schema jsonschema.Schema
+	if err := json.Unmarshal(structuredReceiptSchema(review), &schema); err != nil {
+		return nil, err
+	}
+	resolved, err := schema.Resolve(nil)
+	if err != nil {
+		return nil, err
+	}
+	if err = resolved.Validate(fields); err != nil {
+		return nil, structuredFormat(err.Error())
+	}
+	// Preserve raw integer members for the canonical receipt.
+	var original, result map[string]json.RawMessage
+	if err := jsonv2.Unmarshal(raw, &original); err != nil {
+		return nil, structuredFormat("invalid receipt members")
+	}
+	if err := jsonv2.Unmarshal(original["result"], &result); err != nil {
+		return nil, structuredFormat("invalid outcome members")
+	}
+	canonical := map[string]json.RawMessage{"version": json.RawMessage("2")}
+	for _, key := range []string{"task_items", "blockers", "replies", "return_kind", "delivery_scope", "regression", "decision_replies", "runtime_screenshot_deferral"} {
+		canonical[key] = json.RawMessage("null")
+	}
+	for key, value := range original {
+		if key != "result" {
+			canonical[key] = value
+		}
+	}
+	for key, value := range result {
+		canonical[key] = value
+	}
+	return json.Marshal(canonical)
 }
 
 // Reject reserved workflow controls anywhere in human text. We render fixed
@@ -145,31 +248,46 @@ func parseStructuredReceipt(raw []byte, review bool) (dispatchReply, error) {
 	if bytes.HasPrefix(raw, []byte("`\x60\x60json\n")) && bytes.HasSuffix(raw, []byte("\n`\x60\x60")) {
 		raw = raw[8 : len(raw)-4]
 	}
-	if len(raw) > 64*1024 {
-		return dispatchReply{}, errors.Join(errUnconfirmedRun, errReceiptSize)
+	if len(raw) > mcpapi.ReceiptObservationLimit {
+		// Cannot safely inspect an unbounded verdict: stop, do not invite
+		// receipt-only corrections that could turn unknown evidence into pass.
+		return dispatchReply{}, errors.Join(errUnconfirmedRun, errReceiptObservationLimit)
 	}
-	var shape any
-	if err := jsonv2.Unmarshal(raw, &shape); err != nil {
-		return dispatchReply{}, structuredFormat("expected one valid v2 JSON object")
+	stub := dispatchReply{}
+	if mcpapi.ReceiptObservedFailedOutcome(raw) {
+		stub.Outcome = "failed"
+	}
+	if len(raw) > 64*1024 {
+		return stub, errors.Join(errUnconfirmedRun, errReceiptSize)
+	}
+	shape, err := mcpapi.DecodeReceiptShape(raw)
+	if err != nil {
+		return stub, structuredFormat(err.Error())
+	}
+	canonical, err := expandStructuredReceipt(raw, shape, review)
+	if err != nil {
+		return stub, err
+	}
+	shape, err = mcpapi.DecodeReceiptShape(canonical)
+	if err != nil {
+		return stub, structuredFormat(err.Error())
 	}
 	var schema jsonschema.Schema
-	if err := json.Unmarshal(structuredReceiptSchema(review), &schema); err != nil {
+	if err := json.Unmarshal(legacyStructuredReceiptSchema(review), &schema); err != nil {
 		return dispatchReply{}, err
 	}
 	resolved, err := schema.Resolve(nil)
 	if err != nil {
 		return dispatchReply{}, err
 	}
-	stub := dispatchReply{}
-	if obj, ok := shape.(map[string]any); ok && obj["outcome"] == "failed" {
-		stub.Outcome = "failed"
-	}
 	if err = resolved.Validate(shape); err != nil {
 		return stub, structuredFormat(err.Error())
 	}
 	var r structuredDispatchReceipt
-	if err := jsonv2.Unmarshal(raw, &r, jsonv2.RejectUnknownMembers(true)); err != nil {
-		return dispatchReply{}, structuredFormat("invalid typed receipt field")
+	if err := jsonv2.Unmarshal(canonical, &r, jsonv2.RejectUnknownMembers(true)); err != nil {
+		// A schema-valid but unrepresentable typed value (e.g. int64
+		// overflow) cannot erase an explicitly observed failed verdict.
+		return stub, structuredFormat("invalid typed receipt field")
 	}
 	reply, err := r.render(review)
 	if err != nil && r.Outcome == "failed" {
@@ -363,7 +481,7 @@ func validateReceiptScopeIDs(scope *kanban.DeliveryScope, card *kanban.CardDetai
 
 func validateStructuredAgainstCard(reply dispatchReply, expected *kanban.CardDetail, review bool) error {
 	if reply.structured == nil {
-		return structuredFormat("submit_result or the final version:2 JSON object is required")
+		return structuredFormat("submit_result or the final role-specific JSON object is required")
 	}
 	r := reply.structured
 	if !review && (reply.Outcome == outcomeReady || reply.Outcome == outcomeReported) {
@@ -391,11 +509,11 @@ func validateStructuredAgainstCard(reply dispatchReply, expected *kanban.CardDet
 }
 
 func structuredReceiptPrompt(review bool) string {
-	role := "Development: ready/reported require actual completed task_items, replies for all pending rework and decision_replies for all pending decisions, and delivery_scope. Full cannot have unverified items; limited/integration require concrete unverified checks and responsible owners. Never defer mandatory safety or correctness checks. If only the current development screenshot is genuinely unavailable and the policy allows independent review, use limited scope and runtime_screenshot_deferral with a concrete reason; Slate assigns 独立审查. Do not claim missing verification using prose markers. blocked/continue have no delivery fields."
+	role := "Completed development needs checked task_items, actual replies to all pending rework/decisions, and delivery_scope. Full has no deferred checks; limited/integration identify unverified checks and owners. Only allowed independent runtime UI evidence may be deferred."
 	if review {
-		role = "Review: passed/failed/waiting/blocked/continue. failed requires return_kind and distinct blockers of {id,text}; put actual blocker reproduction and expected/actual evidence in text. passed declares regression entries {kind:file/reuse/not_applicable,path,reason}; only genuinely non-behavioral changes may use not_applicable. No developer task_items, replies, decision_replies or scope."
+		role = "Failed needs distinct actual blockers with IDs, reproduction, expected/actual, fix and retest. Passed needs independent evidence and regression declarations for changed code. Waiting/blocked explain the external blocker in summary/evidence, never blockers. Continue is for remaining independently actionable checks."
 	}
-	return `The REQUIRED result protocol is version 2, not Markdown control lines. Use the scoped slate submit_result tool with the schema below; it validates and temporarily stores a result but cannot move or merge any card. If it reports a field error, correct the result in this same session without repeating completed work. When the tool is unavailable, return exactly the same version:2 JSON object as the final response. Do not put status labels, checklists, Slate test/decision/return/scope lines, delivery markers or local image links in human prose. All human-facing fields are text only. Include every key, use null for inapplicable arrays/objects/return_kind, and empty strings only for optional human sections. Screenshots are staged filenames plus captions (no URLs). Only genuine fresh runtime screenshots are valid, stored directly in the supplied staging path. Tests are typed actual checkpoints (full Git SHA, stable labels, Unix seconds, state, exit as string, intent and evidence ID; no secrets). Actual failed checks or missing authorization/evidence must never be changed to passing just to satisfy a schema. ` + role + "\nJSON schema: " + string(structuredReceiptSchema(review))
+	return "Submit the final result using scoped submit_result (stages only; no card movement), or return the same role-specific JSON object if unavailable. Follow exactly one nested result branch. Host supplies version and inapplicable fields. Correct specific field errors in this session without repeating work. Human text has no machine labels, checkboxes or local image links. Use actual staged screenshot filenames/captions, actual test checkpoints (full Git SHA; single-token labels (start alphanumeric, then letters, digits, . _ -, max 48); Unix seconds; exit string). Never invent evidence or change an actual failure to passing. " + role + "\nJSON schema: " + string(structuredReceiptSchema(review))
 }
 
 func resultAlreadySubmitted(s dispatchSession) bool {

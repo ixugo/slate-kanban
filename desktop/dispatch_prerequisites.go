@@ -88,7 +88,7 @@ func (d *dispatchRun) reviewWithTools(ctx context.Context, job dispatchJob, prof
 	defer stop()
 	session.reviewURL = url
 	session.stopTools = stop
-	reply, err := d.host(run, profile, dir, prompt+reviewPrerequisitePrompt, false, session)
+	reply, err := d.host(run, profile, dir, prompt, false, session)
 	mu.Lock()
 	closed = true
 	mu.Unlock()

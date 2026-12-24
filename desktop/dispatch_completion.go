@@ -116,7 +116,13 @@ waiting:
 		refresh()
 		cleaned := stopDispatchCompletionChildren(pid, stamp, children)
 		_ = cmd.Process.Kill()
-		return errors.Join(errHostTerminalUnconfirmed, <-done), cleaned
+		// Native failure or empty output without an accepted receipt is a
+		// different fault; never imply a submission occurred.
+		cause := errHostNativeResultMissing
+		if accepted {
+			cause = errHostTerminalUnconfirmed
+		}
+		return errors.Join(cause, <-done), cleaned
 	}
 	refresh()
 	cleaned := stopDispatchCompletionChildren(pid, stamp, children)

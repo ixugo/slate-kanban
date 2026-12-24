@@ -678,3 +678,58 @@ func TestResultToolSealObservesLegacyBatchBeforeSDK(t *testing.T) {
 		t.Fatal("sealed batch dispatch escaped gate")
 	}
 }
+
+func TestCompatibleResultToolExactIntegerAndFailedIngress(t *testing.T) {
+	modern := json.RawMessage(`{"type":"object","properties":{"result":{"type":"object","properties":{"outcome":{"type":"string"},"ids":{"type":"array","items":{"type":"integer"},"uniqueItems":true}},"required":["outcome","ids"],"additionalProperties":false}},"required":["result"],"additionalProperties":false}`)
+	legacy := json.RawMessage(`{"type":"object","properties":{"version":{"type":"integer","enum":[2]},"outcome":{"type":"string"},"ids":{"type":"array","items":{"type":"integer"},"uniqueItems":true}},"required":["version","outcome","ids"],"additionalProperties":false}`)
+	for _, version := range []string{"modern", "legacy"} {
+		t.Run(version, func(t *testing.T) {
+			tool, err := NewCompatibleResultTool(modern, legacy, func(context.Context, json.RawMessage) error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(tool.Handler())
+			defer server.Close()
+			makeRaw := func(ids string) string {
+				if version == "legacy" {
+					return `{"version":2,"outcome":"failed","ids":` + ids + "}"
+				}
+				return `{"result":{"outcome":"failed","ids":` + ids + "}}"
+			}
+			out := callResult(t, server.URL, makeRaw("[1e400]"))
+			if !out.Result.IsError || !tool.SawFailedOutcome() {
+				t.Error("schema overflow lost failed detection")
+			}
+			out = callResult(t, server.URL, makeRaw("[9007199254740993,9007199254740993]"))
+			if !out.Result.IsError {
+				t.Fatal("duplicate large integer accepted")
+			}
+			out = callResult(t, server.URL, makeRaw("[9007199254740992,9007199254740993]"))
+			if out.Result.IsError {
+				t.Errorf("distinct large integers falsely rejected: %+v", out.Result)
+			}
+		})
+	}
+}
+
+func TestDecodeReceiptShapeBoundsUntrustedPaths(t *testing.T) {
+	deep := `{"result":{"outcome":"failed","unknown":` + strings.Repeat("[", 1000) + "0" + strings.Repeat("]", 1000) + "}}"
+	long := `{"result":{"outcome":"failed","unknown":{` + `"` + strings.Repeat("a", 128<<10) + `":` + strings.Repeat("[", 1000) + "0" + strings.Repeat("]", 1000) + "}}}"
+	for _, tc := range []struct{ name, raw, want string }{
+		{"depth", deep, "nesting exceeds 32"},
+		{"path", long, "field path exceeds 512"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started := time.Now()
+			if !ReceiptObservedFailedOutcome(json.RawMessage(tc.raw)) {
+				t.Fatal("valid explicit failure not observed")
+			}
+			if _, err := DecodeReceiptShape([]byte(tc.raw)); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected bounded rejection: %v", err)
+			}
+			if time.Since(started) > time.Second {
+				t.Fatal("bounded rejection took over one second")
+			}
+		})
+	}
+}

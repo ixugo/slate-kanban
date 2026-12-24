@@ -1,6 +1,6 @@
 # AI result contracts and bounded corrections
 
-Slate's new desktop formal dispatch uses version 2 of one role-specific JSON
+Desktop formal dispatch advertises a compact role- and outcome-specific JSON
 object. Its preferred entry is a per-process, random-path loopback MCP
 `submit_result` tool, which validates and **stages** the first accepted result
 in memory only. It cannot pick a card, edit a board, move a card, commit, merge,
@@ -13,6 +13,23 @@ initial attempt and at most three corrections share the budget across tool
 calls and resumed child processes. Exhausted tool validation actively stops
 the child after flushing the error response. True process/store/permission
 failures are not treated as model format errors.
+
+The wire object has seven common fields (summary, solution, evidence, risks,
+preview, screenshots, tests) and a nested result. Development ready/reported
+includes task_items, replies, delivery_scope, decision_replies and
+runtime_screenshot_deferral; blocked/continue contains only outcome. In review,
+passed includes regression; failed includes return_kind and nonempty blockers;
+waiting/blocked/continue contains only outcome. Explain external waiting in
+summary/evidence rather than blockers. The host expands this disjoint union to
+the canonical v2 receipt, assigning version=2 and null only for fields
+inapplicable to that role/outcome. Continue still cannot claim new tests or
+screenshots. Actual test IDs, revision, timing, exit, screenshots and blocker
+IDs are not invented by the host; the original semantics validate them.
+All nested objects reject unknown members. Explicit full v2 submissions remain
+accepted under their original strict schema, including during same-session
+correction. Mixed envelopes and duplicate members are rejected. The same
+four-attempt budget, failed-verdict guard, and evidence gates apply to both.
+
 
 | Machine contract and entry | Previous behavior | New behavior / verification |
 |---|---|---|
@@ -28,7 +45,7 @@ failures are not treated as model format errors.
 | Native CLI stream/envelope, usage reports, Git integration and deterministic recipe script stdout | Machine protocol output, not model prose | Do not ask a model to correct infrastructure or script protocol errors. Handle as actual execution failures, preserve established recovery and authorization. |
 
 Compatibility boundary: core and historical UI still read stable legacy
-comment labels. For new v2 inputs these labels are derived from validated
+comment labels. For new structured inputs these labels are derived from validated
 fields, not interpreted from arbitrary model prose. Typed blockers, replies,
 return classification and decisions are carried directly to the core
 transaction; typed regression entries go directly to Git checks. Test and
@@ -42,7 +59,7 @@ fixtures and loopback HTTP, not paid models, real workspaces or external MCP
 servers. To exercise the formal and optional preparation contracts:
 
 ```sh
-go test ./desktop ./internal/web/mcpapi ./internal/core/kanban -run 'Test(StructuredReceipt|ResultTool|PreparationFormatCorrectionsCLI|ReviewDigestRolling|DispatchReviewReceiptPublication)' -skip Webhook -count=1
+go test ./desktop ./internal/web/mcpapi ./internal/core/kanban -run 'Test(ProjectedReceipt|StructuredReceipt|ResultTool|PreparationFormatCorrectionsCLI|ReviewDigestRolling|DispatchReviewReceiptPublication)' -skip Webhook -count=1
 ```
 
 Watch uses the strict receipt schema and resumes the original native session

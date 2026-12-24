@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -20,6 +21,9 @@ import (
 // The first submission and at most three corrections share one budget. A new
 // ResultTool must never be constructed merely to retry the same dispatch run.
 const ResultToolMaxAttempts = 4
+
+// ReceiptObservationLimit bounds strict verdict inspection before accepting or rejecting.
+const ReceiptObservationLimit = 256 << 10
 
 // ErrResultSchema identifies a malformed model submission, distinct from the
 // caller's business validation and operational errors.
@@ -87,6 +91,7 @@ type ResultTool struct {
 	completed         int
 	schema            json.RawMessage
 	resolved          *jsonschema.Resolved
+	legacyResolved    *jsonschema.Resolved
 	validate          func(context.Context, json.RawMessage) error
 	accepted          json.RawMessage
 	attempts          int
@@ -119,6 +124,25 @@ func NewResultTool(schema json.RawMessage, validate func(context.Context, json.R
 		return nil, fmt.Errorf("invalid submit_result schema: %w", err)
 	}
 	return &ResultTool{schema: bytes.Clone(schema), resolved: resolved, validate: validate, limit: limit, serial: newScopedOperationGate(), validationTimeout: resultValidationTimeout}, nil
+}
+
+// NewCompatibleResultTool advertises the compact schema while still accepting
+// explicitly versioned legacy receipts according to their original schema.
+// Both contracts retain the same bounded SDK validation and attempt budget.
+func NewCompatibleResultTool(schema, legacySchema json.RawMessage, validate func(context.Context, json.RawMessage) error, maxAttempts ...int) (*ResultTool, error) {
+	tool, err := NewResultTool(schema, validate, maxAttempts...)
+	if err != nil {
+		return nil, err
+	}
+	var legacy jsonschema.Schema
+	if json.Unmarshal(legacySchema, &legacy) != nil || legacy.Type != "object" {
+		return nil, errors.New("legacy submit_result schema must be an object")
+	}
+	tool.legacyResolved, err = legacy.Resolve(nil)
+	if err != nil {
+		return nil, err
+	}
+	return tool, nil
 }
 
 // Accepted returns a copy of the first valid receipt, if one was staged.
@@ -192,7 +216,7 @@ func (t *ResultTool) ObserveRequests(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		const maxBody = 256 << 10
+		const maxBody = ReceiptObservationLimit
 		raw, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 		r.Body.Close()
 		if err != nil {
@@ -253,19 +277,26 @@ func observedResultCalls(raw []byte) (count int, failed bool) {
 			continue
 		}
 		count++
-		failed = failed || observesFailedOutcome(envelope.Params.Arguments)
+		failed = failed || ReceiptObservedFailedOutcome(envelope.Params.Arguments)
 	}
 	return count, failed
 }
 
-func observesFailedOutcome(raw json.RawMessage) bool {
-	if len(raw) > 256<<10 {
+// ReceiptObservedFailedOutcome reads definite outcomes without numeric conversion.
+// A malformed or duplicate-key receipt cannot assert a verdict.
+func ReceiptObservedFailedOutcome(raw json.RawMessage) bool {
+	if len(raw) > ReceiptObservationLimit || !jsontext.Value(raw).IsValid() {
 		return false
 	}
 	var fields map[string]json.RawMessage
 	if jsonv2.Unmarshal(raw, &fields) == nil {
 		var outcome string
 		if jsonv2.Unmarshal(fields["outcome"], &outcome) == nil && outcome == "failed" {
+			return true
+		}
+		var result map[string]json.RawMessage
+		if jsonv2.Unmarshal(fields["result"], &result) == nil &&
+			jsonv2.Unmarshal(result["outcome"], &outcome) == nil && outcome == "failed" {
 			return true
 		}
 	}
@@ -345,7 +376,7 @@ func (t *ResultTool) submit(ctx context.Context, req *mcp.CallToolRequest) (*mcp
 }
 
 func (t *ResultTool) submitWithGate(parent context.Context, req *mcp.CallToolRequest, gate scopedOperationGate) (*mcp.CallToolResult, error) {
-	failed := req != nil && req.Params != nil && observesFailedOutcome(req.Params.Arguments)
+	failed := req != nil && req.Params != nil && ReceiptObservedFailedOutcome(req.Params.Arguments)
 	t.mu.Lock()
 	if t.sealed {
 		result := t.rejectedLocked()
@@ -455,15 +486,24 @@ func (t *ResultTool) rejectedLocked() *mcp.CallToolResult {
 
 func (t *ResultTool) validateShape(raw json.RawMessage) error {
 	switch {
-	case len(raw) > 256<<10:
+	case len(raw) > ReceiptObservationLimit:
 		return fmt.Errorf("%w: arguments exceed the local transport limit", ErrResultSchema)
 	case len(raw) == 0 || raw[0] != '{' || !json.Valid(raw):
 		return fmt.Errorf("%w: arguments must be a JSON object matching the role schema", ErrResultSchema)
 	}
 	var fields map[string]any
-	err := jsonv2.Unmarshal(raw, &fields)
+	var err error
+	if t.legacyResolved != nil {
+		fields, err = DecodeReceiptShape(raw)
+	} else {
+		err = jsonv2.Unmarshal(raw, &fields)
+	}
 	if err == nil {
-		err = t.resolved.Validate(fields)
+		schema := t.resolved
+		if _, ok := fields["version"]; ok && t.legacyResolved != nil {
+			schema = t.legacyResolved
+		}
+		err = schema.Validate(fields)
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrResultSchema, err)

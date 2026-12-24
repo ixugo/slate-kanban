@@ -33,7 +33,7 @@ while [ "$#" -gt 0 ]; do
 done
 emit() {
   case "$prompt" in
-    *"The REQUIRED result protocol is version 2"*)
+    *"Submit the final result using scoped submit_result"*)
       SLATE_FIXTURE_OUTCOME="$1" SLATE_FIXTURE_SESSION="$session" python3 - <<'PYCODE'
 import json,os
 outcome=os.environ["SLATE_FIXTURE_OUTCOME"]
@@ -52,7 +52,7 @@ PYCODE
 }
 case "$prompt" in
   *"Slate preparation only."*) exit 0 ;;
-  *"Outcome must be passed, failed, waiting or continue."*) stage=review ;;
+  *"Independently review this branch"*) stage=review ;;
   *) stage=develop ;;
 esac
 printf '%s|%s|%s|%s\n' "$stage" "$mode" "$(pwd -P)" "$session" >> "$FAKE_CLAUDE_LOG"

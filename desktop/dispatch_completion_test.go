@@ -26,7 +26,7 @@ func TestNativeCompletionCleansOnlyOwnedChildrenAndPreservesHandoff(t *testing.T
 		outcome          string
 	}{
 		{"ready", false, true, "ready"}, {"failed", true, true, "failed"}, {"waiting", true, true, "waiting"},
-		{"wrong_session", false, false, "ready"}, {"nested_result", false, false, "ready"}, {"no_acceptance", false, false, "ready"}, {"unsuccessful_exit", false, false, "ready"},
+		{"wrong_session", false, false, "ready"}, {"nested_result", false, false, "ready"}, {"no_acceptance", false, false, "ready"}, {"native_provider_error_no_submission", false, false, "ready"}, {"native_empty_no_submission", false, false, "ready"}, {"unsuccessful_exit", false, false, "ready"},
 		{"inherited_pipe", false, true, "ready"}, {"wrong_session_exit0", false, false, "ready"}, {"user_cancel", false, false, "ready"}, {"feedback_change", false, false, "ready"}, {"lease_change", false, false, "ready"}, {"optional_result", false, true, "ready"}, {"aborted_result", false, false, "ready"}, {"fork_race", false, true, "ready"}, {"reparented_child", false, true, "ready"}, {"leader_hangup", false, false, "ready"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,7 +60,7 @@ if outcome=='ready':
  pathlib.Path('fixture.txt').write_text('actual change')
  r.update(task_items=[dict(text='Implement',done=True)],delivery_scope=dict(kind='full',unverified=None,follow_up_of=None,regression_of=None,verifies=None))
 if outcome=='failed':r.update(blockers=[dict(id='R1-01',text='Verified real defect')],return_kind='defect')
-if case!='no_acceptance':
+if case not in ('no_acceptance','native_provider_error_no_submission','native_empty_no_submission'):
  req=urllib.request.Request(url,json.dumps(dict(jsonrpc='2.0',id=1,method='tools/call',params=dict(name='submit_result',arguments=r))).encode(),{'Content-Type':'application/json','Accept':'application/json, text/event-stream'})
  data=json.load(urllib.request.urlopen(req));assert not data['result'].get('isError'),data
 if case=='reparented_child':
@@ -82,6 +82,8 @@ else:child=subprocess.Popen(['sleep','60'])
 child2=subprocess.Popen(['sleep','60']);(p/'child2.pid').write_text(str(child2.pid))
 if case=='inherited_pipe':time.sleep(1.25)
 result=dict(type='result',subtype='success',is_error=False,session_id=session,result='Actual completed assistant text')
+if case=='native_provider_error_no_submission':result.update(subtype='error_during_execution',is_error=True,result='')
+if case=='native_empty_no_submission':result.update(result='')
 if case=='optional_result':result.pop('result');result['terminal_reason']='completed'
 if case=='aborted_result':result['terminal_reason']='aborted_tools'
 if case in ('wrong_session','wrong_session_exit0'):result['session_id']='12345678-1234-4234-8234-123456789abc'
@@ -189,6 +191,11 @@ sys.exit(7 if case=='unsuccessful_exit' else 0)
 				}
 			} else if err == nil || got.ColumnID != flow.dev || strings.Contains(body, "Actual test result") {
 				t.Fatalf("unconfirmed execution moved card: %v col=%d comment=%q", err, got.ColumnID, body)
+			}
+			if tc.name == "no_acceptance" || tc.name == "native_provider_error_no_submission" || tc.name == "native_empty_no_submission" {
+				if !errors.Is(err, errHostNativeResultMissing) || errors.Is(err, errHostTerminalUnconfirmed) || !strings.Contains(body, "No accepted MCP receipt") || strings.Contains(body, "The accepted MCP receipt") {
+					t.Fatalf("missing receipt incorrectly attributed to accepted MCP: %v %q", err, body)
+				}
 			}
 			if (tc.name == "unsuccessful_exit" || tc.name == "leader_hangup") && (!errors.Is(err, errHostCompletionStalled) || !strings.Contains(body, "did not exit normally")) {
 				t.Fatalf("abnormal exit not reported: %v %q", err, body)

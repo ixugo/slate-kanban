@@ -146,18 +146,19 @@ type dispatchReply struct {
 type dispatchHost func(ctx context.Context, profile dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error)
 
 var (
-	errEnvelope        = errors.New("missing or invalid result envelope")
-	errReceiptSize     = errors.New("receipt exceeds limit")
-	errReceiptFields   = errors.New("invalid receipt fields")
-	errReceiptJSON     = errors.New("invalid receipt JSON")
-	errReceiptScope    = errors.New("invalid receipt delivery scope")
-	errHostStart       = errors.New("could not start host")
-	errHostExit        = errors.New("host exited unsuccessfully")
-	errHostReported    = errors.New("provider returned an error")
-	errMissingReceipt  = errors.New("host returned no receipt")
-	errHostUnavailable = errors.New("selected host executable is unavailable")
-	errProviderBackoff = errors.New("provider rate limit or usage quota")
-	errUnconfirmedRun  = errors.New("host result could not be confirmed")
+	errEnvelope                = errors.New("missing or invalid result envelope")
+	errReceiptSize             = errors.New("receipt exceeds limit")
+	errReceiptObservationLimit = errors.New("receipt exceeds safe observation limit; fresh independent verification required")
+	errReceiptFields           = errors.New("invalid receipt fields")
+	errReceiptJSON             = errors.New("invalid receipt JSON")
+	errReceiptScope            = errors.New("invalid receipt delivery scope")
+	errHostStart               = errors.New("could not start host")
+	errHostExit                = errors.New("host exited unsuccessfully")
+	errHostReported            = errors.New("provider returned an error")
+	errMissingReceipt          = errors.New("host returned no receipt")
+	errHostUnavailable         = errors.New("selected host executable is unavailable")
+	errProviderBackoff         = errors.New("provider rate limit or usage quota")
+	errUnconfirmedRun          = errors.New("host result could not be confirmed")
 	// errHostRunFailed 表示宿主进程没能正常跑完（异常退出、没有回执或自报错误）。
 	// 网络中断、账号或额度故障最常见，过一阵多半会恢复，值得自动重试；
 	// 宿主跑完但内容不合格不带这个标记。它总是和 errUnconfirmedRun 一起返回。
@@ -168,6 +169,7 @@ var (
 	errHostNodeUnavailable     = errors.New("host launcher could not find Node.js")
 	errHostCompletionStalled   = errors.New("native CLI did not exit normally after accepting its final result and cleaning its isolated child processes")
 	errHostTerminalUnconfirmed = errors.New("accepted MCP receipt is missing a confirmed native CLI success result for this session")
+	errHostNativeResultMissing = errors.New("native CLI hung after an error or incomplete final result without an accepted MCP receipt or valid native result")
 	errHostMCPTimeout          = errors.New("local dispatch MCP operation timed out")
 )
 
@@ -207,9 +209,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	if session.mustResume && (session.dir == "" || !session.hasConversation(host) || ((host == "codex" || host == "claude") && threadID == "")) {
 		return dispatchReply{}, errors.Join(errUnconfirmedRun, errHostNoSession)
 	}
-	if session.name != "" {
-		prompt = "Slate task session: " + session.name + "\n\n" + prompt
-	}
+	prompt = appendDispatchSessionName(prompt, session.name)
 	url := session.prepareURL
 	toolNames := session.prepareTools
 	if session.reviewURL != "" {
@@ -439,7 +439,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			return dispatchReply{}, errors.Join(runErr, err)
 		}
 	}
-	if errors.Is(runErr, errHostCompletionStalled) || errors.Is(runErr, errHostTerminalUnconfirmed) {
+	if errors.Is(runErr, errHostCompletionStalled) || errors.Is(runErr, errHostTerminalUnconfirmed) || errors.Is(runErr, errHostNativeResultMissing) {
 		return dispatchReply{}, runErr
 	}
 	// Native EOF and the final tool HTTP response can race. Close this
@@ -530,7 +530,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 				return dispatchReply{}, errHostConnectivity
 			}
 			if session.structuredReceipt {
-				return dispatchReply{}, structuredFormat("missing submit_result or final v2 JSON object")
+				return dispatchReply{}, structuredFormat("missing submit_result or final role-specific JSON object")
 			}
 			return dispatchReply{}, errors.Join(errHostCrashed, errMissingReceipt)
 		}
@@ -545,7 +545,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		if session.structuredReceipt {
-			return dispatchReply{}, structuredFormat("missing submit_result or final v2 JSON object")
+			return dispatchReply{}, structuredFormat("missing submit_result or final role-specific JSON object")
 		}
 		return dispatchReply{}, errors.Join(errUnconfirmedRun, errMissingReceipt)
 	}
@@ -681,4 +681,13 @@ func hostConnectivityFailure(message string) bool {
 	return strings.Contains(message, "workspace routing discovery timed out") ||
 		strings.Contains(message, "transport channel closed") ||
 		strings.Contains(message, "failed to refresh available models: request timed out")
+}
+
+// The native session name is task-specific and must never precede the
+// stable operating contract (the CLI owns the actual conversation ID).
+func appendDispatchSessionName(prompt, name string) string {
+	if name == "" {
+		return prompt
+	}
+	return prompt + fmt.Sprintf("\nSlate task session (data): %q", name)
 }

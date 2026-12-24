@@ -118,11 +118,14 @@ def rpc(method,params=None):
  data=json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params or {}}).encode()
  req=urllib.request.Request(url,data,{"Accept":"application/json, text/event-stream","Content-Type":"application/json"})
  return json.load(urllib.request.urlopen(req))["result"]
+def project(old):
+ keys={"ready":["task_items","replies","delivery_scope","decision_replies","runtime_screenshot_deferral"],"reported":["task_items","replies","delivery_scope","decision_replies","runtime_screenshot_deferral"],"failed":["return_kind","blockers"],"passed":["regression"]}.get(old["outcome"],[])
+ return dict({k:old[k] for k in ["summary","solution","evidence","risks","preview","screenshots","tests"]},result={**{k:old[k] for k in keys},"outcome":old["outcome"]})
 def submit(receipt):return rpc("tools/call",{"name":"submit_result","arguments":receipt})
 tools=rpc("tools/list")["tools"]
 assert "submit_result" in [t["name"] for t in tools],tools
 schema=next(t["inputSchema"] for t in tools if t["name"]=="submit_result")
-assert schema["properties"]["version"]["enum"]==[2]
+assert "result" in schema["properties"] and len(schema["properties"]["result"]["anyOf"])==(2 if case in ("codex_fallback","claude_dev_tool") else 3)
 if n>1 and host=="claude": assert "--resume" in argv and "FORMAT CORRECTION" in prompt and "--permission-mode" in argv and argv[argv.index("--permission-mode")+1]=="dontAsk"
 r=dict(version=2,outcome="failed",summary="Observed result",solution="",evidence="Actual assertion failed",risks="",preview="",task_items=None,blockers=[dict(id="R1-01",text="Observed distinct actual defect")],replies=None,return_kind="defect",delivery_scope=None,regression=None,screenshots=None,tests=None,decision_replies=None,runtime_screenshot_deferral=None)
 if case in ("tool_repair","invalid_then_json","pi_tool"):
@@ -135,8 +138,8 @@ passed=dict(r,outcome="passed",blockers=None,return_kind=None,evidence="Independ
 bad=dict(r,blockers="invalid")
 final="ordinary text after a tool result"
 if case=="tool_repair":
- for i in range(3):assert submit(bad)["isError"]
- assert not submit(r).get("isError")
+ for i in range(3):assert submit(bad if i==0 else project(bad))["isError"]
+ assert not submit(project(r)).get("isError")
 elif case=="invalid_then_json":
  if n==1:
   assert submit(bad)["isError"]
@@ -153,7 +156,7 @@ elif case=="mixed_budget":
  final=json.dumps(r)
 elif case=="failed_cannot_pass":
  if n==1:
-  assert submit(bad)["isError"]
+  assert submit(project(bad))["isError"]
   assert submit(passed)["isError"]
  final=json.dumps(passed)
 elif case=="process_fault":
@@ -166,7 +169,7 @@ elif case=="provider_after_tool":
 elif case in ("codex_fallback","claude_dev_tool"):
  if host=="codex":
   schema_file=argv[argv.index("--output-schema")+1]
-  assert json.load(open(schema_file))["properties"]["version"]["enum"]==[2]
+  assert "result" in json.load(open(schema_file))["properties"]
  pathlib.Path("fixture.txt").write_text("implemented")
  scope=dict(kind="full",unverified=None,follow_up_of=None,regression_of=None,verifies=None)
  dev=dict(r,outcome="ready",blockers=None,return_kind=None,evidence="Verified fixture",task_items=[dict(text="Implemented",done=True)],delivery_scope=scope,replies=[dict(id="R1-01",text="Applied fix and verified fresh assertion 42")],decision_replies=[dict(id=int(os.environ["SLATE_TEST_DECISION"]),text="Actual original evidence retained")])
@@ -174,9 +177,9 @@ elif case in ("codex_fallback","claude_dev_tool"):
   shutil.copy(p/"proof.png",pathlib.Path((p/"staging").read_text())/"proof.png")
   dev["screenshots"]=[dict(filename="proof.png",caption="Observed runtime proof")]
   dev["preview"]="## Actual preview heading\nObserved UI"
-  assert not submit(dev).get("isError")
- else:final=json.dumps(dev)
-elif case=="pi_tool": assert not submit(r).get("isError")
+  assert not submit(project(dev)).get("isError")
+ else:final=json.dumps(project(dev))
+elif case=="pi_tool": assert not submit(project(r)).get("isError")
 if host=="claude":print(json.dumps(dict(type="result",subtype="success",session_id=argv[argv.index("--resume")+1] if "--resume" in argv else argv[argv.index("--session-id")+1],result=final,is_error=False)))
 elif host=="codex":
  print(json.dumps(dict(type="thread.started",thread_id="` + continueThread + `")))
@@ -273,7 +276,7 @@ func TestStructuredReceiptSchemaShape(t *testing.T) {
 	if err := json.Unmarshal(structuredReceiptSchema(true), &schema); err != nil {
 		t.Fatal(err)
 	}
-	if len(schema["required"].([]any)) != 17 {
-		t.Fatalf("wrong v2 schema: %v", schema["required"])
+	if len(schema["required"].([]any)) != 8 {
+		t.Fatalf("wrong projected schema: %v", schema["required"])
 	}
 }

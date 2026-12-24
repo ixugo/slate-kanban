@@ -27,7 +27,7 @@ type desktopText struct {
 	dispatchNode, dispatchBlocked, dispatchCanceled, dispatchSession, dispatchWorktree string
 	dispatchConnection, dispatchContinueLimit, dispatchReviewRejected                  string
 	dispatchChildCleanup, dispatchCompletionStalled, dispatchTerminalUnconfirmed       string
-	dispatchMCPTimeout                                                                 string
+	dispatchMCPTimeout, dispatchNativeResultMissing, dispatchReceiptObservationLimit   string
 
 	dispatchOutputLanguage, dispatchProjectPath                                                                              string
 	dispatchInterrupted, dispatchUndelivered, dispatchCommit, dispatchTaskItems, dispatchSuperseded, dispatchHandoffRejected string
@@ -37,11 +37,13 @@ type desktopText struct {
 
 var desktopTexts = map[string]desktopText{
 	"en": {
-		dispatchMCPTimeout:          "The local MCP result validation timed out or was interrupted. No result was handed off and no automatic model retry was scheduled; the existing work is preserved.",
-		dispatchChildCleanup:        "Slate stopped %d isolated child process(es) left after the native final result. The CLI then exited normally; no test or delivery evidence was changed.",
-		dispatchCompletionStalled:   "The native CLI did not exit normally after accepting its final result and cleaning its isolated child processes. The staged result was not handed off; no automatic model retry was scheduled.",
-		dispatchTerminalUnconfirmed: "The accepted MCP receipt lacks a confirmed native success result for this session. The staged result was not handed off; no automatic model retry was scheduled.",
-		window:                      "Window", minimise: "Minimize",
+		dispatchMCPTimeout:              "The local MCP result validation timed out or was interrupted. No result was handed off and no automatic model retry was scheduled; the existing work is preserved.",
+		dispatchChildCleanup:            "Slate stopped %d isolated child process(es) left after the native final result. The CLI then exited normally; no test or delivery evidence was changed.",
+		dispatchCompletionStalled:       "The native CLI did not exit normally after accepting its final result and cleaning its isolated child processes. The staged result was not handed off; no automatic model retry was scheduled.",
+		dispatchNativeResultMissing:     "The native CLI reported an error or incomplete final result and did not exit. No accepted MCP receipt or valid native result was available at shutdown. No handoff or automatic model retry; inspect the execution terminal for the actual error.",
+		dispatchReceiptObservationLimit: "The receipt exceeds the safe verdict observation limit. No handoff or receipt-only correction is allowed; fresh independent verification is required.",
+		dispatchTerminalUnconfirmed:     "The accepted MCP receipt lacks a confirmed native success result for this session. The staged result was not handed off; no automatic model retry was scheduled.",
+		window:                          "Window", minimise: "Minimize",
 		navigate: "Navigate", show: "Show Slate", boards: "Boards", agents: "Agent Setup", quit: "Quit Slate",
 		empty: "No recent cards", unavailable: "Recent cards unavailable", startup: "Slate could not start. Check its configuration and try again.",
 		inUse: "Slate is already using this configuration. Quit the running server or desktop app, then open Slate again.", confirm: "OK",
@@ -70,11 +72,13 @@ var desktopTexts = map[string]desktopText{
 		dispatchMergeConflict: "The approved branch conflicts with the project's current branch `%s`. The card returns to In Progress. Rebase the task branch onto commit `%s`, resolve the conflicts, run the checks and commit. The result is reviewed again before it is integrated.",
 	},
 	"zh-CN": {
-		dispatchMCPTimeout:          "本地 MCP 回执校验超时或中断。本次没有交接，也不会自动重新调用模型；现有工作成果已保留。",
-		dispatchChildCleanup:        "宿主返回最终结果后，Slate 已清理本次运行遗留的 %d 个隔离子进程。宿主随后正常退出；未更改测试或交付证据。",
-		dispatchCompletionStalled:   "宿主接收最终回执并清理隔离子进程后仍未正常退出。本次回执未交接，不会自动重新调用模型。",
-		dispatchTerminalUnconfirmed: "MCP 已接受回执，但没有本次会话的可信原生成功终止结果。本次回执未交接，不会自动重新调用模型。",
-		window:                      "窗口", minimise: "最小化",
+		dispatchMCPTimeout:              "本地 MCP 回执校验超时或中断。本次没有交接，也不会自动重新调用模型；现有工作成果已保留。",
+		dispatchChildCleanup:            "宿主返回最终结果后，Slate 已清理本次运行遗留的 %d 个隔离子进程。宿主随后正常退出；未更改测试或交付证据。",
+		dispatchCompletionStalled:       "宿主接收最终回执并清理隔离子进程后仍未正常退出。本次回执未交接，不会自动重新调用模型。",
+		dispatchNativeResultMissing:     "宿主返回了错误或不完整的最终结果，且未正常退出。关闭时没有已接受的 MCP 回执或有效的原生结果。本次不交接、不自动重试模型；请查看执行终端中的实际错误。",
+		dispatchReceiptObservationLimit: "回执超过安全判决观察上限。本次不交接、不进行仅格式纠正；必须重新独立核验。",
+		dispatchTerminalUnconfirmed:     "MCP 已接受回执，但没有本次会话的可信原生成功终止结果。本次回执未交接，不会自动重新调用模型。",
+		window:                          "窗口", minimise: "最小化",
 		navigate: "导航", show: "显示 Slate", boards: "看板", agents: "接入 Agent", quit: "退出 Slate",
 		empty: "暂无最近任务", unavailable: "无法读取最近任务", startup: "Slate 无法启动。请检查配置后重试。",
 		inUse: "已有 Slate 进程在使用此配置。请退出运行中的服务端或桌面应用，再打开 Slate。", confirm: "确定",
@@ -103,11 +107,13 @@ var desktopTexts = map[string]desktopText{
 		dispatchMergeConflict: "已审查通过的分支与项目当前分支 `%s` 有冲突，任务退回「进行中」。请把任务分支变基到提交 `%s`，解决冲突、运行检查并提交。结果会重新审查，再合并。",
 	},
 	"zh-TW": {
-		dispatchMCPTimeout:          "本地 MCP 回執校驗逾時或中斷。本次未交接，也不會自動重新呼叫模型；現有成果已保留。",
-		dispatchChildCleanup:        "宿主傳回最終結果後，Slate 已清理本次執行遺留的 %d 個隔離子程序。宿主隨後正常退出；未修改測試或交付證據。",
-		dispatchCompletionStalled:   "宿主接收最終回執並清理隔離子程序後仍未正常退出。本次回執未交接，不會自動重新呼叫模型。",
-		dispatchTerminalUnconfirmed: "MCP 已接受回執，但沒有本次會話的可信原生成功終止結果。本次回執未交接，不會自動重新呼叫模型。",
-		window:                      "視窗", minimise: "縮到最小",
+		dispatchMCPTimeout:              "本地 MCP 回執校驗逾時或中斷。本次未交接，也不會自動重新呼叫模型；現有成果已保留。",
+		dispatchChildCleanup:            "宿主傳回最終結果後，Slate 已清理本次執行遺留的 %d 個隔離子程序。宿主隨後正常退出；未修改測試或交付證據。",
+		dispatchCompletionStalled:       "宿主接收最終回執並清理隔離子程序後仍未正常退出。本次回執未交接，不會自動重新呼叫模型。",
+		dispatchNativeResultMissing:     "宿主傳回錯誤或不完整的最終結果，且未正常退出。關閉時沒有已接受的 MCP 回執或有效原生結果。本次不交接、不自動重試模型；請查看執行終端中的實際錯誤。",
+		dispatchReceiptObservationLimit: "回執超過安全判決觀察上限。本次不交接、不進行僅格式更正；必須重新獨立核驗。",
+		dispatchTerminalUnconfirmed:     "MCP 已接受回執，但沒有本次會話的可信原生成功終止結果。本次回執未交接，不會自動重新呼叫模型。",
+		window:                          "視窗", minimise: "縮到最小",
 		navigate: "導覽", show: "顯示 Slate", boards: "看板", agents: "連接 Agent", quit: "結束 Slate",
 		empty: "目前沒有最近任務", unavailable: "無法讀取最近任務", startup: "Slate 無法啟動。請檢查設定後再試一次。",
 		inUse: "已有 Slate 程序正在使用此設定。請結束執行中的伺服器或桌面應用程式，再開啟 Slate。", confirm: "確定",
@@ -136,11 +142,13 @@ var desktopTexts = map[string]desktopText{
 		dispatchMergeConflict: "已審查通過的分支與專案目前分支 `%s` 有衝突，任務退回「進行中」。請把任務分支變基到提交 `%s`，解決衝突、執行檢查並提交。結果會重新審查，再合併。",
 	},
 	"ja": {
-		dispatchMCPTimeout:          "ローカル MCP の結果検証がタイムアウトまたは中断されました。引き継ぎやモデルの自動再試行は行わず、作業結果は保持されています。",
-		dispatchChildCleanup:        "ネイティブの最終結果後に残った今回の隔離子プロセス %d 個を Slate が終了しました。CLI は正常終了し、テスト・引き継ぎ証拠は変更していません。",
-		dispatchCompletionStalled:   "最終結果の受理と隔離子プロセスの終了後も CLI が正常終了しませんでした。引き継ぎやモデルの自動再試行は行いません。",
-		dispatchTerminalUnconfirmed: "MCP 回答は受理されましたが、このセッションのネイティブ成功結果を確認できません。引き継ぎやモデルの自動再試行は行いません。",
-		window:                      "ウインドウ", minimise: "しまう",
+		dispatchMCPTimeout:              "ローカル MCP の結果検証がタイムアウトまたは中断されました。引き継ぎやモデルの自動再試行は行わず、作業結果は保持されています。",
+		dispatchChildCleanup:            "ネイティブの最終結果後に残った今回の隔離子プロセス %d 個を Slate が終了しました。CLI は正常終了し、テスト・引き継ぎ証拠は変更していません。",
+		dispatchCompletionStalled:       "最終結果の受理と隔離子プロセスの終了後も CLI が正常終了しませんでした。引き継ぎやモデルの自動再試行は行いません。",
+		dispatchNativeResultMissing:     "CLI がエラーまたは不完全な最終結果を返し、終了しませんでした。終了処理時に受理済み MCP 回答も有効なネイティブ結果もありません。引き継ぎやモデルの自動再試行は行いません。実行ターミナルでエラーを確認してください。",
+		dispatchReceiptObservationLimit: "回答が安全な判定確認の上限を超えました。引き継ぎや形式だけの修正は行わず、改めて独立した検証が必要です。",
+		dispatchTerminalUnconfirmed:     "MCP 回答は受理されましたが、このセッションのネイティブ成功結果を確認できません。引き継ぎやモデルの自動再試行は行いません。",
+		window:                          "ウインドウ", minimise: "しまう",
 		navigate: "移動", show: "Slate を表示", boards: "ボード", agents: "エージェント設定", quit: "Slate を終了",
 		empty: "最近のカードはありません", unavailable: "最近のカードを読み込めません", startup: "Slate を起動できませんでした。設定を確認してからやり直してください。",
 		inUse: "この設定は別の Slate で使用中です。実行中のサーバーまたはデスクトップアプリを終了し、Slate を開き直してください。", confirm: "OK",
