@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,6 +36,12 @@ func parseStructuredReceipt(raw []byte, review bool) (dispatchReply, error) {
 func validateStructuredAgainstCard(reply dispatchReply, expected *kanban.CardDetail, review bool) error {
 	return adaptStructuredError(mcpapi.ValidateStructuredAgainstCard(mcpapi.ReceiptReply{Outcome: reply.Outcome, Summary: reply.Summary, Items: reply.Items, Replies: reply.Replies, DeliveryScope: reply.DeliveryScope, Structured: (*mcpapi.StructuredReceipt)(reply.structured)}, expected, review))
 }
+func (d *dispatchRun) validateFormalReceipt(ctx context.Context, reply dispatchReply, expected *kanban.CardDetail, review bool) error {
+	if err := validateStructuredAgainstCard(reply, expected, review); err != nil {
+		return err
+	}
+	return adaptStructuredError(mcpapi.ValidateStructuredScopeLinks(ctx, d.core, mcpapi.ReceiptReply{Outcome: reply.Outcome, DeliveryScope: reply.DeliveryScope}, expected, review))
+}
 func structuredReceiptSchema(review bool) json.RawMessage {
 	return mcpapi.StructuredReceiptSchema(review)
 }
@@ -46,7 +53,7 @@ func structuredFormat(problem string) error {
 }
 
 func structuredReceiptPrompt(review bool) string {
-	role := "Completed development needs checked task_items, actual replies to all pending rework/decisions, and delivery_scope. Full has no deferred checks; limited/integration identify unverified checks and owners. Only allowed independent runtime UI evidence may be deferred."
+	role := "Completed development needs checked task_items, actual replies to all pending rework/decisions, and delivery_scope. Full has no deferred checks; limited/integration identify unverified checks and owners. Only allowed independent runtime UI evidence may be deferred. delivery_scope follow_up_of/regression_of/verifies take actual same-board task IDs, never current card or comment IDs; use [] if no genuine relation, null preserves existing links."
 	if review {
 		role = "Failed needs distinct actual blockers with IDs, reproduction, expected/actual, fix and retest. Passed needs independent evidence and regression declarations for changed code. Waiting/blocked explain the external blocker in summary/evidence, never blockers. Continue is for remaining independently actionable checks."
 	}

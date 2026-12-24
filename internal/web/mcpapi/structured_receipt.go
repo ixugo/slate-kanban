@@ -2,6 +2,7 @@ package mcpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -97,7 +98,7 @@ func LegacyStructuredReceiptSchema(review bool) json.RawMessage {
  "delivery_scope":{"type":["object","null"],"additionalProperties":false,"required":["kind","unverified","follow_up_of","regression_of","verifies"],"properties":{
  "kind":{"type":"string","enum":["prototype","full","limited","integration"]},
  "unverified":{"type":["array","null"],"maxItems":20,"items":{"type":"object","additionalProperties":false,"required":["item","owner"],"properties":{"item":{"type":"string"},"owner":{"type":"string"}}}},
- "follow_up_of":{"type":["array","null"],"uniqueItems":true,"items":{"type":"integer","minimum":1}},"regression_of":{"type":["array","null"],"uniqueItems":true,"items":{"type":"integer","minimum":1}},"verifies":{"type":["array","null"],"uniqueItems":true,"items":{"type":"integer","minimum":1}}}},
+ "follow_up_of":{"type":["array","null"],"uniqueItems":true,"description":"Same-board active task id from get_card/list_cards, never a comment id or own card. Null retains existing links; [] clears.","items":{"type":"integer","minimum":1}},"regression_of":{"type":["array","null"],"uniqueItems":true,"description":"Same-board active task id from get_card/list_cards, never a comment id or own card. Null retains existing links; [] clears.","items":{"type":"integer","minimum":1}},"verifies":{"type":["array","null"],"uniqueItems":true,"description":"Same-board active task id from get_card/list_cards, never a comment id or own card. Null retains existing links; [] clears.","items":{"type":"integer","minimum":1}}}},
  "regression":{"type":["array","null"],"maxItems":64,"items":{"type":"object","additionalProperties":false,"required":["kind","path","reason"],"properties":{"kind":{"type":"string","enum":["file","reuse","not_applicable"]},"path":{"type":"string"},"reason":{"type":"string"}}}},
  "screenshots":{"type":["array","null"],"maxItems":12,"items":{"type":"object","additionalProperties":false,"required":["filename","caption"],"properties":{"filename":{"type":"string","minLength":1,"maxLength":128},"caption":{"type":"string","minLength":1,"maxLength":200}}}},
  "tests":{"type":["array","null"],"maxItems":4,"items":{"type":"object","additionalProperties":false,"required":["id","revision","environment","command","scope","start","end","state","exit","intent","evidence"],"properties":{"id":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Unique actual run label (include role); not a UUID with spaces or a sentence."},"revision":{"type":"string","minLength":40,"maxLength":64,"pattern":"%[3]s","description":"Actual full lowercase Git commit SHA (40 or 64 hex characters)."},"environment":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Sanitized environment label, e.g. macos-arm64; not a description."},"command":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Sanitized command label such as pnpm-test; not the actual shell command, flags or secrets."},"scope":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Sanitized test scope label, e.g. preview-regression; not paths or prose."},"start":{"type":"integer"},"end":{"type":"integer"},"state":{"type":"string","enum":["running","passed","failed","interrupted"]},"exit":{"type":"string"},"intent":{"type":"string","enum":["normal","rerun"]},"evidence":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Sanitized evidence label, e.g. preview-test-output; actual observed output belongs in top-level evidence."}}}},
@@ -586,31 +587,26 @@ func (r StructuredReceipt) Render(review bool) (ReceiptReply, error) {
 // Validate only the shape of effective scope IDs here. The transaction still
 // checks actual same-board membership/visibility and archival state.
 func validateReceiptScopeIDs(scope *kanban.DeliveryScope, card *kanban.CardDetail) error {
-	if scope == nil {
-		return nil
-	}
-	links := [][]int64{scope.FollowUpOf, scope.RegressionOf, scope.Verifies}
-	if old := card.DeliveryScope; old != nil {
-		prior := [][]int64{old.FollowUpOf, old.RegressionOf, old.Verifies}
-		for i := range links {
-			if links[i] == nil {
-				links[i] = prior[i]
-			}
-		}
-	}
-	seen := map[int64]bool{}
-	for _, ids := range links {
-		for _, id := range ids {
-			if id <= 0 || id == card.ID || seen[id] {
-				return structuredFormat("delivery_scope links must be distinct positive task IDs, not the task itself")
-			}
-			seen[id] = true
-		}
-	}
-	if len(seen) > 20 {
-		return structuredFormat("delivery_scope links may contain at most 20 task IDs")
+	if err := kanban.ValidateDeliveryScopeLinkShape(card.Card, scope); err != nil {
+		return formatReceiptError(err)
 	}
 	return nil
+}
+
+// ValidateStructuredScopeLinks verifies same-board live card IDs while the
+// original receipt session is alive, without mutating anything. Storage errors
+// remain operational failures, not correctable receipt formatting.
+func ValidateStructuredScopeLinks(ctx context.Context, core interface {
+	ValidateDeliveryScopeLinks(context.Context, *kanban.CardDetail, *kanban.DeliveryScope) error
+}, reply ReceiptReply, expected *kanban.CardDetail, review bool) error {
+	if review || (reply.Outcome != "ready" && reply.Outcome != "reported") {
+		return nil
+	}
+	err := core.ValidateDeliveryScopeLinks(ctx, expected, reply.DeliveryScope)
+	if errors.Is(err, kanban.ErrInvalidInput) {
+		return formatReceiptError(err)
+	}
+	return err
 }
 
 func ValidateStructuredAgainstCard(reply ReceiptReply, expected *kanban.CardDetail, review bool) error {

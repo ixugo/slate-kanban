@@ -874,7 +874,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				if job.review && (previousFailedVerdict || result.SawFailedOutcome()) && parsed.Outcome == "passed" {
 					return structuredFormat("failed verdict cannot become passed during receipt correction; return continue for fresh independent checks")
 				}
-				if e := validateStructuredAgainstCard(parsed, current, job.review); e != nil {
+				if e := d.validateFormalReceipt(callCtx, parsed, current, job.review); e != nil {
 					return e
 				}
 				if job.review && parsed.Outcome == "passed" && expected.BaseSHA != "" && before != expected.BaseSHA && len(parsed.structured.Regression) == 0 {
@@ -1003,7 +1003,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		}
 		reply.hostCleanup = hostCleanup
 		if formal && session.structuredReceipt && err == nil {
-			err = validateStructuredAgainstCard(reply, expected, job.review)
+			err = d.validateFormalReceipt(ctx, reply, expected, job.review)
 			if err == nil && job.review && reply.Outcome == "passed" && expected.BaseSHA != "" && before != expected.BaseSHA && len(reply.structured.Regression) == 0 {
 				err = structuredFormat("passed requires regression declarations for changed repository")
 			}

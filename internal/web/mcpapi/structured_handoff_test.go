@@ -193,3 +193,37 @@ func TestFencedApprovalProofMatchesDesktopContract(t *testing.T) {
 	}
 }
 func actorEngineer(card *kanban.CardDetail) int64 { return card.ClaimEngineerID }
+
+func TestGuardianScopeReceiptRejectsCommentAndForeignIDsBeforeHandoff(t *testing.T) {
+	s := newStack(t)
+	b := s.seed(t, "SCOPE")
+	other := s.seed(t, "FOREIGN")
+	c := s.card(t, b, b.doing, "Fixture")
+	linked := s.card(t, b, b.doing, "Real task")
+	foreign := s.card(t, other, other.doing, "Foreign")
+	a := s.agent(t, "dev")
+	var commentID any
+	for range 8 {
+		commentID = ok(t, a, "comment_card", M{"card_id": c.ID, "body": "Synthetic evidence"}).Data["id"]
+	}
+	snap := ok(t, a, "claim_card", M{"card_id": c.ID, "engineer_id": b.Engineers[0].ID, "delta": true}).Data
+	receipt := guardianDevReceipt()
+	scope := receipt["result"].(M)["delivery_scope"].(M)
+	args := M{"card_id": c.ID, "version": snap["version"], "engineer_id": b.Engineers[0].ID, "feedback_digest": snap["feedback_digest"], "receipt": receipt}
+	for _, tc := range []struct {
+		id   any
+		hint string
+	}{{commentID, "评论 ID"}, {foreign.ID, "不是本看板"}, {c.ID, "不能关联自身"}} {
+		scope["verifies"] = []any{tc.id}
+		got := call(t, a, "submit_development_receipt", args)
+		if !got.IsError || !strings.Contains(got.Text, "receipt_format:") || !strings.Contains(got.Text, "delivery_scope.verifies[0]") || !strings.Contains(got.Text, tc.hint) {
+			t.Fatalf("wrong diagnostic: %+v", got)
+		}
+	}
+	scope["verifies"] = []int64{linked.ID}
+	ok(t, a, "submit_development_receipt", args)
+	d, err := s.core.GetCardDetail(t.Context(), c.ID)
+	if err != nil || d.ColumnID != b.review || len(d.DeliveryScope.Verifies) != 1 || d.DeliveryScope.Verifies[0] != linked.ID {
+		t.Fatal(d, err)
+	}
+}

@@ -78,18 +78,7 @@ func (u *unit) setScope(ctx context.Context, card *Card, in *DeliveryScope) erro
 		if err := s.checkCoverage(); err != nil {
 			return err
 		}
-		if old := card.DeliveryScope; old != nil {
-			s.RelatedIDs = old.RelatedIDs
-			if s.FollowUpOf == nil {
-				s.FollowUpOf = old.FollowUpOf
-			}
-			if s.RegressionOf == nil {
-				s.RegressionOf = old.RegressionOf
-			}
-			if s.Verifies == nil {
-				s.Verifies = old.Verifies
-			}
-		}
+		s = scopeWithPrior(card, s)
 	}
 	count := len(s.FollowUpOf) + len(s.RegressionOf) + len(s.Verifies)
 	if count > maxScopeLinks || count == 0 && card.ID == 0 {
@@ -108,24 +97,120 @@ func (u *unit) setScope(ctx context.Context, card *Card, in *DeliveryScope) erro
 	return nil
 }
 
+// scopeWithPrior merges explicit typed links exactly as the handoff does:
+// null retains old links, [] clears them. It never mutates the input/card.
+func scopeWithPrior(card *Card, s DeliveryScope) DeliveryScope {
+	if old := card.DeliveryScope; old != nil {
+		s.RelatedIDs = old.RelatedIDs
+		if s.FollowUpOf == nil {
+			s.FollowUpOf = old.FollowUpOf
+		}
+		if s.RegressionOf == nil {
+			s.RegressionOf = old.RegressionOf
+		}
+		if s.Verifies == nil {
+			s.Verifies = old.Verifies
+		}
+	}
+	return s
+}
+
+type scopeField struct {
+	name string
+	ids  []int64
+}
+
+func scopeFields(s DeliveryScope) []scopeField {
+	return []scopeField{{"follow_up_of", s.FollowUpOf}, {"regression_of", s.RegressionOf}, {"verifies", s.Verifies}}
+}
+
+func scopeLinkCount(s DeliveryScope) int {
+	return len(s.FollowUpOf) + len(s.RegressionOf) + len(s.Verifies)
+}
+
+// ValidateDeliveryScopeLinkShape checks effective typed links. The read-only
+// board preflight and authoritative transaction then check membership.
+func ValidateDeliveryScopeLinkShape(card *Card, scope *DeliveryScope) error {
+	if scope == nil {
+		return nil
+	}
+	return checkScopeShape(card, scopeWithPrior(card, *scope))
+}
+
+func checkScopeShape(card *Card, s DeliveryScope) error {
+	if scopeLinkCount(s) > maxScopeLinks {
+		return invalidf("delivery_scope: 最多关联 %d 张任务卡", maxScopeLinks)
+	}
+	seen := map[int64]bool{}
+	for _, field := range scopeFields(s) {
+		for i, id := range field.ids {
+			var problem string
+			switch {
+			case id <= 0:
+				problem = "必须填正整数任务卡 id"
+			case id == card.ID:
+				problem = "不能关联自身任务卡"
+			case seen[id]:
+				problem = "关联任务卡 ID 不能重复（包括其他关联字段）"
+			}
+			if problem != "" {
+				return invalidf("delivery_scope.%s[%d]=%d：%s。请使用同板未归档任务的 id；没有真实关联请填 []。", field.name, i, id, problem)
+			}
+			seen[id] = true
+		}
+	}
+	return nil
+}
+
 // checkScopeLinks 一次查询核实所有关联，不把追踪关系当成依赖，复杂度 O(看板任务数 + 关联数)。
 func (u *unit) checkScopeLinks(ctx context.Context, card *Card, s DeliveryScope) error {
 	all, err := u.card.ListByBoard(ctx, card.BoardID)
 	if err != nil {
 		return wrapDB("读取关联任务", err)
 	}
+	return validateScopeLinks(card, s, all, nil)
+}
+
+// ValidateDeliveryScopeLinks is the read-only preflight used while the original
+// Agent session is alive. The write transaction rechecks the same exact rule.
+func (c Core) ValidateDeliveryScopeLinks(ctx context.Context, card *CardDetail, scope *DeliveryScope) error {
+	if scope == nil {
+		return nil
+	}
+	effective := scopeWithPrior(card.Card, *scope)
+	if scopeLinkCount(effective) == 0 {
+		return nil
+	}
+	if err := checkScopeShape(card.Card, effective); err != nil {
+		return err
+	}
+	all, err := c.store.Card().ListByBoard(ctx, card.BoardID)
+	if err != nil {
+		return wrapDB("读取关联任务", err)
+	}
+	return validateScopeLinks(card.Card, effective, all, card.Comments)
+}
+
+func validateScopeLinks(card *Card, s DeliveryScope, all []*Card, comments []*Comment) error {
+	if err := checkScopeShape(card, s); err != nil {
+		return err
+	}
 	available := map[int64]bool{}
 	for _, c := range all {
-		if c.ID != card.ID && c.ArchivedAt == nil {
+		if c.BoardID == card.BoardID && c.ID != card.ID && c.ArchivedAt == nil {
 			available[c.ID] = true
 		}
 	}
-	for _, ids := range [][]int64{s.FollowUpOf, s.RegressionOf, s.Verifies} {
-		for _, id := range ids {
-			if !available[id] {
-				return invalidf("关联任务必须是同板未归档任务，不可重复或关联自身")
+	for _, field := range scopeFields(s) {
+		for i, id := range field.ids {
+			if available[id] {
+				continue
 			}
-			delete(available, id)
+			commentHint := ""
+			if slices.ContainsFunc(comments, func(c *Comment) bool { return c.ID == id }) {
+				commentHint = "该 ID 是当前任务的评论 ID，不是任务卡 ID。"
+			}
+			return invalidf("delivery_scope.%s[%d]=%d：不是本看板有效的未归档任务卡 ID。%s请使用 get_card/list_cards 返回的任务 id（不是卡号、评论 id）；没有真实关联请填 []，null 保留原有关联。", field.name, i, id, commentHint)
 		}
 	}
 	return nil

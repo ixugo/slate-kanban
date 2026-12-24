@@ -112,6 +112,7 @@ type dispatchCore interface {
 	ListEvents(context.Context, int64, int64, int) (*kanban.EventPage, error)
 	SubscribeAll() (<-chan struct{}, func())
 	GetCardDetail(context.Context, int64) (*kanban.CardDetail, error)
+	ValidateDeliveryScopeLinks(context.Context, *kanban.CardDetail, *kanban.DeliveryScope) error
 	ClaimCard(context.Context, kanban.Actor, int64, kanban.ClaimCardInput) (*kanban.CardDetail, error)
 	MoveCard(context.Context, kanban.Actor, int64, kanban.MoveCardInput) (*kanban.Card, error)
 	UpdateCard(context.Context, kanban.Actor, int64, kanban.UpdateCardInput) (*kanban.Card, error)
