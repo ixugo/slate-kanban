@@ -28,6 +28,33 @@ description: 接入 Slate 看板替人干活的工作流程：确认看板和项
 
 旧服务未提供结构化回执时，研发交审和返工使用 `submit_for_review` 并填写 `delivery_scope`，每个未验项都要写明负责人或承接卡。仅在刷新后确认旧服务缺少该工具时，才用 `finish_card` 兼容交接。校验失败不得降级。审查通过后的交付回执仍用 `finish_card`。
 
+### 工具输出与上下文预算
+
+- 不依赖累计 Token 用量判断上下文；以宿主当前上下文容量或预计下一次输入为准。达到已知窗口的 70% 时，只有宿主提供受支持的原生安全压缩能力时才主动压缩，保留需求、人类决定、未完成阻塞、实际证据编号、工作区和下一步。无安全接口时不要杀进程或重启；避免重复工具输出，完成当前有界动作并保留工作区与交接。
+- 只对不需要完整 stdout 作为业务数据的测试、构建、lint、状态检查使用下面的 POSIX 命令（替换最后的示例命令及参数；分别引用参数）。成功只输出退出状态与外部日志路径，失败保留真实退出码、首尾诊断和完整日志路径。日志过大按需读取相关范围，不整体重新送给模型。对需要原始 stdout 的 read/grep/find/git diff、数据处理和交互命令，不使用此包装器。其他系统使用等效的原生重定向。
+
+```sh
+sh -c 'log=$(mktemp /tmp/slate-check.XXXXXXXX) || exit 125
+"$@" >"$log" 2>&1
+status=$?
+if [ "$status" -eq 0 ]; then
+  printf "PASS (exit 0); full log: %s\n" "$log"
+else
+  printf "FAIL (exit %s); full log: %s\n" "$status" "$log"
+  bytes=$(wc -c <"$log") || bytes=0
+  if [ "$bytes" -le 16384 ] && [ "$bytes" -gt 0 ]; then
+    cat "$log"
+  elif [ "$bytes" -gt 16384 ]; then
+    head -c 8192 "$log"
+    printf "\n[Middle omitted; inspect relevant ranges from the full log.]\n"
+    tail -c 8192 "$log"
+  fi
+fi
+exit "$status"' slate-check go test ./...
+```
+
+- 交接时只补本轮变化、新增验证证据与仍待解决问题，不复制旧报告。Slate 会在安全交接边界折叠重复历史，原始评论和受保护证据仍可通过编号查询；历史索引不能冒充本轮新证据或审批。
+
 ### 新版守护、手动交接（优先于下文旧入口）
 
 服务提供 `submit_development_receipt` 和 `submit_review_receipt` 时使用这两个角色专用结构化工具；桌面正式派发仍用 `submit_result`，共用角色 Schema。领取后读 `get_card(delta=true)`，保存 version、claim_engineer_id、feedback_digest。回执带 card_id、version、engineer_id、feedback_digest、receipt；只有当前有效领取可以提交。上传本轮实际截图后，将 `upload_image` 返回 token 填 screenshots.filename，caption 写明截图内容，不传本地路径。研发 ready/reported 全部任务项已完成才交审，failed 审查原子写阻塞证据并退回；passed 有分支时另填完整 base/head，返回 approval 后仍走原合并和交付回执门禁；无代码通过使用既有无代码交付门禁。blocked/continue/waiting 只表示进度，调度者须继续推进或按真实外部阻塞处置领取，不能当交接成功。格式错误只在原子 agent 会话纠正回执，最多三次，不重做已完成工作、不伪造证据、不将实际失败改为通过；版本、权限、实际缺证据不属于格式纠正。最终失败如实在任务评论记录错误及恢复方式。仅当服务工具清单确实不具备新版工具才按下文旧版方式办理，校验失败禁止降级。守护的事件 dispatch_id JSON 仅确认事件轮次，不能代替卡片回执。

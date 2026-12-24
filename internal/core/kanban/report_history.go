@@ -145,6 +145,9 @@ func testsSuperseded(old, latest reportMeta) bool {
 }
 func (u *unit) foldSupersededReports(ctx context.Context, target *Comment) error {
 	m, ok := reportMetadata(target)
+	if plainDuplicateCandidate(target) {
+		return u.foldExactDuplicateComments(ctx, target)
+	}
 	if !ok || (!m.development() && !m.standaloneTests()) {
 		return nil
 	}
@@ -267,5 +270,5 @@ func ArchivedReportContext(rows []*Comment) []*Comment {
 		copy.Ext = ""
 		result = append(result, &copy)
 	}
-	return result
+	return CompactCommentContext(rows, result)
 }

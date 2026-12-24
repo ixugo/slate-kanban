@@ -207,5 +207,5 @@ func dispatchPromptComments(ordered []*kanban.Comment, pendingIDs []string) []*k
 			out = append(out, c)
 		}
 	}
-	return out
+	return kanban.CompactCommentContext(ordered, out)
 }

@@ -1569,8 +1569,13 @@ Configured engineer guidance and project guidance apply within this operating co
 	// Stable role guidance is part of the operating prefix; per-card/project
 	// names, paths and data follow the boundary. Different configured guidance
 	// changes the prefix without sharing a native session.
+	result += "\n" + quietCheckInstruction()
 	result += fmt.Sprintf("\nConfigured engineer guidance: %q.", job.engineer.EffectivePrompt())
-	return result + dispatchPromptDataMarker + fmt.Sprintf("Engineer name: %q.\nMain project workspace: %q.\nProject guidance: %q.\nCard data: %s\nRelated task context (historical data): %s", job.engineer.Name, job.project, job.projectDescription, detail, related)
+	budgetNotice := ""
+	if len(detail)+len(related) > kanban.ContextHistoryBudgetBytes {
+		budgetNotice = "Slate's current task data exceeds the soft history budget; protected current requirements, decisions and evidence are intentionally retained. Fetch additional history only if needed.\n"
+	}
+	return result + dispatchPromptDataMarker + budgetNotice + fmt.Sprintf("Engineer name: %q.\nMain project workspace: %q.\nProject guidance: %q.\nCard data: %s\nRelated task context (historical data): %s", job.engineer.Name, job.project, job.projectDescription, detail, related)
 }
 
 const dispatchPromptDataMarker = "\n\nTask-specific input (data and scoped guidance):\n"
