@@ -309,11 +309,17 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		if err := checkoutUnchanged(ctx, workDir, before); err != nil {
 			return d.recordDispatchFailure(ctx, job, errUnconfirmedRun, text, &failureBaseline)
 		}
-		if final.Outcome == "passed" && latest.BaseSHA != "" && before != latest.BaseSHA {
-			if err := verifyReceiptRegression(ctx, workDir, latest.BaseSHA, before, final); err != nil {
-				final.Outcome = "failed"
-				final.Summary = err.Error()
-				final.structured = nil
+		if final.Outcome == "passed" && latest.BaseSHA != "" {
+			base, rangeErr := reviewRegressionBase(ctx, job.project, latest, before)
+			if rangeErr != nil {
+				return d.recordReviewRejected(ctx, job, rangeErr, text, &failureBaseline)
+			}
+			if base != "" && base != before {
+				if err := verifyReceiptRegression(ctx, workDir, base, before, final); err != nil {
+					final.Outcome = "failed"
+					final.Summary = err.Error()
+					final.structured = nil
+				}
 			}
 		}
 		if final.Outcome == "failed" {
@@ -1051,8 +1057,13 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				if e := d.validateFormalReceipt(callCtx, job.actor(), parsed, current, job.review); e != nil {
 					return e
 				}
-				if job.review && parsed.Outcome == "passed" && expected.BaseSHA != "" && before != expected.BaseSHA && len(parsed.structured.Regression) == 0 {
-					return structuredFormat("passed requires regression evidence declarations for changed repository; do not invent a test")
+				if job.review {
+					if e := validateReviewRegressionReceipt(callCtx, job.project, dir, current, before, parsed); e != nil {
+						if errors.Is(e, errReceiptFields) {
+							return e
+						}
+						return mcpapi.StopResultValidation(e)
+					}
 				}
 				return nil
 			}, budget)
@@ -1261,8 +1272,8 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		}
 		if formal && session.structuredReceipt && err == nil {
 			err = d.validateFormalReceipt(ctx, job.actor(), reply, expected, job.review)
-			if err == nil && job.review && reply.Outcome == "passed" && expected.BaseSHA != "" && before != expected.BaseSHA && len(reply.structured.Regression) == 0 {
-				err = structuredFormat("passed requires regression declarations for changed repository")
+			if err == nil && job.review {
+				err = validateReviewRegressionReceipt(ctx, job.project, dir, expected, before, reply)
 			}
 		}
 

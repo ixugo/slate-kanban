@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os/exec"
 	"strings"
+
+	"slate-kanban/internal/core/kanban"
 )
 
 // Check Git objects, never the developer's working directory. A checked-in file
@@ -49,6 +51,51 @@ func parseLegacyRegression(evidence string) ([]regressionReceipt, error) {
 func validRegressionPath(path string) bool {
 	return path != "." && fs.ValidPath(path) && !strings.ContainsAny(path, "\\\x00\r\n")
 }
+
+// Use the exact task-only range also used by integration, not the original
+// card creation base. A legitimate rebase imports target-only changes which
+// are not newly implemented regression evidence for this task.
+func reviewRegressionBase(ctx context.Context, project string, card *kanban.CardDetail, head string) (string, error) {
+	if card == nil || card.BaseSHA == "" {
+		return "", nil
+	}
+	if card.TargetBranch == "" {
+		return card.BaseSHA, nil
+	} // historical unpinned behavior
+	if !fullGitID.MatchString(head) || !fullGitID.MatchString(card.BaseSHA) || !ownedTaskBranch(card.Key, card.Branch) {
+		return "", fmt.Errorf("cannot verify regression range: invalid task history")
+	}
+	target, err := gitOutput(ctx, project, "rev-parse", "--verify", "refs/heads/"+card.TargetBranch+"^{commit}")
+	if err != nil || !fullGitID.MatchString(target) {
+		return "", fmt.Errorf("cannot verify regression range: recorded target is unavailable")
+	}
+	if _, err = gitOutput(ctx, project, "merge-base", "--is-ancestor", card.BaseSHA, target); err != nil {
+		return "", fmt.Errorf("cannot verify regression range: recorded target no longer contains base")
+	}
+	base, err := gitOutput(ctx, project, "merge-base", target, head)
+	if err != nil || !fullGitID.MatchString(base) {
+		return "", fmt.Errorf("cannot verify regression range: no common ancestor")
+	}
+	return base, nil
+}
+
+func validateReviewRegressionReceipt(ctx context.Context, project, dir string, card *kanban.CardDetail, head string, reply dispatchReply) error {
+	if reply.Outcome != "passed" {
+		return nil
+	}
+	base, err := reviewRegressionBase(ctx, project, card, head)
+	if err != nil {
+		return err
+	}
+	if base == "" || base == head {
+		return nil
+	}
+	if err = verifyReceiptRegression(ctx, dir, base, head, reply); err != nil {
+		return structuredFormat("regression evidence must describe the actual task-only range (target-only files are reuse): " + err.Error())
+	}
+	return nil
+}
+
 func verifyReceiptRegression(ctx context.Context, dir, base, head string, reply dispatchReply) error {
 	if reply.structured != nil {
 		return verifyRegressionEntries(ctx, dir, base, head, reply.structured.Regression)

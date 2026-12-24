@@ -114,3 +114,74 @@ func TestRegressionReviewBeforeIntegration(t *testing.T) {
 		})
 	}
 }
+
+// After a legitimate task rebase, a test added by the target branch is not
+// a test added by this card. It may only be reported as regression reuse.
+func TestRegressionReviewRejectsTargetOnlyFileAfterRebase(t *testing.T) {
+	for _, tc := range []struct {
+		name, evidence string
+		pass           bool
+	}{
+		{"target-only-new", "Regression file: target_test.go", false},
+		{"target-reuse", "Regression reuse: target_test.go", true},
+		{"task-new", "Regression file: task_test.go", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			core, human, board, flow := setupMergeTest(t)
+			card, source := newMergeTestCard(t, core, human, board, flow)
+			mergeTestCommit(t, source, "task_test.go", "task-specific assertion")
+			target := mergeTestCommit(t, board.ProjectPath, "target_test.go", "target historical assertion")
+			mergeTestGit(t, source, "rebase", target)
+			run := dispatchRun{core: core, sessions: t.TempDir(), host: func(_ context.Context, _ dispatchProfile, _, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+				if readOnly {
+					return dispatchReply{Outcome: "keywords", Summary: "[]"}, nil
+				}
+				return dispatchReply{Outcome: "passed", Summary: "fixture review", Items: tc.evidence}, nil
+			}}
+			job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
+			if err := run.handle(t.Context(), job, nil); err != nil {
+				t.Fatal(err)
+			}
+			got, err := core.GetCardDetail(t.Context(), card.ID)
+			if err != nil || got.PendingAcceptance != tc.pass {
+				t.Fatalf("wrong regression review decision: card=%+v err=%v", got, err)
+			}
+			if !tc.pass && (got.ColumnID != flow.dev || mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD") != target) {
+				t.Fatal("target-only test must not authorize approval or change target")
+			}
+		})
+	}
+}
+
+func TestStructuredRegressionRebaseCorrectionInOriginalMCP(t *testing.T) {
+	core, human, board, flow := setupMergeTest(t)
+	card, source := newMergeTestCard(t, core, human, board, flow)
+	mergeTestCommit(t, source, "task_test.go", "task-specific assertion")
+	target := mergeTestCommit(t, board.ProjectPath, "target_test.go", "target historical assertion")
+	mergeTestGit(t, source, "rebase", target)
+	calls := 0
+	run := dispatchRun{core: core, sessions: t.TempDir(), structuredReceipts: true, prepareHost: func(context.Context, dispatchProfile, string, string, bool, dispatchSession) (dispatchReply, error) {
+		return dispatchReply{}, nil
+	},
+		host: func(_ context.Context, _ dispatchProfile, _, _ string, _ bool, s dispatchSession) (dispatchReply, error) {
+			calls++
+			receipt := structuredDispatchReceipt{Version: 2, Outcome: "passed", Summary: "Independent fixture review", Evidence: "Actual committed test exists", Regression: []regressionReceipt{{Kind: "file", Path: "target_test.go"}}}
+			err := dispatchToolForTest(s.reviewURL, "submit_result", receipt)
+			if err == nil || !strings.Contains(err.Error(), "target-only files are reuse") {
+				t.Fatalf("MCP did not reject target-only new evidence precisely: %v", err)
+			}
+			receipt.Regression[0].Kind = "reuse"
+			if err := dispatchToolForTest(s.reviewURL, "submit_result", receipt); err != nil {
+				t.Fatalf("same-session correction failed: %v", err)
+			}
+			return dispatchReply{}, nil
+		}}
+	job := dispatchJob{id: card.ID, boardID: board.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("claude"), flow: flow, project: board.ProjectPath}
+	if err := run.handle(t.Context(), job, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := core.GetCardDetail(t.Context(), card.ID)
+	if err != nil || !got.PendingAcceptance || calls != 1 {
+		t.Fatalf("corrected structured evidence did not hand off in original session: %+v %v calls=%d", got, err, calls)
+	}
+}
