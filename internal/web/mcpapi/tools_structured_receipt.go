@@ -191,6 +191,13 @@ func (a API) submitCardReceipt(ctx context.Context, actor kanban.Actor, in cardR
 			return nil, kanban.ErrNotHolder
 		}
 	}
+	if review {
+		round, _ := kanban.ReviewBatch(card.Comments)
+		in.Receipt, err = NormalizeCompactReviewBlockers(in.Receipt, round)
+		if err != nil {
+			return nil, receiptInputError(err)
+		}
+	}
 	reply, err := ParseStructuredReceipt(in.Receipt, review)
 	if err != nil {
 		return nil, receiptInputError(err)

@@ -82,6 +82,7 @@ func (e stoppedResultValidation) Unwrap() error { return e.cause }
 type ResultTool struct {
 	acceptance        *acceptanceScope
 	boundCardID       int64
+	reviewRound       int
 	mu                sync.Mutex
 	serial            scopedOperationGate
 	validationTimeout time.Duration
@@ -153,6 +154,9 @@ func NewCompatibleResultTool(schema, legacySchema json.RawMessage, validate func
 // BindCard configures the trusted run-local card before starting the transport.
 // A redundant matching card_id is harmless; a foreign card can never be selected.
 func (t *ResultTool) BindCard(id int64) { t.boundCardID = id }
+
+// BindReviewRound supplies the claim-fenced round before transport startup.
+func (t *ResultTool) BindReviewRound(round int) { t.reviewRound = round }
 
 // StageValidatedReceipt configures a caller-owned private checkpoint before
 // transport startup. The hook runs once for a validated candidate, under the
@@ -466,6 +470,9 @@ func (t *ResultTool) submitWithGate(parent context.Context, req *mcp.CallToolReq
 	// Capture a failed outcome during strict JSON decoding, independent of
 	// other schema fields. Observe it even if another operation is blocking.
 	raw, validationErr := t.normalizeBoundCard(raw)
+	if validationErr == nil && t.reviewRound > 0 {
+		raw, validationErr = NormalizeCompactReviewBlockers(raw, t.reviewRound)
+	}
 	if validationErr == nil {
 		validationErr = t.validateShape(raw)
 	}

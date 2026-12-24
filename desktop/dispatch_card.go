@@ -1079,6 +1079,10 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				return dispatchReply{}, started, setupErr
 			}
 			result.BindCard(job.id)
+			if job.review {
+				round, _ := kanban.ReviewBatch(expected.Comments)
+				result.BindReviewRound(round)
+			}
 			if session.dir != "" {
 				result.StageValidatedReceipt(func(callCtx context.Context, raw stdjson.RawMessage) error {
 					current, err := d.checkDispatchInputs(callCtx, job, expected)
@@ -1557,7 +1561,7 @@ func dispatchPrompt(job dispatchJob, card *kanban.CardDetail, related string, ou
 		}
 		policy := "Report only observable results, root cause/key mechanism, key assertions and actual outcome, limitations and preview in their typed fields. Reproduce old defects and address current blockers/decisions. No repeated test command/timing lists or machine records in comments."
 		if job.review {
-			policy = "Independently inspect the actual task-only diff and affected old/new flows in this checkout. Reproduce current blockers, verify important scenarios and applicable safety gates. Reuse only matching valid review-role evidence; test missing, changed, expired or failed assertions, not already verified repetitions. Verify actual assertions and committed regression files; fail regressions and weak or missing coverage. Report expected/actual, reproduction, fix and retest for real blockers; waiting only for external constraints. Do not repeat development reports or tool logs."
+			policy = "Independently inspect the actual task-only diff and affected old/new flows in this checkout. Reproduce current blockers, verify important scenarios and applicable safety gates. Reuse only matching valid review-role evidence; test missing, changed, expired or failed assertions, not already verified repetitions. Enumerate tracked test files before judging missing coverage (git ls-files); inspect actual assertions including unchanged baseline tests. Fail regressions and weak or genuinely missing coverage. Report expected/actual, reproduction, fix and retest for real blockers; waiting only for external constraints. Do not repeat development reports or tool logs."
 		}
 		visual := "Follow the card's runtime screenshot gate (including required visual work classified from the actual result). Use current independently captured runtime screenshots; not Figma, old images, or another role's evidence. Only completed development with real tests and genuinely unavailable independent runtime may declare limited scope and runtime_screenshot_deferral; review cannot defer."
 
@@ -1568,7 +1572,7 @@ func dispatchPrompt(job dispatchJob, card *kanban.CardDetail, related string, ou
 	if job.review {
 		summaryInstructions += "\n" + reviewPrerequisitePrompt
 		if typed {
-			summaryInstructions += "\nFor failed review provide return_kind, blockers and stable failure_keys (one per blocker; reuse the previous key for the same failure; max 128 characters). If genuinely new root-cause evidence exists, use the actual completed server-timed UUID from the required check; otherwise omit the optional proof. For correction, inspect prior correction evidence and retest independently."
+			summaryInstructions += "\nFor failed review provide return_kind, blockers with text only (Slate assigns IDs), and stable failure_keys (one per blocker; reuse the previous key for the same failure; max 128 characters). If genuinely new root-cause evidence exists, use the actual completed server-timed UUID from the required check; otherwise omit the optional proof. For correction, inspect prior correction evidence and retest independently."
 		} else {
 			summaryInstructions += "\nOn failed review, add a standalone line Slate return: defect or use correction, merge or other in place of defect. For correction, include numbered blockers and original verification evidence. Only when correction_evidence is present, check that prior comment ID independently, inspect the documentation delta and rerun affected checks instead of repeating unchanged business tests. If evidence is insufficient run full review. Always issue a fresh review."
 		}

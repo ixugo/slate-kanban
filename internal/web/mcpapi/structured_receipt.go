@@ -154,6 +154,9 @@ func StructuredReceiptSchema(review bool) json.RawMessage {
 	if review {
 		failedBranch := branch([]string{"failed"}, "return_kind", "blockers")
 		failedProps := failedBranch["properties"].(object)
+		blockerItems := failedProps["blockers"].(object)["items"].(object)
+		blockerItems["required"] = []string{"text"}
+		blockerItems["properties"].(object)["id"].(object)["description"] = "Slate assigns the review round and sequence. Omit this compatibility field."
 		for _, field := range []string{"dependency_ids", "failure_keys", "root_cause_evidence", "root_cause_test_id"} {
 			failedProps[field] = v2.Properties[field]
 		}
@@ -187,6 +190,49 @@ func StructuredReceiptSchema(review bool) json.RawMessage {
 		panic(err)
 	}
 	return raw
+}
+
+// NormalizeCompactReviewBlockers assigns machine-only identities using the
+// trusted current review round. Explicit legacy envelopes keep their original
+// validation semantics. Business findings and failure keys remain model evidence.
+func NormalizeCompactReviewBlockers(raw json.RawMessage, round int) (json.RawMessage, error) {
+	if round <= 0 {
+		return raw, nil
+	}
+	var envelope map[string]json.RawMessage
+	if err := jsonv2.Unmarshal(raw, &envelope); err != nil {
+		return raw, formatReceiptError(err)
+	}
+	if _, legacy := envelope["version"]; legacy {
+		return raw, nil
+	}
+	var result map[string]json.RawMessage
+	if err := jsonv2.Unmarshal(envelope["result"], &result); err != nil {
+		return raw, nil // the ordinary shape validator reports malformed results
+	}
+	var outcome string
+	if json.Unmarshal(result["outcome"], &outcome) != nil || outcome != "failed" {
+		return raw, nil
+	}
+	var items []map[string]json.RawMessage
+	if err := jsonv2.Unmarshal(result["blockers"], &items); err != nil || len(items) == 0 || len(items) > 16 {
+		return raw, nil
+	}
+	for i, item := range items {
+		if item == nil {
+			return raw, nil
+		}
+		if supplied, ok := item["id"]; ok {
+			var id string
+			if bytes.Equal(bytes.TrimSpace(supplied), []byte("null")) || json.Unmarshal(supplied, &id) != nil {
+				return raw, structuredFormat("blocker id must be a string when supplied")
+			}
+		}
+		item["id"], _ = json.Marshal(fmt.Sprintf("R%d-%02d", round, i+1))
+	}
+	result["blockers"], _ = json.Marshal(items)
+	envelope["result"], _ = json.Marshal(result)
+	return json.Marshal(envelope)
 }
 
 // expandStructuredReceipt validates the compact wire contract and fills only
