@@ -34,7 +34,7 @@ func (c Core) AddFencedReviewApproval(ctx context.Context, actor Actor, cardID i
 		if err := checkCardUnarchived(card); err != nil {
 			return err
 		}
-		if !claimActive(card, u.now()) || card.ClaimedBy != actor.Name || card.ClaimEngineerID != engineerID {
+		if card.ReviewLoopBlocked() || !claimActive(card, u.now()) || card.ClaimedBy != actor.Name || card.ClaimEngineerID != engineerID {
 			return ErrNotHolder
 		}
 		if card.Version != version {

@@ -91,6 +91,10 @@ func (c Core) addReviewComment(ctx context.Context, actor Actor, cardID int64, b
 		if err != nil {
 			return err
 		}
+		// A guard lease is not a review or development capability.
+		if actor.IsAgent() && card.ReviewLoopBlocked() && card.ClaimedBy == actor.Name && claimActive(card, u.now()) {
+			return ErrNotHolder
+		}
 		// 仅有效持有者可以顺延租约。
 		if err := u.saveRenewedLease(ctx, actor, card); err != nil {
 			return err
@@ -171,7 +175,7 @@ func (u *unit) addComment(ctx context.Context, actor Actor, card *Card, body, ex
 		}
 	}
 	if actor.IsHuman() && strings.TrimSpace(body) != "" && card.ReviewLoop != nil {
-		card.ReviewLoop = nil
+		card.clearFailureStreak()
 		if err := u.saveCardChange(ctx, actor, card, EventCardUpdated, map[string]any{"fields": []string{"review_loop"}}); err != nil {
 			return nil, 0, err
 		}

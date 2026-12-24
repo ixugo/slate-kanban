@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"github.com/google/uuid"
 	"slices"
 	"strings"
@@ -17,10 +18,20 @@ type ReviewLoopState struct {
 	Counts    map[string]int `json:"counts,omitempty"`
 	Blocked   bool           `json:"blocked,omitempty"`
 	Evidence  []string       `json:"evidence,omitempty"`
+	// Total is a card-wide budget; changing failure signatures and adding evidence never reset it.
+	Total                int                  `json:"total,omitzero"`
+	ReviewerID           int64                `json:"reviewer_id,omitzero"`
+	Profile              *ReviewGuardProfile  `json:"profile,omitempty"`
+	GuardPending         bool                 `json:"guard_pending,omitzero"`
+	GuardAttempts        int                  `json:"guard_attempts,omitzero"`
+	GuardLeaseVersion    int64                `json:"guard_lease_version,omitzero"`
+	Targets              []ReworkItem         `json:"targets,omitempty"`
+	Decision             *ReviewGuardDecision `json:"decision,omitempty"`
+	DecisionFingerprints []string             `json:"decision_fingerprints,omitempty"`
 }
 
 func (c *Card) ReviewLoopBlocked() bool {
-	return c.ReviewLoop != nil && c.ReviewLoop.Blocked
+	return c.ReviewLoop != nil && (c.ReviewLoop.Blocked || c.ReviewLoop.GuardPending)
 }
 
 func reviewFingerprint(s string) string {
@@ -73,7 +84,7 @@ func failedReviewSignatures(body string, typed []ReworkItem, stableKeys []string
 
 // prepareFailedReview links existing prerequisite cards without touching their
 // contents, then updates the consecutive failure tracker in the same move tx.
-func (u *unit) prepareFailedReview(ctx context.Context, actor Actor, card *Card, rows []*Comment, reason, body string, f *FailedReview) (string, error) {
+func (u *unit) prepareFailedReview(ctx context.Context, actor Actor, card *Card, rows []*Comment, round int, reason, body string, f *FailedReview) (string, error) {
 	newDependency := false
 	newUnfinished := false
 	if len(f.DependencyIDs) > 0 {
@@ -104,10 +115,6 @@ func (u *unit) prepareFailedReview(ctx context.Context, actor Actor, card *Card,
 	if err != nil {
 		return "", err
 	}
-	if len(keys) == 0 {
-		card.ReviewLoop = nil
-		return body, nil
-	}
 	evidence := strings.TrimSpace(f.RootCauseEvidence)
 	proof, err := u.newRootCauseProof(ctx, actor, card, rows, evidence, f.RootCauseTestID)
 	if err != nil {
@@ -116,10 +123,20 @@ func (u *unit) prepareFailedReview(ctx context.Context, actor Actor, card *Card,
 	loop := &ReviewLoopState{
 		Signature: reviewFingerprint(strings.Join(keys, "\x00")),
 		Counts:    make(map[string]int, len(keys)),
+		Total:     round, ReviewerID: card.ClaimEngineerID, Profile: f.GuardProfile,
 	}
 	previous := card.ReviewLoop
 	if previous != nil {
 		loop.Evidence = slices.Clone(previous.Evidence)
+		loop.Total = max(round, previous.Total+1)
+		loop.DecisionFingerprints = slices.Clone(previous.DecisionFingerprints)
+	}
+	loop.Targets = slices.Clone(f.Blockers)
+	if loop.Targets == nil {
+		loop.Targets, err = parseReviewBlockers(body)
+		if err != nil {
+			return "", err
+		}
 	}
 	newProof := proof != "" && !slices.Contains(loop.Evidence, proof)
 	if newProof {
@@ -137,9 +154,14 @@ func (u *unit) prepareFailedReview(ctx context.Context, actor Actor, card *Card,
 		loop.Counts[key] = count
 		loop.Count = max(loop.Count, count)
 	}
-	loop.Blocked = loop.Count >= 3
-	if loop.Blocked {
-		body += "\n\nSlate 已暂停自动调度：同一审核阻塞连续三轮且无新增根因定位证据。请补充新定位证据、关联实际前置任务或由人工反馈后重试。"
+	// The third real return is the final unguarded recovery round even if
+	// the failure signature changed. The next true failed review freezes normal work.
+	loop.GuardPending = loop.Total >= 4
+	loop.Blocked = loop.GuardPending
+	if loop.Total == 3 {
+		body += "\n\nSlate：累计三次真实审查失败。下一轮只针对当前阻塞项形成根因复盘和定向验收矩阵；先复现并验证原因，不得把猜测写成证据，不重做已经验证的无关事项。第四次真实审查失败由独立调度守卫判断。"
+	} else if loop.GuardPending {
+		body += fmt.Sprintf("\n\nSlate：累计 %d 次真实审查失败；已冻结常规派发，等待独立调度守卫的结构化决定。", loop.Total)
 	}
 	if err = ValidateFailedReviewReceiptWithBlockers(body, reason == "correction", f.Blockers); err != nil {
 		return "", err

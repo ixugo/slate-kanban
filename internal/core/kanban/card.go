@@ -255,7 +255,7 @@ func (u *unit) checkCardWritable(actor Actor, card *Card) error {
 	if err := checkCardUnarchived(card); err != nil {
 		return err
 	}
-	if actor.IsAgent() && (card.ClaimedBy != actor.Name || !claimActive(card, u.now())) {
+	if actor.IsAgent() && (card.ReviewLoopBlocked() || card.ClaimedBy != actor.Name || !claimActive(card, u.now())) {
 		return ErrNotHolder
 	}
 	return nil
@@ -342,7 +342,7 @@ func (u *unit) updateCard(ctx context.Context, actor Actor, card *Card, in Updat
 		return err
 	}
 	if actor.IsHuman() && (slices.Contains(changed, "title") || slices.Contains(changed, CardFieldDescription) || slices.Contains(changed, "waits_on")) {
-		card.ReviewLoop = nil
+		card.clearFailureStreak()
 	}
 	if actor.IsHuman() && (slices.Contains(changed, "human_only") || slices.Contains(changed, "engineer_id") || slices.Contains(changed, "waits_on")) {
 		card.AutoClaimAfter = 0

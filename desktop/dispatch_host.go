@@ -248,7 +248,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			receiptSchema = `{"type":"object","properties":{"outcome":{"type":"string","enum":["passed","failed","waiting","blocked","continue"]},"summary":{"type":"string"},"items":{"type":"string"}},"required":["outcome","summary","items"],"additionalProperties":false}`
 		}
 		if session.structuredReceipt {
-			receiptSchema = string(structuredReceiptSchema(session.reviewReceipt))
+			receiptSchema = string(sessionReceiptSchema(session))
 		}
 		if err := os.WriteFile(schema, []byte(receiptSchema), 0o600); err != nil {
 			return dispatchReply{}, err
@@ -272,7 +272,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			args = append(args, "resume")
 		} else if session.dir == "" {
 			args = append(args, "--ephemeral")
-			if len(session.prepareTools) > 0 {
+			if len(session.prepareTools) > 0 || session.guardReceipt {
 				args = append(args, "--skip-git-repo-check")
 			}
 		}
@@ -331,7 +331,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		args = append(args, sessionArgs...)
 		if url != "" {
 			extension := filepath.Join(tmp, "slate-tools.ts")
-			if err := os.WriteFile(extension, []byte(fmt.Sprintf(piDispatchTool, string(structuredReceiptSchema(session.reviewReceipt)), toolList, url)), 0600); err != nil {
+			if err := os.WriteFile(extension, []byte(fmt.Sprintf(piDispatchTool, string(sessionReceiptSchema(session)), toolList, url)), 0600); err != nil {
 				return dispatchReply{}, err
 			}
 			args = append(args, "--extension", extension)
@@ -492,6 +492,9 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	if session.structuredReceipt && runErr == nil {
 		if session.resultTool != nil {
 			if saved, ok := session.resultTool.Accepted(); ok {
+				if session.guardReceipt {
+					return dispatchReply{}, nil
+				}
 				return parseStructuredReceipt(saved, session.reviewReceipt)
 			}
 		}

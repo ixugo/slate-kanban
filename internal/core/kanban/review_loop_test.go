@@ -16,7 +16,7 @@ func TestRepeatedReviewFailureStopsClaims(t *testing.T) {
 	_, _, reviewer := e.twoDevOneReview(t)
 	card := e.card(t, colReview, "Repeated review failure")
 	actor := agentNamed("reviewer")
-	for i := 1; i <= 3; i++ {
+	for i := 1; i <= 4; i++ {
 		if _, err := e.core.ClaimCard(ctx, actor, card.ID, kanban.ClaimCardInput{EngineerID: reviewer.ID}); err != nil {
 			t.Fatal(err)
 		}
@@ -24,14 +24,14 @@ func TestRepeatedReviewFailureStopsClaims(t *testing.T) {
 		if _, err := e.core.MoveCard(ctx, actor, card.ID, kanban.MoveCardInput{ColumnID: e.col(colDoing), ReturnReason: "defect", FailedReview: review}); err != nil {
 			t.Fatal(err)
 		}
-		if i < 3 {
+		if i < 4 {
 			if _, err := e.core.MoveCard(ctx, testAgent, card.ID, kanban.MoveCardInput{ColumnID: e.col(colReview)}); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
 	if _, err := e.core.ClaimCard(ctx, testAgent, card.ID, kanban.ClaimCardInput{}); err == nil {
-		t.Fatal("three identical failed reviews must stop new claims")
+		t.Fatal("four actual failed reviews must stop ordinary claims")
 	}
 	if picked, err := e.core.NextCard(ctx, testAgent, e.board.ID, kanban.NextCardInput{ColumnID: e.col(colDoing), FreshOnly: true}); err != nil || picked != nil {
 		t.Fatalf("automatic selector must skip paused card: %+v %v", picked, err)
@@ -42,8 +42,32 @@ func TestRepeatedReviewFailureStopsClaims(t *testing.T) {
 	if _, err := e.core.AddComment(ctx, testActor, card.ID, "New diagnostic information: verify the upload server timer"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := e.core.ClaimCard(ctx, testAgent, card.ID, kanban.ClaimCardInput{}); err == nil {
+		t.Fatal("human feedback must not silently reset global guard budget")
+	}
+	guard := agentNamed("scheduler-guard")
+	held, err := e.core.ClaimReviewGuard(ctx, guard, card.ID, kanban.ClaimReviewGuardInput{EngineerID: reviewer.ID})
+	if err != nil || held == nil {
+		t.Fatalf("missing guard claim: %+v %v", held, err)
+	}
+	if _, err := e.core.FinishCard(ctx, guard, card.ID, kanban.FinishCardInput{Summary: "false approval"}); err == nil {
+		t.Fatal("guard lease allowed ordinary handoff")
+	}
+	if _, err := e.core.ClaimCard(ctx, guard, card.ID, kanban.ClaimCardInput{EngineerID: reviewer.ID}); err == nil {
+		t.Fatal("guard lease allowed normal claim")
+	}
+	var commentID int64
+	for _, row := range held.Comments {
+		if row.Body != "" {
+			commentID = row.ID
+		}
+	}
+	in := kanban.ResolveReviewGuardInput{Version: held.Version, EngineerID: reviewer.ID, FeedbackDigest: kanban.DispatchFeedbackDigest(held.Comments, guard.Name), Decision: kanban.ReviewGuardDecision{Action: "continue", Reason: "New targeted diagnosis is feasible", RootCause: "verify server deadline propagation using an isolated timer", EvidenceIDs: []int64{commentID}, Targets: []string{"R4-01"}, EstimatedTokens: 1000, SuccessProbability: 65}}
+	if err := e.core.ResolveReviewGuard(ctx, guard, card.ID, in); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.core.ClaimCard(ctx, testAgent, card.ID, kanban.ClaimCardInput{}); err != nil {
-		t.Fatalf("human feedback should permit another attempt: %v", err)
+		t.Fatalf("guard approved one recovery: %v", err)
 	}
 }
 
@@ -112,8 +136,6 @@ func TestReviewLoopNewEvidenceOrDifferentFailure(t *testing.T) {
 		{"timeout", "", 2},
 		{"timeout", "timer trace shows deadline is computed from stale generation", 1},
 		{"timeout", "timer trace shows deadline is computed from stale generation", 2},
-		{"bad response", "", 1},
-		{"bad response", "", 2},
 	} {
 		if _, err := e.core.ClaimCard(ctx, actor, card.ID, kanban.ClaimCardInput{EngineerID: reviewer.ID}); err != nil {
 			t.Fatal(err)
@@ -138,11 +160,13 @@ func TestReviewLoopNewEvidenceOrDifferentFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 		state := e.stored(t, card.ID).ReviewLoop
-		if state == nil || state.Blocked || state.Count != detail.want {
+		if state == nil || state.Blocked != (i == 3) || state.Total != i+1 || state.Count != detail.want {
 			t.Fatalf("unexpected round %d: %+v", i+1, state)
 		}
-		if _, err := e.core.MoveCard(ctx, testAgent, card.ID, kanban.MoveCardInput{ColumnID: e.col(colReview)}); err != nil {
-			t.Fatal(err)
+		if i < 3 {
+			if _, err := e.core.MoveCard(ctx, testAgent, card.ID, kanban.MoveCardInput{ColumnID: e.col(colReview)}); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }
@@ -153,7 +177,7 @@ func TestStableReviewFailureKeysAndProofGate(t *testing.T) {
 	_, _, reviewer := e.twoDevOneReview(t)
 	card := e.card(t, colReview, "review")
 	actor := agentNamed("reviewer")
-	for i := 1; i <= 3; i++ {
+	for i := 1; i <= 4; i++ {
 		if _, err := e.core.ClaimCard(ctx, actor, card.ID, kanban.ClaimCardInput{EngineerID: reviewer.ID}); err != nil {
 			t.Fatal(err)
 		}
@@ -172,10 +196,10 @@ func TestStableReviewFailureKeysAndProofGate(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := e.stored(t, card.ID)
-		if got.ReviewLoop.Count != i || got.ReviewLoop.Blocked != (i == 3) {
+		if got.ReviewLoop.Count != i || got.ReviewLoop.Blocked != (i == 4) {
 			t.Fatalf("stable key in round %d did not count: %+v", i, got.ReviewLoop)
 		}
-		if i < 3 {
+		if i < 4 {
 			if _, err := e.core.MoveCard(ctx, testAgent, card.ID, kanban.MoveCardInput{ColumnID: e.col(colReview)}); err != nil {
 				t.Fatal(err)
 			}
@@ -270,5 +294,93 @@ func TestRootCauseProofRequiresCurrentCompletedReviewRun(t *testing.T) {
 	}
 	if err := move(fresh.ID); err != nil {
 		t.Fatalf("new recorded test rejected: %v", err)
+	}
+}
+
+func TestReviewGuardDependencyAndFencedRecovery(t *testing.T) {
+	ctx := t.Context()
+	e := newClaimEnv(t)
+	_, _, reviewer := e.twoDevOneReview(t)
+	card := e.card(t, colReview, "Guard dependency")
+	cycle := e.card(t, colTodo, "A cycle")
+	if _, err := e.core.UpdateCard(ctx, testActor, cycle.ID, kanban.UpdateCardInput{WaitsOn: &[]int64{card.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	actor := agentNamed("reviewer")
+	guard := agentNamed("guard")
+	fail := func(i int) {
+		t.Helper()
+		if _, err := e.core.ClaimCard(ctx, actor, card.ID, kanban.ClaimCardInput{EngineerID: reviewer.ID}); err != nil {
+			t.Fatal(err)
+		}
+		f := &kanban.FailedReview{Summary: "Real failed review with distinct failure", Blockers: []kanban.ReworkItem{{ID: fmt.Sprintf("R%d-01", i), Text: fmt.Sprintf("distinct defect %d", i)}}}
+		if _, err := e.core.MoveCard(ctx, actor, card.ID, kanban.MoveCardInput{ColumnID: e.col(colDoing), ReturnReason: "defect", FailedReview: f}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 1; i <= 4; i++ {
+		fail(i)
+		if i < 4 {
+			if got, err := e.core.ClaimReviewGuard(ctx, guard, card.ID, kanban.ClaimReviewGuardInput{EngineerID: reviewer.ID}); err != nil || got != nil {
+				t.Fatalf("early guard %d: %+v %v", i, got, err)
+			}
+			if _, err := e.core.MoveCard(ctx, testActor, card.ID, kanban.MoveCardInput{ColumnID: e.col(colReview)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	claim, err := e.core.ClaimReviewGuard(ctx, guard, card.ID, kanban.ClaimReviewGuardInput{EngineerID: reviewer.ID})
+	if err != nil || claim == nil {
+		t.Fatal(err)
+	}
+	if _, err = e.core.ClaimReviewGuard(ctx, agentNamed("other"), card.ID, kanban.ClaimReviewGuardInput{EngineerID: reviewer.ID}); err == nil {
+		t.Fatal("duplicate guard claim")
+	}
+	if _, err = e.core.ReleaseCard(ctx, guard, card.ID); err == nil {
+		t.Fatal("ordinary release bypasses guard version fence")
+	}
+	decision := kanban.ResolveReviewGuardInput{Version: claim.Version, EngineerID: reviewer.ID, FeedbackDigest: kanban.DispatchFeedbackDigest(claim.Comments, guard.Name), Decision: kanban.ReviewGuardDecision{Action: "dependency", Reason: "An independently blocking prerequisite", DependencyIDs: []int64{cycle.ID}, NewDependencies: []kanban.ReviewGuardDependency{{Title: "Needed task", Description: "Actual acceptance: prerequisite resolves the missing test setup", EvidenceType: "backend"}}}}
+	if err = e.core.ResolveReviewGuard(ctx, guard, card.ID, decision); err == nil {
+		t.Fatal("cycle allowed")
+	}
+	got, err := e.core.GetCardDetail(ctx, card.ID)
+	if err != nil || got.Version != claim.Version || !got.ClaimActive || len(got.WaitsOn) != 0 || len(got.Comments) != len(claim.Comments) {
+		t.Fatalf("rollback failed %+v %v", got, err)
+	}
+	decision.Decision.DependencyIDs = nil
+	if err = e.core.ResolveReviewGuard(ctx, guard, card.ID, decision); err != nil {
+		t.Fatal(err)
+	}
+	got, err = e.core.GetCardDetail(ctx, card.ID)
+	if err != nil || got.ClaimActive || !got.Waiting || len(got.WaitsOn) != 1 || got.ReviewLoop.Decision.Action != "dependency" {
+		t.Fatalf("atomic prerequisite failed %+v %v", got, err)
+	}
+	if _, err = e.core.ClaimCard(ctx, testAgent, card.ID, kanban.ClaimCardInput{}); err == nil {
+		t.Fatal("premature recovery before prerequisite delivery")
+	}
+	if _, err = e.core.MoveCard(ctx, testActor, got.WaitsOn[0], kanban.MoveCardInput{ColumnID: e.col(colDone)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.core.MoveCard(ctx, testActor, card.ID, kanban.MoveCardInput{ColumnID: e.col(colReview)}); err != nil {
+		t.Fatal(err)
+	}
+	fail(5)
+	fifth, err := e.core.ClaimReviewGuard(ctx, guard, card.ID, kanban.ClaimReviewGuardInput{EngineerID: reviewer.ID})
+	if err != nil || fifth == nil || fifth.ReviewLoop.Total != 5 {
+		t.Fatalf("fifth failure was not guarded: %+v %v", fifth, err)
+	}
+	if _, err = e.core.AddComment(ctx, testActor, card.ID, "new feedback changes the guard input"); err != nil {
+		t.Fatal(err)
+	}
+	stale := kanban.ResolveReviewGuardInput{Version: fifth.Version, EngineerID: reviewer.ID, FeedbackDigest: kanban.DispatchFeedbackDigest(fifth.Comments, guard.Name), Decision: kanban.ReviewGuardDecision{Action: "inbox", Reason: "No path"}}
+	if err = e.core.ResolveReviewGuard(ctx, guard, card.ID, stale); err == nil {
+		t.Fatal("stale guard applied")
+	}
+	if err = e.core.ReleaseReviewGuard(ctx, guard, card.ID, kanban.ReleaseReviewGuardInput{Version: fifth.Version, EngineerID: reviewer.ID, Failure: "superseded"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = e.core.GetCardDetail(ctx, card.ID)
+	if err != nil || got.ClaimActive || !got.ReviewLoop.GuardPending || got.ColumnID != e.col(colDoing) {
+		t.Fatalf("stale guard release not safely fenced: %+v %v", got, err)
 	}
 }

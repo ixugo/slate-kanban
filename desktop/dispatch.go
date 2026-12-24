@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -140,6 +141,8 @@ type dispatchJob struct {
 	boardID            int64
 	cardKey            string
 	review             bool
+	guard              bool
+	guardProfiles      map[int64]dispatchProfile
 	engineer           kanban.Engineer
 	profile            dispatchProfile
 	flow               dispatchFlow
@@ -666,14 +669,16 @@ func (d *dispatchRun) pickDispatchJob(boards []dispatchBoard, req dispatchWorkRe
 			continue
 		}
 		for _, card := range snapshot.Cards {
-			if !dispatchCardAvailable(card, board.flow, req, snapshot.Engineers, reserved, blocked) {
+			_, guardSupported := d.core.(reviewGuardCore)
+			guard := guardSupported && req.review && dispatchGuardAvailable(card, board.flow, reserved)
+			if !guard && !dispatchCardAvailable(card, board.flow, req, snapshot.Engineers, reserved, blocked) {
 				continue
 			}
-			if best == nil || compareDispatchCards(card, board.flow, best, job.flow) < 0 {
+			if best == nil || (guard && !job.guard) || guard == job.guard && compareDispatchCards(card, board.flow, best, job.flow) < 0 {
 				best = card
 				job = dispatchJob{
 					id: card.ID, boardID: snapshot.ID, cardKey: card.Key, peers: snapshot,
-					review: req.review, engineer: *snapshot.Engineers[index], profile: req.profile,
+					review: req.review, guard: guard, guardProfiles: maps.Clone(d.config.Profiles), engineer: *snapshot.Engineers[index], profile: req.profile,
 					flow: board.flow, project: snapshot.ProjectPath, projectDescription: snapshot.Description, retries: blockRetries(blocked[card.ID]),
 				}
 			}
@@ -759,5 +764,8 @@ func (j dispatchJob) blockedStatus(block *dispatchBlock) engineerStatus {
 
 // actor 返回这位工程师在看板上留下记录时使用的身份，名字就是工程师名。
 func (j dispatchJob) actor() kanban.Actor {
+	if j.guard {
+		return kanban.Actor{Kind: kanban.ActorAgent, Name: "scheduler-guard:" + strconv.FormatInt(j.engineer.ID, 10)}
+	}
 	return kanban.Actor{Kind: kanban.ActorAgent, Name: j.engineer.Name}
 }

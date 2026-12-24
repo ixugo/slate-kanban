@@ -51,6 +51,9 @@ func (u *unit) releaseCard(ctx context.Context, actor Actor, card *Card) (Releas
 	}
 	why := releaseRevoked
 	if actor.IsAgent() {
+		if card.ReviewGuardCandidate() && card.ReviewLoop.GuardLeaseVersion != 0 && card.ClaimedBy == actor.Name {
+			return ReleaseCardSnapshot{}, invalidf("守卫租约须用 release_review_guard 版本化释放")
+		}
 		if card.ClaimedBy != actor.Name {
 			if claimActive(card, u.now()) {
 				return ReleaseCardSnapshot{}, ErrNotHolder

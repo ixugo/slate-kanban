@@ -14,7 +14,7 @@ func checkCardMovable(actor Actor, card *Card, now time.Time) error {
 		return err
 	}
 	if actor.IsAgent() && card.ReviewLoopBlocked() {
-		return ErrCardWaiting.WithMsg("同一审核故障已连续三轮，等待新的根因定位证据或人工反馈")
+		return ErrCardWaiting.WithMsg("累计审核失败，等待独立调度守卫决定")
 	}
 	if actor.IsAgent() && card.ClaimedBy == actor.Name && !claimActive(card, now) {
 		return ErrNotHolder

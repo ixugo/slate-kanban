@@ -21,6 +21,7 @@ type dispatchSession struct {
 	resultBudget      int
 	structuredReceipt bool
 	reviewReceipt     bool
+	guardReceipt      bool
 	prepareTools      []string
 	mustResume        bool // continuation cannot start a new native session
 	receiptOnly       bool // 格式纠正阶段沿用同一会话，只读既有证据。

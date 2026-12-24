@@ -221,6 +221,7 @@ func (a API) registerSharedWork(s *mcp.Server) {
 // registerAgentWork 注册只有 agent 视图才有的干活工具。
 func (a API) registerAgentWork(s *mcp.Server) {
 	a.registerCardReceiptTools(s)
+	a.registerReviewGuard(s)
 	register(s, spec{name: "submit_for_review", kind: kindWrite, desc: "新版研发交审与返工必用。必须提供 delivery_scope，每项未验内容须有归属。审批后的合并回执用 finish_card。"}, a.submitForReview)
 	register(s, spec{name: "start_test_run", kind: kindWrite, desc: "按本轮请求键记录测试开始，传完整提交及脱敏标签，返回服务生成的 id。"}, a.startTestRun)
 	register(s, spec{name: "finish_test_run", kind: kindWrite, desc: "按运行 id 记录实际退出码或中断，自动计算耗时。"}, a.finishTestRun)

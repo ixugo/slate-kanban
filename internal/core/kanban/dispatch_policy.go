@@ -16,7 +16,7 @@ func checkClaimGate(card *Card, humanGate bool) error {
 		return ErrCardHumanOnly
 	}
 	if card.ReviewLoopBlocked() {
-		return ErrCardWaiting.WithMsg("同一审核故障已连续三轮，等待新的根因定位证据或人工反馈")
+		return ErrCardWaiting.WithMsg("累计审核失败，等待独立调度守卫决定")
 	}
 	return nil
 }
