@@ -100,13 +100,19 @@ func processStamp(pid int) (string, error) {
 
 const dispatchChildCleanupSupported = true
 
-// Only noninteractive, scoped Claude v2 runs use this private POSIX session.
+// All noninteractive scoped structured runs use this private POSIX session.
 // Inherited stdin/stdout/stderr are pipes. Setsid changes neither uid, cwd,
 // environment nor the existing cancel/tracker functions. Setsid and Setpgid
 // must not both be set: setsid already creates an exclusive process group.
 func configureDispatchCompletionProcess(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Setpgid = false
 	cmd.SysProcAttr.Setsid = true
+}
+
+// ESRCH proves that the leader is no longer running. A ps failure, missing
+// timestamp, permission denial, or PID reuse is not proof of exit.
+func dispatchCompletionLeaderGone(pid int) bool {
+	return pid > 1 && errors.Is(unix.Kill(pid, 0), unix.ESRCH)
 }
 
 // A separate session prevents a different session from joining this group.

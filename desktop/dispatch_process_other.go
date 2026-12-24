@@ -39,3 +39,4 @@ func dispatchCompletionChildren(_ int, _ string, known []trackedProcess) []track
 func stopDispatchCompletionChildren(int, string, []trackedProcess) int { return 0 }
 
 func configureDispatchCompletionProcess(*exec.Cmd) {}
+func dispatchCompletionLeaderGone(int) bool        { return false }

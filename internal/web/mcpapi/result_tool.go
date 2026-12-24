@@ -95,6 +95,7 @@ type ResultTool struct {
 	legacyResolved    *jsonschema.Resolved
 	validate          func(context.Context, json.RawMessage) error
 	accepted          json.RawMessage
+	acceptedSignal    chan struct{}
 	lastRejected      json.RawMessage
 	attempts          int
 	limit             int
@@ -125,7 +126,7 @@ func NewResultTool(schema json.RawMessage, validate func(context.Context, json.R
 	if err != nil {
 		return nil, fmt.Errorf("invalid submit_result schema: %w", err)
 	}
-	return &ResultTool{schema: bytes.Clone(schema), resolved: resolved, validate: validate, limit: limit, serial: newScopedOperationGate(), validationTimeout: resultValidationTimeout}, nil
+	return &ResultTool{schema: bytes.Clone(schema), resolved: resolved, validate: validate, limit: limit, serial: newScopedOperationGate(), acceptedSignal: make(chan struct{}), validationTimeout: resultValidationTimeout}, nil
 }
 
 // NewCompatibleResultTool advertises the compact schema while still accepting
@@ -153,6 +154,10 @@ func (t *ResultTool) Accepted() (json.RawMessage, bool) {
 	defer t.mu.Unlock()
 	return bytes.Clone(t.accepted), len(t.accepted) != 0
 }
+
+// AcceptedSignal closes exactly once after an actual accepted receipt. Native
+// process logs cannot trigger it.
+func (t *ResultTool) AcceptedSignal() <-chan struct{} { return t.acceptedSignal }
 
 // LastRejected returns only a bounded JSON object rejected by this run's
 // validator. This diagnostic is never considered accepted or exposed to MCP.
@@ -478,6 +483,7 @@ func (t *ResultTool) submitWithGate(parent context.Context, req *mcp.CallToolReq
 		return t.result(false, t.lastErrorLocked()), nil
 	}
 	t.accepted = raw
+	close(t.acceptedSignal)
 	t.lastRejected = nil
 	t.lastFailure = nil
 	return t.result(true, "Result accepted. Finish this run without another submission."), nil

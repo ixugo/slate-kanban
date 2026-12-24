@@ -12,14 +12,15 @@ type claudeDispatchResult struct {
 	IsError   bool    `json:"is_error"`
 	Result    *string `json:"result"`
 	SessionID string  `json:"session_id"`
+	Subtype   string  `json:"subtype"`
 }
 
 type claudeDispatchStream struct {
-	pending  []byte
-	discard  bool
-	envelope *claudeDispatchResult
-	status   string
-	onResult func([]byte)
+	pending            []byte
+	discard            bool
+	envelope           *claudeDispatchResult
+	status             string
+	initializedSession string
 }
 
 func (s *claudeDispatchStream) Write(p []byte) (int, error) {
@@ -60,13 +61,13 @@ func (s *claudeDispatchStream) flush() {
 		}
 		return
 	}
+	if row.Type == "system" && row.Subtype == "init" && row.SessionID != "" {
+		s.initializedSession = row.SessionID
+	}
 	if row.Type != "result" && (row.Type != "" || (row.Result == nil && !row.IsError)) {
 		return
 	}
 	s.envelope = &row
-	if s.onResult != nil {
-		s.onResult(line)
-	}
 	switch {
 	case row.IsError:
 		s.status = "error"

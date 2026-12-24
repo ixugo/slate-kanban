@@ -48,7 +48,7 @@ func blockedMessage(text desktopText, reply dispatchReply) string {
 
 // Same-session typed retries retain the original role contract and actual
 // tool schema. Do not resend the complete schema, task or history on retries.
-const typedResumeContract = "Resume the SAME native task session and checkout under the original operating, evidence and permission rules. Use the current scoped submit_result tool's exact role schema; if unavailable, return the same typed JSON object as fallback. Never invent evidence or report an unverified mandatory check as passing."
+const typedResumeContract = "Resume the SAME native task session and checkout under the original operating, evidence and permission rules. Use the current scoped submit_result tool's exact role schema; only an accepted MCP receipt is a handoff. Never invent evidence or report an unverified mandatory check as passing."
 
 func typedContinuationPrompt(progress, staging string, attempt int, review bool) string {
 	role := "Continue implementing and testing in the assigned worktree."

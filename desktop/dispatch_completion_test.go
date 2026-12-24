@@ -25,9 +25,9 @@ func TestNativeCompletionCleansOnlyOwnedChildrenAndPreservesHandoff(t *testing.T
 		review, accepted bool
 		outcome          string
 	}{
-		{"ready", false, true, "ready"}, {"failed", true, true, "failed"}, {"waiting", true, true, "waiting"},
-		{"wrong_session", false, false, "ready"}, {"nested_result", false, false, "ready"}, {"no_acceptance", false, false, "ready"}, {"native_provider_error_no_submission", false, false, "ready"}, {"native_empty_no_submission", false, false, "ready"}, {"unsuccessful_exit", false, false, "ready"},
-		{"inherited_pipe", false, true, "ready"}, {"slow_clean_exit", false, true, "ready"}, {"wrong_session_exit0", false, false, "ready"}, {"user_cancel", false, false, "ready"}, {"feedback_change", false, false, "ready"}, {"lease_change", false, false, "ready"}, {"optional_result", false, true, "ready"}, {"aborted_result", false, false, "ready"}, {"fork_race", false, true, "ready"}, {"reparented_child", false, true, "ready"}, {"leader_hangup", false, false, "ready"},
+		{"quiet_then_submit", false, true, "ready"}, {"natural_cleanup", false, true, "ready"}, {"active_after_diagnostic", false, true, "ready"}, {"compact_then_submit", false, true, "ready"}, {"compact_resume", false, true, "ready"}, {"compact_stop", false, false, "ready"}, {"missing_no_session", false, false, "ready"}, {"missing_feedback", false, false, "ready"}, {"compact_cancel", false, false, "ready"}, {"ready", false, true, "ready"}, {"failed", true, true, "failed"}, {"waiting", true, true, "waiting"},
+		{"wrong_session", false, true, "ready"}, {"nested_result", false, true, "ready"}, {"no_acceptance", false, false, "ready"}, {"native_provider_error_no_submission", false, false, "ready"}, {"native_empty_no_submission", false, false, "ready"}, {"unsuccessful_exit", false, false, "ready"},
+		{"inherited_pipe", false, true, "ready"}, {"slow_clean_exit", false, true, "ready"}, {"wrong_session_exit0", false, true, "ready"}, {"user_cancel", false, false, "ready"}, {"feedback_change", false, false, "ready"}, {"lease_change", false, false, "ready"}, {"optional_result", false, true, "ready"}, {"aborted_result", false, true, "ready"}, {"fork_race", false, true, "ready"}, {"reparented_child", false, true, "ready"}, {"leader_hangup", false, false, "ready"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := t.TempDir()
@@ -50,17 +50,37 @@ func TestNativeCompletionCleansOnlyOwnedChildrenAndPreservesHandoff(t *testing.T
 			script := `#!/usr/bin/env python3
 import os,sys,json,urllib.request,pathlib,subprocess,time,signal
 p=pathlib.Path(os.environ['SLATE_COMPLETION_FIXTURE']);case=os.environ['SLATE_COMPLETION_CASE'];outcome=os.environ['SLATE_COMPLETION_OUTCOME'];argv=sys.argv[1:]
-sys.stdin.read()
+prompt=sys.stdin.read()
 session=argv[argv.index('--session-id')+1] if '--session-id' in argv else argv[argv.index('--resume')+1]
 url=json.loads(argv[argv.index('--mcp-config')+1])['mcpServers']['slate']['url']
 (p/'calls').write_text((p/'calls').read_text()+'x' if (p/'calls').exists() else 'x')
+calls=len((p/'calls').read_text())
 (p/'identity').write_text(str(os.getpid())+' '+str(os.getpgid(0))+' '+str(os.getsid(0)))
 r=dict(version=2,outcome=outcome,summary='Actual test result',solution='',evidence='Verified fixture evidence',risks='',preview='',task_items=None,blockers=None,replies=None,return_kind=None,delivery_scope=None,regression=None,screenshots=None,tests=None,decision_replies=None,runtime_screenshot_deferral=None)
 if outcome=='ready':
  pathlib.Path('fixture.txt').write_text('actual change')
  r.update(task_items=[dict(text='Implement',done=True)],delivery_scope=dict(kind='full',unverified=None,follow_up_of=None,regression_of=None,verifies=None))
 if outcome=='failed':r.update(blockers=[dict(id='R1-01',text='Verified real defect')],return_kind='defect')
-if case not in ('no_acceptance','native_provider_error_no_submission','native_empty_no_submission'):
+compact=(case in ('compact_then_submit','compact_cancel','compact_stop') or (case=='compact_resume' and calls==1))
+if case=='compact_resume' and calls==2:
+ assert '--resume' in argv and 'MISSING RECEIPT RECOVERY' in prompt
+if compact:
+ print(json.dumps(dict(type='result',subtype='success',is_error=False,session_id=session,result='<summary>Actual progress retained.</summary>')),flush=True)
+ (p/'terminal').write_text('yes')
+ if case in ('compact_resume','compact_stop'):
+  # Record harmless exited children for the test's normal cleanup assertions.
+  child=subprocess.Popen(['true']);(p/'child.pid').write_text(str(child.pid));child.wait()
+  child=subprocess.Popen(['true']);(p/'child2.pid').write_text(str(child.pid));child.wait()
+  sys.exit(0)
+ if case=='compact_cancel':
+  child=subprocess.Popen(['sleep','60']);(p/'child.pid').write_text(str(child.pid))
+  child2=subprocess.Popen(['sleep','60']);(p/'child2.pid').write_text(str(child2.pid))
+  (p/'cancel-ready').write_text('yes')
+  child.wait();child2.wait();sys.exit(0)
+ print(json.dumps(dict(type='user',session_id=session,message=dict(role='user',content='<task-notification>background task completed</task-notification>'))),flush=True)
+ time.sleep(3)
+if case=='quiet_then_submit':time.sleep(3)
+if case not in ('no_acceptance','native_provider_error_no_submission','native_empty_no_submission','missing_no_session','missing_feedback'):
  req=urllib.request.Request(url,json.dumps(dict(jsonrpc='2.0',id=1,method='tools/call',params=dict(name='submit_result',arguments=r))).encode(),{'Content-Type':'application/json','Accept':'application/json, text/event-stream'})
  data=json.load(urllib.request.urlopen(req));assert not data['result'].get('isError'),data
 if case=='reparented_child':
@@ -86,14 +106,19 @@ if case=='native_provider_error_no_submission':result.update(subtype='error_duri
 if case=='native_empty_no_submission':result.update(result='')
 if case=='optional_result':result.pop('result');result['terminal_reason']='completed'
 if case=='aborted_result':result['terminal_reason']='aborted_tools'
-if case in ('wrong_session','wrong_session_exit0'):result['session_id']='12345678-1234-4234-8234-123456789abc'
+if case in ('wrong_session','wrong_session_exit0','missing_no_session'):result['session_id']='12345678-1234-4234-8234-123456789abc'
 if case=='nested_result':result=dict(type='assistant',message=dict(content=[dict(type='text',text=json.dumps(result))]))
 print(json.dumps(result),flush=True)
 (p/'terminal').write_text('yes')
-if case=='inherited_pipe':sys.exit(0)
-if case in ('wrong_session_exit0','aborted_result'):
- child.terminate();child2.terminate();child.wait();child2.wait();sys.exit(0)
-child.wait();child2.wait()
+if case=='fork_race':time.sleep(2.2)
+if case in ('inherited_pipe','fork_race','reparented_child'):sys.exit(0)
+if case=='natural_cleanup':time.sleep(6)
+if case=='active_after_diagnostic':time.sleep(3)
+if case=='missing_feedback':time.sleep(.7)
+
+if case in ('user_cancel','feedback_change','lease_change'):time.sleep(.7)
+child.terminate();child2.terminate();child.wait();child2.wait()
+
 if case=='slow_clean_exit':time.sleep(6)
 if case=='leader_hangup':os.kill(os.getpid(),signal.SIGHUP)
 sys.exit(7 if case=='unsuccessful_exit' else 0)
@@ -112,20 +137,28 @@ sys.exit(7 if case=='unsuccessful_exit' else 0)
 			if tc.accepted {
 				budget = 12 * time.Second
 			}
-			if tc.name == "slow_clean_exit" {
+			if tc.name == "slow_clean_exit" || strings.HasPrefix(tc.name, "compact") {
 				budget = 25 * time.Second
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), budget)
+			parent := t.Context()
+			if tc.name != "natural_cleanup" {
+				parent = context.WithValue(parent, dispatchCompletionGraceKey{}, 100*time.Millisecond)
+			}
+			ctx, cancel := context.WithTimeout(parent, budget)
 			defer cancel()
 			run := dispatchRun{core: core, sessions: t.TempDir(), host: localDispatchHost, structuredReceipts: true, prepareHost: func(context.Context, dispatchProfile, string, string, bool, dispatchSession) (dispatchReply, error) {
 				return dispatchReply{}, nil
 			}}
 			job := dispatchJob{id: card.ID, boardID: board.ID, review: tc.review, engineer: engineer, profile: testDispatchProfile("claude"), flow: flow, project: board.ProjectPath}
-			if tc.name == "user_cancel" || tc.name == "feedback_change" || tc.name == "lease_change" {
+			if tc.name == "user_cancel" || tc.name == "compact_cancel" || tc.name == "feedback_change" || tc.name == "missing_feedback" || tc.name == "lease_change" {
 				go func() {
 					for ctx.Err() == nil {
-						if _, err := os.Stat(filepath.Join(fixture, "terminal")); err == nil {
-							if tc.name == "user_cancel" {
+						marker := "terminal"
+						if tc.name == "compact_cancel" {
+							marker = "cancel-ready"
+						}
+						if _, err := os.Stat(filepath.Join(fixture, marker)); err == nil {
+							if tc.name == "user_cancel" || tc.name == "compact_cancel" {
 								cancel()
 							} else if tc.name == "lease_change" {
 								_, _ = core.ReleaseCard(t.Context(), job.actor(), card.ID)
@@ -165,7 +198,11 @@ sys.exit(7 if case=='unsuccessful_exit' else 0)
 				t.Fatal("unrelated process was stopped")
 			}
 			calls, _ := os.ReadFile(filepath.Join(fixture, "calls"))
-			if string(calls) != "x" || got.ClaimActive {
+			wantCalls := "x"
+			if tc.name == "compact_resume" || tc.name == "compact_stop" || tc.name == "no_acceptance" || tc.name == "native_empty_no_submission" {
+				wantCalls = "xx"
+			}
+			if string(calls) != wantCalls || got.ClaimActive {
 				t.Fatalf("calls=%q claim=%v", calls, got.ClaimActive)
 			}
 			identity, errIdentity := os.ReadFile(filepath.Join(fixture, "identity"))
@@ -191,19 +228,26 @@ sys.exit(7 if case=='unsuccessful_exit' else 0)
 				}
 				elapsed := finished.Sub(terminal.ModTime())
 				maxElapsed := 6 * time.Second
-				if tc.name == "slow_clean_exit" {
+				if tc.name == "slow_clean_exit" || tc.name == "natural_cleanup" {
 					maxElapsed = 20 * time.Second
 				}
-				if err != nil || got.ColumnID != want || !strings.Contains(body, "isolated child process") || !strings.Contains(body, "Actual test result") || elapsed < 0 || elapsed >= maxElapsed {
+				expectedCleanup := tc.name == "inherited_pipe" || tc.name == "fork_race" || tc.name == "reparented_child"
+				if tc.name == "active_after_diagnostic" && elapsed < 3*time.Second {
+					t.Fatalf("live leader was stopped before natural cleanup: %s", elapsed)
+				}
+				if err != nil || got.ColumnID != want || (expectedCleanup && !strings.Contains(body, "isolated child process")) || (!expectedCleanup && strings.Contains(body, "isolated child process")) || !strings.Contains(body, "Actual test result") || elapsed < 0 || elapsed >= maxElapsed {
 					t.Fatalf("no bounded actual handoff: %v col=%d want=%d comment=%q elapsed=%s", err, got.ColumnID, want, body, elapsed)
 				}
 			} else if err == nil || got.ColumnID != flow.dev || strings.Contains(body, "Actual test result") {
 				t.Fatalf("unconfirmed execution moved card: %v col=%d comment=%q", err, got.ColumnID, body)
 			}
-			if tc.name == "no_acceptance" || tc.name == "native_provider_error_no_submission" || tc.name == "native_empty_no_submission" {
+			if tc.name == "no_acceptance" || tc.name == "native_empty_no_submission" || tc.name == "compact_stop" || tc.name == "missing_no_session" {
 				if !errors.Is(err, errHostNativeResultMissing) || errors.Is(err, errHostTerminalUnconfirmed) || !strings.Contains(body, "No accepted MCP receipt") || strings.Contains(body, "The accepted MCP receipt") {
 					t.Fatalf("missing receipt incorrectly attributed to accepted MCP: %v %q", err, body)
 				}
+			}
+			if tc.name == "native_provider_error_no_submission" && !errors.Is(err, errHostReported) {
+				t.Fatalf("explicit provider error misclassified: %v", err)
 			}
 			if (tc.name == "unsuccessful_exit" || tc.name == "leader_hangup") && (!errors.Is(err, errHostCompletionStalled) || !strings.Contains(body, "did not exit normally")) {
 				t.Fatalf("abnormal exit not reported: %v %q", err, body)

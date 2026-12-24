@@ -92,10 +92,9 @@ func TestReviewMCPCurrentProtocolDoesNotBlockSubmit(t *testing.T) {
 	}
 }
 
-// Native Claude reports a valid failed JSON after its private MCP request was
-// unreachable. Its main process waits on the still-open loopback connection
-// with no subprocess; closing the per-run endpoint is what allows exit zero.
-func TestNativeMCPUnavailableFinalJSONClosesPrivateEndpoint(t *testing.T) {
+// A native JSON result cannot close the private endpoint or hand off while
+// Claude is still running without a completed MCP request.
+func TestNativeMCPUnavailableFinalJSONDoesNotTriggerHandoff(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fake CLI")
 	}
@@ -123,11 +122,13 @@ s=socket.create_connection((url.hostname,url.port),timeout=2);s.settimeout(20)
 s.sendall(('POST %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: 100\r\n\r\n{'%(url.path,url.netloc)).encode())
 r=dict(version=2,outcome='failed',summary='Actual fallback verified failure',solution='',evidence='Independent synthetic failure evidence',risks='',preview='Current preview',task_items=None,blockers=[dict(id='R1-01',text='Verified fallback defect')],replies=None,return_kind='defect',delivery_scope=None,regression=None,screenshots=shots,tests=None,decision_replies=None,runtime_screenshot_deferral=None)
 print(json.dumps(dict(type='result',subtype='success',is_error=False,session_id=sid,result=json.dumps(r))),flush=True)
+s.settimeout(3)
 try:
- assert s.recv(1024)==b''
-except ConnectionResetError:pass
+ data=s.recv(1024)
+ assert data!=b'', 'endpoint closed early by native output'
+except socket.timeout: pass
 finally:s.close()
-(p/'private-closed').write_text('yes')
+(p/'private-stayed-open').write_text('yes')
 `
 	if err := os.WriteFile(filepath.Join(fixture, "claude"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
@@ -139,19 +140,23 @@ finally:s.close()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	var block *dispatchBlock
-	if err := run.handle(ctx, job, &block); err != nil {
-		t.Fatalf("native fallback did not hand back: %v", err)
+	if err := run.handle(ctx, job, &block); err == nil {
+		t.Fatal("native JSON bypassed mandatory MCP receipt")
 	}
 	got := mustCard(t, core, card.ID)
 	body := lastDesktopComment(got)
-	if got.ColumnID != flow.dev || got.ClaimActive || !strings.Contains(body, "Actual fallback verified failure") || !strings.Contains(body, "R1-01") || strings.Count(body, "/api/v1/attachments/") != 7 {
-		t.Fatalf("fallback lost verdict or real screenshots: col=%d body=%q", got.ColumnID, body)
+	if got.ColumnID != flow.review || got.ClaimActive || strings.Contains(body, "Actual fallback verified failure") || strings.Contains(body, "/api/v1/attachments/") {
+		t.Fatalf("native JSON bypassed MCP: col=%d body=%q", got.ColumnID, body)
 	}
-	if calls, err := os.ReadFile(filepath.Join(fixture, "calls")); err != nil || string(calls) != "x" {
-		t.Fatalf("model reexecuted: %s %v", calls, err)
+	if calls, err := os.ReadFile(filepath.Join(fixture, "calls")); err != nil || string(calls) != "xx" {
+		t.Fatalf("expected exactly one same-session recovery: %s %v", calls, err)
 	}
-	if _, err := os.Stat(filepath.Join(fixture, "private-closed")); err != nil {
-		t.Fatal("native CLI did not exit through local endpoint closure", err)
+	if _, err := os.Stat(filepath.Join(fixture, "private-stayed-open")); err != nil {
+		t.Fatal("endpoint did not remain open while real CLI active", err)
+	}
+	checkpoints, err := filepath.Glob(filepath.Join(run.sessions, "*", "*", "review", "claude", "unaccepted-receipt-*", "screenshots", "*.png"))
+	if err != nil || len(checkpoints) != 7 {
+		t.Fatalf("actual screenshots lost after missing MCP receipt: %v %v", checkpoints, err)
 	}
 }
 

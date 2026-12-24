@@ -169,7 +169,7 @@ var (
 	errHostNodeUnavailable     = errors.New("host launcher could not find Node.js")
 	errHostCompletionStalled   = errors.New("native CLI did not exit normally after accepting its final result and cleaning its isolated child processes")
 	errHostTerminalUnconfirmed = errors.New("accepted MCP receipt is missing a confirmed native CLI success result for this session")
-	errHostNativeResultMissing = errors.New("native CLI hung after an error or incomplete final result without an accepted MCP receipt or valid native result")
+	errHostNativeResultMissing = errors.New("native CLI exited without an accepted MCP receipt")
 	errHostMCPTimeout          = errors.New("local dispatch MCP operation timed out")
 )
 
@@ -275,7 +275,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		}
 		args = append(args, profile.modelArgs()...)
 		args = append(args, "--json")
-		if session.prepareURL == "" {
+		if session.prepareURL == "" && !session.structuredReceipt {
 			args = append(args, "--output-last-message", finalFile, "--output-schema", schema)
 		}
 		if threadID != "" {
@@ -361,15 +361,15 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	errWriter, flushErr := terminalDispatchOutput(ctx, stderr, true)
 	var claude claudeDispatchStream
 	var completion *dispatchHostCompletion
+	if session.structuredReceipt && session.resultTool != nil {
+		completion = newDispatchCompletion(session.resultTool, session.stopTools)
+		cmd.WaitDelay = dispatchCompletionGrace + 5*time.Second
+		if dispatchChildCleanupSupported {
+			configureDispatchCompletionProcess(cmd)
+		}
+	}
 	if host == "claude" {
 		claude.status = "missing"
-		if session.structuredReceipt && session.resultTool != nil && claudeExpectedID != "" {
-			completion = newDispatchCompletion(claudeExpectedID, session.resultTool, session.reviewReceipt, session.stopTools)
-			if dispatchChildCleanupSupported {
-				configureDispatchCompletionProcess(cmd)
-			}
-			claude.onResult = completion.observe
-		}
 		outWriter = io.MultiWriter(outWriter, &claude)
 	}
 	if url == "" {
@@ -380,7 +380,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	runErr := cmd.Start()
 	if runErr == nil {
 		untrack := hostTrackerFrom(ctx).add(cmd.Process.Pid)
-		if completion != nil && dispatchChildCleanupSupported {
+		if completion != nil {
 			runErr, cleaned = completion.wait(ctx, cmd)
 		} else {
 			runErr = cmd.Wait()
@@ -389,7 +389,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	}
 	finishUsage()
 	if cleaned > 0 {
-		_, _ = fmt.Fprintf(errWriter, "Slate: cleaned %d isolated child process(es) after native final result; CLI exit is still required.\n", cleaned)
+		_, _ = fmt.Fprintf(errWriter, "Slate: cleaned %d isolated child process(es) after accepted MCP receipt; CLI exit is still required.\n", cleaned)
 	}
 	claude.flush()
 	if entry, ok := ctx.Value(dispatchTranscriptContextKey{}).(*dispatchTranscript); ok {
@@ -437,7 +437,8 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	raw := stdout.Bytes()
 	// Preserve the known native session even if its termination is not
 	// confirmed, so a later user-directed recovery need not start over.
-	if completion != nil && claude.envelope != nil && claude.envelope.SessionID == claudeExpectedID {
+	if completion != nil && host == "claude" && claudeExpectedID != "" &&
+		(claude.initializedSession == claudeExpectedID || (claude.envelope != nil && claude.envelope.SessionID == claudeExpectedID)) {
 		if err := session.rememberThread(claudeExpectedID); err != nil {
 			return dispatchReply{}, errors.Join(runErr, err)
 		}
@@ -460,15 +461,24 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			return dispatchReply{}, errors.Join(errHostMCPTimeout, e)
 		}
 	}
-	if completion != nil && runErr == nil {
-		if _, accepted := session.resultTool.Accepted(); accepted && !completion.valid.Load() {
-			return dispatchReply{}, errHostTerminalUnconfirmed
+	if ctx.Err() != nil {
+		return dispatchReply{}, ctx.Err()
+	}
+	if session.structuredReceipt && session.resultTool != nil && runErr == nil {
+		if saved, ok := session.resultTool.Accepted(); ok {
+			reply, err = parseStructuredReceipt(saved, session.reviewReceipt)
+			if err != nil {
+				return reply, err
+			}
+			return reply, nil
 		}
 	}
 	if host == "claude" && claude.envelope != nil {
 		envelope := claude.envelope
-		if err := session.rememberThread(envelope.SessionID); err != nil {
-			return dispatchReply{}, err
+		if !session.structuredReceipt || envelope.SessionID == claudeExpectedID {
+			if err := session.rememberThread(envelope.SessionID); err != nil {
+				return dispatchReply{}, err
+			}
 		}
 		raw = nil
 		if envelope.Result != nil {
@@ -498,18 +508,8 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		}
 		return dispatchReply{}, errors.Join(errHostCrashed, errHostExit)
 	}
-	if session.structuredReceipt && session.resultTool != nil {
-		if saved, ok := session.resultTool.Accepted(); ok {
-			reply, err = parseStructuredReceipt(saved, session.reviewReceipt)
-			if err != nil {
-				return reply, err
-			}
-			if reply.Outcome != "blocked" && session.dir != "" && !session.hasConversation(host) {
-				return dispatchReply{}, errUnconfirmedRun
-			}
-			return reply, nil
-		}
-		if session.resultTool.HasSubmission() {
+	if session.structuredReceipt {
+		if session.resultTool != nil && session.resultTool.HasSubmission() {
 			cause := session.resultTool.LastFailure()
 			if isLocalMCPFault(cause) {
 				return dispatchReply{}, cause
@@ -522,6 +522,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			}
 			return dispatchReply{}, structuredFormat(session.resultTool.LastError())
 		}
+		return dispatchReply{}, errHostNativeResultMissing
 	}
 	if host == "claude" && claude.envelope == nil {
 		return dispatchReply{}, errors.Join(errUnconfirmedRun, errEnvelope)
@@ -552,11 +553,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		}
 		return dispatchReply{}, errors.Join(errUnconfirmedRun, errMissingReceipt)
 	}
-	if session.structuredReceipt {
-		reply, err = parseStructuredReceipt(raw, session.reviewReceipt)
-	} else {
-		reply, err = parseDispatchReply(raw)
-	}
+	reply, err = parseDispatchReply(raw)
 	if err == nil {
 		err = checkHostScope(reply, session.requireScope)
 	}

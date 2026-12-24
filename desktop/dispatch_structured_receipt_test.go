@@ -55,10 +55,10 @@ func TestStructuredReceiptNativeCLI(t *testing.T) {
 		{"mixed_budget", "claude", true, 2, false},
 		{"claude_dev_tool", "claude", false, 1, true},
 		{"exhaust", "claude", true, 1, false},
-		{"failed_cannot_pass", "claude", true, 3, false},
+		{"failed_cannot_pass", "claude", true, 2, false},
 		{"process_fault", "claude", true, 1, false},
 		{"provider_after_tool", "claude", true, 1, false},
-		{"codex_fallback", "codex", false, 1, true},
+		{"codex_fallback", "codex", false, 2, false}, {"codex_tool", "codex", false, 1, true},
 		{"pi_tool", "pi", true, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -132,7 +132,7 @@ def submit(receipt):return rpc("tools/call",{"name":"submit_result","arguments":
 tools=rpc("tools/list")["tools"]
 assert "submit_result" in [t["name"] for t in tools],tools
 schema=next(t["inputSchema"] for t in tools if t["name"]=="submit_result")
-assert "result" in schema["properties"] and len(schema["properties"]["result"]["anyOf"])==(2 if case in ("codex_fallback","claude_dev_tool") else 3)
+assert "result" in schema["properties"] and len(schema["properties"]["result"]["anyOf"])==(2 if case in ("codex_fallback","codex_tool","claude_dev_tool") else 3)
 if n>1 and host=="claude": assert "--resume" in argv and "FORMAT CORRECTION" in prompt and "--permission-mode" in argv and argv[argv.index("--permission-mode")+1]=="dontAsk"
 r=dict(version=2,outcome="failed",summary="Observed result",solution="",evidence="Actual assertion failed",risks="",preview="",task_items=None,blockers=[dict(id="R1-01",text="Observed distinct actual defect")],replies=None,return_kind="defect",delivery_scope=None,regression=None,screenshots=None,tests=None,decision_replies=None,runtime_screenshot_deferral=None)
 if case in ("tool_repair","invalid_then_json","pi_tool","test_id_collision"):
@@ -180,10 +180,10 @@ elif case=="provider_after_tool":
  assert submit(bad)["isError"]
  print(json.dumps(dict(type="result",session_id="` + continueThread + `",result="rate_limit_exceeded",is_error=True)))
  sys.exit(0)
-elif case in ("codex_fallback","claude_dev_tool"):
+elif case in ("codex_fallback","codex_tool","claude_dev_tool"):
  if host=="codex":
-  schema_file=argv[argv.index("--output-schema")+1]
-  assert "result" in json.load(open(schema_file))["properties"]
+  assert "--output-schema" not in argv and "--output-last-message" not in argv
+  if n>1: assert "resume" in argv and "MISSING RECEIPT RECOVERY" in prompt
  pathlib.Path("fixture.txt").write_text("implemented")
  scope=dict(kind="full",unverified=None,follow_up_of=None,regression_of=None,verifies=None)
  dev=dict(r,outcome="ready",blockers=None,return_kind=None,evidence="Verified fixture",task_items=[dict(text="Implemented",done=True)],delivery_scope=scope,replies=[dict(id="R1-01",text="Applied fix and verified fresh assertion 42")],decision_replies=[dict(id=int(os.environ["SLATE_TEST_DECISION"]),text="Actual original evidence retained")])
@@ -192,12 +192,13 @@ elif case in ("codex_fallback","claude_dev_tool"):
   dev["screenshots"]=[dict(filename="proof.png",caption="Observed runtime proof")]
   dev["preview"]="## Actual preview heading\nObserved UI"
   assert not submit(project(dev)).get("isError")
+ elif case=="codex_tool":assert not submit(project(dev)).get("isError")
  else:final=json.dumps(project(dev))
 elif case=="pi_tool": assert not submit(project(r)).get("isError")
 if host=="claude":print(json.dumps(dict(type="result",subtype="success",session_id=argv[argv.index("--resume")+1] if "--resume" in argv else argv[argv.index("--session-id")+1],result=final,is_error=False)))
 elif host=="codex":
  print(json.dumps(dict(type="thread.started",thread_id="` + continueThread + `")))
- pathlib.Path(argv[argv.index("--output-last-message")+1]).write_text(final)
+ print(json.dumps(dict(type="item.completed",item=dict(type="agent_message",text=final))))
 else:print(final)
 `
 			if err := os.WriteFile(filepath.Join(fixture, tc.host), []byte(script), 0700); err != nil {
@@ -271,7 +272,11 @@ else:print(final)
 				}
 
 			} else {
-				if err == nil || got.ColumnID != flow.review || body == "" || got.Done {
+				want := flow.review
+				if !tc.review {
+					want = flow.dev
+				}
+				if err == nil || got.ColumnID != want || body == "" || got.Done {
 					t.Fatalf("invalid result was accepted or silent: err=%v col=%d body=%q", err, got.ColumnID, body)
 				}
 				if tc.name == "exhaust" {
@@ -292,13 +297,16 @@ else:print(final)
 						t.Fatalf("private path exposed on card: %s", body)
 					}
 				}
+				if tc.name == "failed_cannot_pass" && !errors.Is(err, errHostNativeResultMissing) {
+					t.Fatalf("native JSON must not bypass failed verdict correction: %v", err)
+				}
 				if tc.name == "process_fault" && !errors.Is(err, errHostExit) {
 					t.Fatalf("real process failure misclassified: %v", err)
 				}
 				if tc.name == "provider_after_tool" && !errors.Is(err, errProviderBackoff) {
 					t.Fatalf("real provider failure misclassified: %v", err)
 				}
-				if tc.name != "process_fault" && tc.name != "provider_after_tool" && !strings.Contains(body, "3/3") {
+				if tc.name != "process_fault" && tc.name != "provider_after_tool" && tc.name != "codex_fallback" && tc.name != "failed_cannot_pass" && !strings.Contains(body, "3/3") {
 					t.Fatalf("correction exhaustion not visible: %s", body)
 				}
 			}

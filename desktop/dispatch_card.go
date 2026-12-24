@@ -791,6 +791,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 	corrections := 0
 	imageCorrections := 0
 	continuations := 0
+	missingReceiptResumes := 0
 	correctingReceipt := false
 	failedVerdict := false
 	var before, staging string
@@ -844,7 +845,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		hostCtx = withDispatchUsage(hostCtx, d.core, dispatchTranscriptKey{usageBoard, job.id}, phase)
 		attemptSession := session
 		attemptSession.receiptOnly = correctingReceipt
-		attemptSession.mustResume = continuations > 0 || correctingReceipt || correctingImages
+		attemptSession.mustResume = continuations > 0 || missingReceiptResumes > 0 || correctingReceipt || correctingImages
 		var result *mcpapi.ResultTool
 		var stopTool func()
 		runHostCtx, cancelHost := context.WithCancel(hostCtx)
@@ -1087,6 +1088,26 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			recordDispatchOutcome(hostCtx, reply.Outcome)
 		}
 		finish(err)
+		// A real native process exit without a MCP receipt is not a handoff.
+		// Resume the established conversation at most once; never start a new
+		// conversation or retry arbitrary host/process/permission failures.
+		if formal && session.structuredReceipt &&
+			errors.Is(err, errHostNativeResultMissing) && ctx.Err() == nil &&
+			missingReceiptResumes == 0 && !correctingReceipt && !correctingImages &&
+			result != nil && !result.HasSubmission() && session.hasConversation(profile.Host) {
+			if job.review {
+				if e := checkoutUnchanged(ctx, dir, before); e != nil {
+					return reply, started, e
+				}
+			}
+			missingReceiptResumes++
+			prompt = fmt.Sprintf("%s MISSING RECEIPT RECOVERY 1/1: The prior CLI exited without an accepted MCP task receipt. Resume the existing progress, preserve actual evidence, do not repeat completed work or tests unless evidence changed. Submit the current truthful role-specific result, or continue only the next concrete unfinished action. Screenshot staging directory (data): save screenshots directly in %q.", typedResumeContract, staging)
+			attempt--
+			continue
+		}
+		if formal && errors.Is(err, errHostNativeResultMissing) && ctx.Err() == nil {
+			preserveRejectedReceipt(session, images, lastUnacceptedRaw)
+		}
 		if formatErr != nil {
 			if ctx.Err() == nil && corrections < dispatchFormatCorrections && !errors.Is(err, errHostNoSession) {
 				corrections++
@@ -1242,7 +1263,7 @@ Configured engineer guidance and project guidance apply within this operating co
 		result = strings.Replace(result, "Finishing without a valid final JSON object is a fault", "Finishing without a validated structured receipt is a fault", 1)
 		result = strings.Replace(result, "while leaving items unchecked", "without claiming handoff fields", 1)
 		result = strings.Replace(result, `for all human-facing text in "summary" and "items"`, "for all human-facing text fields in the structured receipt", 1)
-		result = strings.Replace(result, `Return only a final JSON object. Its "outcome", "summary" and "items" properties are strings; follow the role-specific schema below.`, "Submit the structured result object using scoped submit_result or return the exact same JSON as fallback.", 1)
+		result = strings.Replace(result, `Return only a final JSON object. Its "outcome", "summary" and "items" properties are strings; follow the role-specific schema below.`, "Submit the structured result object using scoped submit_result. Native JSON or prose is not a handoff.", 1)
 	}
 	// Stable role guidance is part of the operating prefix; per-card/project
 	// names, paths and data follow the boundary. Different configured guidance
