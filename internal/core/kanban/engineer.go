@@ -336,6 +336,10 @@ func (u *unit) unassignCards(ctx context.Context, boardID int64, gone map[int64]
 			card.EngineerID = 0
 		}
 		if gone[card.ClaimEngineerID] {
+			if err := u.ensureLeaseUsage(ctx, card); err != nil {
+				return err
+			}
+			card.LeaseUsage.close(card, now)
 			card.ClaimEngineerID = 0
 		}
 		card.Version++

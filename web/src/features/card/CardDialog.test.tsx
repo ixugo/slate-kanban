@@ -13,7 +13,7 @@ import { installFakeEventSource } from '@/test/fakeEventSource'
 import BoardPage from '@/features/board/BoardPage'
 import { CARD_TAGS_MAX } from '@/lib/limits'
 import { formatDate, formatDateTime } from '@/lib/format'
-import type { Comment, Engineer, Tag, TagInput } from '@/lib/api/types'
+import type { CardDetail, Comment, Engineer, Tag, TagInput } from '@/lib/api/types'
 
 const baseDetail = {
   ...makeCard({ id: 1, title: '详情卡', version: 2, tag_ids: [1], tags: ['bug'] }),
@@ -42,7 +42,7 @@ function patchBody(calls: FakeCall[]): unknown {
   return calls.find((c) => c.method === 'PATCH')?.body
 }
 
-function openBoardWithCard(detail: typeof baseDetail, events: object[] = [], library: Tag[] = [], engineers: Engineer[] = [], unreadCount = 0) {
+function openBoardWithCard(detail: typeof baseDetail & Pick<CardDetail, 'engineer_lease_usage'>, events: object[] = [], library: Tag[] = [], engineers: Engineer[] = [], unreadCount = 0) {
   installFakeEventSource()
   let current = { ...detail }
   // 假服务端要记得已读状态：标记已读之后，再取的快照里这张任务就没有未读了，和真服务端一致
@@ -673,6 +673,24 @@ describe('CardDialog', () => {
     expect(dialog.getByText('昨天 23:59', { selector: 'time' })).toHaveAttribute('datetime', started)
     expect(dialog.getByText(formatDateTime(created, 'zh-CN'), { selector: 'time' })).toBeInTheDocument()
     expect(dialog.queryByText(zhCN.card.field.updated)).not.toBeInTheDocument()
+  })
+
+  it('底部展示每位工程师累计租约用时，且提示旧数据不完整', async () => {
+    await i18n.changeLanguage('en')
+    openBoardWithCard({ ...baseDetail, engineer_lease_usage: {
+      engineers: [
+        { engineer_id: 31, name: 'Alpha', seconds: 3660, active: false },
+        { engineer_id: 32, name: 'Beta', seconds: 35, active: true },
+      ],
+      partial: true,
+    } })
+    const dialog = within(await screen.findByRole('dialog'))
+    const heading = await dialog.findByText('Engineer lease time')
+    const group = heading.parentElement!
+    expect(group).toHaveTextContent('Alpha1 hr 1 min')
+    expect(group).toHaveTextContent('Beta35 sec(Active)')
+    expect(group).toHaveTextContent('Historical records are incomplete')
+    expect(group.previousElementSibling).toHaveTextContent('Started')
   })
 
   it('领取横幅只给租约时间使用等宽字体，保留日语词序', async () => {

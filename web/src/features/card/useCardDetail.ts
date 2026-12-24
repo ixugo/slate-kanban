@@ -9,5 +9,6 @@ export function useCardDetail(cardId: number) {
   return useQuery({
     queryKey: queryKeys.card(cardId),
     queryFn: ({ signal }) => getCardDetail(cardId, signal),
+    refetchInterval: (query) => query.state.data?.claim_active ? 5000 : false,
   })
 }

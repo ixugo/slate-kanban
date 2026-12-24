@@ -117,6 +117,9 @@ func (d DB) AutoMigrate(ok bool) DB {
 	if err := d.migrateEngineerTeams(); err != nil {
 		panic(err)
 	}
+	if err := d.migrateLeaseUsage(); err != nil {
+		panic(err)
+	}
 	if err := d.migrateProjectTemplates(); err != nil {
 		panic(err)
 	}

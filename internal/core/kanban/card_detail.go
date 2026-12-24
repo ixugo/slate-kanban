@@ -21,6 +21,7 @@ type CardRef struct {
 // CardDetail 是一个任务的完整信息：任务本身和派生状态，所在列给 agent 的工作指令，
 // 依赖的任务，以及全部评论。agent 领到活之后靠它知道该做什么、该怎么做、前面聊过什么。
 type CardDetail struct {
+	EngineerLeaseUsage *CardLeaseUsage `json:"engineer_lease_usage,omitempty"`
 	*CardView
 	ColumnInstruction string     `json:"column_instruction"`
 	Dependencies      []*CardRef `json:"dependencies"`

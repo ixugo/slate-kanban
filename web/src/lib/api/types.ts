@@ -256,6 +256,11 @@ export interface CardRef {
 }
 
 export interface CardDetail extends CardView {
+  engineer_lease_usage?: {
+    engineers: { engineer_id: number; name: string; seconds: number; active: boolean }[]
+    partial: boolean
+  }
+
   /** 所在列给 agent 的工作指令 */
   column_instruction: string
   dependencies: CardRef[]

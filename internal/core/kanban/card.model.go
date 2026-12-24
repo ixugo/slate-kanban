@@ -13,6 +13,7 @@ import "time"
 //
 // 时间字段用指针，nil 表示还没有发生，序列化成 JSON 的 null。
 type Card struct {
+	LeaseUsage *leaseUsageState `gorm:"column:lease_usage;type:text;serializer:json;not null;default:''" json:"-"`
 	ReviewLoop *ReviewLoopState `gorm:"column:review_loop;type:text;serializer:json;not null;default:''" json:"review_loop,omitempty"`
 
 	// 入列时间独立于编辑和续租，旧卡的零值表示等待时长未知。

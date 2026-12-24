@@ -114,6 +114,7 @@ func (u *unit) buildNewCard(ctx context.Context, actor Actor, boardID int64, in 
 		in.HumanOnly = in.HumanOnly || in.Risk == "high" || (in.Risk == "medium" && board.ReviewRisk == "medium") || board.ReviewRisk == "all"
 	}
 	card := &Card{
+		LeaseUsage:      &leaseUsageState{},
 		ColumnEnteredMS: now.UnixMilli(),
 		Risk:            in.Risk,
 		BoardID:         boardID, ColumnID: target.ID, Version: 1,

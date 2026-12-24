@@ -262,6 +262,18 @@ func (u *unit) grantClaim(ctx context.Context, actor Actor, card *Card, now time
 	}
 	expires := now.Add(lease).UTC()
 	renewal := claimActive(card, now) && card.ClaimedBy == actor.Name && card.ClaimEngineerID == engineerID
+	if err := u.ensureLeaseUsage(ctx, card); err != nil {
+		return err
+	}
+	if engineer != nil {
+		card.LeaseUsage.rememberName(engineerID, engineer.Name)
+	}
+	if !renewal {
+		card.LeaseUsage.close(card, now)
+		if engineerID > 0 {
+			card.LeaseUsage.StartedAtMS = now.UnixMilli()
+		}
+	}
 	if err := u.expireClaim(ctx, actor, card, now); err != nil {
 		return err
 	}

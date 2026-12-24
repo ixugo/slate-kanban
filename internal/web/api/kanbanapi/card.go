@@ -81,12 +81,22 @@ func (a API) createCard(ctx context.Context, actor kanban.Actor, in *createCardI
 
 // getCard 返回任务详情：派生状态、列的工作指令、依赖和全部评论。
 func (a API) getCard(ctx context.Context, _ kanban.Actor, in *cardPath) (*kanban.CardDetail, error) {
-	return a.core.GetCardDetail(ctx, in.CardID)
+	detail, err := a.core.GetCardDetail(ctx, in.CardID)
+	return a.withLeaseUsage(ctx, detail, err)
 }
 
 // getCardByNumber 返回看板内指定编号的任务，包括已归档的任务。
 func (a API) getCardByNumber(ctx context.Context, _ kanban.Actor, in *cardNumberInput) (*kanban.CardDetail, error) {
-	return a.core.GetCardDetailByNumber(ctx, in.BoardID, in.Number)
+	detail, err := a.core.GetCardDetailByNumber(ctx, in.BoardID, in.Number)
+	return a.withLeaseUsage(ctx, detail, err)
+}
+
+func (a API) withLeaseUsage(ctx context.Context, detail *kanban.CardDetail, err error) (*kanban.CardDetail, error) {
+	if err != nil {
+		return nil, err
+	}
+	detail.EngineerLeaseUsage, err = a.core.CardEngineerLeaseUsage(ctx, detail.Card)
+	return detail, err
 }
 
 // listArchivedCards 返回一页 20 个归档任务。

@@ -75,6 +75,10 @@ func (u *unit) clearClaim(ctx context.Context, actor Actor, card *Card, why stri
 	if card.ClaimedBy == "" {
 		return nil
 	}
+	if err := u.ensureLeaseUsage(ctx, card); err != nil {
+		return err
+	}
+	card.LeaseUsage.close(card, u.now())
 	agent := card.ClaimedBy
 	card.ClaimedBy, card.ClaimExpiresAt, card.ClaimEngineerID = "", nil, 0
 	return u.emit(ctx, actor, newEvent{
@@ -138,6 +142,9 @@ func (u *unit) renewLease(ctx context.Context, actor Actor, card *Card) (leaseRe
 	}
 	if !claimActive(card, now) {
 		return leaseUnchanged, ErrNotHolder
+	}
+	if err := u.ensureLeaseUsage(ctx, card); err != nil {
+		return leaseUnchanged, err
 	}
 	card.ClaimExpiresAt = &renewed
 	return leaseExtended, nil
