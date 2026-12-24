@@ -28,6 +28,8 @@ type acceptanceMatrixIn struct {
 func (a API) registerAcceptanceMatrix(s *mcp.Server, v view) {
 	register(s, spec{name: "put_acceptance_criterion", kind: kindWrite, desc: "根据任务原始要求登记具体验收断言及稳定编号；重复登记幂等，只有人可以修改已有断言。"}, a.putAcceptanceCriterion)
 	if v == viewAgent {
+		register(s, spec{name: "start_acceptance_batch", kind: kindWrite, desc: "实际执行前原子登记缺失验收断言并开始1到32个同时实际启动的测试，返回稳定 run_id；顺序测试逐次开始。"}, a.startAcceptanceBatch)
+		register(s, spec{name: "finish_acceptance_batch", kind: kindWrite, desc: "实际执行完成后原子提交真实退出结果/中断、验收断言及短证据；必须引用已登记的本轮运行ID，不能伪造或跨工程师。"}, a.finishAcceptanceBatch)
 		register(s, spec{name: "record_acceptance_evidence", kind: kindWrite, desc: "批量提交并原子校验本卡证据，引用本轮独立运行 start_test_run/finish_test_run（启动时必须传 acceptance）和实际证据评论；通过须有真实退出码 0；禁止复用研发运行冒充审查。"}, a.recordAcceptanceEvidence)
 	}
 	register(s, spec{name: "get_acceptance_matrix", kind: kindRead, desc: "读取卡片研发和独立审查验收项；必须提供当前完整条件才能复用 valid 证据，其他状态需补验。history=true 查看旧凭证。"}, a.getAcceptanceMatrix)
@@ -51,4 +53,13 @@ func (a API) getAcceptanceMatrix(ctx context.Context, _ kanban.Actor, in accepta
 		matrix.History = nil
 	}
 	return matrix, err
+}
+
+func (a API) startAcceptanceBatch(ctx context.Context, actor kanban.Actor, in kanban.StartAcceptanceBatchInput) (any, error) {
+	rows, err := a.core.StartAcceptanceBatch(ctx, actor, in)
+	return map[string]any{"runs": rows}, err
+}
+func (a API) finishAcceptanceBatch(ctx context.Context, actor kanban.Actor, in kanban.FinishAcceptanceBatchInput) (any, error) {
+	rows, err := a.core.FinishAcceptanceBatch(ctx, actor, in)
+	return map[string]any{"runs": rows}, err
 }

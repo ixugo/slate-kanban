@@ -84,55 +84,69 @@ func (c Core) withClock(ctx context.Context, actor Actor, key clockKey, fn func(
 		if err = u.checkAcceptanceFence(ctx, actor, card); err != nil {
 			return err
 		}
-		request := ""
-		if key.request != "" {
-			request = fmt.Sprintf("%t/%d/%d/%s/%s", key.desktop, card.Iteration, card.ClaimEngineerID, actor.Name, key.request)
-			request = fmt.Sprintf("%d/%s", card.Version, request)
-		}
-		old, err := u.timedTest.Find(ctx, id, request, key.run)
-		if err != nil {
-			return wrapDB("读取测试运行", err)
-		}
-		row, err := fn(u, card, old)
-		if err != nil {
-			return err
-		}
-		out = row.Run
-		if row.Session != c.clockSession && out.State == "running" {
-			out.State = "unknown"
-		}
-		if row == old {
-			return nil
-		}
-		if request != "" {
-			row.Request = request
-		}
-		if err = u.timedTest.Save(ctx, &row); err != nil {
-			return wrapDB("保存测试运行", err)
-		}
-		return nil
+		out, err = u.withClock(ctx, actor, card, key, fn)
+		return err
 	})
 	return out, err
 }
 
+func (u *unit) withClock(ctx context.Context, actor Actor, card *Card, key clockKey, fn func(*unit, *Card, TimedTest) (TimedTest, error)) (TestRun, error) {
+	request := ""
+	if key.request != "" {
+		request = fmt.Sprintf("%t/%d/%d/%s/%s", key.desktop, card.Iteration, card.ClaimEngineerID, actor.Name, key.request)
+		request = fmt.Sprintf("%d/%s", card.Version, request)
+	}
+	old, err := u.timedTest.Find(ctx, card.ID, request, key.run)
+	if err != nil {
+		return TestRun{}, wrapDB("读取测试运行", err)
+	}
+	row, err := fn(u, card, old)
+	if err != nil {
+		return TestRun{}, err
+	}
+	out := row.Run
+	if row.Session != u.core.clockSession && out.State == "running" {
+		out.State = "unknown"
+	}
+	if row == old {
+		return out, nil
+	}
+	if request != "" {
+		row.Request = request
+	}
+	if err = u.timedTest.Save(ctx, &row); err != nil {
+		return TestRun{}, wrapDB("保存测试运行", err)
+	}
+	return out, nil
+}
+
 // StartTestRun 按请求键复用首次生成的编号与时间。提交、参数或目的变化时必须更换请求键。
 func (c Core) StartTestRun(ctx context.Context, actor Actor, in StartTestInput) (TestRun, error) {
+	fp, err := validateStartTestInput(in)
+	if err != nil {
+		return TestRun{}, err
+	}
+	return c.withClock(ctx, actor, clockKey{card: in.CardID, request: in.RequestID, desktop: in.Desktop}, startClock(ctx, actor, in, fp))
+}
+func validateStartTestInput(in StartTestInput) (string, error) {
 	if !fullCommit.MatchString(in.Revision) || !testToken.MatchString(in.Command) || !testToken.MatchString(in.Environment) || !testToken.MatchString(in.Scope) || !testToken.MatchString(in.RequestID) {
-		return TestRun{}, invalidf("请提供完整提交和 1 到 48 位脱敏标识，仅限字母数字开头及点、下划线、短横线")
+		return "", invalidf("请提供完整提交和 1 到 48 位脱敏标识，仅限字母数字开头及点、下划线、短横线")
 	}
 	var fingerprint string
 	if in.Acceptance != nil {
 		var err error
 		fingerprint, err = in.Acceptance.fingerprint()
 		if err != nil {
-			return TestRun{}, err
+			return "", err
 		}
 		if in.Acceptance.Target.Revision != in.Revision || in.Acceptance.Target.Environment != in.Environment {
-			return TestRun{}, invalidf("运行与验收条件的版本和环境必须一致")
+			return "", invalidf("运行与验收条件的版本和环境必须一致")
 		}
 	}
-	// 首次调用时生成编号，重试时只读取并核对同一运行。
-	return c.withClock(ctx, actor, clockKey{card: in.CardID, request: in.RequestID, desktop: in.Desktop}, func(u *unit, card *Card, row TimedTest) (TimedTest, error) {
+	return fingerprint, nil
+}
+func startClock(ctx context.Context, actor Actor, in StartTestInput, fingerprint string) func(*unit, *Card, TimedTest) (TimedTest, error) {
+	return func(u *unit, card *Card, row TimedTest) (TimedTest, error) {
 		role := ""
 		if fingerprint != "" {
 			var err error
@@ -151,34 +165,43 @@ func (c Core) StartTestRun(ctx context.Context, actor Actor, in StartTestInput) 
 			}
 			return row, nil
 		}
-		now := c.now()
+		now := u.now()
 		r.ID = uuid.NewString()
 		r.Evidence = r.ID
 		r.Start = now.Unix()
 		r.StartMS = now.UnixMilli()
 		r.State = "running"
 		r.Exit = "-"
-		return TimedTest{Session: c.clockSession, ID: r.ID, BoardID: card.BoardID, CardID: card.ID, Run: r}, nil
-	})
+		return TimedTest{Session: u.core.clockSession, ID: r.ID, BoardID: card.BoardID, CardID: card.ID, Run: r}, nil
+	}
 }
 
 // FinishTestRun 保留首次终态与原始耗时，禁止跨工程师和跨修正轮次完成其他运行。
 func (c Core) FinishTestRun(ctx context.Context, actor Actor, in FinishTestInput) (TestRun, error) {
+	state, exit, err := validateFinishTestInput(in)
+	if err != nil {
+		return TestRun{}, err
+	}
+	return c.withClock(ctx, actor, clockKey{card: in.CardID, run: in.RunID}, finishClock(actor, in, state, exit))
+}
+func validateFinishTestInput(in FinishTestInput) (string, string, error) {
 	if len(in.RunID) != 36 || uuid.Validate(in.RunID) != nil || in.Interrupted == (in.ExitCode != nil) {
-		return TestRun{}, invalidf("需要有效运行编号，并指定退出码或中断")
+		return "", "", invalidf("需要有效运行编号，并指定退出码或中断")
 	}
 	state, exit := "interrupted", "-"
 	if in.ExitCode != nil {
 		if *in.ExitCode < 0 || *in.ExitCode > 255 {
-			return TestRun{}, invalidf("退出码范围是 0 到 255")
+			return "", "", invalidf("退出码范围是 0 到 255")
 		}
 		state, exit = "failed", strconv.Itoa(*in.ExitCode)
 		if *in.ExitCode == 0 {
 			state = "passed"
 		}
 	}
-	// 核对发起人和首次终态，不得用迟到回执覆盖已确认结果。
-	return c.withClock(ctx, actor, clockKey{card: in.CardID, run: in.RunID}, func(_ *unit, card *Card, row TimedTest) (TimedTest, error) {
+	return state, exit, nil
+}
+func finishClock(actor Actor, in FinishTestInput, state, exit string) func(*unit, *Card, TimedTest) (TimedTest, error) {
+	return func(u *unit, card *Card, row TimedTest) (TimedTest, error) {
 		if row.ID != "" {
 			r := &row.Run
 			if r.Desktop != in.Desktop || r.Agent != actor.Name || r.EngineerID != card.ClaimEngineerID || r.Iteration != card.Iteration || r.AcceptanceClaimVersion != card.Version {
@@ -190,12 +213,12 @@ func (c Core) FinishTestRun(ctx context.Context, actor Actor, in FinishTestInput
 				}
 				return row, nil
 			}
-			now := c.now()
+			now := u.now()
 			r.End = max(r.Start, now.Unix())
 			r.DurationMS = max(0, now.UnixMilli()-r.StartMS)
 			r.State, r.Exit = state, exit
 			return row, nil
 		}
 		return TimedTest{}, invalidf("本卡没有该测试运行")
-	})
+	}
 }

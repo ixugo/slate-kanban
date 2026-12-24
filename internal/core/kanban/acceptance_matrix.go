@@ -172,10 +172,7 @@ func (c Core) PutAcceptanceCriterion(ctx context.Context, actor Actor, cardID in
 	if err := requireWriter(actor); err != nil {
 		return err
 	}
-	if !testToken.MatchString(criterion.ID) || strings.TrimSpace(criterion.Assertion) != criterion.Assertion {
-		return invalidf("无效验收项")
-	}
-	if err := checkText("验收断言", criterion.Assertion, 1, 240); err != nil {
+	if err := validateAcceptanceCriterion(criterion); err != nil {
 		return err
 	}
 	boardID, err := c.boardOfCard(ctx, cardID)
@@ -193,33 +190,47 @@ func (c Core) PutAcceptanceCriterion(ctx context.Context, actor Actor, cardID in
 		if err = u.checkAcceptanceFence(ctx, actor, card); err != nil {
 			return err
 		}
-		comments, err := u.comment.ListByCard(ctx, cardID)
-		if err != nil {
-			return wrapDB("读取验收项", err)
-		}
-		criteria, _, err := recoverAcceptance(comments)
-		if err != nil {
-			return err
-		}
-		found := false
-		for _, existing := range criteria {
-			if existing.ID != criterion.ID {
-				continue
-			}
-			if existing == criterion {
-				return nil
-			}
-			if !actor.IsHuman() {
-				return ErrHumanOnly.WithMsg("只有人可以修改已存在的验收断言")
-			}
-			found = true
-		}
-		if !found && len(criteria) >= maxAcceptanceCriteria {
-			return invalidf("每张卡最多 %d 个验收项", maxAcceptanceCriteria)
-		}
-		_, err = u.appendAcceptance(ctx, actor, card, acceptanceEvent{Criterion: &criterion})
-		return err
+		return u.putAcceptanceCriterion(ctx, actor, card, criterion)
 	})
+}
+
+func validateAcceptanceCriterion(criterion AcceptanceCriterion) error {
+	if !testToken.MatchString(criterion.ID) || strings.TrimSpace(criterion.Assertion) != criterion.Assertion {
+		return invalidf("无效验收项")
+	}
+	if err := checkText("验收断言", criterion.Assertion, 1, 240); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (u *unit) putAcceptanceCriterion(ctx context.Context, actor Actor, card *Card, criterion AcceptanceCriterion) error {
+	comments, err := u.comment.ListByCard(ctx, card.ID)
+	if err != nil {
+		return wrapDB("读取验收项", err)
+	}
+	criteria, _, err := recoverAcceptance(comments)
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, existing := range criteria {
+		if existing.ID != criterion.ID {
+			continue
+		}
+		if existing == criterion {
+			return nil
+		}
+		if !actor.IsHuman() {
+			return ErrHumanOnly.WithMsg("只有人可以修改已存在的验收断言")
+		}
+		found = true
+	}
+	if !found && len(criteria) >= maxAcceptanceCriteria {
+		return invalidf("每张卡最多 %d 个验收项", maxAcceptanceCriteria)
+	}
+	_, err = u.appendAcceptance(ctx, actor, card, acceptanceEvent{Criterion: &criterion})
+	return err
 }
 
 func sourceDigest(c *Comment) string {
@@ -283,22 +294,9 @@ func (c Core) RecordAcceptanceEvidenceWithSource(ctx context.Context, actor Acto
 	if err := requireAgent(actor); err != nil {
 		return nil, err
 	}
-	if len(items) == 0 || len(items) > maxAcceptanceCriteria {
-		return nil, invalidf("每批验收证据需包含 1 到 %d 项", maxAcceptanceCriteria)
-	}
-	sourceBody = strings.TrimSpace(sourceBody)
-	if sourceBody != "" {
-		if err := checkText("原始证据", sourceBody, 1, 1000); err != nil {
-			return nil, err
-		}
-		if strings.Contains(sourceBody, testPrefix) || strings.Contains(sourceBody, decisionLine) || reviewLine.MatchString(reworkText(sourceBody)) {
-			return nil, invalidf("证据正文只记录实际观测，不接收测试计时、审查或决策回执文本")
-		}
-		for _, item := range items {
-			if item.SourceCommentID != 0 {
-				return nil, invalidf("新证据正文与已有评论 ID 二选一")
-			}
-		}
+	sourceBody, err := validateAcceptanceEvidenceBatch(items, sourceBody)
+	if err != nil {
+		return nil, err
 	}
 	boardID, err := c.boardOfCard(ctx, cardID)
 	if err != nil {
@@ -316,49 +314,76 @@ func (c Core) RecordAcceptanceEvidenceWithSource(ctx context.Context, actor Acto
 		if err = u.checkAcceptanceFence(ctx, actor, card); err != nil {
 			return err
 		}
-		role, err := acceptanceRole(ctx, u, card)
-		if err != nil {
-			return err
-		}
-		comments, err := u.comment.ListByCard(ctx, card.ID)
-		if err != nil {
-			return wrapDB("读取验收证据", err)
-		}
-		criteria, evidence, err := recoverAcceptance(comments)
-		if err != nil {
-			return err
-		}
-		var sourceID int64
-		if sourceBody != "" {
-			sourceID = findAcceptanceSource(actor, card, role, sourceBody, items, comments, evidence)
-			if sourceID == 0 {
-				source, _, err := u.addComment(ctx, actor, card, sourceBody, "")
-				if err != nil {
-					return err
-				}
-				comments = append(comments, source)
-				sourceID = source.ID
-			}
-		}
-		for _, in := range items {
-			if sourceID != 0 {
-				in.SourceCommentID = sourceID
-			}
-			if in.CardID != 0 && in.CardID != cardID {
-				return invalidf("同一批次证据必须属于同一张卡")
-			}
-			in.CardID = cardID
-			result, err := u.recordAcceptanceEvidence(ctx, actor, card, role, comments, criteria, evidence, in)
-			if err != nil {
-				return err
-			}
-			results = append(results, result)
-			evidence = append(evidence, result)
-		}
-		return nil
+		results, err = u.recordAcceptanceBatch(ctx, actor, card, items, sourceBody, "evidence")
+		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	return results, nil
+}
+
+func validateAcceptanceEvidenceBatch(items []AcceptanceEvidenceInput, sourceBody string) (string, error) {
+	if len(items) == 0 || len(items) > maxAcceptanceCriteria {
+		return "", invalidf("每批验收证据需包含 1 到 %d 项", maxAcceptanceCriteria)
+	}
+	sourceBody = strings.TrimSpace(sourceBody)
+	if sourceBody != "" {
+		if err := checkText("原始证据", sourceBody, 1, 1000); err != nil {
+			return "", err
+		}
+		if strings.Contains(sourceBody, testPrefix) || strings.Contains(sourceBody, decisionLine) || reviewLine.MatchString(reworkText(sourceBody)) {
+			return "", invalidf("证据正文只记录实际观测，不接收测试计时、审查或决策回执文本")
+		}
+		for _, item := range items {
+			if item.SourceCommentID != 0 {
+				return "", invalidf("新证据正文与已有评论 ID 二选一")
+			}
+		}
+	}
+	return sourceBody, nil
+}
+
+func (u *unit) recordAcceptanceBatch(ctx context.Context, actor Actor, card *Card, items []AcceptanceEvidenceInput, sourceBody, field string) ([]AcceptanceEvidence, error) {
+	var results []AcceptanceEvidence
+	role, err := acceptanceRole(ctx, u, card)
+	if err != nil {
+		return nil, err
+	}
+	comments, err := u.comment.ListByCard(ctx, card.ID)
+	if err != nil {
+		return nil, wrapDB("读取验收证据", err)
+	}
+	criteria, evidence, err := recoverAcceptance(comments)
+	if err != nil {
+		return nil, err
+	}
+	var sourceID int64
+	if sourceBody != "" {
+		sourceID = findAcceptanceSource(actor, card, role, sourceBody, items, comments, evidence)
+		if sourceID == 0 {
+			source, _, err := u.addComment(ctx, actor, card, sourceBody, "")
+			if err != nil {
+				return nil, err
+			}
+			comments = append(comments, source)
+			sourceID = source.ID
+		}
+	}
+	for i, in := range items {
+		if sourceID != 0 {
+			in.SourceCommentID = sourceID
+		}
+		if in.CardID != 0 && in.CardID != card.ID {
+			return nil, invalidf("%s[%d] 必须属于同一张卡", field, i)
+		}
+		in.CardID = card.ID
+		result, err := u.recordAcceptanceEvidence(ctx, actor, card, role, comments, criteria, evidence, in)
+		if err != nil {
+			return nil, acceptanceItemError(field, i, err)
+		}
+		results = append(results, result)
+		evidence = append(evidence, result)
 	}
 	return results, nil
 }

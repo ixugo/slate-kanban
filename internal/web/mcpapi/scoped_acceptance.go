@@ -16,6 +16,8 @@ type AcceptanceCore interface {
 	RecordAcceptanceEvidenceWithSource(context.Context, kanban.Actor, int64, []kanban.AcceptanceEvidenceInput, string) ([]kanban.AcceptanceEvidence, error)
 	StartTestRun(context.Context, kanban.Actor, kanban.StartTestInput) (kanban.TestRun, error)
 	FinishTestRun(context.Context, kanban.Actor, kanban.FinishTestInput) (kanban.TestRun, error)
+	StartAcceptanceBatch(context.Context, kanban.Actor, kanban.StartAcceptanceBatchInput) ([]kanban.AcceptanceBatchStarted, error)
+	FinishAcceptanceBatch(context.Context, kanban.Actor, kanban.FinishAcceptanceBatchInput) ([]kanban.AcceptanceBatchFinished, error)
 }
 
 type acceptanceScope struct {
@@ -71,6 +73,16 @@ func (t *ResultTool) registerAcceptance(s *mcp.Server, gate scopedOperationGate)
 			m.History = nil
 		}
 		return m, err
+	})
+	scopedAcceptanceTool(s, t, gate, "start_acceptance_batch", "Atomically register missing assertions and start actual test runs immediately before execution. Only group tests which actually start together.", true, func(in kanban.StartAcceptanceBatchInput) int64 { return in.CardID }, func(ctx context.Context, in kanban.StartAcceptanceBatchInput) (any, error) {
+		in.Desktop = true
+		rows, err := a.core.StartAcceptanceBatch(ctx, a.actor, in)
+		return map[string]any{"runs": rows}, err
+	})
+	scopedAcceptanceTool(s, t, gate, "finish_acceptance_batch", "Atomically finish recorded test UUIDs and attach actual observations and assertion evidence; report real exit status, never invent test completion.", true, func(in kanban.FinishAcceptanceBatchInput) int64 { return in.CardID }, func(ctx context.Context, in kanban.FinishAcceptanceBatchInput) (any, error) {
+		in.Desktop = true
+		rows, err := a.core.FinishAcceptanceBatch(ctx, a.actor, in)
+		return map[string]any{"runs": rows}, err
 	})
 	scopedAcceptanceTool(s, t, gate, "put_acceptance_criterion", "Register a stable assertion from the current task requirements.", true, func(in acceptanceCriterionIn) int64 { return in.CardID }, func(ctx context.Context, in acceptanceCriterionIn) (any, error) {
 		return map[string]any{"criterion": in.Criterion}, a.core.PutAcceptanceCriterion(ctx, a.actor, a.card, in.Criterion)
