@@ -89,9 +89,10 @@ func (d *dispatchRun) handleReviewGuard(parent context.Context, job dispatchJob)
 	if err != nil || card == nil {
 		return err
 	}
-	if card.ClaimedBy != actor.Name {
+	if card.ClaimedBy != actor.Name || card.ReviewLoop == nil || card.ReviewLoop.GuardLeaseVersion == 0 {
 		return nil
 	}
+	leaseVersion := card.ReviewLoop.GuardLeaseVersion
 	resolved := false
 	defer func() {
 		if resolved {
@@ -103,8 +104,13 @@ func (d *dispatchRun) handleReviewGuard(parent context.Context, job dispatchJob)
 		if parent.Err() == nil && err != nil {
 			failure = "模型不可用、执行超时、宿主中断或结构化结论未通过校验"
 		}
-		_ = core.ReleaseReviewGuard(release, actor, job.id, kanban.ReleaseReviewGuardInput{Version: card.Version, EngineerID: job.engineer.ID, Failure: failure})
+		_ = core.ReleaseReviewGuard(release, actor, job.id, kanban.ReleaseReviewGuardInput{Version: leaseVersion, EngineerID: job.engineer.ID, Failure: failure})
 	}()
+	// The post-claim snapshot can race a human edit. Release the actual
+	// lease without contacting a model when its original version is stale.
+	if card.Version != leaseVersion {
+		return nil
+	}
 	profile, err := guardProfile(ctx, job, card)
 	if err != nil {
 		return err
@@ -164,7 +170,7 @@ func (d *dispatchRun) handleReviewGuard(parent context.Context, job dispatchJob)
 				return
 			case <-ticker.C:
 				latest, e := d.core.GetCardDetail(ctx, job.id)
-				if e != nil || latest.Version != card.Version || !latest.ClaimActive || latest.ClaimedBy != actor.Name || kanban.DispatchFeedbackDigest(latest.Comments, actor.Name) != digest {
+				if e != nil || latest.Version != leaseVersion || !latest.ClaimActive || latest.ClaimedBy != actor.Name || kanban.DispatchFeedbackDigest(latest.Comments, actor.Name) != digest {
 					cancel()
 					return
 				}
@@ -184,7 +190,7 @@ func (d *dispatchRun) handleReviewGuard(parent context.Context, job dispatchJob)
 	if err != nil {
 		return err
 	}
-	if err = core.ResolveReviewGuard(ctx, actor, job.id, kanban.ResolveReviewGuardInput{Version: card.Version, EngineerID: job.engineer.ID, FeedbackDigest: digest, Decision: decision}); err != nil {
+	if err = core.ResolveReviewGuard(ctx, actor, job.id, kanban.ResolveReviewGuardInput{Version: leaseVersion, EngineerID: job.engineer.ID, FeedbackDigest: digest, Decision: decision}); err != nil {
 		return err
 	}
 	resolved = true

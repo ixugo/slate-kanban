@@ -221,8 +221,16 @@ func (u *unit) commitMove(ctx context.Context, actor Actor, card *Card, from, to
 		return err
 	}
 
-	if to.IsDone || from.IsDone {
-		card.ReviewLoop = nil
+	if (to.IsDone || from.IsDone) && card.ReviewLoop != nil {
+		// Delivery ends the active recovery, not the card's lifetime budget.
+		// A later acceptance correction must not reset actual failed rounds
+		// even if historical report comments are subsequently removed.
+		previous := card.ReviewLoop
+		if previous.Total == 0 {
+			card.ReviewLoop = nil
+		} else {
+			card.ReviewLoop = &ReviewLoopState{Total: previous.Total, DecisionFingerprints: slices.Clone(previous.DecisionFingerprints)}
+		}
 	}
 	if from.IsDone && !to.IsDone {
 		card.clearScope()

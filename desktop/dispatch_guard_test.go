@@ -79,3 +79,54 @@ func TestDesktopGuardFourthReviewUsesOriginalProfileAndRealMCP(t *testing.T) {
 		}
 	}
 }
+
+// Simulate a human edit after the transaction committed its original lease,
+// but before the scheduler received the detail snapshot from storage.
+type guardClaimEditCore struct {
+	kanban.Core
+	human kanban.Actor
+}
+
+func (c guardClaimEditCore) ClaimReviewGuard(ctx context.Context, actor kanban.Actor, id int64, input kanban.ClaimReviewGuardInput) (*kanban.CardDetail, error) {
+	detail, err := c.Core.ClaimReviewGuard(ctx, actor, id, input)
+	if err != nil || detail == nil {
+		return detail, err
+	}
+	if _, err = c.Core.AddComment(ctx, c.human, id, "Human changed feedback after claim"); err != nil {
+		return nil, err
+	}
+	return c.Core.GetCardDetail(ctx, id)
+}
+
+func TestDesktopGuardSupersededSnapshotReleasesOriginalLease(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := newDispatchTestBoard(t)
+	reviewer := *board.Engineers[2]
+	actor := kanban.Actor{Kind: kanban.ActorAgent, Name: reviewer.Name}
+	card := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Guard race", ColumnID: flow.review})
+	for i := 1; i <= 4; i++ {
+		if _, err := core.ClaimCard(ctx, actor, card.ID, kanban.ClaimCardInput{EngineerID: reviewer.ID}); err != nil {
+			t.Fatal(err)
+		}
+		f := kanban.FailedReview{Summary: "Actual failed assertion", Blockers: []kanban.ReworkItem{{ID: fmt.Sprintf("R%d-01", i), Text: "Repeated failed check"}}, GuardProfile: &kanban.ReviewGuardProfile{Host: "codex", Model: "gpt-6.1-terra", Effort: "high"}}
+		if _, err := core.MoveCard(ctx, actor, card.ID, kanban.MoveCardInput{ColumnID: flow.dev, ReturnReason: "defect", FailedReview: &f}); err != nil {
+			t.Fatal(err)
+		}
+		if i != 4 {
+			if _, err := core.MoveCard(ctx, human, card.ID, kanban.MoveCardInput{ColumnID: flow.review}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	d := dispatchRun{core: guardClaimEditCore{Core: core, human: human}, host: func(context.Context, dispatchProfile, string, string, bool, dispatchSession) (dispatchReply, error) {
+		t.Fatal("model called after claim was superseded")
+		return dispatchReply{}, nil
+	}}
+	if err := d.handle(ctx, dispatchJob{guard: true, id: card.ID, engineer: reviewer}, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := core.GetCardDetail(ctx, card.ID)
+	if err != nil || got.ClaimActive || !got.ReviewLoop.GuardPending || got.ReviewLoop.Total != 4 {
+		t.Fatalf("superseded guard did not release original lease: %+v %v", got, err)
+	}
+}

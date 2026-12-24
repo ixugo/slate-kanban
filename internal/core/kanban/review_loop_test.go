@@ -384,3 +384,128 @@ func TestReviewGuardDependencyAndFencedRecovery(t *testing.T) {
 		t.Fatalf("stale guard release not safely fenced: %+v %v", got, err)
 	}
 }
+
+func TestReviewGuardRestartAndStableDiagnosisFence(t *testing.T) {
+	ctx := t.Context()
+	now := claimNow
+	e := newCardEnv(t, kanban.WithClock(func() time.Time { return now }))
+	_, _, reviewer := e.twoDevOneReview(t)
+	card := e.card(t, colReview, "Guard lifetime")
+	actor, guard := agentNamed("reviewer"), agentNamed("guard")
+	fail := func(i int) {
+		t.Helper()
+		if _, err := e.core.ClaimCard(ctx, actor, card.ID, kanban.ClaimCardInput{EngineerID: reviewer.ID}); err != nil {
+			t.Fatal(err)
+		}
+		f := &kanban.FailedReview{Summary: "Real failure", Blockers: []kanban.ReworkItem{{ID: fmt.Sprintf("R%d-01", i), Text: "same regression"}}}
+		if _, err := e.core.MoveCard(ctx, actor, card.ID, kanban.MoveCardInput{ColumnID: e.col(colDoing), ReturnReason: "defect", FailedReview: f}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 1; i <= 4; i++ {
+		fail(i)
+		if i != 4 {
+			if _, err := e.core.MoveCard(ctx, testActor, card.ID, kanban.MoveCardInput{ColumnID: e.col(colReview)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	restart := func() { e.core = kanban.NewCore(e.db, kanban.WithClock(func() time.Time { return now })) }
+	restart()
+	first, err := e.core.ClaimReviewGuard(ctx, guard, card.ID, kanban.ClaimReviewGuardInput{EngineerID: reviewer.ID, LeaseMinutes: 5})
+	if err != nil || first == nil {
+		t.Fatal(err)
+	}
+	// Simulate an interrupted host with an expired persisted lease and then a
+	// new scheduler process claiming as exactly the same named guard.
+	now = now.Add(6 * time.Minute)
+	restart()
+	second, err := e.core.ClaimReviewGuard(ctx, guard, card.ID, kanban.ClaimReviewGuardInput{EngineerID: reviewer.ID, LeaseMinutes: 5})
+	if err != nil || second == nil {
+		t.Fatal(err)
+	}
+	if first.ReviewLoop.GuardLeaseVersion == second.ReviewLoop.GuardLeaseVersion || second.ReviewLoop.GuardAttempts != 2 || second.ReviewLoop.Total != 4 {
+		t.Fatal("restart reset budget or lease")
+	}
+	if err = e.core.ReleaseReviewGuard(ctx, guard, card.ID, kanban.ReleaseReviewGuardInput{Version: first.ReviewLoop.GuardLeaseVersion, EngineerID: reviewer.ID}); err == nil {
+		t.Fatal("late old release revoked a replacement")
+	}
+	receipt := kanban.ResolveReviewGuardInput{Version: second.ReviewLoop.GuardLeaseVersion, EngineerID: reviewer.ID, FeedbackDigest: kanban.DispatchFeedbackDigest(second.Comments, guard.Name), Decision: kanban.ReviewGuardDecision{Action: "continue", Reason: "New hypothesis", RootCause: "Wrong timer generation", EvidenceIDs: []int64{second.Comments[len(second.Comments)-1].ID}, Targets: []string{"R4-01"}, EstimatedTokens: 1000, SuccessProbability: 70}}
+	if err = e.core.ResolveReviewGuard(ctx, guard, card.ID, receipt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.core.MoveCard(ctx, testActor, card.ID, kanban.MoveCardInput{ColumnID: e.col(colReview)}); err != nil {
+		t.Fatal(err)
+	}
+	fail(5)
+	restart()
+	fifth, err := e.core.ClaimReviewGuard(ctx, guard, card.ID, kanban.ClaimReviewGuardInput{EngineerID: reviewer.ID})
+	if err != nil || fifth == nil {
+		t.Fatal(err)
+	}
+	receipt.Version = fifth.ReviewLoop.GuardLeaseVersion
+	receipt.FeedbackDigest = kanban.DispatchFeedbackDigest(fifth.Comments, guard.Name)
+	receipt.Decision.Targets = []string{"R5-01"}
+	receipt.Decision.RootCause = "  wrong   timer GENERATION "
+	if err = e.core.ResolveReviewGuard(ctx, guard, card.ID, receipt); err == nil {
+		t.Fatal("same root cause was accepted with changed blocker number")
+	}
+	receipt.Decision.RootCause = "New evidence indicates a disconnected transport"
+	if err = e.core.ResolveReviewGuard(ctx, guard, card.ID, receipt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.core.MoveCard(ctx, testActor, card.ID, kanban.MoveCardInput{ColumnID: e.col(colDone)}); err != nil {
+		t.Fatal(err)
+	}
+	delivered := e.stored(t, card.ID)
+	if delivered.ReviewLoop == nil || delivered.ReviewLoop.Total != 5 || delivered.ReviewLoopBlocked() || len(delivered.ReviewLoop.Targets) != 0 || len(delivered.ReviewLoop.DecisionFingerprints) != 2 {
+		t.Fatalf("delivery reset lifetime budget or retained stale guard state: %+v", delivered.ReviewLoop)
+	}
+}
+
+func TestReviewGuardLegacyHistoryReconciliation(t *testing.T) {
+	ctx := t.Context()
+	e := newClaimEnv(t)
+	_, _, reviewer := e.twoDevOneReview(t)
+	card := e.card(t, colReview, "Legacy blocked state")
+	review := agentNamed(reviewer.Name)
+	guard := agentNamed("guard")
+	for i := 1; i <= 4; i++ {
+		if _, err := e.core.ClaimCard(ctx, review, card.ID, kanban.ClaimCardInput{EngineerID: reviewer.ID}); err != nil {
+			t.Fatal(err)
+		}
+		f := &kanban.FailedReview{Summary: "Review failed", Blockers: []kanban.ReworkItem{{ID: fmt.Sprintf("R%d-01", i), Text: fmt.Sprintf("actual issue %d", i)}}}
+		if _, err := e.core.MoveCard(ctx, review, card.ID, kanban.MoveCardInput{ColumnID: e.col(colDoing), ReturnReason: "defect", FailedReview: f}); err != nil {
+			t.Fatal(err)
+		}
+		if i < 3 {
+			if _, err := e.core.MoveCard(ctx, testActor, card.ID, kanban.MoveCardInput{ColumnID: e.col(colReview)}); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		stored := e.stored(t, card.ID)
+		stored.ReviewLoop = &kanban.ReviewLoopState{Blocked: true, Count: 3}
+		if err := e.db.Card().Save(ctx, stored); err != nil {
+			t.Fatal(err)
+		}
+		claim, err := e.core.ClaimReviewGuard(ctx, guard, card.ID, kanban.ClaimReviewGuardInput{EngineerID: reviewer.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 3 {
+			if claim != nil {
+				t.Fatal("legacy third round must not launch a guard")
+			}
+			got := e.stored(t, card.ID)
+			if got.ReviewLoop.Total != 3 || got.ReviewLoop.GuardPending || len(got.ReviewLoop.Targets) != 1 || got.ReviewLoop.Targets[0].Text != "actual issue 3" {
+				t.Fatalf("legacy targeted recovery lost evidence: %+v", got.ReviewLoop)
+			}
+			if _, err := e.core.MoveCard(ctx, testActor, card.ID, kanban.MoveCardInput{ColumnID: e.col(colReview)}); err != nil {
+				t.Fatal(err)
+			}
+		} else if claim == nil || claim.ReviewLoop.Total != 4 || claim.ReviewLoop.Targets[0].Text != "actual issue 4" || claim.ReviewLoop.ReviewerID != reviewer.ID {
+			t.Fatalf("legacy historical review budget lost: %+v", claim.ReviewLoop)
+		}
+	}
+}

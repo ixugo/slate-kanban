@@ -2,7 +2,6 @@ package kanban
 
 import (
 	"context"
-	"encoding/json/v2"
 	"fmt"
 	"slices"
 	"strings"
@@ -92,7 +91,7 @@ func (c Core) ClaimReviewGuard(ctx context.Context, actor Actor, cardID int64, i
 	if err != nil {
 		return nil, err
 	}
-	claimed := false
+	var leaseVersion int64
 	err = c.run(ctx, board, func(u *unit) error {
 		card, err := u.loadCard(ctx, board, cardID)
 		if err != nil {
@@ -127,9 +126,6 @@ func (c Core) ClaimReviewGuard(ctx context.Context, actor Actor, cardID int64, i
 			state.Total = max(state.Count, round-1)
 			state.GuardPending = state.Total >= 4
 			state.Blocked = state.GuardPending
-			if !state.GuardPending {
-				return u.saveCardChange(ctx, actor, card, EventCardUpdated, map[string]any{"fields": []string{"review_loop"}})
-			}
 			// Recover typed blocker IDs and last reviewer identity where available.
 			team, teamErr := u.engineer.ListByBoard(ctx, board)
 			if teamErr != nil {
@@ -146,14 +142,15 @@ func (c Core) ClaimReviewGuard(ctx context.Context, actor Actor, cardID int64, i
 						break
 					}
 				}
-				var blockers reworkMeta
-				if json.Unmarshal([]byte(rows[i].Ext), &blockers) == nil {
-					for id, value := range blockers.Items {
-						state.Targets = append(state.Targets, ReworkItem{ID: id, Text: value})
-					}
-					slices.SortFunc(state.Targets, func(a, b ReworkItem) int { return strings.Compare(a.ID, b.ID) })
+				// The stored rework map holds hashes, not the original blocker text.
+				// Recover current typed targets from their trusted recorded report.
+				if blockers, parseErr := parseReviewBlockers(rows[i].Body); parseErr == nil {
+					state.Targets = blockers
 				}
 				break
+			}
+			if !state.GuardPending {
+				return u.saveCardChange(ctx, actor, card, EventCardUpdated, map[string]any{"fields": []string{"review_loop"}})
 			}
 		}
 		if state.GuardAttempts >= maxGuardAttempts {
@@ -178,13 +175,23 @@ func (c Core) ClaimReviewGuard(ctx context.Context, actor Actor, cardID int64, i
 		if err := u.grantClaim(ctx, actor, card, ix.now, lease, engineer, false); err != nil {
 			return err
 		}
-		claimed = true
+		leaseVersion = state.GuardLeaseVersion
 		return nil
 	})
-	if err != nil || !claimed {
+	if err != nil || leaseVersion == 0 {
 		return nil, err
 	}
-	return c.GetCardDetail(ctx, cardID)
+	detail, err := c.GetCardDetail(ctx, cardID)
+	if err != nil {
+		return nil, err
+	}
+	// A snapshot read after committing the claim may see a replacement
+	// lease, even under the same guard actor. Never return that newer lease.
+	if !detail.ClaimActive || detail.ClaimedBy != actor.Name ||
+		detail.ReviewLoop == nil || detail.ReviewLoop.GuardLeaseVersion != leaseVersion {
+		return nil, nil
+	}
+	return detail, nil
 }
 
 func guardHeld(card *Card, actor Actor, version, engineer int64, now time.Time) error {
@@ -272,7 +279,13 @@ func (c Core) ResolveReviewGuard(ctx context.Context, actor Actor, cardID int64,
 					return invalidf("守卫目标必须为当前真实阻塞编号")
 				}
 			}
-			fingerprint := reviewFingerprint(normalizedFailureText(d.RootCause) + "\x00" + strings.Join(ids, "\x00"))
+			// Round-local Rn-nn IDs change on every review. The diagnosis
+			// must itself be materially new, regardless of those IDs.
+			root := normalizedFailureText(d.RootCause)
+			if root == "" {
+				return invalidf("根因必须包含可验证内容")
+			}
+			fingerprint := reviewFingerprint(root)
 			if slices.Contains(state.DecisionFingerprints, fingerprint) {
 				return invalidf("不能再次放行同一根因方案")
 			}

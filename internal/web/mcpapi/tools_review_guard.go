@@ -39,7 +39,7 @@ func (a API) claimReviewGuard(ctx context.Context, actor kanban.Actor, in guardC
 	if detail == nil {
 		return map[string]any{"card": nil}, nil
 	}
-	return map[string]any{"card": taskOf(detail), "feedback_digest": kanban.DispatchFeedbackDigest(detail.Comments, actor.Name)}, nil
+	return map[string]any{"card": taskOf(detail), "guard_lease_version": detail.ReviewLoop.GuardLeaseVersion, "feedback_digest": kanban.DispatchFeedbackDigest(detail.Comments, actor.Name)}, nil
 }
 func (a API) resolveReviewGuard(ctx context.Context, actor kanban.Actor, in guardResolveIn) (any, error) {
 	return finished(a.core.ResolveReviewGuard(ctx, actor, in.CardID, kanban.ResolveReviewGuardInput{Version: in.Version, EngineerID: in.EngineerID, FeedbackDigest: in.FeedbackDigest, Decision: in.Decision}))

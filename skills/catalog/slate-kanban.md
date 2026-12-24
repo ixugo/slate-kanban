@@ -6,7 +6,7 @@
 
 守护/手动子 agent 新版优先使用 `submit_development_receipt` / `submit_review_receipt`，使用与桌面 `submit_result` 相同的角色 Schema；读取 `get_card(delta=true)` 获得 version、claim_engineer_id、feedback_digest，将它们与 card_id、receipt 同传。新上传运行截图时把 `upload_image` 返回的 token 写入 screenshots.filename，caption 写说明，禁止本地路径。研发交审提交后不另写重复总结；审查 failed 原子提交阻塞证据并退回；passed 有分支时附完整 base/head，返回 approval 后仍按既有 merge_card 和 finish_card 签发合入回执，无分支通过走既有无代码交付。blocked/continue/waiting 仅进度，不表示已交接。格式错误在同一子 agent/MCP 会话依错误纠正（初次 + 3 次），禁止重新研发/审查或把已见失败改成通过；实际证据、权限、版本冲突不属于格式纠正。只有服务工具清单确实不含新版工具才能用下文旧入口，校验失败禁止降级。事件轮次 dispatch_id 回执与卡片回执独立。
 
-**调度守卫**：累计前三次真实审查退回（不同故障同样累计）不启动守卫。第三次退回后先根因复盘，按 review_loop.targets 的当前阻塞编号只补失效项，独立审查仍保留关键门禁；第四次及以后失败冻结普通领取。守护在快照中发现 review_loop.guard_pending 时调用 claim_review_guard，另启独立子会话，沿用刚失败的审查模型/供应商（默认至少 high，显式档位不变），不得改代码或审批。使用 resolve_review_guard 提交 version、engineer_id、feedback_digest 及 decision：continue 须给新可验证根因、真实评论 evidence_ids、当前 targets、预计 estimated_tokens、success_probability（1–100），仅允许下一轮；dependency 使用未交付同板依赖 ID 或带标题/具体验收描述的新依赖；inbox 写明不可行依据。守卫故障或取消用 release_review_guard 对同一版本释放；重复基础设施故障安全返回收件箱，不是审查通过。不用普通领取、续租、评论或合并工具操作守卫租约。
+**调度守卫**：累计前三次真实审查退回（不同故障同样累计）不启动守卫。第三次退回后先根因复盘，按 review_loop.targets 的当前阻塞编号只补失效项，独立审查仍保留关键门禁；第四次及以后失败冻结普通领取。守护在快照中发现 review_loop.guard_pending 时调用 claim_review_guard，另启独立子会话，沿用刚失败的审查模型/供应商（默认至少 high，显式档位不变），不得改代码或审批。使用 resolve_review_guard 提交实际领取返回的 guard_lease_version（作为 version）、engineer_id、feedback_digest 及 decision：continue 须给新可验证根因、真实评论 evidence_ids、当前 targets、预计 estimated_tokens、success_probability（1–100），仅允许下一轮；dependency 使用未交付同板依赖 ID 或带标题/具体验收描述的新依赖；inbox 写明不可行依据。守卫故障或取消用 release_review_guard 对同一版本释放；重复基础设施故障安全返回收件箱，不是审查通过。不用普通领取、续租、评论或合并工具操作守卫租约。
 
 
 ## 接入与定位

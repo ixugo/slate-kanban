@@ -1512,7 +1512,7 @@ func dispatchPrompt(job dispatchJob, card *kanban.CardDetail, related string, ou
 	if job.review {
 		task = "Independently review this branch in a separate, disposable checkout. You may build and run tests there, but do not edit files in it, create commits, merge or push. Keep build and test output outside the checkout and delete anything your checks leave inside it: the desktop inspects the checkout afterwards and rejects the review if anything changed. Run the checks the card needs and report evidence. First independently solve recoverable setup and run the checks. Only if evidence genuinely cannot be obtained, mark it unverified and return waiting. When the development handoff says no repository change was needed, check the requested result on the card instead of in the code."
 	}
-	if loop := card.ReviewLoop; loop != nil && loop.Total >= 3 && !loop.GuardPending {
+	if loop := card.ReviewLoop; loop != nil && loop.Total >= 3 && len(loop.Targets) > 0 && !loop.GuardPending {
 		state, _ := json.Marshal(loop.Targets)
 		task += "\nRoot-cause recovery: before further edits or tests, identify a verifiable root cause or testable hypothesis. Only repair the current failed acceptance targets; do not restart the entire task or repeat already valid evidence. Preserve all mandatory gates and independent review. Current targets: " + string(state)
 		if loop.Decision != nil {
