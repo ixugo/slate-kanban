@@ -762,3 +762,33 @@ func TestResultToolCheckpointCorrectionsAreIndexedAndRedacted(t *testing.T) {
 		t.Fatalf("single corrected receipt must succeed: %+v checked=%d", got, checked)
 	}
 }
+
+func TestResultToolLastRejectedIsBoundedAndNeverAccepted(t *testing.T) {
+	tool, err := NewResultTool(json.RawMessage(testResultSchema), func(context.Context, json.RawMessage) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(tool.Handler())
+	defer server.Close()
+	raw := `{"outcome":"ready","summary":false}`
+	if !callResult(t, server.URL, raw).Result.IsError {
+		t.Fatal("malformed receipt accepted")
+	}
+	first := tool.LastRejected()
+	if string(first) != raw {
+		t.Fatalf("wrong diagnostic receipt: %s", first)
+	}
+	first[0] = 0
+	if string(tool.LastRejected()) != raw {
+		t.Fatal("diagnostic raw not isolated")
+	}
+	if _, ok := tool.Accepted(); ok {
+		t.Fatal("diagnostic promoted to accepted")
+	}
+	// Oversized observations are rejected and never retained in this slot.
+	oversize := `{"outcome":"ready","summary":"` + strings.Repeat("a", ReceiptObservationLimit) + `"}`
+	_, err = tool.submit(t.Context(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: "submit_result", Arguments: json.RawMessage(oversize)}})
+	if err != nil || len(tool.LastRejected()) != 0 {
+		t.Fatalf("oversized diagnostic retained: %v", err)
+	}
+}

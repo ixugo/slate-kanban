@@ -796,6 +796,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 	var before, staging string
 	var hostCleanup int
 	var images *os.Root
+	var lastUnacceptedRaw []byte
 	var correctingImages bool
 	if formal {
 		var err error
@@ -947,6 +948,11 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 						err = errors.Join(err, checkpointErr)
 					}
 				}
+			}
+			if raw, ok := result.Accepted(); ok {
+				lastUnacceptedRaw = raw
+			} else if result.HasSubmission() {
+				lastUnacceptedRaw = result.LastRejected()
 			}
 			if result.SawFailedOutcome() {
 				failedVerdict = true
@@ -1102,6 +1108,9 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				attempt--
 				continue
 			}
+			if formal && ctx.Err() == nil {
+				preserveRejectedReceipt(session, images, lastUnacceptedRaw)
+			}
 			return reply, started, err
 		}
 		if imageCorrection {
@@ -1111,6 +1120,9 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				correctingImages = true
 				attempt--
 				continue
+			}
+			if formal && ctx.Err() == nil {
+				preserveRejectedReceipt(session, images, lastUnacceptedRaw)
 			}
 			return reply, started, err
 		}

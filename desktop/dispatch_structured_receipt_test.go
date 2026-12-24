@@ -158,6 +158,8 @@ elif case=="invalid_then_json":
   final=json.dumps(r)
  else: assert not submit(r).get("isError")
 elif case=="exhaust":
+ shutil.copy(p/"proof.png",pathlib.Path((p/"staging").read_text())/"proof.png")
+ bad["screenshots"]=[dict(filename="proof.png",caption="Observed real screenshot")]
  for i in range(4):assert submit(bad)["isError"]
  # host must be stopped after the fourth malformed submission, not loop forever
  time.sleep(60)
@@ -271,6 +273,24 @@ else:print(final)
 			} else {
 				if err == nil || got.ColumnID != flow.review || body == "" || got.Done {
 					t.Fatalf("invalid result was accepted or silent: err=%v col=%d body=%q", err, got.ColumnID, body)
+				}
+				if tc.name == "exhaust" {
+					checkpoints, err := filepath.Glob(filepath.Join(run.sessions, "*", "*", "review", "claude", "unaccepted-receipt-*"))
+					if err != nil || len(checkpoints) != 1 {
+						t.Fatalf("expected private unaccepted evidence checkpoint, got %v %v", checkpoints, err)
+					}
+					if b, err := os.ReadFile(filepath.Join(checkpoints[0], "screenshots", "proof.png")); err != nil || !bytes.Equal(b, syntheticReviewPNG(t)) {
+						t.Fatalf("lost real screenshot: %v", err)
+					}
+					if b, err := os.ReadFile(filepath.Join(checkpoints[0], "UNACCEPTED")); err != nil || len(b) == 0 {
+						t.Fatalf("checkpoint not explicitly unaccepted: %v", err)
+					}
+					if b, err := os.ReadFile(filepath.Join(checkpoints[0], "rejected.json")); err != nil || !strings.Contains(string(b), `"blockers": "invalid"`) {
+						t.Fatalf("last rejected tool receipt missing: %v %s", err, b)
+					}
+					if strings.Contains(body, "unaccepted-receipt-") || strings.Contains(body, "/slate-screenshots-") {
+						t.Fatalf("private path exposed on card: %s", body)
+					}
 				}
 				if tc.name == "process_fault" && !errors.Is(err, errHostExit) {
 					t.Fatalf("real process failure misclassified: %v", err)

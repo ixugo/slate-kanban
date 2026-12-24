@@ -313,3 +313,56 @@ func TestReviewScreenshotFailureAndApprovalGate(t *testing.T) {
 		})
 	}
 }
+
+func TestDispatchScreenshotExhaustionRetainsPrivateEvidence(t *testing.T) {
+	ctx := t.Context()
+	core, human, board, flow := newDispatchTestBoard(t, kanban.WithResources(blobfs.New(t.TempDir()), blobfs.New(t.TempDir())))
+	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Screenshots", ColumnID: flow.dev})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := dispatchRun{core: core, sessions: t.TempDir(), text: func() desktopText { return desktopTexts["zh-CN"] }}
+	attempts := 0
+	var staging string
+	run.host = func(_ context.Context, _ dispatchProfile, dir, prompt string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+		if readOnly {
+			return dispatchReply{Outcome: "plan", Summary: "Plan"}, nil
+		}
+		attempts++
+		if attempts == 1 {
+			match := regexp.MustCompile(`directly in ("[^"]+")`).FindStringSubmatch(prompt)
+			if len(match) != 2 {
+				t.Fatal("missing staging directory")
+			}
+			staging, _ = strconv.Unquote(match[1])
+			if err := os.WriteFile(filepath.Join(staging, "proof.png"), syntheticReviewPNG(t), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "done.txt"), []byte("done"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dispatchReply{Outcome: outcomeReady, Summary: "![missing](slate-upload:missing.png)", Items: "- [x] Done"}, nil
+	}
+	job := dispatchJob{id: card.ID, boardID: board.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
+	if err := run.handle(ctx, job, nil); err == nil {
+		t.Fatal("unaccepted screenshots caused handoff")
+	}
+	got, err := core.GetCardDetail(ctx, card.ID)
+	if err != nil || got.ColumnID != flow.dev || got.Done || got.ClaimActive || attempts != 1+dispatchScreenshotCorrections {
+		t.Fatalf("incorrect exhausted state: %v attempts=%d card=%+v", err, attempts, got)
+	}
+	checkpoints, err := filepath.Glob(filepath.Join(run.sessions, "*", "*", "development", "codex", "unaccepted-receipt-*"))
+	if err != nil || len(checkpoints) != 1 {
+		t.Fatalf("missing private checkpoint: %v %v", checkpoints, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(checkpoints[0], "screenshots", "proof.png")); err != nil || !bytes.Equal(b, syntheticReviewPNG(t)) {
+		t.Fatalf("lost screenshot: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(checkpoints[0], "UNACCEPTED")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(staging); !os.IsNotExist(err) {
+		t.Fatal("temporary staging should still be removed")
+	}
+}

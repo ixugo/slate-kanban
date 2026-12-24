@@ -95,6 +95,7 @@ type ResultTool struct {
 	legacyResolved    *jsonschema.Resolved
 	validate          func(context.Context, json.RawMessage) error
 	accepted          json.RawMessage
+	lastRejected      json.RawMessage
 	attempts          int
 	limit             int
 	lastFailure       error
@@ -151,6 +152,14 @@ func (t *ResultTool) Accepted() (json.RawMessage, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return bytes.Clone(t.accepted), len(t.accepted) != 0
+}
+
+// LastRejected returns only a bounded JSON object rejected by this run's
+// validator. This diagnostic is never considered accepted or exposed to MCP.
+func (t *ResultTool) LastRejected() json.RawMessage {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return bytes.Clone(t.lastRejected)
 }
 
 func (t *ResultTool) Attempts() int {
@@ -459,12 +468,17 @@ func (t *ResultTool) submitWithGate(parent context.Context, req *mcp.CallToolReq
 		validationErr = contextErr
 	}
 	if validationErr != nil {
+		t.lastRejected = nil
+		if len(raw) > 0 && len(raw) <= ReceiptObservationLimit && raw[0] == '{' && json.Valid(raw) {
+			t.lastRejected = raw
+		}
 		t.lastFailure = validationErr
 		var stopped stoppedResultValidation
 		t.terminal = errors.As(validationErr, &stopped) || errors.Is(validationErr, context.Canceled) || errors.Is(validationErr, context.DeadlineExceeded) || errors.Is(validationErr, ErrResultValidationTimeout) || ctx.Err() != nil
 		return t.result(false, t.lastErrorLocked()), nil
 	}
 	t.accepted = raw
+	t.lastRejected = nil
 	t.lastFailure = nil
 	return t.result(true, "Result accepted. Finish this run without another submission."), nil
 }
