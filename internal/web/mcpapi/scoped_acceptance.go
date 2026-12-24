@@ -2,6 +2,11 @@ package mcpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
+	"runtime"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -21,18 +26,102 @@ type AcceptanceCore interface {
 }
 
 type acceptanceScope struct {
-	core  AcceptanceCore
-	card  int64
-	actor kanban.Actor
-	check func(context.Context) error
-	fence kanban.AcceptanceFence
+	core            AcceptanceCore
+	card            int64
+	actor           kanban.Actor
+	check           func(context.Context) error
+	fence           kanban.AcceptanceFence
+	observedTarget  func(context.Context) (string, bool, error)
+	mu              sync.Mutex
+	runScopes       map[string]kanban.AcceptanceRunScope
+	finishedChanged map[string]bool
 }
 
 // ScopeAcceptance is configured before serving the formal run, never during
 // a receipt-only correction. The check fences the current dispatch snapshot.
 func (t *ResultTool) ScopeAcceptance(core AcceptanceCore, card int64, actor kanban.Actor, fence kanban.AcceptanceFence, check func(context.Context) error) {
-	t.acceptance = &acceptanceScope{core: core, card: card, actor: actor, check: check, fence: fence}
+	t.acceptance = &acceptanceScope{core: core, card: card, actor: actor, check: check, fence: fence, runScopes: make(map[string]kanban.AcceptanceRunScope), finishedChanged: make(map[string]bool)}
 }
+
+// BindAcceptanceTarget supplies the authoritative, local Git identity. A dirty
+// worktree can record real observations but cannot prove the unmodified commit.
+func (t *ResultTool) BindAcceptanceTarget(observe func(context.Context) (string, bool, error)) {
+	if t.acceptance != nil {
+		t.acceptance.observedTarget = observe
+	}
+}
+
+func acceptanceEnvironmentLabel(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return runtime.GOOS + "-" + runtime.GOARCH
+	}
+	value = strings.Join(strings.Fields(value), "-")
+	valid := len(value) > 0 && len(value) <= 48
+	for i, r := range value {
+		alnum := r >= '0' && r <= '9' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z'
+		if !alnum && (i == 0 || r != '.' && r != '_' && r != '-') {
+			valid = false
+			break
+		}
+	}
+	if valid {
+		return value
+	}
+	return fmt.Sprintf("environment-%x", sha256.Sum256([]byte(value)))[:44]
+}
+
+func (a *acceptanceScope) bindTarget(ctx context.Context, target *kanban.AcceptanceTarget) error {
+	if a.observedTarget == nil || target == nil {
+		return nil
+	}
+	revision, dirty, err := a.observedTarget(ctx)
+	if err != nil {
+		return err
+	}
+	target.Revision, target.WorktreeDirty = revision, dirty
+	target.Environment = acceptanceEnvironmentLabel(target.Environment)
+	return nil
+}
+
+func (a *acceptanceScope) remember(run string, scope kanban.AcceptanceRunScope) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.runScopes[run] = scope
+}
+func (a *acceptanceScope) lookup(run string) (kanban.AcceptanceRunScope, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	scope, ok := a.runScopes[run]
+	return scope, ok
+}
+
+// Scoped inputs need not repeat the card identity or the previously bound test
+// scope at finish. Explicit legacy fields are still accepted for this task.
+type scopedMatrixIn struct {
+	CardID  int64                    `json:"card_id,omitempty"`
+	Target  *kanban.AcceptanceTarget `json:"target,omitempty"`
+	History bool                     `json:"history,omitempty"`
+}
+type scopedStartBatchIn struct {
+	CardID int64                         `json:"card_id,omitempty"`
+	Runs   []kanban.AcceptanceBatchStart `json:"runs"`
+}
+type scopedFinishBatchRun struct {
+	RunID              string                              `json:"run_id"`
+	ExitCode           *int                                `json:"exit_code,omitempty"`
+	Interrupted        bool                                `json:"interrupted,omitempty"`
+	Scope              *kanban.AcceptanceRunScope          `json:"scope,omitempty" jsonschema:"Only legacy fallback; the current run is already bound to its start scope"`
+	Outcome            string                              `json:"outcome"`
+	SourceCommentID    int64                               `json:"source_comment_id,omitempty"`
+	AdditionalEvidence []kanban.AcceptanceBatchObservation `json:"additional_evidence,omitempty"`
+}
+type scopedFinishBatchIn struct {
+	CardID     int64                  `json:"card_id,omitempty"`
+	Runs       []scopedFinishBatchRun `json:"runs"`
+	SourceBody string                 `json:"source_body,omitempty"`
+}
+
 func (t *ResultTool) HasAcceptanceScope() bool { return t != nil && t.acceptance != nil }
 
 func scopedAcceptanceTool[I any](s *mcp.Server, t *ResultTool, gate scopedOperationGate, name, desc string, write bool, card func(I) int64, call func(context.Context, I) (any, error)) {
@@ -51,7 +140,7 @@ func scopedAcceptanceTool[I any](s *mcp.Server, t *ResultTool, gate scopedOperat
 		t.mu.Lock()
 		closed := t.sealed || t.terminal || len(t.accepted) != 0 || t.attempts >= t.limit
 		t.mu.Unlock()
-		if closed || card(in) != t.acceptance.card {
+		if closed || card(in) != 0 && card(in) != t.acceptance.card {
 			return nil, nil, kanban.ErrInvalidInput
 		}
 		if err := t.acceptance.check(ctx); err != nil {
@@ -67,35 +156,121 @@ func (t *ResultTool) registerAcceptance(s *mcp.Server, gate scopedOperationGate)
 	if a == nil {
 		return
 	}
-	scopedAcceptanceTool(s, t, gate, "get_acceptance_matrix", "Read current card acceptance evidence. Supply the complete actual target to identify reusable evidence.", false, func(in acceptanceMatrixIn) int64 { return in.CardID }, func(ctx context.Context, in acceptanceMatrixIn) (any, error) {
+	scopedAcceptanceTool(s, t, gate, "get_acceptance_matrix", "Read acceptance evidence for the current bound card. Omit card_id; supply actual binary/parameters/environment only when checking reuse (Slate binds Git revision).", false, func(in scopedMatrixIn) int64 { return in.CardID }, func(ctx context.Context, in scopedMatrixIn) (any, error) {
+		if err := a.bindTarget(ctx, in.Target); err != nil {
+			return nil, err
+		}
 		m, err := a.core.GetAcceptanceMatrix(ctx, a.card, in.Target)
 		if !in.History {
 			m.History = nil
 		}
 		return m, err
 	})
-	scopedAcceptanceTool(s, t, gate, "start_acceptance_batch", "Atomically register missing assertions and start actual test runs immediately before execution. One real suite may bind additional_acceptance assertions sharing its target; only group separate runs which actually start together.", true, func(in kanban.StartAcceptanceBatchInput) int64 { return in.CardID }, func(ctx context.Context, in kanban.StartAcceptanceBatchInput) (any, error) {
-		in.Desktop = true
-		rows, err := a.core.StartAcceptanceBatch(ctx, a.actor, in)
+	scopedAcceptanceTool(s, t, gate, "start_acceptance_batch", "Start actual test runs immediately before execution. Omit card_id and revision; Slate binds them. One real suite may bind additional_acceptance assertions sharing its target; only group separate runs which actually start together.", true, func(in scopedStartBatchIn) int64 { return in.CardID }, func(ctx context.Context, in scopedStartBatchIn) (any, error) {
+		for i := range in.Runs {
+			if err := a.bindTarget(ctx, &in.Runs[i].Acceptance.Target); err != nil {
+				return nil, err
+			}
+		}
+		rows, err := a.core.StartAcceptanceBatch(ctx, a.actor, kanban.StartAcceptanceBatchInput{CardID: a.card, Desktop: true, Runs: in.Runs})
+		if err == nil {
+			for i, row := range rows {
+				a.remember(row.RunID, in.Runs[i].Acceptance)
+			}
+		}
 		return map[string]any{"runs": rows}, err
 	})
-	scopedAcceptanceTool(s, t, gate, "finish_acceptance_batch", "Atomically finish recorded test UUIDs and attach actual observations and assertion evidence; For a real suite submit additional_evidence for each prebound assertion; report actual conclusions and real exit status, never invent test completion.", true, func(in kanban.FinishAcceptanceBatchInput) int64 { return in.CardID }, func(ctx context.Context, in kanban.FinishAcceptanceBatchInput) (any, error) {
-		in.Desktop = true
-		rows, err := a.core.FinishAcceptanceBatch(ctx, a.actor, in)
-		return map[string]any{"runs": rows}, err
+	scopedAcceptanceTool(s, t, gate, "finish_acceptance_batch", "Finish recorded test UUIDs and attach actual observations. Omit card_id and scope (bound at start); provide real exit status, outcome and additional_evidence for each prebound assertion.", true, func(in scopedFinishBatchIn) int64 { return in.CardID }, func(ctx context.Context, in scopedFinishBatchIn) (any, error) {
+		finish := kanban.FinishAcceptanceBatchInput{CardID: a.card, Desktop: true, SourceBody: in.SourceBody}
+		changed := make(map[string]bool)
+		var currentRevision string
+		var currentDirty bool
+		if a.observedTarget != nil {
+			var err error
+			currentRevision, currentDirty, err = a.observedTarget(ctx)
+			if err != nil {
+				return nil, err
+			}
+		}
+		for _, r := range in.Runs {
+			scope, found := a.lookup(r.RunID)
+			if found {
+				if r.Scope != nil && (r.Scope.CriterionID != scope.CriterionID || r.Scope.Assertion != scope.Assertion || a.observedTarget == nil && *r.Scope != scope || a.observedTarget != nil && (r.Scope.Target.Binary != scope.Target.Binary || r.Scope.Target.Parameters != scope.Target.Parameters)) {
+					return nil, kanban.ErrInvalidInput
+				}
+			} else if a.observedTarget == nil && r.Scope != nil {
+				scope = *r.Scope
+			} else {
+				return nil, kanban.ErrInvalidInput
+			}
+			if a.observedTarget != nil {
+				a.mu.Lock()
+				previous, completed := a.finishedChanged[r.RunID]
+				a.mu.Unlock()
+				wasChanged := currentRevision != scope.Target.Revision || currentDirty != scope.Target.WorktreeDirty
+				if completed {
+					wasChanged = previous
+				}
+				changed[r.RunID] = wasChanged
+				if wasChanged {
+					// Preserve the actual exit code. A checkout changing during execution
+					// cannot establish a reusable assertion about the original target.
+					r.Outcome = "blocked"
+					r.AdditionalEvidence = append([]kanban.AcceptanceBatchObservation(nil), r.AdditionalEvidence...)
+					for i := range r.AdditionalEvidence {
+						r.AdditionalEvidence[i].Outcome = "blocked"
+					}
+				}
+			}
+			finish.Runs = append(finish.Runs, kanban.AcceptanceBatchFinish{RunID: r.RunID, ExitCode: r.ExitCode, Interrupted: r.Interrupted, Scope: scope, Outcome: r.Outcome, SourceCommentID: r.SourceCommentID, AdditionalEvidence: r.AdditionalEvidence})
+		}
+		rows, err := a.core.FinishAcceptanceBatch(ctx, a.actor, finish)
+		out := map[string]any{"runs": rows}
+		if err == nil {
+			a.mu.Lock()
+			for id, value := range changed {
+				a.finishedChanged[id] = value
+				if value {
+					out["warning"] = "Checkout changed during test; actual exit recorded, acceptance evidence marked blocked. Do not claim committed-revision proof."
+				}
+			}
+			a.mu.Unlock()
+		}
+		return out, err
 	})
 	scopedAcceptanceTool(s, t, gate, "put_acceptance_criterion", "Register a stable assertion from the current task requirements.", true, func(in acceptanceCriterionIn) int64 { return in.CardID }, func(ctx context.Context, in acceptanceCriterionIn) (any, error) {
 		return map[string]any{"criterion": in.Criterion}, a.core.PutAcceptanceCriterion(ctx, a.actor, a.card, in.Criterion)
 	})
 	scopedAcceptanceTool(s, t, gate, "start_test_run", "Record an actual test start; supply acceptance scope before running the test.", true, func(in kanban.StartTestInput) int64 { return in.CardID }, func(ctx context.Context, in kanban.StartTestInput) (any, error) {
-		in.Desktop = true
-		return a.core.StartTestRun(ctx, a.actor, in)
+		in.Desktop, in.CardID = true, a.card
+		if in.Acceptance != nil {
+			if err := a.bindTarget(ctx, &in.Acceptance.Target); err != nil {
+				return nil, err
+			}
+			in.Revision, in.Environment = in.Acceptance.Target.Revision, in.Acceptance.Target.Environment
+		}
+		row, err := a.core.StartTestRun(ctx, a.actor, in)
+		if err == nil && in.Acceptance != nil {
+			a.remember(row.ID, *in.Acceptance)
+		}
+		return row, err
 	})
 	scopedAcceptanceTool(s, t, gate, "finish_test_run", "Record actual exit code or interruption for a run on this card.", true, func(in kanban.FinishTestInput) int64 { return in.CardID }, func(ctx context.Context, in kanban.FinishTestInput) (any, error) {
-		in.Desktop = true
+		in.Desktop, in.CardID = true, a.card
 		return a.core.FinishTestRun(ctx, a.actor, in)
 	})
 	scopedAcceptanceTool(s, t, gate, "record_acceptance_evidence", "Atomically record real source_body observations and evidence referencing recorded tests on this card.", true, func(in acceptanceEvidenceBatchIn) int64 { return in.CardID }, func(ctx context.Context, in acceptanceEvidenceBatchIn) (any, error) {
+		for i := range in.Evidence {
+			item := &in.Evidence[i]
+			if observed, ok := a.lookup(item.RunID); ok && a.observedTarget != nil {
+				if item.Scope.Target.Binary != observed.Target.Binary || item.Scope.Target.Parameters != observed.Target.Parameters {
+					return nil, kanban.ErrInvalidInput
+				}
+				item.Scope.Target = observed.Target
+			} else if a.observedTarget != nil && item.RunID != "" {
+				return nil, kanban.ErrInvalidInput
+			}
+		}
 		rows, err := a.core.RecordAcceptanceEvidenceWithSource(ctx, a.actor, a.card, in.Evidence, in.SourceBody)
 		return map[string]any{"evidence": rows}, err
 	})

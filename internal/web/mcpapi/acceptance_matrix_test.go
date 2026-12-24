@@ -233,3 +233,86 @@ func TestAcceptanceTestBatchMCPAtomicAndIdempotent(t *testing.T) {
 		t.Fatal("cross-card evidence accepted")
 	}
 }
+
+func TestScopedAcceptanceBatchHostOwnsRevisionAndScope(t *testing.T) {
+	s := newStack(t)
+	b := s.seed(t, "HOST")
+	card := s.card(t, b, b.doing, "验证配置")
+	sess := s.agent(t, "host")
+	ok(t, sess, "claim_card", map[string]any{"card_id": card.ID, "engineer_id": b.Engineers[0].ID})
+	actor := kanban.Actor{Kind: kanban.ActorAgent, Name: "host"}
+	detail, err := s.core.GetCardDetail(t.Context(), card.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, err := mcpapi.NewResultTool(json.RawMessage(`{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"]}`), func(context.Context, json.RawMessage) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool.ScopeAcceptance(s.core, card.ID, actor, kanban.NewAcceptanceFence(detail, actor), func(context.Context) error { return nil })
+	actual, dirty := strings.Repeat("b", 40), true
+	tool.BindAcceptanceTarget(func(context.Context) (string, bool, error) { return actual, dirty, nil })
+	srv := httptest.NewServer(tool.Handler())
+	defer srv.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "host-bound", Version: "1"}, nil)
+	scoped, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: srv.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scoped.Close()
+	start := func(key string) string {
+		t.Helper()
+		in := map[string]any{"runs": []map[string]any{{"request_id": key, "command": "unit", "scope": "config", "acceptance": map[string]any{"criterion_id": "config", "assertion": "默认配置可加载", "target": map[string]any{"revision": "invented SHA with extra text", "environment": "local macOS", "binary": "not-applicable", "parameters": "fixture"}}}}}
+		rows := items(t, ok(t, scoped, "start_acceptance_batch", in).Data, "runs")
+		return rows[0]["run_id"].(string)
+	}
+	finish := func(id string) map[string]any {
+		t.Helper()
+		return ok(t, scoped, "finish_acceptance_batch", map[string]any{"source_body": "真实命令实际通过", "runs": []map[string]any{{"run_id": id, "exit_code": 0, "outcome": "passed"}}}).Data
+	}
+	observe := func() map[string]any {
+		t.Helper()
+		return items(t, ok(t, scoped, "get_acceptance_matrix", map[string]any{"target": map[string]any{"environment": "local macOS", "binary": "not-applicable", "parameters": "fixture"}}).Data, "items")[0]["development"].(map[string]any)
+	}
+	id := start("dirty")
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", "test 1 = 1")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	finish(id)
+	proof := observe()
+	if proof["state"] != "unknown" {
+		t.Fatalf("dirty proof reusable: %v", proof)
+	}
+	recorded := proof["evidence"].(map[string]any)["scope"].(map[string]any)["target"].(map[string]any)
+	if recorded["revision"] != actual || recorded["worktree_dirty"] != true || recorded["environment"] != "local-macOS" {
+		t.Fatalf("host did not own identity: %v", recorded)
+	}
+	dirty = false
+	if got := observe(); got["state"] != "invalid" {
+		t.Fatalf("dirty proof matched clean commit: %v", got)
+	}
+	id = start("clean")
+	cmd = exec.CommandContext(t.Context(), "sh", "-c", "test 1 = 1")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	finish(id)
+	if got := observe(); got["state"] != "valid" {
+		t.Fatalf("clean proof not reusable: %v", got)
+	}
+	id = start("changed")
+	dirty = true
+	cmd = exec.CommandContext(t.Context(), "sh", "-c", "test 1 = 1")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	out := finish(id)
+	if _, ok := out["warning"]; !ok {
+		t.Fatalf("changed checkout not disclosed: %v", out)
+	}
+	dirty = false
+	if got := observe(); got["state"] != "blocked" {
+		t.Fatalf("changed checkout asserted reusable: %v", got)
+	}
+}

@@ -61,3 +61,27 @@ exit 1
 		}
 	}
 }
+
+func TestObserveDispatchAcceptanceTargetDistinguishesUncommittedFiles(t *testing.T) {
+	_, _, board, _ := setupMergeTest(t)
+	dir := board.ProjectPath
+	head, dirty, err := observeDispatchAcceptanceTarget(t.Context(), dir)
+	if err != nil || dirty || len(head) != 40 {
+		t.Fatalf("clean identity %q %t %v", head, dirty, err)
+	}
+	path := filepath.Join(dir, "uncommitted-test.txt")
+	if err := os.WriteFile(path, []byte("uncommitted test source"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, dirty, err := observeDispatchAcceptanceTarget(t.Context(), dir)
+	if err != nil || !dirty || got != head {
+		t.Fatalf("dirty identity %q %t %v", got, dirty, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	got, dirty, err = observeDispatchAcceptanceTarget(t.Context(), dir)
+	if err != nil || dirty || got != head {
+		t.Fatalf("restored identity %q %t %v", got, dirty, err)
+	}
+}

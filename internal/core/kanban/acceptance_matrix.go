@@ -16,10 +16,11 @@ const maxAcceptanceCriteria = 32
 // omitted conditions never match a previous proof. Use a real artifact digest
 // (or explicitly "not-applicable" for source-only work).
 type AcceptanceTarget struct {
-	Revision    string `json:"revision"`
-	Environment string `json:"environment"`
-	Binary      string `json:"binary"`
-	Parameters  string `json:"parameters"`
+	Revision      string `json:"revision,omitempty"`
+	Environment   string `json:"environment,omitempty"`
+	WorktreeDirty bool   `json:"worktree_dirty,omitempty,omitzero" jsonschema:"Slate host detected uncommitted work; this proof is not reusable as committed-revision evidence"`
+	Binary        string `json:"binary"`
+	Parameters    string `json:"parameters"`
 }
 
 // AcceptanceCriterion is one explicit assertion from the task's acceptance
@@ -582,8 +583,12 @@ func (c Core) GetAcceptanceMatrix(ctx context.Context, cardID int64, target *Acc
 }
 
 func acceptanceStatus(criterion AcceptanceCriterion, target *AcceptanceTarget, history []AcceptanceEvidence, runs map[string]TestRun, sources map[int64]*Comment, role string) AcceptanceStatus {
-	if target == nil {
-		out := AcceptanceStatus{State: "unknown", Reason: "未指定当前完整验收条件；历史凭证仅供核对"}
+	if target == nil || target.WorktreeDirty {
+		reason := "未指定当前完整验收条件；历史凭证仅供核对"
+		if target != nil && target.WorktreeDirty {
+			reason = "工作区有未提交变更；测试结果仅供本轮核对，不代表基线提交通过"
+		}
+		out := AcceptanceStatus{State: "unknown", Reason: reason}
 		for i := len(history) - 1; i >= 0; i-- {
 			if ev := history[i]; ev.Scope.CriterionID == criterion.ID && ev.Role == role {
 				out.Evidence = &ev
