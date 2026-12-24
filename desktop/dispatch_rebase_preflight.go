@@ -108,9 +108,9 @@ func diffPaths(ctx context.Context, dir, from, to string) ([]string, error) {
 }
 
 func (f *developmentGitFence) preservesTaskChanges(ctx context.Context, dir, base, head string) error {
-	// If the source had unique changes, a rewrite must retain a change to at
-	// least one affected path, unless the target already contains those exact
-	// path contents. Independent review decides semantic correctness.
+	// This is only a path-level guard against wholesale replacement, not proof
+	// that prior behavior survived. The durable checkpoint preserves the actual
+	// old source, and independent review decides semantic correctness.
 	original, err := diffPaths(ctx, dir, f.fork, f.before)
 	changed, err2 := diffPaths(ctx, dir, base, head)
 	if err != nil || err2 != nil {
@@ -141,31 +141,38 @@ func (f *developmentGitFence) preservesTaskChanges(ctx context.Context, dir, bas
 	return nil
 }
 
-func (f *developmentGitFence) readyCommit(ctx context.Context, dir, message string) (string, error) {
+func (f *developmentGitFence) verifiedHead(ctx context.Context, dir string) (head, ancestor string, rewritten bool, err error) {
 	if verifyTaskWorktree(ctx, f.project, dir, f.branch) != nil {
-		return "", gitHandoffError("task worktree or branch changed during development")
+		return "", "", false, gitHandoffError("task worktree or branch changed during development")
 	}
 	if _, err := f.verifyTarget(ctx); err != nil {
-		return "", err
+		return "", "", false, err
 	}
-	head, err := gitOutput(ctx, dir, "rev-parse", "HEAD")
+	head, err = gitOutput(ctx, dir, "rev-parse", "HEAD")
 	if err != nil || !fullGitID.MatchString(head) {
-		return "", gitHandoffError("could not confirm the development HEAD")
+		return "", "", false, gitHandoffError("could not confirm the development HEAD")
 	}
-	ancestor := f.before
-	rewritten := false
+	ancestor = f.before
 	if _, err = gitOutput(ctx, dir, "merge-base", "--is-ancestor", f.before, head); err != nil {
 		if !f.mayRebase {
-			return "", gitHandoffError("task history was rewritten without a host-verified rebase target")
+			return "", "", false, gitHandoffError("task history was rewritten without a host-verified rebase target")
 		}
 		if _, err = gitOutput(ctx, dir, "merge-base", "--is-ancestor", f.target, head); err != nil {
-			return "", gitHandoffError("rewritten task does not contain the host-verified target commit")
+			return "", "", false, gitHandoffError("rewritten task does not contain the host-verified target commit")
 		}
 		if got, err := gitOutput(ctx, f.project, "rev-parse", "--verify", f.backupRef); err != nil || got != f.before {
-			return "", gitHandoffError("original task checkpoint was removed or replaced")
+			return "", "", false, gitHandoffError("original task checkpoint was removed or replaced")
 		}
 		ancestor = f.target
 		rewritten = true
+	}
+	return head, ancestor, rewritten, nil
+}
+
+func (f *developmentGitFence) readyCommit(ctx context.Context, dir, message string) (string, error) {
+	head, ancestor, rewritten, err := f.verifiedHead(ctx, dir)
+	if err != nil {
+		return "", err
 	}
 	// Ordinary ready-without-work retains the existing undelivered semantics.
 	// A rewritten or otherwise changed Git result gets the distinct Git diagnosis.
@@ -177,28 +184,9 @@ func (f *developmentGitFence) readyCommit(ctx context.Context, dir, message stri
 		}
 		return "", gitHandoffError("task result must be a clean commit on its owned branch with verified history")
 	}
-	if verifyTaskWorktree(ctx, f.project, dir, f.branch) != nil {
-		return "", gitHandoffError("task worktree or branch changed during commit")
-	}
-	if actual, err := gitOutput(ctx, f.project, "rev-parse", "--verify", "refs/heads/"+f.branch+"^{commit}"); err != nil || actual != head {
-		return "", gitHandoffError("task branch ref changed during commit")
-	}
-	if rewritten {
-		// A reviewed task is integrated linearly; never authorize external merged
-		// histories simply because the chosen target happens to be an ancestor.
-		if merges, err := gitOutput(ctx, dir, "rev-list", "--merges", f.target+".."+head); err != nil || merges != "" {
-			return "", gitHandoffError("rewritten task contains merge commits instead of a linear rebase")
-		}
-	}
-	// Re-check target after any automatic commit. A target may advance but not
-	// be rewritten. A reset to target or an empty commit is not implementation.
-	current, err := f.verifyTarget(ctx)
+	base, err := f.verifyFinalRange(ctx, dir, head)
 	if err != nil {
 		return "", err
-	}
-	base, err := gitOutput(ctx, dir, "merge-base", current, head)
-	if err != nil {
-		return "", gitHandoffError("could not verify the final task range against the pinned target")
 	}
 	if rewritten {
 		if err := f.preservesTaskChanges(ctx, dir, base, head); err != nil {
@@ -211,4 +199,44 @@ func (f *developmentGitFence) readyCommit(ctx context.Context, dir, message stri
 		return "", gitHandoffError("the task branch has no committed changes relative to the target")
 	}
 	return head, nil
+}
+
+// A superseded run saves verified partial work, not a ready handoff. Do not
+// require a finished task delta or path overlap here: fresh feedback may
+// legitimately invalidate the old implementation.
+func (f *developmentGitFence) saveSuperseded(ctx context.Context, dir, message string) error {
+	_, ancestor, _, err := f.verifiedHead(ctx, dir)
+	if err != nil {
+		return err
+	}
+	head, err := dispatchCommitAfter(ctx, dir, f.branch, f.before, ancestor, message)
+	if err != nil {
+		return err
+	}
+	_, err = f.verifyFinalRange(ctx, dir, head)
+	return err
+}
+
+func (f *developmentGitFence) verifyFinalRange(ctx context.Context, dir, head string) (string, error) {
+	if verifyTaskWorktree(ctx, f.project, dir, f.branch) != nil {
+		return "", gitHandoffError("task worktree or branch changed during commit")
+	}
+	if actual, err := gitOutput(ctx, f.project, "rev-parse", "--verify", "refs/heads/"+f.branch+"^{commit}"); err != nil || actual != head {
+		return "", gitHandoffError("task branch ref changed during commit")
+	}
+	current, err := f.verifyTarget(ctx)
+	if err != nil {
+		return "", err
+	}
+	base, err := gitOutput(ctx, dir, "merge-base", current, head)
+	if err != nil {
+		return "", gitHandoffError("could not verify the final task range against the pinned target")
+	}
+	// Check ALL commits unique to the task, even if the old HEAD is an
+	// ancestor. A direct merge of target into source must not bypass linear
+	// history validation. Merges already reachable from target are excluded.
+	if merges, err := gitOutput(ctx, dir, "rev-list", "--merges", current+".."+head); err != nil || merges != "" {
+		return "", gitHandoffError("task contains merge commits instead of a linear task history")
+	}
+	return base, nil
 }

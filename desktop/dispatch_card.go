@@ -231,7 +231,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 					formalInput = latest
 					failureBaseline = nil // the parking note, not an older failure, is the new retry fence
 				} else if !sameReviewFeedbackFence(card, latest) || !sameDispatchFeedback(card.Comments, latest.Comments, job.actor().Name) {
-					return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, latest, text)
+					return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, latest, text, gitFence)
 				}
 			}
 			return d.recordDispatchPreparationFailure(ctx, job, errReviewFeedbackUnconfirmed,
@@ -239,7 +239,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		}
 		// 宿主出错的同时人改了任务：宿主没看到新内容，当作"人改了任务"立即重排，不必等下一次变化。
 		if latest, changed := d.changedDuringRun(ctx, job, card); changed {
-			return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, latest, text)
+			return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, latest, text, gitFence)
 		}
 		var formatErr *dispatchReplyFormatError
 		if errors.As(err, &formatErr) {
@@ -265,7 +265,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 				}
 			}
 		}
-		return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, latest, text)
+		return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, latest, text, gitFence)
 	}
 	if final.feedbackExpected != nil && job.review {
 		// A comment can race the final transactional handoff as well
@@ -343,7 +343,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 			}
 			if _, err := d.checkDispatchContext(ctx, job, latest); err != nil {
 				if current, changed := d.changedDuringRun(ctx, job, latest); changed {
-					return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, current, text)
+					return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, current, text, gitFence)
 				}
 				return d.recordReviewRejected(ctx, job, err, text, &failureBaseline)
 			}
@@ -351,7 +351,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 			_, err = d.core.MoveCard(ctx, job.actor(), job.id, move)
 			if err != nil {
 				if current, changed := d.changedDuringRun(ctx, job, latest); changed {
-					return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, current, text)
+					return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, current, text, gitFence)
 				}
 				var attachmentErr *kanban.AttachmentFileError
 				if errors.As(err, &attachmentErr) && omitFailedReviewScreenshots(&final, attachmentErr.Token) {
@@ -364,7 +364,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 						return nil
 					}
 					if current, changed := d.changedDuringRun(ctx, job, latest); changed {
-						return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, current, text)
+						return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, current, text, gitFence)
 					}
 				}
 				return d.recordReviewRejected(ctx, job, err, text, &failureBaseline)
@@ -448,7 +448,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	}, markerExt(completedDevelopment))
 	if err != nil {
 		if current, changed := d.changedDuringRun(ctx, job, latest); changed {
-			return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, current, text)
+			return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, current, text, gitFence)
 		}
 		return d.recordHandoffRejected(ctx, job, err, text, &failureBaseline)
 	}
@@ -487,10 +487,17 @@ func (d *dispatchRun) changedDuringRun(ctx context.Context, job dispatchJob, car
 // 宿主没看到新内容，这次结果不能交接；但它已经做的改动不能丢，也不该逼人贴恢复码。
 // 研发阶段先把未提交的改动存成提交；然后留一条带"暂缓"标记的说明并把任务排回队列，
 // 下一轮会带着最新内容在同一个工作树上接着做。审查用的是一次性检出，不需要保存。
-func (d *dispatchRun) supersedeFormalRun(ctx context.Context, job dispatchJob, dir, branch, before, ancestor string, latest *kanban.CardDetail, text desktopText) error {
+func (d *dispatchRun) supersedeFormalRun(ctx context.Context, job dispatchJob, dir, branch, before, ancestor string, latest *kanban.CardDetail, text desktopText, fences ...*developmentGitFence) error {
 	if !job.review {
 		if err := checkoutUnchanged(ctx, dir, before); err != nil {
-			if _, err := dispatchCommitAfter(ctx, dir, branch, before, ancestor, leftoverCommitMessage(latest.Key, latest.Title)); err != nil {
+			message := leftoverCommitMessage(latest.Key, latest.Title)
+			var saveErr error
+			if len(fences) > 0 && fences[0] != nil {
+				saveErr = fences[0].saveSuperseded(ctx, dir, message)
+			} else {
+				_, saveErr = dispatchCommitAfter(ctx, dir, branch, before, ancestor, message)
+			}
+			if saveErr != nil {
 				return d.recordDispatchFailure(ctx, job, errDesktopClaimChanged, text, nil)
 			}
 		}
