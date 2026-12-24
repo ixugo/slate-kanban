@@ -227,3 +227,36 @@ func TestGuardianScopeReceiptRejectsCommentAndForeignIDsBeforeHandoff(t *testing
 		t.Fatal(d, err)
 	}
 }
+
+func TestGuardianRootCauseReceiptRequiresCurrentCompletedServerUUID(t *testing.T) {
+	s := newStack(t)
+	b := s.seed(t, "SLATE")
+	c := s.card(t, b, b.review, "Fixture defect")
+	a := s.agent(t, "review")
+	snapshot := ok(t, a, "claim_card", M{"card_id": c.ID, "engineer_id": b.Engineers[1].ID, "delta": true}).Data
+	started := ok(t, a, "start_test_run", M{"card_id": c.ID, "request_id": "fixture-before", "revision": strings.Repeat("a", 40), "environment": "linux", "command": "regression", "scope": "baseline"}).Data
+	root := M{"return_kind": "defect", "blockers": []M{{"id": "R1-01", "text": "Actual fixture regression"}}, "root_cause_evidence": "Observed counterexample", "root_cause_test_id": "review110-fixture-before"}
+	args := M{"card_id": c.ID, "version": snapshot["version"], "engineer_id": b.Engineers[1].ID, "feedback_digest": snapshot["feedback_digest"], "receipt": guardianReceipt("failed", root)}
+	result := args["receipt"].(M)["result"].(M)
+	for _, id := range []any{"review110-fixture-before", "00000000-0000-4000-8000-000000000001", started["id"]} {
+		result["root_cause_test_id"] = id
+		got := call(t, a, "submit_review_receipt", args)
+		if !got.IsError || !strings.Contains(got.Text, "receipt_format:") || !strings.Contains(got.Text, "root_cause_test_id") {
+			t.Fatalf("not actionable: %+v", got)
+		}
+		card, err := s.core.GetCardDetail(t.Context(), c.ID)
+		if err != nil || card.ColumnID != b.review || card.ReviewLoop != nil {
+			t.Fatalf("preflight mutated card: %v %v", card, err)
+		}
+	}
+	finished := ok(t, a, "finish_test_run", M{"card_id": c.ID, "run_id": started["id"], "exit_code": 1}).Data
+	if finished["state"] != "failed" {
+		t.Fatal(finished)
+	}
+	result["root_cause_test_id"] = started["id"]
+	ok(t, a, "submit_review_receipt", args)
+	card, err := s.core.GetCardDetail(t.Context(), c.ID)
+	if err != nil || card.ColumnID != b.doing || card.ReviewLoop == nil || len(card.ReviewLoop.Evidence) != 1 {
+		t.Fatalf("valid durable proof rejected: %v %v", card, err)
+	}
+}

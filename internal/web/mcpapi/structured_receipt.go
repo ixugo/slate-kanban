@@ -104,7 +104,7 @@ func LegacyStructuredReceiptSchema(review bool) json.RawMessage {
  "tests":{"type":["array","null"],"maxItems":4,"items":{"type":"object","additionalProperties":false,"required":["id","revision","environment","command","scope","start","end","state","exit","intent","evidence"],"properties":{"id":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Unique actual run label (include role); not a UUID with spaces or a sentence."},"revision":{"type":"string","minLength":40,"maxLength":64,"pattern":"%[3]s","description":"Actual full lowercase Git commit SHA (40 or 64 hex characters)."},"environment":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Sanitized environment label, e.g. macos-arm64; not a description."},"command":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Sanitized command label such as pnpm-test; not the actual shell command, flags or secrets."},"scope":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Sanitized test scope label, e.g. preview-regression; not paths or prose."},"start":{"type":"integer"},"end":{"type":"integer"},"state":{"type":"string","enum":["running","passed","failed","interrupted"]},"exit":{"type":"string"},"intent":{"type":"string","enum":["normal","rerun"]},"evidence":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Sanitized evidence label, e.g. preview-test-output; actual observed output belongs in top-level evidence."}}}},
  "dependency_ids":{"type":"array","maxItems":20,"uniqueItems":true,"items":{"type":"integer","minimum":1}},
  "failure_keys":{"type":"array","maxItems":16,"items":{"type":"string","minLength":1,"maxLength":128}},
- "root_cause_evidence":{"type":"string","maxLength":1000},"root_cause_test_id":{"type":"string","maxLength":48},
+ "root_cause_evidence":{"type":"string","maxLength":1000,"description":"Optional, only actual new root-cause evidence corroborated by root_cause_test_id. Omit both if none; preserve failed verdict."},"root_cause_test_id":{"type":"string","maxLength":48,"description":"Optional actual current-card review server UUID returned by start_test_run and completed by finish_test_run, NOT tests[].id. Omit with root_cause_evidence if none; never invent or reuse unrelated tests."},
  "runtime_screenshot_deferral":{"type":["string","null"]},"decision_replies":{"type":["array","null"],"maxItems":20,"items":{"type":"object","additionalProperties":false,"required":["id","text"],"properties":{"id":{"type":"integer"},"text":{"type":"string","minLength":1,"maxLength":1000}}}}
  }}`, outcomes, kanban.TestReceiptLabelPattern, kanban.TestReceiptRevisionPattern))
 }
@@ -434,7 +434,7 @@ func (r StructuredReceipt) Render(review bool) (ReceiptReply, error) {
 			}
 		}
 		if (r.RootCauseEvidence == "") != (r.RootCauseTestID == "") {
-			return ReceiptReply{}, structuredFormat("root cause evidence and new test ID must be provided together")
+			return ReceiptReply{}, structuredFormat("root_cause_evidence and root_cause_test_id must both be supplied or both omitted; use only a server-timed completed UUID, not tests[].id; preserve the actual failed verdict")
 		}
 		if r.RootCauseEvidence != "" && !safeSingleLine(r.RootCauseEvidence, 1000) {
 			return ReceiptReply{}, structuredFormat("root_cause_evidence must be one concrete single line")
@@ -603,6 +603,26 @@ func ValidateStructuredScopeLinks(ctx context.Context, core interface {
 		return nil
 	}
 	err := core.ValidateDeliveryScopeLinks(ctx, expected, reply.DeliveryScope)
+	if errors.Is(err, kanban.ErrInvalidInput) {
+		return formatReceiptError(err)
+	}
+	return err
+}
+
+// ValidateStructuredRootCauseProof validates only explicitly requested loop
+// reset evidence. First failures and ordinary failed receipts may omit both
+// optional fields; no proof is manufactured or ignored.
+func ValidateStructuredRootCauseProof(ctx context.Context, core interface {
+	ValidateReviewRootCauseProof(context.Context, kanban.Actor, *kanban.CardDetail, string, string) error
+}, actor kanban.Actor, reply ReceiptReply, expected *kanban.CardDetail, review bool) error {
+	if !review || reply.Outcome != "failed" || reply.Structured == nil {
+		return nil
+	}
+	r := reply.Structured
+	if r.RootCauseEvidence == "" && r.RootCauseTestID == "" {
+		return nil
+	}
+	err := core.ValidateReviewRootCauseProof(ctx, actor, expected, r.RootCauseEvidence, r.RootCauseTestID)
 	if errors.Is(err, kanban.ErrInvalidInput) {
 		return formatReceiptError(err)
 	}

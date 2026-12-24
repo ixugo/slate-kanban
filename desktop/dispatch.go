@@ -113,6 +113,7 @@ type dispatchCore interface {
 	SubscribeAll() (<-chan struct{}, func())
 	GetCardDetail(context.Context, int64) (*kanban.CardDetail, error)
 	ValidateDeliveryScopeLinks(context.Context, *kanban.CardDetail, *kanban.DeliveryScope) error
+	ValidateReviewRootCauseProof(context.Context, kanban.Actor, *kanban.CardDetail, string, string) error
 	ClaimCard(context.Context, kanban.Actor, int64, kanban.ClaimCardInput) (*kanban.CardDetail, error)
 	MoveCard(context.Context, kanban.Actor, int64, kanban.MoveCardInput) (*kanban.Card, error)
 	UpdateCard(context.Context, kanban.Actor, int64, kanban.UpdateCardInput) (*kanban.Card, error)

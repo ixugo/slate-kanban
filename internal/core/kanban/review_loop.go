@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"github.com/google/uuid"
 	"slices"
 	"strings"
 )
@@ -146,6 +148,43 @@ func (u *unit) prepareFailedReview(ctx context.Context, actor Actor, card *Card,
 	return body, nil
 }
 
+// ValidateReviewRootCauseProof checks the optional loop-reset evidence before
+// a structured receipt is staged, while the exact review session can correct
+// its fields. The move transaction repeats newRootCauseProof unchanged in scope.
+func (c Core) ValidateReviewRootCauseProof(ctx context.Context, actor Actor, expected *CardDetail, evidence, testID string) error {
+	if strings.TrimSpace(evidence) == "" && testID == "" {
+		return nil
+	}
+	if err := requireAgent(actor); err != nil {
+		return err
+	}
+	return c.run(ctx, expected.BoardID, func(u *unit) error {
+		card, err := u.loadCard(ctx, expected.BoardID, expected.ID)
+		if err != nil {
+			return err
+		}
+		if card.Version != expected.Version || card.ClaimEngineerID != expected.ClaimEngineerID || card.ColumnID != expected.ColumnID {
+			return ErrCardVersionConflict
+		}
+		if !claimActive(card, u.now()) || card.ClaimedBy != actor.Name {
+			return ErrNotHolder
+		}
+		role, err := acceptanceRole(ctx, u, card)
+		if errors.Is(err, ErrInvalidInput) || err == nil && role != EngineerReview {
+			return ErrNotHolder
+		}
+		if err != nil {
+			return err
+		}
+		rows, err := u.comment.ListByCard(ctx, card.ID)
+		if err != nil {
+			return wrapDB("读取审查证据", err)
+		}
+		_, err = u.newRootCauseProof(ctx, actor, card, rows, strings.TrimSpace(evidence), testID)
+		return err
+	})
+}
+
 // Only a completed server-timed run can corroborate a new root-cause
 // observation. The model may describe a diagnosis, but its prose, test token,
 // revision, and caller-chosen labels do not establish a new source by themselves.
@@ -154,10 +193,13 @@ func (u *unit) newRootCauseProof(ctx context.Context, actor Actor, card *Card, r
 		return "", nil
 	}
 	if evidence == "" || testID == "" {
-		return "", invalidf("新增根因定位证据须同时提供本轮完成的测试运行 ID")
+		return "", invalidf("root_cause_evidence 与 root_cause_test_id 必须同时提供；没有实际新增根因定位测试时，两个字段都省略，并保留实际 failed 结论及阻塞证据")
 	}
-	if err := checkLine("新增根因定位证据", evidence, 1, maxReworkText); err != nil {
+	if err := checkLine("root_cause_evidence", evidence, 1, maxReworkText); err != nil {
 		return "", err
+	}
+	if len(testID) != 36 || uuid.Validate(testID) != nil {
+		return "", invalidf("root_cause_test_id: 必须是 start_test_run 返回、由 finish_test_run 已完成的服务端运行 UUID，不是 tests[].id 自报标签；没有实际新增根因定位测试时省略 root_cause_test_id 和 root_cause_evidence，保留 failed 结论")
 	}
 	role, err := acceptanceRole(ctx, u, card)
 	if err != nil {
@@ -176,7 +218,7 @@ func (u *unit) newRootCauseProof(ctx context.Context, actor Actor, card *Card, r
 		r.StartMS < card.ColumnEnteredMS || r.StartMS <= 0 || r.End < r.Start ||
 		(r.AcceptanceRole != "" && r.AcceptanceRole != EngineerReview) ||
 		(r.State != "passed" && r.State != "failed") {
-		return "", invalidf("新增根因定位证据必须引用本卡当前审查工程师已完成的服务端计时测试")
+		return "", invalidf("root_cause_test_id: 必须引用本卡本轮当前审查工程师已完成的服务端计时测试 UUID；请核对 start_test_run/finish_test_run 返回的 id，勿用其他测试或自报标签。没有实际新增根因定位测试时省略 root_cause_test_id 和 root_cause_evidence，保留 failed 结论")
 	}
 	// For unscoped runs, one terminal outcome is at most one source; varying
 	// labels, revisions, run IDs or exit codes cannot continuously reset a loop.
