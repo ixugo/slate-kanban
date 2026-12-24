@@ -369,3 +369,46 @@ func TestRolePeerResumeObservedCapture(t *testing.T) {
 		}
 	}
 }
+
+func TestRoleResumeMigratesOldAnchorOnlyAfterVerifiedTurn(t *testing.T) {
+	job, card, _, _ := promptCacheFixture()
+	job.profile = dispatchProfile{Host: "claude", Model: "fixture", Effort: "high"}
+	job.engineer.ID, job.engineer.RoleID, job.engineer.Name, job.engineer.Kind = 101, 77, "first seat", kanban.EngineerDev
+	card.ClaimActive, card.ClaimEngineerID, card.ClaimedBy, card.Version = true, 101, "first seat", 4
+	session := dispatchSession{dir: t.TempDir(), structuredReceipt: true}
+	const native = "01a2a8a1-9f80-7a32-ae49-8626a009fcf9"
+	if err := session.rememberThread(native); err != nil {
+		t.Fatal(err)
+	}
+	legacy := dispatchPromptAnchor{Contract: "old-role-context-v1-fingerprint", Native: native, Comments: map[int64]string{}, Related: promptHash("[]")}
+	old, _ := json.Marshal(legacy)
+	if err := os.WriteFile(filepath.Join(session.dir, "prompt-anchor-v1.json"), old, 0600); err != nil {
+		t.Fatal(err)
+	}
+	build := func() (string, dispatchPromptAnchor) {
+		full := dispatchPrompt(job, card, "[]", "English", true)
+		return prepareRoleResumePrompt(&session, job, card, job.profile, "/isolated/task", "head", full, "[]", "")
+	}
+	full, a := build()
+	if !strings.Contains(full, "A private synthetic task") || a.Contract == legacy.Contract || session.nativePromptIdentity("claude") != native {
+		t.Fatal("migration did not preserve native thread while reloading context")
+	}
+	// Preparing alone does not persist a successful migration.
+	_, beforeErr := session.readPromptAnchor()
+	if beforeErr != nil {
+		t.Fatal(beforeErr)
+	}
+	persisted, _ := os.ReadFile(filepath.Join(session.dir, "prompt-anchor-v1.json"))
+	if string(persisted) != string(old) {
+		t.Fatal("unverified migration overwrote previous anchor")
+	}
+	// The caller records a validated formal turn, then the next same-role
+	// fresh lease uses delta and is pinned to exactly that original native ID.
+	session.savePromptAnchor(a, "claude")
+	job.engineer.ID, job.engineer.Name = 102, "new seat"
+	card.ClaimEngineerID, card.ClaimedBy, card.Version = 102, "new seat", 8
+	delta, _ := build()
+	if !strings.Contains(delta, "same-role resumed") || !session.mustResume || session.expectedNative != native || session.nativePromptIdentity("claude") != native {
+		t.Fatal("post-migration same-role peer lost original native session")
+	}
+}
