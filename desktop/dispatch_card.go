@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -1123,6 +1124,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		attemptSession.receiptOnly = correctingReceipt
 		attemptSession.mustResume = session.mustResume || continuations > 0 || missingReceiptResumes > 0 || feedbackResumes > 0 || correctingReceipt || correctingImages
 		var result *mcpapi.ResultTool
+		var staleContextObserved atomic.Bool
 		var stopTool func()
 		receiptAttempt := newDispatchReceiptAttempt()
 		runHostCtx, cancelHost := context.WithCancel(hostCtx)
@@ -1176,9 +1178,12 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			}
 			result.BindCard(job.id)
 			if session.taskContext != "" && !correctingReceipt && !correctingImages {
-				result.ScopeTaskContext(session.contextAnchor, session.taskContext, func(callCtx context.Context) error {
-					_, e := d.checkDispatchInputs(callCtx, job, expected)
-					return e
+				result.ScopeTaskContextReader(session.contextAnchor, func(callCtx context.Context) (string, error) {
+					data, stale, e := d.recoverScopedTaskContext(callCtx, runHostCtx, job, expected, session.taskContext)
+					if stale && e == nil {
+						staleContextObserved.Store(true)
+					}
+					return data, e
 				})
 			}
 			if job.review {
@@ -1253,7 +1258,10 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		} else {
 			reply, err = d.host(runHostCtx, profile, dir, prompt, readOnly, attemptSession)
 		}
-		nativeFeedbackExit := errors.Is(err, errReviewFeedbackChanged)
+		// A read-only stale notice explicitly told the native host to finish
+		// without submitting a stale receipt. A confirmed native exit with
+		// no receipt is therefore a feedback recovery, not a format fault.
+		nativeFeedbackExit := errors.Is(err, errReviewFeedbackChanged) || staleContextObserved.Load() && errors.Is(err, errHostNativeResultMissing)
 		nativeAcceptedExit := err == nil
 		hostCleanup += reply.hostCleanup
 		if result != nil {

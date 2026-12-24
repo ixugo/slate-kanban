@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -32,16 +33,20 @@ func TestScopedTaskContextRecoveryFenceAndBound(t *testing.T) {
 		}
 		return r
 	}
-	if !call("stale", "lost context").IsError {
-		t.Fatal("foreign anchor allowed")
+	if bad := call("stale", "lost context"); !bad.IsError || len(bad.Content) != 1 || !strings.Contains(bad.Content[0].(*mcp.TextContent).Text, "omit anchor") {
+		t.Fatal("foreign anchor not rejected with actionable explanation", bad)
 	}
 	for i := 0; i < 2; i++ {
-		got := call("anchor", "context compacted")
+		anchor := "anchor"
+		if i == 0 {
+			anchor = ""
+		}
+		got := call(anchor, "context compacted")
 		if got.IsError || len(got.Content) != 1 || got.Content[0].(*mcp.TextContent).Text != "full current role context" || got.StructuredContent != nil {
 			t.Fatal(got)
 		}
 	}
-	if !call("anchor", "context compacted").IsError || checks != 3 {
+	if !call("anchor", "context compacted").IsError || checks != 2 {
 		t.Fatal("unbounded context recovery", checks)
 	}
 	tool.Seal()

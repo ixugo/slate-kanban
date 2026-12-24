@@ -45,10 +45,11 @@ func TestReviewFeedbackRechecksOriginalNativeSession(t *testing.T) {
 		t.Skip("fixture requires Python")
 	}
 	for _, tc := range []struct {
-		name                                                                                                                                                         string
-		pre, repeated, nativeFailure, versionChanged, targetChanged, noSession, canceled, lateFeedback, firstLateFeedback, leaseChanged, lateBaseline, recoveryFails bool
+		name                                                                                                                                                                          string
+		pre, repeated, nativeFailure, versionChanged, targetChanged, noSession, canceled, lateFeedback, firstLateFeedback, leaseChanged, lateBaseline, recoveryFails, contextRecovery bool
 	}{
 		{name: "before_acceptance", pre: true},
+		{name: "native_reads_stale_context_and_exits", pre: true, contextRecovery: true},
 		{name: "after_acceptance"},
 		{name: "second_feedback_stops", pre: true, repeated: true},
 		{name: "nonzero_native_exit_stops", pre: true, nativeFailure: true},
@@ -75,6 +76,11 @@ func TestReviewFeedbackRechecksOriginalNativeSession(t *testing.T) {
 				t.Setenv("FEEDBACK_TIMING", "pre")
 			} else {
 				t.Setenv("FEEDBACK_TIMING", "post")
+			}
+			if tc.contextRecovery {
+				t.Setenv("FEEDBACK_CONTEXT_RECOVERY", "1")
+			} else {
+				t.Setenv("FEEDBACK_CONTEXT_RECOVERY", "")
 			}
 			if tc.recoveryFails {
 				t.Setenv("FEEDBACK_RECOVERY_FAIL", "1")
@@ -131,6 +137,12 @@ def submit():
  data=json.load(urllib.request.urlopen(req,timeout=10))["result"]
  return data["structuredContent"]["accepted"]
 if first and os.environ["FEEDBACK_TIMING"]=="pre":signal("first")
+if first and os.environ.get("FEEDBACK_CONTEXT_RECOVERY"):
+ request=urllib.request.Request(url,json.dumps(dict(jsonrpc="2.0",id=1,method="tools/call",params=dict(name="get_task_context",arguments=dict(reason="new instructions or compacted")))).encode(),{"Content-Type":"application/json","Accept":"application/json, text/event-stream"})
+ response=json.load(urllib.request.urlopen(request,timeout=10))["result"]
+ assert not response.get("isError") and "Accept the rare 20ms case" in json.dumps(response) and "stale" in json.dumps(response),response
+ print(json.dumps(dict(type="result",subtype="success",session_id=session,result="native fixture ended after stale read",is_error=False)),flush=True)
+ sys.exit(0)
 if not first and os.environ.get("FEEDBACK_REPEAT"):signal("second")
 accepted=submit()
 if first and os.environ["FEEDBACK_TIMING"]=="post":

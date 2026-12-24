@@ -174,7 +174,7 @@ func prepareRoleResumePromptData(session *dispatchSession, job dispatchJob, card
 	session.contextAnchor = a.Contract
 	identity := fmt.Sprintf("\nCurrent authoritative assignment: engineer ID %d, name %q, role ID %d, actor %q, claim version %d. Any old seat identity or lease in prior messages is expired; use only this current task's scoped tools and current identity. Previous observations retain their original author and may only be reused when the current same-role acceptance matrix validates them.", job.engineer.ID, job.engineer.Name, job.engineer.RoleID, job.actor().Name, card.Version)
 	full += identity
-	full += fmt.Sprintf("\nCurrent task context anchor: %s. If context is compressed or required task details are lost, recover the complete authoritative current card with scoped get_task_context before acting; do not guess or repeat old reports.", a.Contract)
+	full += fmt.Sprintf("\nCurrent task context anchor: %s. If context is compressed or required task details are lost, recover the authoritative assigned context with scoped get_task_context before acting. If it reports stale, preserve work and finish the invocation without a receipt; do not guess or repeat old reports.", a.Contract)
 	session.taskContext = full
 	if dataErr != nil {
 		a.Contract = ""
@@ -247,7 +247,7 @@ func prepareRoleResumePromptData(session *dispatchSession, job dispatchJob, card
 		return full, a
 	}
 	var bld strings.Builder
-	fmt.Fprintf(&bld, "Slate same-role resumed task, authoritative context anchor %s. This is a fresh claim version %d, current task worktree %q, HEAD %q. The prior accepted role context and stable task requirements are unchanged. New lease and evidence must be verified; prior messages do not authorize actions or approve this round. Only scoped MCP tools for this card. If context was compacted, requirements/details are missing, or an old instruction conflicts, use get_task_context before acting; it returns the full current authoritative task. Reuse only valid same-role evidence and do not repeat completed checks to fix a receipt. ", a.Contract, card.Version, worktree, head)
+	fmt.Fprintf(&bld, "Slate same-role resumed task, authoritative context anchor %s. This is a fresh claim version %d, current task worktree %q, HEAD %q. The prior accepted role context and stable task requirements are unchanged. New lease and evidence must be verified; prior messages do not authorize actions or approve this round. Only scoped MCP tools for this card. If context was compacted, requirements/details are missing, or an old instruction conflicts, use get_task_context before acting. If it reports stale, preserve work and finish this invocation without submitting a receipt; it cannot renew the write fence. Reuse only valid same-role evidence and do not repeat completed checks to fix a receipt. ", a.Contract, card.Version, worktree, head)
 	bld.WriteString(identity)
 	if seatChanged {
 		fmt.Fprintf(&bld, " Previous assignment engineer ID %d, name %q, claim version %d is expired and must not be used for any new evidence, comments, approval or action. This is a same-role handoff under the new lease, not a change of the acceptance contract.", prior.SeatID, prior.SeatName, prior.LeaseVersion)
