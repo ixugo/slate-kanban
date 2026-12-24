@@ -198,6 +198,10 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		phase = "review"
 	}
 	final, started, err := d.hostWithBackoff(ctx, job, workDir, prompt, false, session, card, phase)
+	if final.feedbackExpected != nil {
+		card = final.feedbackExpected
+		formalInput = card
+	}
 	if final.deferred {
 		releasedByReview = true
 		return nil
@@ -208,6 +212,19 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 				return d.recordReviewRejected(ctx, job, err, text, &failureBaseline)
 			}
 			return err
+		}
+		if errors.Is(err, errReviewFeedbackUnconfirmed) {
+			// The one bounded feedback check is exhausted. Park against the
+			// latest same-fence input rather than replaying the triggering comment.
+			if latest, checkErr := d.checkJob(ctx, job); checkErr == nil {
+				if _, onlyFeedback := appendedReviewFeedback(card, latest, job.actor().Name); onlyFeedback {
+					formalInput = latest
+				} else if !sameReviewFeedbackFence(card, latest) || !sameDispatchFeedback(card.Comments, latest.Comments, job.actor().Name) {
+					return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, latest, text)
+				}
+			}
+			return d.recordDispatchPreparationFailure(ctx, job, errReviewFeedbackUnconfirmed,
+				text.dispatchFeedbackUnconfirmed, &failureBaseline)
 		}
 		// 宿主出错的同时人改了任务：宿主没看到新内容，当作"人改了任务"立即重排，不必等下一次变化。
 		if latest, changed := d.changedDuringRun(ctx, job, card); changed {
@@ -227,7 +244,37 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		return d.recordDispatchFailure(ctx, job, errDesktopClaimChanged, text, &failureBaseline)
 	}
 	if latest.ColumnInstruction != card.ColumnInstruction || latest.Version != card.Version || !sameDispatchFeedback(card.Comments, latest.Comments, job.actor().Name) {
+		if final.feedbackExpected != nil {
+			if _, appendOnly := appendedReviewFeedback(card, latest, job.actor().Name); appendOnly {
+				formalInput = latest
+				return d.recordDispatchPreparationFailure(ctx, job, errReviewFeedbackUnconfirmed,
+					text.dispatchFeedbackUnconfirmed, &failureBaseline)
+			}
+		}
 		return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, latest, text)
+	}
+	if final.feedbackExpected != nil && job.review {
+		// A second comment can race the final transactional handoff as well
+		// as the CLI itself. If publication has not changed either Git ref
+		// and this was still append-only feedback, park instead of requeueing
+		// another expensive review. Preserve the original merge safety path
+		// for actual version, branch, target or already-published changes.
+		defer func() {
+			if err == nil || ctx.Err() != nil || errors.Is(err, errReviewFeedbackUnconfirmed) {
+				return
+			}
+			current, checkErr := d.checkJob(ctx, job)
+			if checkErr != nil {
+				return
+			}
+			if _, appendOnly := appendedReviewFeedback(final.feedbackExpected, current, job.actor().Name); !appendOnly {
+				return
+			}
+			if refs, refErr := readReviewFeedbackRefs(ctx, job, current); refErr == nil && refs == final.feedbackRefs {
+				formalInput = current
+				err = d.recordDispatchPreparationFailure(ctx, job, errReviewFeedbackUnconfirmed, text.dispatchFeedbackUnconfirmed, &failureBaseline)
+			}
+		}()
 	}
 	if final.hostCleanup > 0 {
 		final.Summary += "\n\n" + fmt.Sprintf(text.dispatchChildCleanup, final.hostCleanup)
@@ -862,6 +909,9 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 	imageCorrections := 0
 	continuations := 0
 	missingReceiptResumes := 0
+	feedbackResumes := 0
+	var feedbackRefs reviewFeedbackRefs
+	var feedbackRefsOK bool
 	correctingReceipt := false
 	failedVerdict := false
 	var before, staging string
@@ -884,6 +934,11 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		prompt += fmt.Sprintf("\nScreenshot staging directory (data): save screenshots directly in %q.", staging)
 
 		before, _ = gitOutput(ctx, dir, "rev-parse", "HEAD")
+		if job.review && session.structuredReceipt {
+			var refErr error
+			feedbackRefs, refErr = readReviewFeedbackRefs(ctx, job, expected)
+			feedbackRefsOK = refErr == nil && before != "" && feedbackRefs.branch == before
+		}
 	}
 	for attempt := 0; ; attempt++ {
 		if expected != nil {
@@ -894,6 +949,16 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				_, err = d.checkDispatchInputs(ctx, job, expected)
 			}
 			if err != nil {
+				if feedbackResumes > 0 && ctx.Err() == nil && errors.Is(err, errDispatchSuperseded) {
+					if latest, e := d.checkJob(ctx, job); e == nil {
+						if _, appendOnly := appendedReviewFeedback(expected, latest, job.actor().Name); appendOnly {
+							refs, refErr := readReviewFeedbackRefs(ctx, job, latest)
+							if refErr == nil && refs == feedbackRefs && checkoutUnchanged(ctx, dir, before) == nil {
+								return dispatchReply{feedbackExpected: latest}, started, errReviewFeedbackUnconfirmed
+							}
+						}
+					}
+				}
 				return dispatchReply{}, started, err
 			}
 		}
@@ -915,7 +980,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		hostCtx = withDispatchUsage(hostCtx, d.core, dispatchTranscriptKey{usageBoard, job.id}, phase)
 		attemptSession := session
 		attemptSession.receiptOnly = correctingReceipt
-		attemptSession.mustResume = continuations > 0 || missingReceiptResumes > 0 || correctingReceipt || correctingImages
+		attemptSession.mustResume = continuations > 0 || missingReceiptResumes > 0 || feedbackResumes > 0 || correctingReceipt || correctingImages
 		var result *mcpapi.ResultTool
 		var stopTool func()
 		runHostCtx, cancelHost := context.WithCancel(hostCtx)
@@ -930,6 +995,13 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				defer unlink()
 				current, e := d.checkDispatchInputs(callCtx, job, expected)
 				if e != nil {
+					if job.review && errors.Is(e, errDispatchSuperseded) && callCtx.Err() == nil {
+						if latest, checkErr := d.checkJob(callCtx, job); checkErr == nil {
+							if _, appendOnly := appendedReviewFeedback(expected, latest, job.actor().Name); appendOnly {
+								return mcpapi.StopResultValidation(errReviewFeedbackChanged)
+							}
+						}
+					}
 					if callCtx.Err() != nil && ctx.Err() == nil {
 						return mcpapi.StopResultValidation(errHostMCPTimeout)
 					}
@@ -970,7 +1042,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				handler := result.Handler()
 				url, stop, e := serveDispatchTools(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					handler.ServeHTTP(w, r)
-					if result.Exhausted() {
+					if result.Exhausted() && !errors.Is(result.LastFailure(), errReviewFeedbackChanged) {
 						_ = http.NewResponseController(w).Flush()
 						cancelHost()
 					}
@@ -999,6 +1071,8 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		} else {
 			reply, err = d.host(runHostCtx, profile, dir, prompt, readOnly, attemptSession)
 		}
+		nativeFeedbackExit := errors.Is(err, errReviewFeedbackChanged)
+		nativeAcceptedExit := err == nil
 		hostCleanup += reply.hostCleanup
 		if result != nil {
 			result.Seal()
@@ -1070,6 +1144,71 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			}
 		}
 		reply.hostCleanup = hostCleanup
+		if formal && job.review && session.structuredReceipt && result != nil && ctx.Err() != nil {
+			if raw, accepted := result.Accepted(); accepted {
+				_, _ = keepUncommittedReceipt(session, images, raw, true)
+			}
+			finish(ctx.Err())
+			return reply, started, ctx.Err()
+		}
+		if formal && job.review && session.structuredReceipt && result != nil && ctx.Err() == nil {
+			latest, currentErr := d.checkJob(ctx, job)
+			added, appendOnly := appendedReviewFeedback(expected, latest, job.actor().Name)
+			if currentErr == nil && appendOnly {
+				raw, accepted := result.Accepted()
+				var saveErr error
+				if accepted {
+					_, saveErr = keepUncommittedReceipt(session, images, raw, true)
+				} else if result.HasSubmission() {
+					_, saveErr = keepRejectedReceipt(session, images, result.LastRejected())
+				}
+				if saveErr != nil {
+					slog.Warn("could not fully preserve review feedback checkpoint", "card_id", job.id, "error", saveErr)
+				}
+				refs, refErr := readReviewFeedbackRefs(ctx, job, latest)
+				if !feedbackRefsOK || refErr != nil || refs != feedbackRefs || checkoutUnchanged(ctx, dir, before) != nil {
+					finish(errDispatchSuperseded)
+					return reply, started, errDispatchSuperseded
+				}
+				if feedbackResumes == 0 && saveErr == nil && (nativeFeedbackExit || (nativeAcceptedExit && err == nil && accepted)) &&
+					hasTrustedReviewSession(session, profile.Host) {
+					if nextPrompt, promptErr := reviewFeedbackPrompt(added, staging); promptErr == nil {
+						recordDispatchOutcome(hostCtx, outcomeContinue)
+						finish(nil)
+						feedbackResumes++
+						expected = latest
+						prompt = nextPrompt
+						correctingReceipt, correctingImages, failedVerdict = false, false, false
+						attempt--
+						continue
+					}
+				}
+				// A second feedback delta, failed native run or absent
+				// trustworthy session cannot silently restart the task.
+				reply.feedbackExpected = latest
+				finish(errReviewFeedbackUnconfirmed)
+				return reply, started, errReviewFeedbackUnconfirmed
+			}
+			if feedbackResumes > 0 {
+				reply.feedbackExpected = expected
+				reply.feedbackRefs = feedbackRefs
+				refs, refErr := readReviewFeedbackRefs(ctx, job, expected)
+				if currentErr != nil || !sameReviewFeedbackFence(expected, latest) ||
+					!sameDispatchFeedback(expected.Comments, latest.Comments, job.actor().Name) ||
+					refErr != nil || refs != feedbackRefs || checkoutUnchanged(ctx, dir, before) != nil {
+					if raw, accepted := result.Accepted(); accepted {
+						_, _ = keepUncommittedReceipt(session, images, raw, true)
+					}
+					finish(errDispatchSuperseded)
+					return reply, started, errDispatchSuperseded
+				}
+			}
+		}
+		if feedbackResumes > 0 && ctx.Err() != nil {
+			preserveRejectedReceipt(session, images, lastUnacceptedRaw)
+			finish(ctx.Err())
+			return reply, started, ctx.Err()
+		}
 		if formal && session.structuredReceipt && err == nil {
 			err = d.validateFormalReceipt(ctx, reply, expected, job.review)
 			if err == nil && job.review && reply.Outcome == "passed" && expected.BaseSHA != "" && before != expected.BaseSHA && len(reply.structured.Regression) == 0 {
@@ -1104,6 +1243,11 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		if formatErr != nil {
 			formatErr.corrections = corrections
 			err = formatErr
+		}
+		if feedbackResumes > 0 && (err != nil || reply.Outcome == outcomeContinue) {
+			preserveRejectedReceipt(session, images, lastUnacceptedRaw)
+			finish(errReviewFeedbackUnconfirmed)
+			return reply, started, errReviewFeedbackUnconfirmed
 		}
 		if formal && err == nil && reply.Outcome == outcomeContinue {
 			// An independently actionable step requires an established native
@@ -1149,6 +1293,21 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 					if job.review && failedVerdict {
 						prompt += " Preserve the failed verdict; do not report passed during screenshot correction."
 					}
+				}
+			}
+		}
+		if feedbackResumes > 0 && err != nil {
+			preserveRejectedReceipt(session, images, lastUnacceptedRaw)
+			finish(errReviewFeedbackUnconfirmed)
+			return reply, started, errReviewFeedbackUnconfirmed
+		}
+		if feedbackResumes > 0 && err == nil {
+			// Retain the new actual receipt as well until the fenced handoff
+			// succeeds; a late feedback event can otherwise discard staging.
+			if raw, accepted := result.Accepted(); accepted {
+				if _, checkpointErr := keepUncommittedReceipt(session, images, raw, true); checkpointErr != nil {
+					finish(errReviewFeedbackUnconfirmed)
+					return reply, started, errReviewFeedbackUnconfirmed
 				}
 			}
 		}

@@ -77,7 +77,7 @@ func (d *dispatchRun) reviewWithTools(ctx context.Context, job dispatchJob, prof
 		mu.Lock()
 		wasDeferred := deferred
 		mu.Unlock()
-		if wasDeferred || (session.resultTool != nil && session.resultTool.Exhausted()) {
+		if wasDeferred || (session.resultTool != nil && session.resultTool.Exhausted() && !errors.Is(session.resultTool.LastFailure(), errReviewFeedbackChanged)) {
 			_ = http.NewResponseController(w).Flush()
 			cancel()
 		}
