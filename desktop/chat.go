@@ -352,6 +352,7 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 			}
 		}
 	}
+	piRPC := input.Profile.Host == "pi" && chatPiRPCSupported(ctx, exe)
 	automatic := input.Profile.Host == "codex" && input.Profile.Effort == ""
 	if automatic && source != nil {
 		input.Profile.Effort = b.recoveredEfforts[chatEffortKey{source.NativeID, input.Profile.Model}]
@@ -409,9 +410,34 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 			interrupt()
 			return chatTurnResult{}, err
 		}
+		var nativeGuidance piChatGuidance
+		if piRPC {
+			args, err = piChatRPCArgs(args)
+			if err != nil {
+				stopTool()
+				interrupt()
+				return chatTurnResult{}, err
+			}
+		}
 		b.mu.Lock()
 		guidance.cancel = interrupt
-		if len(guidance.pending) > 0 {
+		if piRPC && taskStage == nil {
+			guidance.cancel = nil
+			nativeGuidance = piChatGuidance{
+				take: func() []string {
+					b.mu.Lock()
+					defer b.mu.Unlock()
+					pending := guidance.pending
+					guidance.pending = nil
+					return pending
+				},
+				restore: func(pending []string) {
+					b.mu.Lock()
+					defer b.mu.Unlock()
+					guidance.pending = append(pending, guidance.pending...)
+				},
+			}
+		} else if len(guidance.pending) > 0 {
 			interrupt()
 		}
 		b.mu.Unlock()
@@ -433,9 +459,16 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 			cmd.WaitDelay = 5 * time.Second
 			cmd.Stdout = stdout
 			cmd.Stderr = stderr
-			err = cmd.Run()
+			if piRPC {
+				expectedNative := ""
+				if source != nil {
+					expectedNative = source.NativeID
+				}
+				err = runPiChatRPC(attempt, cmd, input.Prompt, expectedNative, nativeGuidance)
+			} else {
+				err = cmd.Run()
+			}
 		}
-
 		stopTool()
 		interrupt()
 		b.mu.Lock()
@@ -593,10 +626,13 @@ func chatNativeTurnID(host, id string, source *chatHistoryItem, piDir string, ou
 	if id == "" && host == "codex" {
 		id = codexThreadID(out.first.String())
 	}
+	if id == "" && host == "pi" {
+		id = piChatNativeID(out.first.Bytes())
+	}
 	if source != nil && id == "" {
 		id = source.NativeID
 	}
-	if piDir != "" {
+	if piDir != "" && id == "" {
 		items := discoverChatHistory([]chatSourceRoot{{host, piDir}})
 		if len(items) > 0 {
 			id = items[0].NativeID
