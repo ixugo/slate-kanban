@@ -46,10 +46,10 @@ func TestChatCommandsRespectNativeSessionsAndPermissions(t *testing.T) {
 	for _, host := range []string{"codex", "claude", "pi", "on-my-pi"} {
 		source := &chatHistoryItem{NativeID: id, path: "/tmp/session.jsonl"}
 		args, err := chatCommand(dispatchProfile{Host: host, Model: "test-model"}, source, "/project", "/tmp/chat", "/tmp/prompt.md")
-		if err != nil || slices.Contains(args, "--dangerously-bypass-approvals-and-sandbox") || slices.Contains(args, "--dangerously-skip-permissions") || !slices.Contains(args, "test-model") {
+		if err != nil || slices.Contains(args, "--dangerously-bypass-approvals-and-sandbox") || slices.Contains(args, "--dangerously-skip-permissions") || (host != "codex" && !slices.Contains(args, "test-model")) {
 			t.Fatalf("%s %v %v", host, args, err)
 		}
-		if (host == "codex" || host == "claude") && !slices.Contains(args, id) {
+		if host == "claude" && !slices.Contains(args, id) {
 			t.Fatalf("%s missing native ID: %v", host, args)
 		}
 		if (host == "pi" || host == "on-my-pi") && !slices.Contains(args, source.path) {
@@ -153,11 +153,18 @@ func TestChatRunResumesNativeToolWithSyntheticCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := `#!/bin/sh
-case " $* " in *" exec resume "*" ` + id + ` "*) ;; *) exit 4;; esac
+case " $* " in *" app-server --stdio "*) ;; *) exit 4;; esac
 case " $* " in *"sandbox_mode=\"read-only\""*) ;; *) exit 5;; esac
-read prompt
-[ "$prompt" = "Continue planning" ] || exit 6
-printf '%s\n' '{"type":"thread.started","thread_id":"` + id + `"}' '{"type":"item.completed","item":{"type":"agent_message","text":"Plan continued"}}'
+read init
+printf '%s\n' '{"id":1,"result":{}}'
+read initialized
+read resume
+case "$resume" in *'"method":"thread/resume"'*'"threadId":"` + id + `"'*) ;; *) exit 6;; esac
+printf '%s\n' '{"id":2,"result":{"thread":{"id":"` + id + `"},"sandbox":{"type":"readOnly","networkAccess":false},"approvalPolicy":"never","cwd":"` + root + `"}}'
+read turn
+case "$turn" in *"Continue planning"*) ;; *) exit 7;; esac
+printf '%s\n' '{"id":3,"result":{"turn":{"id":"test-turn"}}}' '{"method":"item/completed","params":{"threadId":"` + id + `","turnId":"test-turn","item":{"type":"agentMessage","text":"Plan continued"}}}' '{"method":"turn/completed","params":{"threadId":"` + id + `","turn":{"id":"test-turn","status":"completed"}}}'
+
 `
 	// The script fixture receives actual argv and stdin, but never runs a provider.
 	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(script), 0700); err != nil {

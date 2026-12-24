@@ -154,6 +154,8 @@ func (s *chatStream) codexTool(item map[string]any, tool, text string) {
 func (s *chatStream) event(row map[string]any) {
 	item := mapValue(row, "item")
 	switch stringValue(row, "type") {
+	case "item.agent_delta":
+		s.text(stringValue(row, "delta"), true)
 	case "item.started":
 		if stringValue(item, "type") == "command_execution" {
 			s.codexTool(item, "exec_command", stringValue(item, "command"))
@@ -166,7 +168,7 @@ func (s *chatStream) event(row map[string]any) {
 			if stringValue(item, "phase") == "commentary" {
 				s.showActivity("progress", stringValue(item, "text"))
 			} else {
-				s.text(stringValue(item, "text"), false)
+				s.end(stringValue(item, "text"))
 			}
 		case "command_execution":
 			s.codexTool(item, "", stringValue(item, "aggregated_output"))

@@ -132,28 +132,12 @@ func chatCommandWithTask(profile dispatchProfile, source *chatHistoryItem, dir, 
 	var args []string
 	switch profile.Host {
 	case "codex":
-		mcpConfig := `mcp_servers={}`
-		if taskURL != "" {
-			mcpConfig = fmt.Sprintf(`mcp_servers={slate={url=%q,enabled_tools=["submit_task_batch"]}}`, taskURL)
-		}
-		args = []string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`, "-c", mcpConfig, "exec"}
-		if source != nil {
-			args = append(args, "resume")
-		}
-		args = append(args, profile.modelArgs()...)
-		args = append(args, "--json", "--skip-git-repo-check")
-		for _, file := range files {
-			if file.picture {
-				args = append(args, "--image", file.path)
-			}
-		}
 		if source != nil {
 			if _, err := uuid.Parse(source.NativeID); err != nil {
 				return nil, err
 			}
-			args = append(args, source.NativeID)
 		}
-		args = append(args, "-")
+		args = codexChatArgs(dir, taskURL)
 	case "claude":
 		mode, config := "plan", `{"mcpServers":{}}`
 		if taskURL != "" {
@@ -225,7 +209,7 @@ func chatReply(host string, raw []byte) (id, reply string) {
 			id = stringValue(row, "thread_id")
 		case "item.completed":
 			item := mapValue(row, "item")
-			if stringValue(item, "type") == "agent_message" {
+			if stringValue(item, "type") == "agent_message" && stringValue(item, "phase") != "commentary" {
 				reply = stringValue(item, "text")
 			}
 		case "message_end":
@@ -431,21 +415,27 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 			interrupt()
 		}
 		b.mu.Unlock()
-		cmd := exec.CommandContext(attempt, exe, args...)
-		configureDispatchProcess(cmd)
-		cmd.Dir = dir
-		cmd.Env = append(cmd.Environ(), "PATH="+desktopHostPath(exe))
-		cmd.Stdin = strings.NewReader(input.Prompt)
-		cmd.WaitDelay = 5 * time.Second
 		out = newDispatchOutput()
 		stderr := newDispatchOutput()
-		cmd.Stdout = out
 		live := chatStream{emit: input.emit, activity: input.activity}
+		var stdout io.Writer = out
 		if input.emit != nil {
-			cmd.Stdout = io.MultiWriter(out, &live)
+			stdout = io.MultiWriter(out, &live)
 		}
-		cmd.Stderr = stderr
-		err = cmd.Run()
+		if input.Profile.Host == "codex" {
+			err = runCodexChat(attempt, exe, dir, args, source, input, attemptFiles, stdout, stderr)
+		} else {
+			cmd := exec.CommandContext(attempt, exe, args...)
+			configureDispatchProcess(cmd)
+			cmd.Dir = dir
+			cmd.Env = append(cmd.Environ(), "PATH="+desktopHostPath(exe))
+			cmd.Stdin = strings.NewReader(input.Prompt)
+			cmd.WaitDelay = 5 * time.Second
+			cmd.Stdout = stdout
+			cmd.Stderr = stderr
+			err = cmd.Run()
+		}
+
 		stopTool()
 		interrupt()
 		b.mu.Lock()
@@ -508,7 +498,7 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 		live.flush()
 		if err == nil {
 			id, reply = chatReply(input.Profile.Host, out.Bytes())
-			if reply != "" {
+			if reply != "" || (taskStage != nil && input.Profile.Host == "codex") {
 				if taskStage != nil {
 					id = chatNativeTurnID(input.Profile.Host, id, source, piDir, out)
 					if id == "" {
@@ -552,6 +542,12 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 			break
 		}
 		if ctx.Err() == nil && automatic && input.Profile.Effort == "" && fallback != "" {
+			if input.Profile.Host == "codex" {
+				source = chatCorrectionSession("codex", codexThreadID(out.first.String()), dir, piDir, source)
+				if source == nil {
+					return chatTurnResult{}, chatRunError(ctx, input, err, detail)
+				}
+			}
 			input.Profile.Effort = fallback
 			b.mu.Lock()
 			b.steering = guidance
@@ -562,7 +558,7 @@ func (b *chatBridge) run(ctx context.Context, input chatTurn) (chatTurnResult, e
 	}
 
 	id = chatNativeTurnID(input.Profile.Host, id, source, piDir, out)
-	if reply == "" && taskProblem == "" {
+	if reply == "" && taskProblem == "" && stagedTasks == nil {
 		return chatTurnResult{}, chatRunError(ctx, input, errors.New("no assistant message"), detail)
 	}
 	if id == "" {

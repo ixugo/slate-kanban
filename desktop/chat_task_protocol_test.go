@@ -238,11 +238,50 @@ func TestChatTaskNativeFixtureProcess(t *testing.T) {
 	if !strings.Contains(cmd, `sandbox_mode="read-only"`) || strings.Contains(cmd, "dangerously-bypass") {
 		t.Fatal("lost read-only boundary")
 	}
-	if n > 1 && (!strings.Contains(cmd, "exec resume") || !strings.Contains(cmd, chatFixtureNativeID)) {
-		t.Fatal("format correction did not resume original session")
+	if !strings.Contains(cmd, "app-server --stdio") || !strings.Contains(cmd, `approval_mode="approve"`) {
+		t.Fatal("lost app-server scope")
 	}
-	promptBytes, _ := io.ReadAll(os.Stdin)
-	prompt := string(promptBytes)
+	dec := json.NewDecoder(os.Stdin)
+	enc := json.NewEncoder(os.Stdout)
+	receive := func(method string) map[string]any {
+		t.Helper()
+		var row map[string]any
+		if err := dec.Decode(&row); err != nil || row["method"] != method {
+			t.Fatalf("expected %s: %+v %v", method, row, err)
+		}
+		return row
+	}
+	respond := func(row map[string]any, result any) {
+		if err := enc.Encode(map[string]any{"id": row["id"], "result": result}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	respond(receive("initialize"), map[string]any{})
+	receive("initialized")
+	var threadRequest map[string]any
+	if err := dec.Decode(&threadRequest); err != nil {
+		t.Fatal(err)
+	}
+	threadParams := mapValue(threadRequest, "params")
+	if threadParams["sandbox"] != "read-only" || threadParams["approvalPolicy"] != "never" {
+		t.Fatal("lost permission policy")
+	}
+	if n > 1 || threadRequest["method"] == "thread/resume" {
+		if threadRequest["method"] != "thread/resume" || threadParams["threadId"] != chatFixtureNativeID {
+			t.Fatal("wrong recovery session")
+		}
+	} else if threadRequest["method"] != "thread/start" || threadParams["threadSource"] != "user" {
+		t.Fatal("wrong new thread")
+	}
+	respond(threadRequest, map[string]any{"thread": map[string]any{"id": chatFixtureNativeID}, "sandbox": map[string]any{"type": "readOnly", "networkAccess": false}, "approvalPolicy": "never", "cwd": threadParams["cwd"]})
+	turnRequest := receive("turn/start")
+	turnParams := mapValue(turnRequest, "params")
+	if turnParams["threadId"] != chatFixtureNativeID || turnParams["model"] == "" || turnParams["approvalPolicy"] != "never" {
+		t.Fatal("wrong turn")
+	}
+	prompt := stringValue(listValue(turnParams, "input")[0].(map[string]any), "text")
+	respond(turnRequest, map[string]any{"turn": map[string]any{"id": "turn-id"}})
+
 	nonceFile := state + ".nonce"
 	nonceBytes, _ := os.ReadFile(nonceFile)
 	nonce := string(nonceBytes)
@@ -274,7 +313,7 @@ func TestChatTaskNativeFixtureProcess(t *testing.T) {
 	if scenario == "rapid-invalid" {
 		// Emit the actual native ID before submitting four bad tool calls in
 		// the same process. Without active cancellation this host sleeps 60s.
-		fmt.Println(`{"type":"thread.started","thread_id":"` + chatFixtureNativeID + `"}`)
+
 		for i := 1; i <= 4; i++ {
 			if err := os.WriteFile(state+".toolcalls", []byte(strconv.Itoa(i)), 0600); err != nil {
 				t.Fatal(err)
@@ -296,8 +335,9 @@ func TestChatTaskNativeFixtureProcess(t *testing.T) {
 				t.Fatalf("tool rejection not returned: %s %v", data, err)
 			}
 		}
-		time.Sleep(60 * time.Second)
-		t.Fatal("four bad calls did not stop the native process")
+		respond(receive("turn/interrupt"), map[string]any{})
+		_ = enc.Encode(map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": chatFixtureNativeID, "turn": map[string]any{"id": "turn-id", "status": "interrupted"}}})
+		return
 	}
 	if (scenario != "missing" || n > 1) && scenario != "fenced-only" {
 		request := chatTaskRequest{Turn: nonce, Title: "Fixture", Description: "plan", Acceptance: []string{"check"}, Risk: "low", After: []int{}, ExistingKeys: []string{}}
@@ -343,12 +383,15 @@ func TestChatTaskNativeFixtureProcess(t *testing.T) {
 		}
 	}
 	reply := "Visible answer"
+	if scenario == "no-prose" {
+		reply = ""
+	}
 	if scenario == "fenced-only" {
 		reply += "\n```slate-task\n[]\n```"
 	}
-	event, _ := json.Marshal(map[string]any{"type": "item.completed", "item": map[string]any{"type": "agent_message", "text": reply}})
-	fmt.Println(`{"type":"thread.started","thread_id":"` + chatFixtureNativeID + `"}`)
-	fmt.Println(string(event))
+	_ = enc.Encode(map[string]any{"method": "item/completed", "params": map[string]any{"threadId": chatFixtureNativeID, "turnId": "turn-id", "item": map[string]any{"type": "agentMessage", "text": reply}}})
+	_ = enc.Encode(map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": chatFixtureNativeID, "turn": map[string]any{"id": "turn-id", "status": "completed"}}})
+
 }
 
 func TestChatTaskMCPNativeCorrectionAndCommit(t *testing.T) {
@@ -359,7 +402,7 @@ func TestChatTaskMCPNativeCorrectionAndCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, scenario := range []string{"valid", "malformed", "missing", "exhausted", "empty", "partial", "fenced-only", "rapid-invalid"} {
+	for _, scenario := range []string{"valid", "no-prose", "malformed", "missing", "exhausted", "empty", "partial", "fenced-only", "rapid-invalid"} {
 		t.Run(scenario, func(t *testing.T) {
 			core, _, board, _ := newDispatchTestBoard(t)
 			root := t.TempDir()
@@ -368,7 +411,7 @@ func TestChatTaskMCPNativeCorrectionAndCommit(t *testing.T) {
 				t.Fatal(err)
 			}
 			// Shell preserves native argv and stdin for the synthetic Go CLI.
-			script := "#!/bin/sh\n" + strconv.Quote(exe) + " -test.run='^TestChatTaskNativeFixtureProcess$' -- \"$@\" > \"$SLATE_CHAT_TASK_STATE.log\" 2>&1\nret=$?\n/bin/cat \"$SLATE_CHAT_TASK_STATE.log\"\nexit $ret\n"
+			script := "#!/bin/sh\nexec " + strconv.Quote(exe) + " -test.run='^TestChatTaskNativeFixtureProcess$' -- \"$@\"\n"
 			if scenario == "rapid-invalid" {
 				// Unbuffered native protocol: the deliberate stop occurs before
 				// the child could print its final message or wrapper log.
@@ -475,7 +518,7 @@ func TestChatTaskResumePhysicalWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\ncase \" $* \" in *\" exec resume \"*\" " + chatFixtureNativeID + " \"*) ;; *) exit 4;; esac\nexec " + strconv.Quote(exe) + " -test.run='^TestChatTaskNativeFixtureProcess$' -- \"$@\"\n"
+	script := "#!/bin/sh\nexec " + strconv.Quote(exe) + " -test.run='^TestChatTaskNativeFixtureProcess$' -- \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
