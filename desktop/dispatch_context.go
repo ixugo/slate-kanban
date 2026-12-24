@@ -47,6 +47,7 @@ func historyCardOf(card *kanban.CardView, comments []*kanban.Comment) historyCar
 		Comments: make([]historyComment, 0, len(comments)),
 	}
 	for _, comment := range comments {
+		comment = kanban.ProjectRegisteredTestComment(comment)
 		if comment.Body != "" {
 			data.Comments = append(data.Comments, historyComment{
 				ID: comment.ID, Author: comment.Author, AuthorKind: comment.AuthorKind, Body: comment.Body, CreatedAt: comment.CreatedAt,

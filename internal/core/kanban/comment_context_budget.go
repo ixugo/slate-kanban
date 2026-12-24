@@ -115,12 +115,12 @@ func CompactCommentContext(original, projected []*Comment) []*Comment {
 		size += len(row.Body) + len(row.Ext)
 	}
 	if size <= ContextHistoryBudgetBytes {
-		return result
+		return projectRegisteredTestComments(result)
 	}
 	for i, row := range result {
 		orig := byID[row.ID]
 		if orig == nil || protected[row.ID] || row.Body == orig.Body ||
-			strings.Contains(row.Body, "Slate test:") || strings.Contains(row.Body, "Historical screenshot") || strings.Contains(row.Body, "Duplicate AI report") ||
+			strings.Contains(row.Body, "Slate test:") || strings.Contains(row.Body, RegisteredTestReference) || strings.Contains(row.Body, "Historical screenshot") || strings.Contains(row.Body, "Duplicate AI report") ||
 			len(attachmentTokens(row.Body)) > 0 {
 			continue
 		}
@@ -128,5 +128,5 @@ func CompactCommentContext(original, projected []*Comment) []*Comment {
 		copy.Body = fmt.Sprintf("[Historical comment ID %d; source available in card history, not new evidence.]", row.ID)
 		result[i] = &copy
 	}
-	return result
+	return projectRegisteredTestComments(result)
 }

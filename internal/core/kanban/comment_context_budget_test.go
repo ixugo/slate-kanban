@@ -63,7 +63,7 @@ func TestCurrentContextBudgetPreservesProtectedAndShortensSafeIndex(t *testing.T
 	if len(over) != len(rows) || len(over[0].Body) >= len(under[0].Body) || over[0].ID != 1 {
 		t.Fatal("soft history threshold did not shorten an already safe historical index")
 	}
-	if over[1].Body != rows[1].Body || !strings.Contains(over[2].Body, "Slate test: "+run) || over[3].Body != rows[3].Body || over[4].Body != rows[4].Body {
+	if over[1].Body != rows[1].Body || !strings.Contains(over[2].Body, kanban.RegisteredTestReference) || strings.Contains(over[2].Body, "Slate test: "+run) || over[3].Body != rows[3].Body || over[4].Body != rows[4].Body {
 		t.Fatal("protected/current/unknown evidence changed")
 	}
 	for i := 5; i < len(over); i++ {
@@ -73,5 +73,26 @@ func TestCurrentContextBudgetPreservesProtectedAndShortensSafeIndex(t *testing.T
 	}
 	if rows[0].Body != long {
 		t.Fatal("original report changed")
+	}
+}
+
+// Machine test records remain queryable in original comments and raw
+// test-report storage, but the default model context need not repeat them.
+func TestRegisteredTestMetadataExcludedFromDefaultContext(t *testing.T) {
+	full := strings.Repeat("a", 40)
+	run := "run1 " + full + " local go-test suite 1 2 failed 1 normal log1"
+	line := "Slate test: " + strings.Replace(run, full, full[:6], 1)
+	stats := "**测试统计** 累计 1 次，重复 0.0%，主动复跑 0 次，已结束跨度 1s，并行重叠 0s。go-test 1s"
+	preserved := "Actual failing assertion\n~~~text\n" + line + "\n~~~\nSlate test: not registered\n" + stats + "\nHuman-described duration: 1s"
+	body := preserved + "\n" + stats + "\n\n" + line + "\nSlate review: 123456..abcdef"
+	row := &kanban.Comment{ID: 1, BoardID: 1, CardID: 1, AuthorKind: "agent", Body: body, Ext: `{"test_runs":["` + run + `"],"proof":"actual"}`}
+	human := &kanban.Comment{ID: 2, BoardID: 1, CardID: 1, AuthorKind: "human", Body: line + "\n" + stats, Ext: row.Ext}
+	unknown := &kanban.Comment{ID: 3, BoardID: 1, CardID: 1, AuthorKind: "agent", Body: line + "\n" + stats, Ext: `{"test_runs":["invalid"]}`}
+	got := kanban.ArchivedReportContext([]*kanban.Comment{row, human, unknown})
+	if got[0].Body != preserved+"\nSlate review: 123456..abcdef" || strings.Contains(got[0].Ext, "test_runs") || !strings.Contains(got[0].Ext, "actual") {
+		t.Fatalf("machine data still duplicated or meaningful evidence lost: %+v", got[0])
+	}
+	if got[1].Body != human.Body || got[1].Ext != human.Ext || got[2].Body != unknown.Body || got[2].Ext != unknown.Ext || row.Body != body || !strings.Contains(row.Ext, full) {
+		t.Fatal("human, malformed or raw audit data mutated")
 	}
 }

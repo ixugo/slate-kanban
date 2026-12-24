@@ -26,7 +26,7 @@ func TestCheckpoints(t *testing.T) {
 	failed := strings.NewReplacer("run1", "run2", "1700000000", "1700000010", "1700000020", "1700000030", "passed 0", "failed 1").Replace(done)
 	for _, line := range []string{running, done, done, failed} {
 		r := ok(t, a, "comment_card", map[string]any{"card_id": c.ID, "body": line})
-		if body := r.Data["body"].(string); strings.Contains(body, sha) || !strings.Contains(body, "测试统计") {
+		if body := r.Data["body"].(string); strings.Contains(body, sha) || strings.Contains(body, "**测试统计**") {
 			t.Fatal(body)
 		}
 	}
@@ -35,6 +35,15 @@ func TestCheckpoints(t *testing.T) {
 	body := ok(t, a, "comment_card", map[string]any{"card_id": c.ID, "body": head + done + tail}).Data["body"].(string)
 	if !strings.HasPrefix(body, head) || !strings.HasSuffix(body, tail) || strings.Count(body, sha) != 2 {
 		t.Fatal(body)
+	}
+	compact := ok(t, a, "get_card", q).Data
+	for _, row := range items(t, compact, "comments") {
+		if strings.Contains(row["body"].(string), "**测试统计**") {
+			t.Fatal("default context contains cumulative test timings")
+		}
+		if ext, ok := row["ext"].(string); ok && strings.Contains(ext, "test_runs") {
+			t.Fatal("default context contains registered raw test metadata")
+		}
 	}
 	got := ok(t, a, "get_test_runs", q).Data
 	if len(got["runs"].([]any)) != 2 || got["overlap_seconds"] != float64(10) || got["span_seconds"] != float64(30) || got["duplicate_rate"] != 0.5 {

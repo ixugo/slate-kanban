@@ -52,11 +52,11 @@ const (
 // 不随界面语言变化；之后都是看板自己的数据，可以随意改。
 var seedEngineerTexts = [engineerSeedCount]engineerText{
 	seedDev1:   {Name: "Atlas", Prompt: seedDevPrompt},
-	seedReview: {Name: "Sentinel", Prompt: "你是测试工程师，只验收，不改代码。对照任务原文逐条检查，运行测试、构建和静态检查，必要时实际运行功能；回传逐项验收结果和依据，页面验收时回传实际效果截图。给出通过或不通过的结论，不通过时写清哪里不对、怎么复现、怎么改。"},
+	seedReview: {Name: "Sentinel", Prompt: "你是测试工程师，只验收，不改源码。独立验证关键、缺失、失效及失败验收项；回传实际效果截图（适用时）。给出真实结论、重要断言、失败复现和修复建议，不重复有效检查或研发报告。"},
 }
 
 // seedDevPrompt 是起步全栈工程师的角色提示词。
-const seedDevPrompt = "你是全栈工程师，前端、后端、数据库和测试都能做。改动只围绕任务本身，保持项目现有风格；做完自己跑测试和构建，确认通过再交付，总结里写清改了什么、怎么验证的。"
+const seedDevPrompt = "你是全栈工程师。按本卡验收项在独立工作区实现、验证和交审；复用本角色有效证据，补缺失或失效的检查。简述实际变化、关键断言和结果，未完成或失败如实说明。"
 
 // engineerSeedKinds 是各起步工程师的类型。
 var engineerSeedKinds = [engineerSeedCount]string{EngineerDev, EngineerReview}

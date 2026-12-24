@@ -119,13 +119,10 @@ func dispatchHistoricalBody(c *kanban.Comment, m dispatchReportMeta, target int6
 	}
 	parts := []string{fmt.Sprintf("[%s, comment ID %d. Full original comment ID %d remains in card history; this index is not fresh evidence or approval.]", reason, target, c.ID)}
 	if len(m.TestRuns) > 0 {
-		parts = append(parts, "Historical recorded test checkpoints (not fresh validation):")
-		for _, line := range m.TestRuns {
-			if len(strings.Fields(line)) != 11 || len(line) > 400 {
-				return "", false
-			}
-			parts = append(parts, "Slate test: "+line)
+		if kanban.RegisteredTestCount(c) != len(m.TestRuns) {
+			return "", false
 		}
+		parts = append(parts, kanban.RegisteredTestReference)
 	}
 	if m.Shots != nil {
 		parts = append(parts, fmt.Sprintf("Historical screenshot metadata: iteration=%d development_comment=%d approved=%t deferred=%t.", m.Shots.Iteration, m.Shots.Development, m.Shots.Approved, m.Shots.Deferred))

@@ -179,7 +179,7 @@ var historyHumanRef = regexp.MustCompile(`(?i)(?:评论[ \t]*ID|comment[ \t]+ID)
 func ArchivedReportContext(rows []*Comment) []*Comment {
 	pending, err := PendingReworkIDs(rows)
 	if err != nil {
-		return rows
+		return projectRegisteredTestComments(rows)
 	}
 	idx := reportIndex(rows)
 	protected := map[int64]bool{}
@@ -243,12 +243,12 @@ func ArchivedReportContext(rows []*Comment) []*Comment {
 			continue
 		}
 		parts := []string{fmt.Sprintf("[Historical report folded into a later report, comment ID %d. Full original comment ID %d remains available in card history; this is an index, not a new finding or approval.]", target, row.ID)}
-		for _, line := range m.Tests {
-			if _, err := parseTestRun(line); err != nil {
+		if len(m.Tests) > 0 {
+			if RegisteredTestCount(row) != len(m.Tests) {
 				retain = true
-				break
+			} else {
+				parts = append(parts, RegisteredTestReference)
 			}
-			parts = append(parts, "Slate test: "+line)
 		}
 		if retain {
 			result = append(result, row)

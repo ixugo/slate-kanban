@@ -79,7 +79,7 @@ func readReviewFeedbackRefs(ctx context.Context, job dispatchJob, card *kanban.C
 func reviewFeedbackPrompt(comments []*kanban.Comment, staging string) (string, error) {
 	var info strings.Builder
 	for _, c := range comments {
-		fmt.Fprintf(&info, "Comment %d (%s, %s): %s\n", c.ID, c.AuthorKind, c.Author, c.Body)
+		fmt.Fprintf(&info, "Comment %d (%s, %s): %s\n", c.ID, c.AuthorKind, c.Author, kanban.ProjectRegisteredTestComment(c).Body)
 		if info.Len() > maxReviewFeedbackBytes {
 			return "", errReviewFeedbackUnconfirmed
 		}

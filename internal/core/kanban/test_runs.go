@@ -12,9 +12,8 @@ import (
 )
 
 // 独立行约定只接收脱敏标识，原始命令、路径和日志都不进入检查点。
-// 每条评论最多四个长测，给现有扩展标记留空间。卡面最多列十个命令，完整统计按卡查询。
+// 每条评论最多四个长测，给现有扩展标记留空间。完整统计按卡查询。
 const maxTestLines = 4
-const maxTestNames = 10
 const testPrefix = "Slate test:"
 const testExtKey = "test_runs"
 
@@ -331,14 +330,13 @@ func (c Core) CardTestRuns(ctx context.Context, id int64) (TestReport, error) {
 	return summarizeRuns(all), nil
 }
 
-// recordTestRuns 复用评论事务保留完整提交，卡面只显示前六位和脱敏统计。
+// recordTestRuns 复用评论事务保留完整提交及原始检查点。累计统计仅由显式查询返回。
 func (u *unit) recordTestRuns(ctx context.Context, actor Actor, card *Card, body, ext string) (string, string, error) {
 	if !actor.IsAgent() || !strings.Contains(body, testPrefix) {
 		return body, ext, nil
 	}
 	var lines []string
 	parts := strings.Split(body, "\n")
-	first := -1
 	for _, i := range plainCommentLines(parts) {
 		line := strings.TrimSpace(parts[i])
 		if !strings.HasPrefix(line, testPrefix) {
@@ -359,9 +357,6 @@ func (u *unit) recordTestRuns(ctx context.Context, actor Actor, card *Card, body
 		fields := strings.Fields(raw)
 		fields[1] = r.Revision[:6]
 		parts[i] = testPrefix + " " + strings.Join(fields, " ")
-		if first < 0 {
-			first = i
-		}
 	}
 	if len(lines) == 0 {
 		return body, ext, nil
@@ -370,11 +365,9 @@ func (u *unit) recordTestRuns(ctx context.Context, actor Actor, card *Card, body
 	if err != nil {
 		return "", "", err
 	}
-	stats, err := u.testRunSummary(ctx, card.ID, ext)
-	if err != nil {
+	if err := u.validateTestRunHistory(ctx, card.ID, ext); err != nil {
 		return "", "", err
 	}
-	parts[first] = stats + "\n\n" + parts[first]
 	body = strings.Join(parts, "\n")
 	return body, ext, checkText("评论内容", body, 1, maxCommentLen)
 }
@@ -403,24 +396,13 @@ func testRunExt(lines []string, ext string) (string, error) {
 	return ext, nil
 }
 
-// testRunSummary 在卡片上附上本次统计，保留正文末尾的审批行。
-func (u *unit) testRunSummary(ctx context.Context, id int64, ext string) (string, error) {
+// validateTestRunHistory keeps the existing identity/terminal-state conflict
+// gate without rebuilding a cumulative human-facing report on every comment.
+func (u *unit) validateTestRunHistory(ctx context.Context, id int64, ext string) error {
 	comments, err := u.comment.ListByCard(ctx, id)
 	if err != nil {
-		return "", wrapDB("读取测试检查点", err)
+		return wrapDB("读取测试检查点", err)
 	}
-	report, err := buildTestReport(append(comments, &Comment{AuthorKind: string(ActorAgent), Ext: ext}))
-	if err != nil {
-		return "", err
-	}
-	names := make([]string, 0, len(report.ByCommand))
-	for name, seconds := range report.ByCommand {
-		names = append(names, fmt.Sprintf("%s %ds", name, seconds))
-	}
-	slices.Sort(names)
-	if len(names) > maxTestNames {
-		names = append(names[:maxTestNames], "其余见 get_test_runs")
-	}
-	stats := fmt.Sprintf("**测试统计** 累计 %d 次，重复 %.1f%%，主动复跑 %d 次，已结束跨度 %ds，并行重叠 %ds。%s", len(report.Runs), report.DuplicateRate*100, report.Reruns, report.Span, report.Overlap, strings.Join(names, "、"))
-	return stats, nil
+	_, err = recoverTestRuns(append(comments, &Comment{AuthorKind: string(ActorAgent), Ext: ext}))
+	return err
 }

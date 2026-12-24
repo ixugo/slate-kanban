@@ -41,7 +41,7 @@ func TestDesktopTestRuns(t *testing.T) {
 	if got.DeliveryScope == nil || got.DeliveryScope.Kind != "prototype" || strings.Contains(lastDesktopComment(got), "Slate scope:") {
 		t.Fatal("交付范围未正确保存")
 	}
-	if lastDesktopMarker(got) != completedDevelopment || !strings.Contains(lastDesktopComment(got), "test 10s") {
+	if lastDesktopMarker(got) != completedDevelopment || strings.Contains(lastDesktopComment(got), "**测试统计**") {
 		t.Fatal(got)
 	}
 	report, err := core.CardTestRuns(ctx, card.ID)

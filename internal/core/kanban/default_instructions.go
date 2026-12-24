@@ -24,9 +24,9 @@ func UpdatedInstruction(text string) string {
 		return textsFor("zh-CN").Columns[textReview].Instruction
 	case "1598756ba52f8aa52e45e2d24dd7404f3b4f37c58fd24db38ae2d551a160dcef":
 		return textsFor("zh-CN").Columns[textDoing].Instruction
-	case "1f49cb3833bfea65f624169668c8701924c9c710aed5ae639b08d890141807ae":
+	case "1f49cb3833bfea65f624169668c8701924c9c710aed5ae639b08d890141807ae", "b78052b01b8710b2b267f36a0a0b01f202ad91420e7a56b1312458e6e2310cfd":
 		return seedDevPrompt
-	case "eb1b85a632e6c7b9a39352bc2db662c112038eb03517e193c86a8c85816ae69e":
+	case "eb1b85a632e6c7b9a39352bc2db662c112038eb03517e193c86a8c85816ae69e", "474e2e8f54ac2b6dfbefaf2ce2d49b3335f6fc66ce4bca5abe9aa17a72b1df93":
 		return seedEngineerTexts[seedReview].Prompt
 	case "bfa00aeecb5162231d67eadc36d57f4704d6fbe04cb7457e9c155c7052a07768":
 		return textsFor("zh-CN").Columns[textTodo].Instruction

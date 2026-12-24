@@ -15,6 +15,14 @@ describe('visibleCommentBody', () => {
     expect(c.body).toContain(line)
     expect(c.ext).toContain(full)
   })
+  it('removes only registered adjacent legacy cumulative statistics and keeps original evidence', () => {
+    const stats = '**测试统计** 累计 1 次，重复 0.0%，主动复跑 0 次，已结束跨度 31s，并行重叠 0s。go-test-pg 31s'
+    const humanEvidence = stats + '\nHuman observation: 31 seconds'
+    const body = humanEvidence + '\n' + stats + '\n\n' + line + '\nActual failed assertion'
+    expect(visibleCommentBody(comment(body))).toBe(humanEvidence + '\nActual failed assertion')
+    expect(visibleCommentBody(comment(stats + '\n\n' + line, 'human'))).toContain(stats)
+    expect(visibleCommentBody(comment(stats + '\n\n' + line.replace('pg-pass','other')))).toContain(stats)
+  })
   it('preserves human prose, unmatched receipts, fenced examples and malformed metadata', () => {
     expect(visibleCommentBody(comment(line, 'human'))).toBe(line)
     expect(visibleCommentBody(comment(line, 'agent','{}'))).toBe(line)

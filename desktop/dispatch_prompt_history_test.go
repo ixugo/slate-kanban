@@ -118,7 +118,7 @@ func TestDispatchPromptKeepsPendingDecisionApprovalAndKnownRefs(t *testing.T) {
 		}
 	}
 	old := payload.Comments[10].Body
-	if strings.Contains(old, long) || !strings.Contains(old, "Slate test: "+testRun) || !strings.Contains(old, attach) || !strings.Contains(old, "comment ID 11") {
+	if strings.Contains(old, long) || !strings.Contains(old, kanban.RegisteredTestReference) || strings.Contains(old, "Slate test: "+testRun) || !strings.Contains(old, attach) || !strings.Contains(old, "comment ID 11") {
 		t.Fatalf("lost evidence/index: %.200s", old)
 	}
 }
