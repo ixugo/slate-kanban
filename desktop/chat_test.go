@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -237,7 +238,7 @@ func TestCodexNativeSessionIndexTitleUpdatesCachedHistory(t *testing.T) {
 	raw := `{"type":"session_meta","payload":{"id":"native-session","cwd":"/project"}}
 {"type":"response_item","payload":{"type":"message","role":"user","content":"# AGENTS.md\nProject rules"}}
 {"type":"response_item","payload":{"type":"message","role":"user","content":"Original prompt"}}`
-	if err := os.WriteFile(filepath.Join(archive, "rollout.jsonl"), []byte(raw), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(active, "rollout.jsonl"), []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
 	index := filepath.Join(home, "session_index.jsonl")
@@ -356,5 +357,121 @@ func TestSteerBoundToCurrentTurn(t *testing.T) {
 	b.steering = nil
 	if status := post("current"); status != 409 {
 		t.Fatal(status)
+	}
+}
+
+// Archive filtering must honor both filesystem archival and the native DB's
+// current flag, even if the active rollout bytes and mtime are unchanged.
+func TestCodexArchiveFilterTracksNativeState(t *testing.T) {
+	home := t.TempDir()
+	active, archive, claude := filepath.Join(home, "sessions"), filepath.Join(home, "archived_sessions"), filepath.Join(t.TempDir(), "projects")
+	for _, dir := range []string{active, archive, claude} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeCodex := func(path, id string) {
+		t.Helper()
+		raw := `{"type":"session_meta","payload":{"id":"` + id + `","cwd":"/project"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":"Example"}}`
+		if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	activeRollout := filepath.Join(active, "active.jsonl")
+	moveRollout := filepath.Join(active, "move.jsonl")
+	writeCodex(activeRollout, "marked")
+	writeCodex(moveRollout, "moved")
+	writeCodex(filepath.Join(archive, "already-archived.jsonl"), "archived-file")
+	if err := os.WriteFile(filepath.Join(claude, "other.jsonl"), []byte(`{"type":"user","sessionId":"marked","cwd":"/project","message":{"role":"user","content":"Example"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(home, "state_5.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, query := range []string{
+		"PRAGMA journal_mode=WAL",
+		"CREATE TABLE threads (id TEXT PRIMARY KEY, archived INTEGER NOT NULL)",
+		"INSERT INTO threads(id, archived) VALUES ('marked',0),('moved',0)",
+	} {
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	roots := []chatSourceRoot{{"codex", active}, {"codex", archive}, {"claude", claude}}
+	cache := map[string]chatIndexEntry{}
+	assertSeen := func(want ...string) {
+		t.Helper()
+		rows := cachedChatHistory(roots, cache)
+		got := make([]string, 0, len(rows))
+		for _, row := range rows {
+			got = append(got, row.Host+"/"+row.NativeID)
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("visible=%v want=%v", got, want)
+		}
+	}
+	assertSeen("codex/marked", "codex/moved", "claude/marked")
+	if _, err := db.Exec("UPDATE threads SET archived=1 WHERE id='marked'"); err != nil {
+		t.Fatal(err)
+	}
+	archivedRollout := filepath.Join(archive, "move.jsonl")
+	if err := os.Rename(moveRollout, archivedRollout); err != nil {
+		t.Fatal(err)
+	}
+	assertSeen("claude/marked")
+	for _, file := range []string{activeRollout, archivedRollout, filepath.Join(archive, "already-archived.jsonl")} {
+		if _, err := os.Stat(file); err != nil {
+			t.Fatalf("archive filtering deleted %s: %v", file, err)
+		}
+	}
+	if _, err := db.Exec("UPDATE threads SET archived=0 WHERE id='marked'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(archivedRollout, moveRollout); err != nil {
+		t.Fatal(err)
+	}
+	assertSeen("codex/marked", "codex/moved", "claude/marked")
+}
+
+func TestCodexArchiveUsesNewestStateAndPreservesUnknown(t *testing.T) {
+	home := t.TempDir()
+	active := filepath.Join(home, "sessions")
+	if err := os.MkdirAll(active, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"type":"session_meta","payload":{"id":"native-session","cwd":"/project"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":"Example"}}`
+	if err := os.WriteFile(filepath.Join(active, "chat.jsonl"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeState := func(name, schema string) {
+		t.Helper()
+		db, err := sql.Open("sqlite", filepath.Join(home, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.Exec(schema); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeState("state_5.sqlite", "CREATE TABLE threads (id TEXT PRIMARY KEY, archived INTEGER); INSERT INTO threads VALUES ('native-session',1)")
+	roots := []chatSourceRoot{{"codex", active}}
+	cache := map[string]chatIndexEntry{}
+	if rows := cachedChatHistory(roots, cache); len(rows) != 0 {
+		t.Fatalf("archive flag was ignored: %+v", rows)
+	}
+	writeState("state_6.sqlite", "CREATE TABLE threads (id TEXT PRIMARY KEY, archived INTEGER); INSERT INTO threads VALUES ('native-session',0)")
+	if rows := cachedChatHistory(roots, cache); len(rows) != 1 {
+		t.Fatalf("obsolete state hid restored session: %+v", rows)
+	}
+	writeState("state_7.sqlite", "CREATE TABLE different_schema (id TEXT)")
+	if rows := cachedChatHistory(roots, cache); len(rows) != 1 {
+		t.Fatalf("unknown state must not hide active file: %+v", rows)
 	}
 }
