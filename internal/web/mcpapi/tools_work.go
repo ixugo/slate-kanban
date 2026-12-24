@@ -78,6 +78,7 @@ type commentCardIn struct {
 // createCardIn 是创建任务的入参，agent 视图只有这些字段。
 type createCardIn struct {
 	DeliveryScope *kanban.DeliveryScope `json:"delivery_scope,omitempty"`
+	EvidenceType  string                `json:"evidence_type,omitempty" jsonschema:"建卡时明确选择 auto、ui、interaction、backend、cli、config、docs、mixed；仅 ui、interaction、mixed 强制运行截图"`
 
 	WaitsOn     []int64  `json:"waits_on,omitempty" jsonschema:"依赖的任务编号（数字 id）；依赖没完成之前这个任务处于等待状态"`
 	BoardID     int64    `json:"board_id" jsonschema:"看板编号，来自 list_boards"`
@@ -93,13 +94,12 @@ type createCardIn struct {
 // createCardAdminIn 是管理视图的创建任务入参：在 agent 的字段之外还有规划类字段，这些只有人能写。
 type createCardAdminIn struct {
 	createCardIn
-	EvidenceType string `json:"evidence_type,omitempty" jsonschema:"验收证据类型：auto、ui、interaction、backend、cli、config、docs、mixed；明确界面改动仍需独立运行截图"`
-	Priority     int    `json:"priority,omitempty" jsonschema:"优先级：0 未设置，1 低，2 中，3 高"`
-	HumanOnly    bool   `json:"human_only,omitempty" jsonschema:"为 true 表示只能由人处理，agent 不会领取"`
-	EngineerID   int64  `json:"engineer_id,omitempty" jsonschema:"绑定一位研发类工程师（全栈、前端、后端、UI，来自 get_board 的 engineers），领取时由他或同 role_id 的空闲成员承担；不填表示领取时随机分配"`
-	DueAt        string `json:"due_at,omitempty" jsonschema:"到期时间，RFC3339 格式，例如 2026-12-01T18:00:00+08:00"`
-	StartedAt    string `json:"started_at,omitempty" jsonschema:"开始时间，RFC3339 格式；通常由自动化规则写入"`
-	FinishedAt   string `json:"finished_at,omitempty" jsonschema:"完成时间，RFC3339 格式；通常由自动化规则写入"`
+	Priority   int    `json:"priority,omitempty" jsonschema:"优先级：0 未设置，1 低，2 中，3 高"`
+	HumanOnly  bool   `json:"human_only,omitempty" jsonschema:"为 true 表示只能由人处理，agent 不会领取"`
+	EngineerID int64  `json:"engineer_id,omitempty" jsonschema:"绑定一位研发类工程师（全栈、前端、后端、UI，来自 get_board 的 engineers），领取时由他或同 role_id 的空闲成员承担；不填表示领取时随机分配"`
+	DueAt      string `json:"due_at,omitempty" jsonschema:"到期时间，RFC3339 格式，例如 2026-12-01T18:00:00+08:00"`
+	StartedAt  string `json:"started_at,omitempty" jsonschema:"开始时间，RFC3339 格式；通常由自动化规则写入"`
+	FinishedAt string `json:"finished_at,omitempty" jsonschema:"完成时间，RFC3339 格式；通常由自动化规则写入"`
 }
 
 // updateCardIn 是修改任务的入参，agent 视图只有这些字段。指针字段为 null 或不填都表示不改。
@@ -120,7 +120,7 @@ type updateCardIn struct {
 // updateCardAdminIn 是管理视图的修改任务入参：在 agent 的字段之外还有规划类字段。
 type updateCardAdminIn struct {
 	updateCardIn
-	EvidenceType *string  `json:"evidence_type,omitempty" jsonschema:"验收证据类型：auto、ui、interaction、backend、cli、config、docs、mixed；明确界面改动仍需独立运行截图"`
+	EvidenceType *string  `json:"evidence_type,omitempty" jsonschema:"验收证据类型：auto、ui、interaction、backend、cli、config、docs、mixed；仅 ui、interaction、mixed 强制独立运行截图"`
 	Priority     *int     `json:"priority,omitempty" jsonschema:"优先级：0 未设置，1 低，2 中，3 高；不填不改"`
 	HumanOnly    *bool    `json:"human_only,omitempty" jsonschema:"是否只能由人处理；不填不改"`
 	EngineerID   *int64   `json:"engineer_id,omitempty" jsonschema:"绑定的研发工程师编号，来自 get_board 的 engineers；传 0 取消绑定；不填不改"`
@@ -153,7 +153,7 @@ type setProjectPathIn struct {
 // input 把 agent 视图的创建入参换成 Core 的入参。规划类字段保持零值，也就是"没有填"。
 func (in createCardIn) input() kanban.CreateCardInput {
 	return kanban.CreateCardInput{
-		DeliveryScope: in.DeliveryScope, WaitsOn: in.WaitsOn, Title: in.Title, Description: in.Description, ColumnID: in.ColumnID,
+		DeliveryScope: in.DeliveryScope, EvidenceType: in.EvidenceType, WaitsOn: in.WaitsOn, Title: in.Title, Description: in.Description, ColumnID: in.ColumnID,
 		Tags: in.Tags, TagIDs: in.TagIDs, Branch: in.Branch, URL: in.URL,
 	}
 }
@@ -161,7 +161,6 @@ func (in createCardIn) input() kanban.CreateCardInput {
 // input 把管理视图的创建入参换成 Core 的入参，带上规划类字段。
 func (in createCardAdminIn) input() kanban.CreateCardInput {
 	out := in.createCardIn.input()
-	out.EvidenceType = in.EvidenceType
 	out.Priority, out.HumanOnly = in.Priority, in.HumanOnly
 	out.DueAt, out.StartedAt, out.FinishedAt = in.DueAt, in.StartedAt, in.FinishedAt
 	out.EngineerID = in.EngineerID
@@ -207,11 +206,11 @@ func (a API) registerSharedWork(s *mcp.Server) {
 	}, a.releaseCard)
 	register(s, spec{
 		name: "finish_card", kind: kindWrite,
-		desc: "审批回执及旧版交接。新版研发用 submit_for_review。实际结果按 1. 2. 逐行编号，一项一句，只写可见变化。方案、证据、风险各写关键信息，不复述结果。涉及 UI 的每轮研发交接须在预览段单独写「运行截图」并另起一行贴新上传的实测图片。Figma 只作输入。合入回执不要重复实际结果段。记录合并回执并移入交付列，done 和 pending_acceptance 可同时为真。",
+		desc: "审批回执及旧版交接。新版研发用 submit_for_review。实际结果按 1. 2. 逐行编号，一项一句，只写可见变化。方案、证据、风险各写关键信息，不复述结果。仅 evidence_type 为 ui、interaction、mixed 的每轮研发交接须在预览段单独写「运行截图」并另起一行贴新上传的实测图片。auto 与非前端类缺图不阻塞，Figma 不代替运行截图。合入回执不要重复实际结果段。记录合并回执并移入交付列，done 和 pending_acceptance 可同时为真。",
 	}, a.finishCard)
 	register(s, spec{
 		name: commentCardTool, kind: kindWrite,
-		desc: "新增任务评论。持有者评论顺延租约。涉及 UI 的审批评论须在预览段单独写「运行截图」并另起一行贴本轮独立运行的新截图，缺图不得合并。",
+		desc: "新增任务评论。持有者评论顺延租约。仅 evidence_type 为 ui、interaction、mixed 的审批评论须在预览段单独写「运行截图」并另起一行贴本轮独立运行的新截图，缺图不得合并。",
 	}, a.commentCard)
 	register(s, spec{
 		name: "move_card", kind: kindWrite,
@@ -236,7 +235,7 @@ func (a API) registerAgentWork(s *mcp.Server) {
 	}, a.claimCard)
 	register(s, spec{
 		name: "create_card", kind: kindWrite,
-		desc: "创建任务前检查前置依赖，有则填写 waits_on 数字 ID。column_id 缺省放入第一列。读取设计稿用项目配置的 Figma MCP。卡片只写设计链接、节点和验收要求，不写本机脚本、密钥变量或配置路径。忽略历史卡片中的本机取稿命令。",
+		desc: "创建任务前按验收选择 evidence_type，检查前置依赖，有则填写 waits_on 数字 ID。column_id 缺省放入第一列。读取设计稿用项目配置的 Figma MCP。卡片只写设计链接、节点和验收要求，不写本机脚本、密钥变量或配置路径。忽略历史卡片中的本机取稿命令。",
 	}, a.createCard)
 	register(s, spec{
 		name: "update_card", kind: kindWrite,
@@ -252,7 +251,7 @@ func (a API) registerAgentWork(s *mcp.Server) {
 func (a API) registerAdminCards(s *mcp.Server) {
 	register(s, spec{
 		name: "create_card", kind: kindWrite,
-		desc: "创建任务前检查前置依赖，有则填写 waits_on。可以直接设置优先级、仅人处理、依赖、到期时间等规划类字段；column_id 不填放进第一列。",
+		desc: "创建任务前按验收选择 evidence_type，检查前置依赖，有则填写 waits_on。可以直接设置优先级、仅人处理、依赖、到期时间等规划类字段；column_id 不填放进第一列。",
 	}, a.createCardAdmin)
 	register(s, spec{
 		name: "update_card", kind: kindWrite,

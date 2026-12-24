@@ -29,6 +29,9 @@ func TestUIHandoff(t *testing.T) {
 	ctx := t.Context()
 	e := newImageEnv(t)
 	c := e.card(t, colDoing, "聊天文件卡片点击打开预览窗口")
+	if _, err := e.core.UpdateCard(ctx, testActor, c.ID, kanban.UpdateCardInput{EvidenceType: new("ui")}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{}); err != nil {
 		t.Fatal(err)
 	}
@@ -57,6 +60,9 @@ func TestUIReview(t *testing.T) {
 	e := newImageEnv(t)
 	dev, _, rev := e.twoDevOneReview(t)
 	c := e.card(t, colDoing, "UI 调整")
+	if _, err := e.core.UpdateCard(ctx, testActor, c.ID, kanban.UpdateCardInput{EvidenceType: new("ui")}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{EngineerID: dev.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -101,13 +107,13 @@ func TestUIReview(t *testing.T) {
 	}
 }
 
-// TestVisualDeliveryRoutes 核对没有界面关键词的标签任务和普通后端任务，防止直接移列绕开交接。
+// TestVisualDeliveryRoutes 显式 UI 类型仍禁止通过直接移列绕开交接。
 func TestVisualDeliveryRoutes(t *testing.T) {
 	ctx := t.Context()
 	e := newImageEnv(t)
 	c := e.card(t, colDoing, "调整文件预览")
 	tags := []string{"前端"}
-	if _, err := e.core.UpdateCard(ctx, testActor, c.ID, kanban.UpdateCardInput{Tags: &tags}); err != nil {
+	if _, err := e.core.UpdateCard(ctx, testActor, c.ID, kanban.UpdateCardInput{Tags: &tags, EvidenceType: new("ui")}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{}); err != nil {
@@ -121,7 +127,7 @@ func TestVisualDeliveryRoutes(t *testing.T) {
 	}
 }
 
-// TestNonVisualDelivery 核对后端任务不用截图，设计原型也不能作为交付链接。
+// TestNonVisualDelivery auto 的原型链接不触发截图硬门禁。
 func TestNonVisualDelivery(t *testing.T) {
 	ctx := t.Context()
 	e := newClaimEnv(t)
@@ -129,17 +135,12 @@ func TestNonVisualDelivery(t *testing.T) {
 	if _, err := e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{}); err != nil {
 		t.Fatal(err)
 	}
-	for _, in := range []kanban.FinishCardInput{{Summary: "完成", URL: "https://www.figma.com/design/a"}, {Summary: uiPreview + "[预览](https://figma.site/x)"}} {
-		if _, err := e.core.FinishCard(ctx, testAgent, c.ID, in); err == nil {
-			t.Fatal("不应提交 Figma")
-		}
-	}
-	if _, err := e.core.FinishCard(ctx, testAgent, c.ID, kanban.FinishCardInput{Summary: "已用执行计划验证索引"}); err != nil {
+	if _, err := e.core.FinishCard(ctx, testAgent, c.ID, kanban.FinishCardInput{Summary: uiPreview + "[原型](https://figma.site/x)", URL: "https://www.figma.com/design/a"}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// TestUIReportedResult 需求标题过于简短时，研发写明的实际界面变化也必须有图。
+// TestUIReportedResult auto 只建议截图，实际结果文字也不会升级硬门禁。
 func TestUIReportedResult(t *testing.T) {
 	e := newImageEnv(t)
 	c := e.card(t, colDoing, "修复保存")
@@ -148,8 +149,8 @@ func TestUIReportedResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := kanban.FinishCardInput{Summary: "<!-- slate-delivery:result -->\n调整保存按钮的颜色\n<!-- slate-delivery:preview -->\n未提供"}
-	if _, err := e.core.FinishCard(ctx, testAgent, c.ID, in); err == nil {
-		t.Fatal("实际结果涉及按钮但未附截图")
+	if _, err := e.core.FinishCard(ctx, testAgent, c.ID, in); err != nil {
+		t.Fatalf("auto must not require screenshots from result text: %v", err)
 	}
 }
 
@@ -169,7 +170,7 @@ func TestNonVisualWords(t *testing.T) {
 	}
 }
 
-// TestEvidenceType 由人工指定证据，单靠标签或非界面分类不能免除真实界面变化的截图。
+// TestEvidenceType 只有明确前端类强制截图；非前端类型仍保留测试证据门禁。
 func TestEvidenceType(t *testing.T) {
 	ctx := t.Context()
 	e := newImageEnv(t)
@@ -190,10 +191,7 @@ func TestEvidenceType(t *testing.T) {
 		if _, err := e.core.UpdateCard(ctx, testAgent, c.ID, kanban.UpdateCardInput{EvidenceType: &backend}); err == nil {
 			t.Fatal("越权")
 		}
-		if _, err := e.core.FinishCard(ctx, testAgent, c.ID, kanban.FinishCardInput{Summary: "<!-- slate-delivery:result -->\n调整页面按钮"}); err == nil {
-			t.Fatal("界面绕过", k)
-		}
-		const evidence = "<!-- slate-delivery:evidence -->\n核对输入输出与退出码 0\n"
+		const evidence = "<!-- slate-delivery:result -->\n调整页面按钮\n<!-- slate-delivery:evidence -->\n核对输入输出与退出码 0\n"
 		if k != "auto" {
 			if _, err := e.core.FinishCard(ctx, testAgent, c.ID, kanban.FinishCardInput{Summary: "完成"}); err == nil {
 				t.Fatal("缺失证据", k)
@@ -218,6 +216,9 @@ func TestLimitedUIHandoffDefersOnlyRuntimeScreenshots(t *testing.T) {
 	e := newImageEnv(t)
 	dev, _, rev := e.twoDevOneReview(t)
 	c := e.card(t, colDoing, "UI preview")
+	if _, err := e.core.UpdateCard(ctx, testActor, c.ID, kanban.UpdateCardInput{EvidenceType: new("ui")}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{EngineerID: dev.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -266,5 +267,63 @@ func TestLimitedUIHandoffDefersOnlyRuntimeScreenshots(t *testing.T) {
 	}
 	if err := kanban.CheckMergeScreenshots(detail, proof.ID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAutoScreenshotNeverBlocksReviewOrMerge(t *testing.T) {
+	ctx := t.Context()
+	e := newImageEnv(t)
+	dev, _, rev := e.twoDevOneReview(t)
+	c, err := e.core.CreateCard(ctx, testActor, e.board.ID, kanban.CreateCardInput{Title: "UI 页面按钮", Description: "后续卡完成字段配置及填写界面", Tags: []string{"前端", "服务端"}, URL: "https://www.figma.com/design/a", EvidenceType: "auto", ColumnID: e.col(colDoing)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{EngineerID: dev.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.core.FinishCard(ctx, testAgent, c.ID, kanban.FinishCardInput{Summary: uiReport + runtimeShot(t, e), Branch: "slate/tst-1-task"}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{EngineerID: rev.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := e.core.AddComment(ctx, testAgent, c.ID, "通过，无截图\nSlate review: 123456..abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail, err := e.core.GetCardDetail(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = kanban.CheckMergeScreenshots(detail, proof.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.core.FinishCard(ctx, testAgent, c.ID, kanban.FinishCardInput{Summary: "合入", MergedCommits: []string{"abcdef"}, Version: &d.Version}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIMBackendFutureUIReferenceNoScreenshot(t *testing.T) {
+	for _, kind := range []string{"auto", "backend", "ui", "interaction", "mixed"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newImageEnv(t)
+			ctx := t.Context()
+			c, err := e.core.CreateCard(ctx, testActor, e.board.ID, kanban.CreateCardInput{Title: "成员资料新增独立昵称 nickname2（兼容旧姓名）", Description: "管理后台成员资料接口允许扩展，本卡不修改名片渲染。后续卡完成字段配置及填写界面。", EvidenceType: kind, Tags: []string{"需求", "服务端"}, ColumnID: e.col(colDoing)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{}); err != nil {
+				t.Fatal(err)
+			}
+			d, err := e.core.FinishCard(ctx, testAgent, c.ID, kanban.FinishCardInput{Summary: "<!-- slate-delivery:result -->\n新增 API 昵称字段及迁移\n<!-- slate-delivery:evidence -->\n引用原历史测试证据"})
+			if kanban.RequiresRuntimeScreenshots(kind) {
+				if err == nil || !strings.Contains(err.Error(), "截图") {
+					t.Fatalf("explicit visual type unexpectedly accepted: %v", err)
+				}
+			} else if err != nil || d.Column != "审查" {
+				t.Fatalf("backend handoff rejected: %v", err)
+			}
+		})
 	}
 }

@@ -260,3 +260,24 @@ func TestGuardianRootCauseReceiptRequiresCurrentCompletedServerUUID(t *testing.T
 		t.Fatalf("valid durable proof rejected: %v %v", card, err)
 	}
 }
+
+func TestGuardianAutoVisualWordsAndFigmaNoScreenshot(t *testing.T) {
+	s := newStack(t)
+	b := s.seed(t, "SLATE")
+	c := ok(t, s.human(t), "create_card", M{"board_id": b.ID, "column_id": b.doing, "title": "UI 页面按钮", "description": "Figma 需求", "url": "https://figma.com/design/x", "evidence_type": "auto", "branch": "slate/slate-1-fixture"}).Data
+	id := c["id"]
+	a := s.agent(t, "dev")
+	snap := ok(t, a, "claim_card", M{"card_id": id, "engineer_id": b.Engineers[0].ID, "delta": true}).Data
+	receipt := guardianDevReceipt()
+	receipt["summary"] = "页面按钮实现"
+	receipt["preview"] = "原型：https://figma.com/design/x，无运行截图"
+	ok(t, a, "submit_development_receipt", M{"card_id": id, "version": snap["version"], "engineer_id": b.Engineers[0].ID, "feedback_digest": snap["feedback_digest"], "receipt": receipt})
+	r := s.agent(t, "review")
+	snap = ok(t, r, "claim_card", M{"card_id": id, "engineer_id": b.Engineers[1].ID, "delta": true}).Data
+	review := guardianReceipt("passed", M{"regression": []M{{"kind": "not_applicable", "path": "", "reason": "fixture"}}})
+	review["preview"] = "未提供运行截图"
+	out := ok(t, r, "submit_review_receipt", M{"card_id": id, "version": snap["version"], "engineer_id": b.Engineers[1].ID, "feedback_digest": snap["feedback_digest"], "receipt": review, "base": strings.Repeat("a", 40), "head": strings.Repeat("b", 40)}).Data
+	if out["merge_required"] != true {
+		t.Fatal(out)
+	}
+}

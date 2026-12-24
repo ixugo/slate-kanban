@@ -366,3 +366,39 @@ func TestDispatchScreenshotExhaustionRetainsPrivateEvidence(t *testing.T) {
 		t.Fatal("temporary staging should still be removed")
 	}
 }
+
+func TestDesktopAutoVisualSourceDoesNotRequireScreenshot(t *testing.T) {
+	core, human, board, flow := setupMergeTest(t)
+	card, err := core.CreateCard(t.Context(), human, board.ID, kanban.CreateCardInput{Title: "UI 页面按钮", Description: "Figma 原型：https://figma.com/design/test", EvidenceType: "auto", Tags: []string{"前端"}, ColumnID: flow.dev})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := dispatchRun{core: core, sessions: t.TempDir(), host: func(_ context.Context, profile dispatchProfile, dir, _ string, readOnly bool, _ dispatchSession) (dispatchReply, error) {
+		if readOnly {
+			return dispatchReply{Outcome: "keywords", Summary: "[]"}, nil
+		}
+		if profile.Host == "codex" {
+			if err := os.WriteFile(filepath.Join(dir, "View.tsx"), []byte("export const View=()=>null;\n"), 0600); err != nil {
+				return dispatchReply{}, err
+			}
+			return dispatchReply{Outcome: outcomeReady, Summary: "<!-- slate-delivery:result -->\nUI 页面按钮\n<!-- slate-delivery:preview -->\n未提供运行截图", Items: "- [x] fixture"}, nil
+		}
+		return dispatchReply{Outcome: "passed", Summary: "Independent fixture checks", Items: "Regression N/A: synthetic fixture"}, nil
+	}}
+	dev := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
+	if err = run.handle(t.Context(), dev, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := core.GetCardDetail(t.Context(), card.ID)
+	if err != nil || got.ColumnID != flow.review {
+		t.Fatalf("auto did not reach review: %+v %v", got, err)
+	}
+	review := dispatchJob{id: card.ID, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath, review: true}
+	if err = run.handle(t.Context(), review, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err = core.GetCardDetail(t.Context(), card.ID)
+	if err != nil || !got.PendingAcceptance {
+		t.Fatalf("auto did not reach delivery: %+v %v", got, err)
+	}
+}

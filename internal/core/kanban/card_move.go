@@ -101,10 +101,7 @@ func (u *unit) moveCard(ctx context.Context, actor Actor, card *Card, in MoveCar
 	}
 	// Agent 直接移列不会写交接总结，界面任务必须通过带截图的交接入口。
 	if actor.IsAgent() && !from.IsDone && from.ID != to.ID && (to.IsDone || to.WorkflowStage == "review") {
-		required, err := u.needsShots(ctx, card)
-		if err != nil {
-			return err
-		}
+		required := RequiresRuntimeScreenshots(card.EvidenceType)
 		if needsTextEvidence(card.EvidenceType) {
 			return invalidf("请通过 finish_card 提交本轮验收证据")
 		}

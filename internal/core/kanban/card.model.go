@@ -18,7 +18,7 @@ type Card struct {
 	// 入列时间独立于编辑和续租，旧卡的零值表示等待时长未知。
 	ColumnEnteredMS int64 `gorm:"notNull;default:0" json:"column_entered_ms,omitempty"`
 
-	// EvidenceType 由人设置。旧卡自动判断，混合任务包含界面验收。
+	// EvidenceType 建卡时设定；只有明确 ui、interaction、mixed 强制截图。
 	EvidenceType string `gorm:"size:16;notNull;default:auto" json:"evidence_type"`
 
 	// GORM 的 JSON 序列化器识别带空格的 NOT NULL，未设置范围时写入空串，读出仍为 nil。

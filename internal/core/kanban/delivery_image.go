@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/ixugo/goddd/pkg/orm"
 	_ "golang.org/x/image/webp"
@@ -30,49 +29,26 @@ const (
 
 var (
 	designHost = regexp.MustCompile(`(?i)\b(?:figma\.(?:com|site|short\.gy)|fig\.ma)\b`)
-	// 只消除具体的非视觉短语，保留同一句里可能存在的真实界面操作。
-	nonVisualPhrase = regexp.MustCompile(`(?i)(?:无|無|没有|沒有|不涉及|不改动|不改動)\s*(?:页面|頁面|界面|介面|前端|UI)(?:改动|改動|修改|变化|變化|变更|變更)?|(?:时间|時間|观察|觀察|滑动|滑動|采样|採樣|统计|統計|接收|发送|發送|限流|回放)窗口|窗口大小参数|no (?:ui|frontend) changes?`)
-	visualWork      = regexp.MustCompile(`(?i)\b(?:ui|ux|frontend|front-end|figma|dialog|modal|sidebar|toolbar|layout|button|screen|popup|dropdown|tooltip|stylesheet|navbar|widget|css|tsx|jsx|vue)\b|前端|页面|頁面|界面|介面|弹窗|彈窗|(?:打开|打開|关闭|關閉|拖动|拖動|预览|預覽|应用|應用|主|弹出|彈出|浮动|浮動|缩放|縮放)(?:窗口|視窗)|(?:窗口|視窗)(?:尺寸|大小|位置|标题|標題|最大化|最小化|全屏)|按钮|按鈕|布局|佈局|设计稿|设计图|侧边栏|抽屉|对话框|菜单|弹层|卡片样式|字体|字号|图标|圆角|配色|悬浮|工具栏|输入框|表单|导航栏|视觉还原`)
-	reviewLine      = regexp.MustCompile(`(?m)^Slate review: (?:[0-9a-f]{6}|[0-9a-f]{40}|[0-9a-f]{64})\.\.(?:[0-9a-f]{6}|[0-9a-f]{40}|[0-9a-f]{64})\r?$`)
-	shotLine        = regexp.MustCompile(`^!\[[^\]]*\]\(/api/v1/attachments/([0-9a-f]{32})\)$`)
+	reviewLine = regexp.MustCompile(`(?m)^Slate review: (?:[0-9a-f]{6}|[0-9a-f]{40}|[0-9a-f]{64})\.\.(?:[0-9a-f]{6}|[0-9a-f]{40}|[0-9a-f]{64})\r?$`)
+	shotLine   = regexp.MustCompile(`^!\[[^\]]*\]\(/api/v1/attachments/([0-9a-f]{32})\)$`)
 )
 
-// visualText 对需求和实际结果应用同一判断，不能只凭一个模糊名词要求截图。
-func visualText(text string) bool {
-	return visualWork.MatchString(nonVisualPhrase.ReplaceAllString(text, " "))
-}
-
-// visualCard 同时看原需求和标签，避免只按工程师类型漏掉全栈完成的界面任务。
-func visualCard(card *Card, tags []string) bool {
-	switch card.EvidenceType {
+// RequiresRuntimeScreenshots is the single hard-gate decision. Only an
+// explicitly selected visual evidence type requires screenshots. Auto and
+// nonvisual types may provide shots, but words, links or old proofs never
+// escalate their requirements.
+func RequiresRuntimeScreenshots(kind string) bool {
+	switch kind {
 	case "ui", "interaction", "mixed":
 		return true
+	default:
+		return false
 	}
-	return designHost.MatchString(card.URL) || visualText(card.Title+"\n"+card.Description) || slices.ContainsFunc(tags, visualText)
 }
 
-// needsShots 在当前事务内读取标签，防止更新标签和交接读到不同版本。
-func (u *unit) needsShots(ctx context.Context, card *Card) (bool, error) {
-	if visualCard(card, nil) {
-		return true, nil
-	}
-	if len(card.TagIDs) == 0 {
-		return false, nil
-	}
-	tags, err := u.tag.ListByBoard(ctx, card.BoardID)
-	if err != nil {
-		return false, wrapDB("读取标签库", err)
-	}
-	return visualCard(card, newBoardIndex(u.now(), time.Local, nil, tags, nil).tagNames(card)), nil
-}
-
-// ValidateRuntimePreviewText is the typed preview preflight. Existing design
-// input URLs are not executable previews; human Markdown headings do not
-// change this rule in the structured receipt path.
+// ValidateRuntimePreviewText validates typed screenshot syntax only. Explicit
+// visual cards enforce design-input versus runtime screenshot in Core.
 func ValidateRuntimePreviewText(text string) error {
-	if designHost.MatchString(text) {
-		return invalidf("Figma 是需求输入，请从交付预览移除并提供运行截图")
-	}
 	for line := range strings.Lines(text) {
 		if strings.HasPrefix(strings.TrimSpace(line), "![") {
 			return invalidf("预览截图必须通过结构化 screenshots 字段提供")
@@ -82,7 +58,7 @@ func ValidateRuntimePreviewText(text string) error {
 }
 
 // runtimeTokens 线性解析围栏外的预览段，文字、链接、引用或示例都不能充当截图。
-func runtimeTokens(body string) ([]string, error) {
+func runtimeTokens(body string, required bool) ([]string, error) {
 	var tokens []string
 	preview, declared := false, false
 	for _, line := range strings.Split(reworkText(body), "\n") {
@@ -94,7 +70,7 @@ func runtimeTokens(body string) ([]string, error) {
 		if !preview || line == "" {
 			continue
 		}
-		if designHost.MatchString(line) {
+		if required && designHost.MatchString(line) {
 			return nil, invalidf("Figma 是需求输入，请从交付预览移除并提供运行截图")
 		}
 		if line == runtimeLabel {
@@ -177,8 +153,11 @@ func latestShots(card *Card, comments []*Comment) (development, approval int64) 
 
 // CheckMergeScreenshots 让桌面调度和 MCP 合并在运行 Git 前核对同一条审批，包括恢复旧审批时。
 func CheckMergeScreenshots(card *CardDetail, approval int64) error {
-	dev, id := latestShots(card.Card, card.Comments)
-	if (dev != 0 || id != 0 || visualCard(card.Card, card.Tags)) && (id == 0 || id != approval) {
+	if !RequiresRuntimeScreenshots(card.EvidenceType) {
+		return nil
+	}
+	_, id := latestShots(card.Card, card.Comments)
+	if id == 0 || id != approval {
 		return invalidf("请先用本轮独立运行截图重新审批")
 	}
 	return nil
@@ -209,16 +188,6 @@ type shotReport struct {
 	body, ext         string
 	approval, receipt bool
 	deferredHandoff   bool
-}
-
-// reportsVisualChange 只读取实际结果段，避免测试日志和无关风险说明触发界面校验。
-func reportsVisualChange(body string) bool {
-	_, result, ok := strings.Cut(reworkText(body), resultHeader)
-	if !ok {
-		return false
-	}
-	result, _, _ = strings.Cut(result, "<!-- slate-delivery:")
-	return visualText(result)
 }
 
 // needsTextEvidence 明确指定的非界面部分要有测试证据，旧卡自动判断保留原交接格式。
@@ -266,18 +235,22 @@ func (u *unit) checkScreenshots(ctx context.Context, card *Card, comments []*Com
 			return "", invalidf("请在测试证据段填写 %s 的实际验证结果", card.EvidenceType)
 		}
 	}
-	tokens, err := runtimeTokens(body)
+	required := RequiresRuntimeScreenshots(card.EvidenceType)
+	tokens, err := runtimeTokens(body, required)
 	if err != nil {
 		return "", err
 	}
-	required, err := u.needsShots(ctx, card)
-	if err != nil {
-		return "", err
-	}
-	dev, approved := latestShots(card, comments)
-	if !required && dev == 0 && len(tokens) == 0 && !reportsVisualChange(body) && !strings.Contains(body, "\n"+runtimeLabel+"\n") {
+	if !required {
+		// Optional screenshots still must be actual uploaded files; do not create
+		// a mandatory visual proof or require new ones at approval/merge.
+		for _, token := range tokens {
+			if err := u.checkFreshShot(ctx, token); err != nil {
+				return "", err
+			}
+		}
 		return ext, nil
 	}
+	dev, approved := latestShots(card, comments)
 	if report.receipt {
 		if approved == 0 || strings.Contains(body, resultHeader) {
 			return "", invalidf("请先用本轮独立运行截图审批，合并回执不得重发实际结果段")

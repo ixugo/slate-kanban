@@ -274,4 +274,9 @@ func TestEvidenceTypeMCP(t *testing.T) {
 	if got["evidence_type"] != "mixed" {
 		t.Fatal(got)
 	}
+	agent := s.agent(t, "task-planner")
+	created := ok(t, agent, "create_card", map[string]any{"board_id": board["id"], "title": "UI task", "evidence_type": "ui"}).Data
+	if created["evidence_type"] != "ui" {
+		t.Fatal(created)
+	}
 }

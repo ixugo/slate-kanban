@@ -24,8 +24,8 @@ const chatTaskBatchSchema = `{
  "type":"object","additionalProperties":false,"required":["tasks"],
  "properties":{"tasks":{"type":"array","maxItems":20,"items":{"oneOf":[
   {"type":"object","additionalProperties":false,
-   "required":["turn","title","description","acceptance","risk","after","existing_keys"],
-   "properties":{"turn":{"type":"string"},"title":{"type":"string","minLength":1,"maxLength":200},"description":{"type":"string","minLength":1},"acceptance":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"string","minLength":1}},"risk":{"enum":["low","medium","high"]},"after":{"type":"array","maxItems":20,"items":{"type":"integer","minimum":1}},"existing_keys":{"type":"array","maxItems":20,"items":{"type":"string","minLength":1}}}},
+   "required":["turn","title","description","acceptance","risk","evidence_type","after","existing_keys"],
+   "properties":{"turn":{"type":"string"},"title":{"type":"string","minLength":1,"maxLength":200},"description":{"type":"string","minLength":1},"acceptance":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"string","minLength":1}},"risk":{"enum":["low","medium","high"]},"evidence_type":{"enum":["auto","ui","interaction","backend","cli","config","docs","mixed"]},"after":{"type":"array","maxItems":20,"items":{"type":"integer","minimum":1}},"existing_keys":{"type":"array","maxItems":20,"items":{"type":"string","minLength":1}}}},
   {"type":"object","additionalProperties":false,"required":["turn","action","key","column"],"properties":{"turn":{"type":"string"},"action":{"const":"move"},"key":{"type":"string","minLength":1},"column":{"type":"string","minLength":1}}}
  ]}}}
 }`

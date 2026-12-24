@@ -47,7 +47,7 @@ type CardStorer interface {
 }
 
 // CreateCard 在看板里创建一个任务，放在目标列的末尾。人和 agent 都可以创建：
-// agent 只能填标题、描述、标签、分支和链接，规划类字段只有人能填。
+// agent 可在建卡时明确验收证据类型，其他规划类字段只有人能填。
 // 各列允许 agent 做什么由列的提示词约定，这里不按列限制。编号在锁住看板行的事务里递增分配，所以并发创建也不会重复。
 func (c Core) CreateCard(ctx context.Context, actor Actor, boardID int64, in CreateCardInput) (*Card, error) {
 	if err := requireWriter(actor); err != nil {
@@ -57,7 +57,7 @@ func (c Core) CreateCard(ctx context.Context, actor Actor, boardID int64, in Cre
 		return nil, invalidf("invalid task risk")
 	}
 	if actor.IsAgent() && in.planningSet() {
-		return nil, ErrHumanOnly.WithMsg("agent 不能设置验收证据类型、优先级、依赖、时间和仅限人处理这些规划类字段")
+		return nil, ErrHumanOnly.WithMsg("agent 不能设置优先级、依赖、时间和仅限人处理这些规划类字段")
 	}
 	var out *Card
 	err := c.run(ctx, boardID, func(u *unit) error {

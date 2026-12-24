@@ -104,10 +104,12 @@ func (in CreateCardInput) asPatch(agent bool) UpdateCardInput {
 	if len(in.TagIDs) > 0 {
 		patch.TagIDs = &in.TagIDs
 	}
+	// Agent may choose the evidence contract when creating a new card,
+	// but cannot change it afterward to avoid a handoff gate.
+	if in.EvidenceType != "" {
+		patch.EvidenceType = &in.EvidenceType
+	}
 	if !agent {
-		if in.EvidenceType != "" {
-			patch.EvidenceType = &in.EvidenceType
-		}
 		patch.Priority, patch.HumanOnly = &in.Priority, &in.HumanOnly
 		patch.EngineerID = &in.EngineerID
 		patch.DueAt, patch.StartedAt, patch.FinishedAt = &in.DueAt, &in.StartedAt, &in.FinishedAt
@@ -118,7 +120,7 @@ func (in CreateCardInput) asPatch(agent bool) UpdateCardInput {
 
 // planningSet 判断创建入参里有没有填规划类字段。
 func (in CreateCardInput) planningSet() bool {
-	return in.EvidenceType != "" || in.Risk != "" || in.Priority != 0 || in.HumanOnly || in.EngineerID != 0 ||
+	return in.Risk != "" || in.Priority != 0 || in.HumanOnly || in.EngineerID != 0 ||
 		in.DueAt != "" || in.StartedAt != "" || in.FinishedAt != ""
 }
 

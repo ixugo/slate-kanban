@@ -21,10 +21,10 @@ import (
 func TestChatTaskMCPStageStrict(t *testing.T) {
 	core, _, board, _ := newDispatchTestBoard(t)
 	initial := chatSnapshot(t, core, board.ID)
-	valid := `{"tasks":[{"turn":"nonce","title":"Fixture","description":"plan","acceptance":["test"],"risk":"low","after":[],"existing_keys":[]}]}`
+	valid := `{"tasks":[{"turn":"nonce","title":"Fixture","description":"plan","acceptance":["test"],"risk":"low","evidence_type":"backend","after":[],"existing_keys":[]}]}`
 	for _, raw := range []string{
-		`{"tasks":null}`, `{"tasks":[],"tasks":[]}`, `{"tasks":[],"extra":1}`, `{"tasks":[{"turn":"nonce","title":"Fixture","description":"plan","acceptance":[],"risk":"low","after":[],"existing_keys":[]}]}`,
-		`{"tasks":[{"turn":"old","title":"Fixture","description":"plan","acceptance":["test"],"risk":"low","after":[],"existing_keys":[]}]}`,
+		`{"tasks":null}`, `{"tasks":[],"tasks":[]}`, `{"tasks":[],"extra":1}`, `{"tasks":[{"turn":"nonce","title":"Fixture","description":"plan","acceptance":[],"risk":"low","evidence_type":"backend","after":[],"existing_keys":[]}]}`,
+		`{"tasks":[{"turn":"old","title":"Fixture","description":"plan","acceptance":["test"],"risk":"low","evidence_type":"backend","after":[],"existing_keys":[]}]}`,
 		`{"tasks":[{"turn":"nonce","action":"move","key":"OTHER-1","column":"Todo"}]}`,
 	} {
 		stage, err := newChatTaskStage(initial, "nonce", "source")
@@ -363,7 +363,7 @@ func TestChatTaskNativeFixtureProcess(t *testing.T) {
 		return
 	}
 	if (scenario != "missing" || n > 1) && scenario != "fenced-only" && scenario != "discovered-missing" {
-		request := chatTaskRequest{Turn: nonce, Title: "Fixture", Description: "plan", Acceptance: []string{"check"}, Risk: "low", After: []int{}, ExistingKeys: []string{}}
+		request := chatTaskRequest{Turn: nonce, Title: "Fixture", Description: "plan", Acceptance: []string{"check"}, Risk: "low", EvidenceType: "backend", After: []int{}, ExistingKeys: []string{}}
 		tasks := []chatTaskRequest{request}
 		if scenario == "empty" {
 			tasks = []chatTaskRequest{}
@@ -589,5 +589,33 @@ func TestChatTaskResumePhysicalWorkspace(t *testing.T) {
 	}
 	if sameChatDirectory(filepath.Join(root, "missing"), filepath.Join(root, "missing")) {
 		t.Fatal("nonexistent directory treated as same workspace")
+	}
+}
+
+func TestChatTaskMCPExplicitEvidence(t *testing.T) {
+	core, _, board, _ := newDispatchTestBoard(t)
+	initial := chatSnapshot(t, core, board.ID)
+	stage, err := newChatTaskStage(initial, "nonce", "source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := `{"tasks":[{"turn":"nonce","title":"UI fixture","description":"plan","acceptance":["test"],"risk":"low","evidence_type":"interaction","after":[],"existing_keys":[]}]}`
+	if err = stage.stageAttempt(0, []byte(strings.Replace(valid, `"evidence_type":"interaction",`, "", 1))); err == nil {
+		t.Fatal("missing evidence_type accepted")
+	}
+	if err = stage.stageAttempt(0, []byte(valid)); err != nil {
+		t.Fatal(err)
+	}
+	requests, problem, _ := stage.finish()
+	if problem != "" {
+		t.Fatal(problem)
+	}
+	made, err := applyChatTaskRequests(t.Context(), core, core.CreateCard, initial, "source", "nonce", requests)
+	if err != nil || len(made) != 1 {
+		t.Fatalf("apply: %v %+v", err, made)
+	}
+	got, err := core.GetCardDetail(t.Context(), made[0].ID)
+	if err != nil || got.EvidenceType != "interaction" || got.DeliveryScope != nil {
+		t.Fatalf("planned evidence type did not persist: %+v %v", got, err)
 	}
 }

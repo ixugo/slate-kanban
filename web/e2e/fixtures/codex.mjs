@@ -112,7 +112,7 @@ if (args.includes('app-server')) {
     if (!args.some(arg=>arg.includes('tools={submit_task_batch={approval_mode="approve"}}'))) throw new Error('Missing explicit scoped chat tool approval')
     const turn=/"turn":"([^"]+)"/.exec(prompt)?.[1]
     if (!turn) throw new Error('Missing task context')
-    const tasks=prompt.startsWith('Fixture first card')?[{turn,title:'First guided task',description:'Verify onboarding',acceptance:['The task is queued'],risk:'low',after:[],existing_keys:[]}]:[]
+    const tasks=prompt.startsWith('Fixture first card')?[{turn,title:'First guided task',description:'Verify onboarding',acceptance:['The task is queued'],risk:'low',evidence_type:'backend',after:[],existing_keys:[]}]:[]
     await scopedSubmit('submit_task_batch',{tasks})
     if (tasks.length) reply='First task'
   }
