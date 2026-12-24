@@ -704,3 +704,52 @@ test('collapsed dark macOS title bar matches the chat history pane', async ({ pa
   await expect(page.locator('.app-header')).toHaveCSS('background-color', 'rgb(26, 27, 27)')
   await expect(page.locator('.chat-history')).toHaveCSS('background-color', 'rgb(26, 27, 27)')
 })
+
+test('chat composer stays below the message area and restores independent input drafts after reload', async ({page,request}) => {
+  await page.addInitScript({content:readFileSync(join(root,'connection.js'),'utf8')})
+  await page.route(url=>url.searchParams.get('action')==='skills',route=>route.fulfill({json:[{name:'design-review',description:'Review design',source:'agents'}]}))
+  const first=await json<{id:number}>(await request.post('/api/v1/boards',{data:{name:'Draft A',slug:'DRAFTA',template:'dev',locale:'en'}}))
+  const second=await json<{id:number}>(await request.post('/api/v1/boards',{data:{name:'Draft B',slug:'DRAFTB',template:'dev',locale:'en'}}))
+  const openQuick=async (id:number)=>{
+    await page.goto('/b/'+id)
+    await page.getByRole('button',{name:en.chat.boardShortcut}).click()
+    const panel=page.getByRole('region',{name:en.chat.boardShortcut})
+    await expect(panel.getByRole('textbox',{name:en.chat.prompt})).toBeVisible()
+    return panel
+  }
+  let panel=await openQuick(first.id)
+  let prompt=panel.getByRole('textbox',{name:en.chat.prompt})
+  const form=panel.locator('form').filter({has:page.getByRole('textbox',{name:en.chat.prompt})})
+  await expect(form).toBeVisible()
+  const panelBox=(await panel.boundingBox())!
+  const formBox=(await form.boundingBox())!
+  expect(panelBox.y+panelBox.height-formBox.y-formBox.height).toBeLessThan(65)
+  await prompt.fill('/des')
+  await expect(panel.getByRole('option',{name:/design-review/})).toBeVisible()
+  const option=(await panel.getByRole('option',{name:/design-review/}).boundingBox())!
+  expect(option.y).toBeGreaterThanOrEqual(panelBox.y)
+  expect(option.y+option.height).toBeLessThan(formBox.y)
+  await prompt.fill('Project A')
+  panel=await openQuick(second.id)
+  prompt=panel.getByRole('textbox',{name:en.chat.prompt})
+  await expect(prompt).toHaveValue('')
+  await prompt.fill('Project B')
+  panel=await openQuick(first.id)
+  await expect(panel.getByRole('textbox',{name:en.chat.prompt})).toHaveValue('Project A')
+  await page.goto('/chat?board='+first.id)
+  const global=page.getByRole('textbox',{name:en.chat.prompt})
+  await expect(global).toHaveValue('')
+  const globalForm=page.locator('form').filter({has:global})
+  const globalBox=(await globalForm.boundingBox())!
+  expect(page.viewportSize()!.height-globalBox.y-globalBox.height).toBeLessThan(100)
+  await global.fill('Global chat draft')
+  await page.goto('/chat?board='+second.id)
+  await expect(global).toHaveValue('Global chat draft')
+  await page.reload()
+  await expect(global).toHaveValue('Global chat draft')
+  await global.fill('')
+  await page.reload()
+  await expect(global).toHaveValue('')
+  panel=await openQuick(second.id)
+  await expect(panel.getByRole('textbox',{name:en.chat.prompt})).toHaveValue('Project B')
+})

@@ -329,12 +329,12 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
       {!quickBoard && <header {...windowTitlebar} className="chat-header flex shrink-0 items-center justify-between gap-3 px-5 py-3">
         <h2 className="min-w-0 truncate text-ui font-semibold" title={item?.directory || board?.name}>{item?.title??t('chat.new')}</h2>
       </header>}
-      <div className={cn('flex min-h-0 flex-1 flex-col',empty && 'justify-center overflow-y-auto pb-[8vh]')}>
+      <div className="flex min-h-0 flex-1 flex-col">
       <div ref={scroll} onScroll={event => {
         const el = event.currentTarget
         followOutput.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
-      }} className={cn('min-h-0 px-4 sm:px-8',empty ? 'pb-5 pt-3' : 'flex-1 overflow-y-auto py-6')}>
-        <div className="mx-auto max-w-3xl space-y-4">
+      }} className={cn('min-h-0 flex-1 overflow-y-auto px-4 sm:px-8',empty ? 'flex flex-col py-6' : 'py-6')}>
+        <div className={cn('mx-auto w-full max-w-3xl space-y-4',empty && 'my-auto')}>
           {messages.hasNextPage&&<Button variant="ghost" className="w-full" onClick={()=>void messages.fetchNextPage()}>{t('chat.earlier')}</Button>}
           {messages.isError&&sessionId&&!optimistic.length&&<p role="alert" className="text-ui text-destructive">{t('chat.sessionMissing')}</p>}
           {!live.length&&displayMessages.length===0&&(!sessionId||!messages.isPending)&&<div className="space-y-2 text-center"><h2 className="text-display font-semibold tracking-tight">{t('chat.welcome')}</h2></div>}
