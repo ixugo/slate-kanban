@@ -28,6 +28,7 @@ type desktopText struct {
 	dispatchConnection, dispatchContinueLimit, dispatchReviewRejected                  string
 	dispatchChildCleanup, dispatchCompletionStalled, dispatchTerminalUnconfirmed       string
 	dispatchMCPTimeout, dispatchNativeResultMissing, dispatchReceiptObservationLimit   string
+	dispatchOutputPipes                                                                string
 
 	dispatchOutputLanguage, dispatchProjectPath                                                                              string
 	dispatchInterrupted, dispatchUndelivered, dispatchCommit, dispatchTaskItems, dispatchSuperseded, dispatchHandoffRejected string
@@ -41,6 +42,7 @@ var desktopTexts = map[string]desktopText{
 		dispatchChildCleanup:            "Slate cleaned %d verified isolated child process(es) retaining pipes after the CLI had exited. No test or delivery evidence was changed.",
 		dispatchCompletionStalled:       "The CLI did not exit normally after the MCP receipt was accepted. The staged result was not handed off; no automatic model retry was scheduled.",
 		dispatchNativeResultMissing:     "The CLI exited without handing off. No accepted MCP receipt was received. At most one recovery of the same established native session is allowed; no further automatic model retry.",
+		dispatchOutputPipes:             "The CLI exited but its output pipes could not be drained. Descendant completion could not be confirmed; any accepted receipt is retained locally without handoff or automatic retry.",
 		dispatchReceiptObservationLimit: "The receipt exceeds the safe verdict observation limit. No handoff or receipt-only correction is allowed; fresh independent verification is required.",
 		dispatchTerminalUnconfirmed:     "The accepted MCP receipt lacks a confirmed successful CLI exit for this session. The staged result was not handed off; no automatic model retry was scheduled.",
 		window:                          "Window", minimise: "Minimize",
@@ -76,6 +78,7 @@ var desktopTexts = map[string]desktopText{
 		dispatchChildCleanup:            "宿主已退出，Slate 清理了本次仍占用管道的 %d 个已验证隔离子进程；未更改测试或交付证据。",
 		dispatchCompletionStalled:       "MCP 已接受回执，但宿主未成功退出。本次回执未交接，不会自动重新调用模型。",
 		dispatchNativeResultMissing:     "宿主已退出，但没有收到已接受的 MCP 回执，本次不交接。仅允许对已有同一原生会话恢复一次，不再自动重试模型。",
+		dispatchOutputPipes:             "宿主已退出，但输出管道未能排空，无法确认遗留子进程已结束。已接受的回执保留在本地，本次不交接、不自动重试。",
 		dispatchReceiptObservationLimit: "回执超过安全判决观察上限。本次不交接、不进行仅格式纠正；必须重新独立核验。",
 		dispatchTerminalUnconfirmed:     "MCP 已接受回执，但没有本次会话的成功宿主退出确认。本次回执未交接，不会自动重新调用模型。",
 		window:                          "窗口", minimise: "最小化",
@@ -111,6 +114,7 @@ var desktopTexts = map[string]desktopText{
 		dispatchChildCleanup:            "宿主已退出，Slate 清理了本次仍占用管道的 %d 個已驗證隔離子程序；未修改測試或交付證據。",
 		dispatchCompletionStalled:       "MCP 已接受回執，但宿主未成功退出。本次回執未交接，不會自動重新呼叫模型。",
 		dispatchNativeResultMissing:     "宿主已退出，但沒有收到已接受的 MCP 回執，本次不交接。僅允許對已有同一原生會話恢復一次，不再自動重試模型。",
+		dispatchOutputPipes:             "宿主已退出，但輸出管道未能排空，無法確認遺留子程序已結束。已接受的回執保留在本地，本次不交接、不自動重試。",
 		dispatchReceiptObservationLimit: "回執超過安全判決觀察上限。本次不交接、不進行僅格式更正；必須重新獨立核驗。",
 		dispatchTerminalUnconfirmed:     "MCP 已接受回執，但沒有本次會話的成功宿主退出確認。本次回執未交接，不會自動重新呼叫模型。",
 		window:                          "視窗", minimise: "縮到最小",
@@ -146,6 +150,7 @@ var desktopTexts = map[string]desktopText{
 		dispatchChildCleanup:            "CLI の終了後にパイプを保持していた検証済み隔離子プロセス %d 個を終了しました。テスト・引き継ぎ証拠は変更していません。",
 		dispatchCompletionStalled:       "MCP 回答は受理されましたが CLI は正常終了しませんでした。引き継ぎやモデルの自動再試行は行いません。",
 		dispatchNativeResultMissing:     "CLI は終了しましたが、受理済み MCP 回答がありません。引き継ぎは行いません。同じ既存セッションの再開は最大 1 回のみ許可されます。",
+		dispatchOutputPipes:             "CLI は終了しましたが出力パイプを排出できず、子プロセスの終了を確認できません。受理済み回答はローカルに保持し、引き継ぎや自動再試行は行いません。",
 		dispatchReceiptObservationLimit: "回答が安全な判定確認の上限を超えました。引き継ぎや形式だけの修正は行わず、改めて独立した検証が必要です。",
 		dispatchTerminalUnconfirmed:     "MCP 回答は受理されましたが、このセッションの正常な CLI 終了を確認できません。引き継ぎやモデルの自動再試行は行いません。",
 		window:                          "ウインドウ", minimise: "しまう",

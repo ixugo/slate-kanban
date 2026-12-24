@@ -57,7 +57,7 @@ func TestStructuredReceiptNativeCLI(t *testing.T) {
 		{"exhaust", "claude", true, 1, false},
 		{"failed_cannot_pass", "claude", true, 2, false},
 		{"process_fault", "claude", true, 1, false},
-		{"provider_after_tool", "claude", true, 1, false},
+		{"provider_after_tool", "claude", true, 1, false}, {"stale_error_after_tool", "claude", true, 2, true},
 		{"codex_fallback", "codex", false, 2, false}, {"codex_tool", "codex", false, 1, true},
 		{"pi_tool", "pi", true, 1, true},
 	} {
@@ -135,7 +135,7 @@ schema=next(t["inputSchema"] for t in tools if t["name"]=="submit_result")
 assert "result" in schema["properties"] and len(schema["properties"]["result"]["anyOf"])==(2 if case in ("codex_fallback","codex_tool","claude_dev_tool") else 3)
 if n>1 and host=="claude": assert "--resume" in argv and "FORMAT CORRECTION" in prompt and "--permission-mode" in argv and argv[argv.index("--permission-mode")+1]=="dontAsk"
 r=dict(version=2,outcome="failed",summary="Observed result",solution="",evidence="Actual assertion failed",risks="",preview="",task_items=None,blockers=[dict(id="R1-01",text="Observed distinct actual defect")],replies=None,return_kind="defect",delivery_scope=None,regression=None,screenshots=None,tests=None,decision_replies=None,runtime_screenshot_deferral=None)
-if case in ("tool_repair","invalid_then_json","pi_tool","test_id_collision"):
+if case in ("tool_repair","invalid_then_json","pi_tool","test_id_collision","stale_error_after_tool"):
  shutil.copy(p/"proof.png",pathlib.Path((p/"staging").read_text())/"proof.png")
  r["screenshots"]=[dict(filename="proof.png",caption="Observed proof")]
  r["preview"]="## Actual preview heading\nHuman description"
@@ -179,7 +179,15 @@ elif case=="process_fault":
 elif case=="provider_after_tool":
  assert submit(bad)["isError"]
  print(json.dumps(dict(type="result",session_id="` + continueThread + `",result="rate_limit_exceeded",is_error=True)))
- sys.exit(0)
+ print("rate_limit_exceeded",file=sys.stderr)
+ sys.exit(7)
+elif case=="stale_error_after_tool":
+ if n==1:
+  assert submit(bad)["isError"]
+  print(json.dumps(dict(type="result",subtype="error_during_execution",session_id=argv[argv.index("--session-id")+1],result="rate_limit_exceeded",is_error=True)))
+  print(json.dumps(dict(type="assistant",message=dict(role="assistant",content=[dict(type="text",text="Later normal message")]))))
+  sys.exit(0)
+ else:assert not submit(project(r)).get("isError")
 elif case in ("codex_fallback","codex_tool","claude_dev_tool"):
  if host=="codex":
   assert "--output-schema" not in argv and "--output-last-message" not in argv

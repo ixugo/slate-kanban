@@ -3,8 +3,12 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +18,7 @@ import (
 	"time"
 
 	"slate-kanban/internal/core/kanban"
+	"slate-kanban/internal/web/mcpapi"
 )
 
 func TestNativeCompletionCleansOnlyOwnedChildrenAndPreservesHandoff(t *testing.T) {
@@ -26,7 +31,7 @@ func TestNativeCompletionCleansOnlyOwnedChildrenAndPreservesHandoff(t *testing.T
 		outcome          string
 	}{
 		{"quiet_then_submit", false, true, "ready"}, {"natural_cleanup", false, true, "ready"}, {"active_after_diagnostic", false, true, "ready"}, {"compact_then_submit", false, true, "ready"}, {"compact_resume", false, true, "ready"}, {"compact_stop", false, false, "ready"}, {"missing_no_session", false, false, "ready"}, {"missing_feedback", false, false, "ready"}, {"compact_cancel", false, false, "ready"}, {"ready", false, true, "ready"}, {"failed", true, true, "failed"}, {"waiting", true, true, "waiting"},
-		{"wrong_session", false, true, "ready"}, {"nested_result", false, true, "ready"}, {"no_acceptance", false, false, "ready"}, {"native_provider_error_no_submission", false, false, "ready"}, {"native_empty_no_submission", false, false, "ready"}, {"unsuccessful_exit", false, false, "ready"},
+		{"wrong_session", false, true, "ready"}, {"nested_result", false, true, "ready"}, {"no_acceptance", false, false, "ready"}, {"native_provider_error_no_submission", false, false, "ready"}, {"native_intermediate_error_with_acceptance", false, true, "ready"}, {"native_empty_no_submission", false, false, "ready"}, {"unsuccessful_exit", false, false, "ready"},
 		{"inherited_pipe", false, true, "ready"}, {"slow_clean_exit", false, true, "ready"}, {"wrong_session_exit0", false, true, "ready"}, {"user_cancel", false, false, "ready"}, {"feedback_change", false, false, "ready"}, {"lease_change", false, false, "ready"}, {"optional_result", false, true, "ready"}, {"aborted_result", false, true, "ready"}, {"fork_race", false, true, "ready"}, {"reparented_child", false, true, "ready"}, {"leader_hangup", false, false, "ready"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -80,6 +85,10 @@ if compact:
  print(json.dumps(dict(type='user',session_id=session,message=dict(role='user',content='<task-notification>background task completed</task-notification>'))),flush=True)
  time.sleep(3)
 if case=='quiet_then_submit':time.sleep(3)
+if case in ('native_provider_error_no_submission','native_intermediate_error_with_acceptance'):
+ print(json.dumps(dict(type='result',subtype='error_during_execution',is_error=True,session_id=session,result='rate_limit_exceeded')),flush=True)
+ print(json.dumps(dict(type='user',session_id=session,message=dict(role='user',content='<task-notification>continued work</task-notification>'))),flush=True)
+
 if case not in ('no_acceptance','native_provider_error_no_submission','native_empty_no_submission','missing_no_session','missing_feedback'):
  req=urllib.request.Request(url,json.dumps(dict(jsonrpc='2.0',id=1,method='tools/call',params=dict(name='submit_result',arguments=r))).encode(),{'Content-Type':'application/json','Accept':'application/json, text/event-stream'})
  data=json.load(urllib.request.urlopen(req));assert not data['result'].get('isError'),data
@@ -102,7 +111,7 @@ else:child=subprocess.Popen(['sleep','60'])
 child2=subprocess.Popen(['sleep','60']);(p/'child2.pid').write_text(str(child2.pid))
 if case=='inherited_pipe':time.sleep(1.25)
 result=dict(type='result',subtype='success',is_error=False,session_id=session,result='Actual completed assistant text')
-if case=='native_provider_error_no_submission':result.update(subtype='error_during_execution',is_error=True,result='')
+if case in ('native_provider_error_no_submission','native_intermediate_error_with_acceptance'):result=dict(type='assistant',session_id=session,message=dict(role='assistant',content=[dict(type='text',text='Later normal message')]))
 if case=='native_empty_no_submission':result.update(result='')
 if case=='optional_result':result.pop('result');result['terminal_reason']='completed'
 if case=='aborted_result':result['terminal_reason']='aborted_tools'
@@ -199,7 +208,7 @@ sys.exit(7 if case=='unsuccessful_exit' else 0)
 			}
 			calls, _ := os.ReadFile(filepath.Join(fixture, "calls"))
 			wantCalls := "x"
-			if tc.name == "compact_resume" || tc.name == "compact_stop" || tc.name == "no_acceptance" || tc.name == "native_empty_no_submission" {
+			if tc.name == "compact_resume" || tc.name == "compact_stop" || tc.name == "no_acceptance" || tc.name == "native_empty_no_submission" || tc.name == "native_provider_error_no_submission" {
 				wantCalls = "xx"
 			}
 			if string(calls) != wantCalls || got.ClaimActive {
@@ -241,13 +250,14 @@ sys.exit(7 if case=='unsuccessful_exit' else 0)
 			} else if err == nil || got.ColumnID != flow.dev || strings.Contains(body, "Actual test result") {
 				t.Fatalf("unconfirmed execution moved card: %v col=%d comment=%q", err, got.ColumnID, body)
 			}
-			if tc.name == "no_acceptance" || tc.name == "native_empty_no_submission" || tc.name == "compact_stop" || tc.name == "missing_no_session" {
+			if tc.name == "no_acceptance" || tc.name == "native_empty_no_submission" || tc.name == "compact_stop" || tc.name == "missing_no_session" || tc.name == "native_provider_error_no_submission" {
 				if !errors.Is(err, errHostNativeResultMissing) || errors.Is(err, errHostTerminalUnconfirmed) || !strings.Contains(body, "No accepted MCP receipt") || strings.Contains(body, "The accepted MCP receipt") {
 					t.Fatalf("missing receipt incorrectly attributed to accepted MCP: %v %q", err, body)
 				}
 			}
-			if tc.name == "native_provider_error_no_submission" && !errors.Is(err, errHostReported) {
-				t.Fatalf("explicit provider error misclassified: %v", err)
+			if tc.name == "native_provider_error_no_submission" &&
+				(errors.Is(err, errHostReported) || errors.Is(err, errProviderBackoff) || block == nil || !block.retryAt.IsZero()) {
+				t.Fatalf("stale native error controlled scheduling: %v %+v", err, block)
 			}
 			if (tc.name == "unsuccessful_exit" || tc.name == "leader_hangup") && (!errors.Is(err, errHostCompletionStalled) || !strings.Contains(body, "did not exit normally")) {
 				t.Fatalf("abnormal exit not reported: %v %q", err, body)
@@ -266,5 +276,65 @@ sys.exit(7 if case=='unsuccessful_exit' else 0)
 				t.Fatalf("actual SIGHUP cause not retained: %v", err)
 			}
 		})
+	}
+}
+
+// A child in a different session may retain an inherited pipe. The CLI
+// itself has already exited zero; this is not a host crash or evidence
+// that the unknown child should be killed. Retain the MCP receipt and
+// report the distinct unconfirmed-pipe condition.
+func TestAcceptedReceiptOutputPipeTimeoutIsNotHostCrash(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("fixture requires Python")
+	}
+	tool, err := mcpapi.NewResultTool(json.RawMessage(`{"type":"object","properties":{"outcome":{"type":"string"}},"required":["outcome"]}`), func(context.Context, json.RawMessage) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(tool.Handler())
+	defer srv.Close()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"submit_result","arguments":{"outcome":"ready"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	raw, accepted := tool.Accepted()
+	if !accepted {
+		t.Fatal("fixture did not accept MCP receipt")
+	}
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	cmd := exec.CommandContext(t.Context(), python, "-c", "import subprocess,sys; p=subprocess.Popen(['sleep','10'],start_new_session=True); open(sys.argv[1],'w').write(str(p.pid))", pidFile)
+	cmd.Stdout = new(bytes.Buffer)
+	cmd.Stderr = new(bytes.Buffer)
+	cmd.WaitDelay = 150 * time.Millisecond
+	configureDispatchProcess(cmd)
+	configureDispatchCompletionProcess(cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitErr, cleaned := newDispatchCompletion(tool, nil).wait(t.Context(), cmd)
+	pid := readPIDFile(t, pidFile)
+	defer func() {
+		if !processGone(pid) {
+			if p, err := os.FindProcess(pid); err == nil {
+				_ = p.Kill()
+			}
+		}
+	}()
+	if !errors.Is(waitErr, exec.ErrWaitDelay) || !errors.Is(waitErr, errHostOutputPipes) ||
+		errors.Is(waitErr, errHostRunFailed) || errors.Is(waitErr, errHostNativeResultMissing) ||
+		cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 0 || cleaned != 0 || processGone(pid) {
+		t.Fatalf("unsafe or misleading classification: err=%v state=%v cleaned=%d childGone=%v", waitErr, cmd.ProcessState, cleaned, processGone(pid))
+	}
+	saved, ok := tool.Accepted()
+	if !ok || !bytes.Equal(raw, saved) {
+		t.Fatal("accepted recovery receipt was lost")
 	}
 }

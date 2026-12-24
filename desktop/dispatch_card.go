@@ -638,6 +638,8 @@ func (d *dispatchRun) recordDispatchFailure(ctx context.Context, job dispatchJob
 		message = text.dispatchNode
 	} else if errors.Is(cause, errHostConnectivity) {
 		message = text.dispatchConnection
+	} else if errors.Is(cause, errHostOutputPipes) {
+		message = text.dispatchInterrupted + "\n\n" + text.dispatchOutputPipes
 	} else if errors.Is(cause, errHostCompletionStalled) {
 		message = text.dispatchInterrupted + "\n\n" + text.dispatchCompletionStalled
 	} else if errors.Is(cause, errReceiptObservationLimit) {
@@ -943,7 +945,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				err = errors.Join(errHostMCPTimeout, e)
 			}
 			cancelDrain()
-			if errors.Is(err, errHostCompletionStalled) || errors.Is(err, errHostTerminalUnconfirmed) {
+			if errors.Is(err, errHostOutputPipes) || errors.Is(err, errHostCompletionStalled) || errors.Is(err, errHostTerminalUnconfirmed) {
 				if raw, ok := result.Accepted(); ok {
 					if _, checkpointErr := keepUncommittedReceipt(session, images, raw, job.review); checkpointErr != nil {
 						err = errors.Join(err, checkpointErr)
@@ -959,8 +961,8 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				failedVerdict = true
 			}
 			if failure := result.LastFailure(); failure != nil {
-				if isLocalMCPFault(err) {
-					// Never replace an operational drain/deferral fault with a format error.
+				if isLocalMCPFault(err) || errors.Is(err, errHostOutputPipes) {
+					// Never replace an operational drain/deferral or pipe fault with a format error.
 				} else if isLocalMCPFault(failure) {
 					err = failure
 				} else if !errors.Is(failure, mcpapi.ErrResultSchema) && developmentFormatError(failure) == nil {

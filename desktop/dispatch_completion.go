@@ -59,6 +59,9 @@ func (c *dispatchHostCompletion) wait(ctx context.Context, cmd *exec.Cmd) (error
 	for {
 		select {
 		case err := <-done:
+			if errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil {
+				return errors.Join(errHostOutputPipes, err), cleaned
+			}
 			if _, accepted := c.result.Accepted(); accepted && err != nil && ctx.Err() == nil {
 				return errors.Join(errHostCompletionStalled, err), cleaned
 			}
