@@ -76,7 +76,7 @@ func TestTypedDispatchPromptUsesBatchAndCompactReceipt(t *testing.T) {
 	for _, review := range []bool{false, true} {
 		job.review = review
 		prompt := dispatchPrompt(job, card, "[]", "English", true)
-		for _, want := range []string{"start_acceptance_batch", "finish_acceptance_batch", "advertised inputSchema", "omit tests", "independent", "actual"} {
+		for _, want := range []string{"start_acceptance_batch", "finish_acceptance_batch", "advertised inputSchema", "omit tests", "independent", "actual", "retry_of_run_id", "repair notes only in finish source_body", "never attach unrelated frontend/backend criteria"} {
 			if !strings.Contains(prompt, want) {
 				t.Fatalf("review=%t missing %q", review, want)
 			}

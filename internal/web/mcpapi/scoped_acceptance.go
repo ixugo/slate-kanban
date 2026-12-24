@@ -344,20 +344,36 @@ func (t *ResultTool) registerAcceptance(s *mcp.Server, gate scopedOperationGate)
 		}
 		return a.core.CorrectAcceptanceEvidence(ctx, a.actor, kanban.CorrectAcceptanceEvidenceInput{CardID: in.CardID, Version: in.Version, Correction: in.Correction})
 	})
-	scopedAcceptanceTool(s, t, gate, "start_acceptance_batch", "Start actual test runs immediately before execution. Omit card_id and revision; Slate binds them. One real suite may bind additional_acceptance assertions sharing its target; only group separate runs which actually start together.", true, func(in scopedStartBatchIn) int64 { return in.CardID }, func(ctx context.Context, in scopedStartBatchIn) (any, error) {
+	scopedAcceptanceTool(s, t, gate, "start_acceptance_batch", "Start actual test runs immediately before execution. Omit card_id and revision; Slate binds them. One real suite may bind additional_acceptance assertions sharing its target; only group separate runs which actually start together. For a real retry of the exact same failed scenario, use retry_of_run_id with a NEW request_id; omit acceptance and Slate restores the immutable scope after verifying Git target. Put fixture repair notes in finish source_body, never in target.parameters. If any actual target condition differs, start a new explicit target. Never bind unrelated criteria to a run.", true, func(in scopedStartBatchIn) int64 { return in.CardID }, func(ctx context.Context, in scopedStartBatchIn) (any, error) {
 		for i := range in.Runs {
 			run := &in.Runs[i]
 			run.RequestID = acceptanceMachineLabel("request", run.RequestID)
 			run.Command = acceptanceMachineLabel("command", run.Command)
 			run.Scope = acceptanceMachineLabel("scope", run.Scope)
-			if err := a.bindTarget(ctx, &run.Acceptance.Target); err != nil {
+			if run.RetryOfRunID != "" && a.observedTarget != nil {
+				revision, dirty, err := a.observedTarget(ctx)
+				if err != nil {
+					return nil, err
+				}
+				run.RetryObservedRevision = revision
+				run.RetryObservedDirty = &dirty
+				if run.Acceptance != (kanban.AcceptanceRunScope{}) {
+					run.Acceptance.Target.Revision = revision
+					run.Acceptance.Target.WorktreeDirty = dirty
+					run.Acceptance.Target.Environment = acceptanceEnvironmentLabel(run.Acceptance.Target.Environment)
+				}
+			} else if err := a.bindTarget(ctx, &run.Acceptance.Target); err != nil {
 				return nil, err
 			}
 		}
 		rows, err := a.core.StartAcceptanceBatch(ctx, a.actor, kanban.StartAcceptanceBatchInput{CardID: a.card, Desktop: true, Runs: in.Runs})
 		if err == nil {
 			for i, row := range rows {
-				a.remember(row.RunID, in.Runs[i].Acceptance)
+				scope := in.Runs[i].Acceptance
+				if row.Acceptance != nil {
+					scope = *row.Acceptance
+				}
+				a.remember(row.RunID, scope)
 			}
 		}
 		return map[string]any{"runs": rows}, err

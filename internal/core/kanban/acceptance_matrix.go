@@ -20,7 +20,7 @@ type AcceptanceTarget struct {
 	Environment   string `json:"environment,omitempty"`
 	WorktreeDirty bool   `json:"worktree_dirty,omitempty,omitzero" jsonschema:"Slate host detected uncommitted work; this proof is not reusable as committed-revision evidence"`
 	Binary        string `json:"binary"`
-	Parameters    string `json:"parameters"`
+	Parameters    string `json:"parameters" jsonschema:"稳定的实际业务/测试条件标识，不含运行结果、修正过程或临时夹具备注；同目标重试原值不变"`
 }
 
 // AcceptanceCriterion is one explicit assertion from the task's acceptance

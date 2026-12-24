@@ -35,6 +35,7 @@ type TimedTestStorer interface {
 type StartTestInput struct {
 	BaselineComparison   bool                  `json:"baseline_comparison,omitempty" jsonschema:"Only independent review of the actual fixed card base SHA in a separate clean checkout; reviewer-reported."`
 	Acceptance           *AcceptanceRunScope   `json:"acceptance,omitempty" jsonschema:"本次运行需验证的验收项、断言与完整条件"`
+	RetryOfRunID         string                `json:"-"`
 	AdditionalAcceptance []AcceptanceCriterion `json:"-"` // 同一次真实 suite 的其他断言，继承主验收条件。
 	Desktop              bool                  `json:"-"`
 	CardID               int64                 `json:"card_id"`
@@ -205,12 +206,15 @@ func startClock(ctx context.Context, actor Actor, in StartTestInput, fingerprint
 				return TimedTest{}, err
 			}
 		}
-		r := TestRun{BaselineComparison: in.BaselineComparison, AcceptanceClaimVersion: card.Version, AcceptanceRole: role, AcceptanceFingerprint: fingerprint, Desktop: in.Desktop, CardID: card.ID, EngineerID: card.ClaimEngineerID, Agent: actor.Name, Iteration: card.Iteration, Command: in.Command, Scope: in.Scope, Environment: in.Environment, Revision: in.Revision, Intent: "normal"}
+		r := TestRun{RetryOfRunID: in.RetryOfRunID, BaselineComparison: in.BaselineComparison, AcceptanceClaimVersion: card.Version, AcceptanceRole: role, AcceptanceFingerprint: fingerprint, Desktop: in.Desktop, CardID: card.ID, EngineerID: card.ClaimEngineerID, Agent: actor.Name, Iteration: card.Iteration, Command: in.Command, Scope: in.Scope, Environment: in.Environment, Revision: in.Revision, Intent: "normal"}
 		if in.Rerun {
 			r.Intent = "rerun"
 		}
 		if row.ID != "" {
-			if row.Run.sameTest() != r.sameTest() || row.Run.Intent != r.Intent || row.Run.AcceptanceFingerprint != r.AcceptanceFingerprint || row.Run.AcceptanceRole != r.AcceptanceRole || row.Run.BaselineComparison != r.BaselineComparison {
+			if row.ID == in.RetryOfRunID {
+				return TimedTest{}, invalidf("重新执行必须使用新 request_id，不能复用原失败运行 UUID")
+			}
+			if row.Run.RetryOfRunID != r.RetryOfRunID || row.Run.sameTest() != r.sameTest() || row.Run.Intent != r.Intent || row.Run.AcceptanceFingerprint != r.AcceptanceFingerprint || row.Run.AcceptanceRole != r.AcceptanceRole || row.Run.BaselineComparison != r.BaselineComparison {
 				return TimedTest{}, invalidf("请求编号已用于其他测试")
 			}
 			return row, nil

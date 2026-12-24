@@ -136,3 +136,154 @@ func TestAcceptanceSuiteBindsSeveralAssertionsToOneActualRun(t *testing.T) {
 		t.Fatal(states)
 	}
 }
+
+func TestAcceptanceRetryKeepsFailedTargetAndApprovalFence(t *testing.T) {
+	e := newCardEnv(t)
+	ctx := t.Context()
+	team := e.setEngineers(t, []member{{Name: "dev", Kind: kanban.EngineerDev, Prompt: "dev"}, {Name: "reviewer", Kind: kanban.EngineerReview, Prompt: "review"}})
+	card := e.card(t, colReview, "fixture retry")
+	if _, err := e.core.ClaimCard(ctx, testAgent, card.ID, kanban.ClaimCardInput{EngineerID: team[1].ID}); err != nil {
+		t.Fatal(err)
+	}
+	head, base := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	scope := kanban.AcceptanceRunScope{CriterionID: "R5", Assertion: "valid random key", Target: kanban.AcceptanceTarget{Revision: head, Environment: "isolated", Binary: "not-applicable", Parameters: "normal"}}
+	start := func(id string, acceptance kanban.AcceptanceRunScope, ref string) ([]kanban.AcceptanceBatchStarted, error) {
+		return e.core.StartAcceptanceBatch(ctx, testAgent, kanban.StartAcceptanceBatchInput{CardID: card.ID, Runs: []kanban.AcceptanceBatchStart{{RequestID: id, Command: "unit", Scope: "fixture", Acceptance: acceptance, RetryOfRunID: ref}}})
+	}
+	finish := func(id string, acceptance kanban.AcceptanceRunScope, exit int, body string) {
+		t.Helper()
+		outcome := "failed"
+		if exit == 0 {
+			outcome = "passed"
+		}
+		if _, err := e.core.FinishAcceptanceBatch(ctx, testAgent, kanban.FinishAcceptanceBatchInput{CardID: card.ID, SourceBody: body, Runs: []kanban.AcceptanceBatchFinish{{RunID: id, Scope: acceptance, Outcome: outcome, ExitCode: &exit}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	approve := func() error {
+		detail, err := e.core.GetCardDetail(ctx, card.ID)
+		if err != nil {
+			return err
+		}
+		_, err = e.core.AddFencedReviewApproval(ctx, testAgent, card.ID, "actual review\nSlate review: "+base[:6]+".."+head[:6], detail.Version, detail.ClaimEngineerID, kanban.DispatchFeedbackDigest(detail.Comments, testAgent.Name), base, head, false)
+		return err
+	}
+	initial, err := start("initial", scope, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := initial[0].RunID
+	finish(id, scope, 9, "fixture invalid key")
+	if err := approve(); err == nil {
+		t.Fatal("failed target was approved")
+	}
+	wrong := scope
+	wrong.Target.Parameters += " fixture fixed"
+	if _, err := start("wrong-retry", wrong, id); err == nil {
+		t.Fatal("changed target accepted as same-target retry")
+	}
+	wrongCriterion := scope
+	wrongCriterion.CriterionID = "electron"
+	if _, err := start("wrong-criterion", wrongCriterion, id); err == nil {
+		t.Fatal("different criterion accepted as same-target retry")
+	}
+	differing, err := start("different-business-target", wrong, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish(differing[0].RunID, wrong, 0, "fixture fixed in different conditions")
+	if err := approve(); err == nil {
+		t.Fatal("passed different target cleared failed target")
+	}
+	if _, err := start("initial", scope, id); err == nil {
+		t.Fatal("old failure UUID/request was reused")
+	}
+	actual, err := start("actual-retry", scope, id)
+	if err != nil || actual[0].RunID == id || actual[0].Acceptance == nil || *actual[0].Acceptance != scope {
+		t.Fatalf("retry scope not bound: %+v %v", actual, err)
+	}
+	if err := approve(); err == nil {
+		t.Fatal("start alone cleared failure")
+	}
+	finish(actual[0].RunID, scope, 0, "fixture key alphabet corrected; exact same assertion passed")
+	if err := approve(); err != nil {
+		t.Fatalf("exact same fresh run could not satisfy gate: %v", err)
+	}
+	m, err := e.core.GetAcceptanceMatrix(ctx, card.ID, &scope.Target)
+	if err != nil || len(m.History) != 3 || m.History[0].RunID != id || m.History[0].Outcome != "failed" {
+		t.Fatalf("failure history lost: %+v %v", m, err)
+	}
+	report, err := e.core.CardTestRuns(ctx, card.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range report.Runs {
+		if r.ID == actual[0].RunID && r.RetryOfRunID == id && r.Intent == "rerun" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("retry identity not retained")
+	}
+	if _, err := e.core.ReleaseCard(ctx, testAgent, card.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.core.MoveCard(ctx, testActor, card.ID, kanban.MoveCardInput{ColumnID: e.col(colDoing)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.core.ClaimCard(ctx, testAgent, card.ID, kanban.ClaimCardInput{EngineerID: team[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := start("cross-role", scope, id); err == nil {
+		t.Fatal("different role inherited failed run")
+	}
+	other := e.card(t, colReview, "other")
+	if _, err := e.core.ReleaseCard(ctx, testAgent, card.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.core.ClaimCard(ctx, testAgent, other.ID, kanban.ClaimCardInput{EngineerID: team[1].ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.core.StartAcceptanceBatch(ctx, testAgent, kanban.StartAcceptanceBatchInput{CardID: other.ID, Runs: []kanban.AcceptanceBatchStart{{RequestID: "cross-card", Command: "unit", Scope: "fixture", Acceptance: scope, RetryOfRunID: id}}}); err == nil {
+		t.Fatal("cross-card prior run reused")
+	}
+}
+
+func TestAcceptanceRetryPreservesActualSuiteAssertionSet(t *testing.T) {
+	e := newCardEnv(t)
+	ctx := t.Context()
+	card := e.card(t, colDoing, "suite retry")
+	if _, err := e.core.ClaimCard(ctx, testAgent, card.ID, kanban.ClaimCardInput{}); err != nil {
+		t.Fatal(err)
+	}
+	scope := kanban.AcceptanceRunScope{CriterionID: "a", Assertion: "actual A", Target: kanban.AcceptanceTarget{Revision: strings.Repeat("a", 40), Environment: "isolated", Binary: "not-applicable", Parameters: "same suite"}}
+	second := kanban.AcceptanceCriterion{ID: "b", Assertion: "actual B"}
+	start := kanban.StartAcceptanceBatchInput{CardID: card.ID, Runs: []kanban.AcceptanceBatchStart{{RequestID: "suite-1", Command: "suite", Scope: "ab", Acceptance: scope, AdditionalAcceptance: []kanban.AcceptanceCriterion{second}}}}
+	prior, err := e.core.StartAcceptanceBatch(ctx, testAgent, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exit := 1
+	end := kanban.FinishAcceptanceBatchInput{CardID: card.ID, SourceBody: "actual suite failed", Runs: []kanban.AcceptanceBatchFinish{{RunID: prior[0].RunID, ExitCode: &exit, Scope: scope, Outcome: "failed", AdditionalEvidence: []kanban.AcceptanceBatchObservation{{CriterionID: second.ID, Assertion: second.Assertion, Outcome: "blocked"}}}}}
+	if _, err := e.core.FinishAcceptanceBatch(ctx, testAgent, end); err != nil {
+		t.Fatal(err)
+	}
+	retry := kanban.StartAcceptanceBatchInput{CardID: card.ID, Runs: []kanban.AcceptanceBatchStart{{RequestID: "suite-2", Command: "suite", Scope: "ab", RetryOfRunID: prior[0].RunID, RetryObservedRevision: scope.Target.Revision, RetryObservedDirty: new(false)}}}
+	got, err := e.core.StartAcceptanceBatch(ctx, testAgent, retry)
+	if err != nil || got[0].Acceptance == nil || *got[0].Acceptance != scope || len(got[0].AdditionalAcceptance) != 1 || got[0].AdditionalAcceptance[0] != second {
+		t.Fatalf("original actual suite lost or changed: %+v %v", got, err)
+	}
+	exit = 0
+	end.SourceBody = "suite fixed and both actual assertions passed"
+	end.Runs[0].RunID = got[0].RunID
+	end.Runs[0].Outcome = "passed"
+	end.Runs[0].AdditionalEvidence[0].Outcome = "passed"
+	if _, err := e.core.FinishAcceptanceBatch(ctx, testAgent, end); err != nil {
+		t.Fatal(err)
+	}
+	m, err := e.core.GetAcceptanceMatrix(ctx, card.ID, &scope.Target)
+	if err != nil || len(m.Items) != 2 || m.Items[0].Development.State != "valid" || m.Items[1].Development.State != "valid" || len(m.History) != 4 {
+		t.Fatalf("actual suite did not independently satisfy both original conditions: %+v %v", m, err)
+	}
+}

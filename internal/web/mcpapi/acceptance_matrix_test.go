@@ -316,3 +316,100 @@ func TestScopedAcceptanceBatchHostOwnsRevisionAndScope(t *testing.T) {
 		t.Fatalf("changed checkout asserted reusable: %v", got)
 	}
 }
+
+func TestScopedAcceptanceRetryUsesOriginalTargetWithoutReentry(t *testing.T) {
+	s := newStack(t)
+	b := s.seed(t, "RETRY")
+	card := s.card(t, b, b.doing, "retry fixture")
+	sess := s.agent(t, "host")
+	ok(t, sess, "claim_card", map[string]any{"card_id": card.ID, "engineer_id": b.Engineers[0].ID})
+	actor := kanban.Actor{Kind: kanban.ActorAgent, Name: "host"}
+	detail, err := s.core.GetCardDetail(t.Context(), card.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, err := mcpapi.NewResultTool(json.RawMessage(`{"type":"object"}`), func(context.Context, json.RawMessage) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool.ScopeAcceptance(s.core, card.ID, actor, kanban.NewAcceptanceFence(detail, actor), func(context.Context) error { return nil })
+	actual, dirty := strings.Repeat("a", 40), false
+	tool.BindAcceptanceTarget(func(context.Context) (string, bool, error) { return actual, dirty, nil })
+	srv := httptest.NewServer(tool.Handler())
+	defer srv.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "retry", Version: "1"}, nil)
+	scoped, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: srv.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scoped.Close()
+	scope := map[string]any{"criterion_id": "cfg", "assertion": "valid key loads configuration", "target": map[string]any{"environment": "isolated", "binary": "not-applicable", "parameters": "normal valid key"}}
+	first := items(t, ok(t, scoped, "start_acceptance_batch", map[string]any{"runs": []map[string]any{{"request_id": "initial", "command": "test", "scope": "cfg", "acceptance": scope}}}).Data, "runs")[0]["run_id"].(string)
+	fail := exec.CommandContext(t.Context(), "sh", "-c", "test 1 = 2")
+	if err := fail.Run(); err == nil {
+		t.Fatal("fixture did not fail")
+	}
+	ok(t, scoped, "finish_acceptance_batch", map[string]any{"source_body": "fixture failed with incorrect key alphabet", "runs": []map[string]any{{"run_id": first, "exit_code": fail.ProcessState.ExitCode(), "outcome": "failed"}}})
+	request := map[string]any{"runs": []map[string]any{{"request_id": "fresh", "command": "test", "scope": "cfg", "retry_of_run_id": first}}}
+	second := items(t, ok(t, scoped, "start_acceptance_batch", request).Data, "runs")[0]["run_id"].(string)
+	if second == first {
+		t.Fatal("old run reused")
+	}
+	retry := items(t, ok(t, scoped, "start_acceptance_batch", request).Data, "runs")[0]["run_id"].(string)
+	if retry != second {
+		t.Fatal("transport retry allocated another run")
+	}
+	pass := exec.CommandContext(t.Context(), "sh", "-c", "test 1 = 1")
+	if err := pass.Run(); err != nil {
+		t.Fatal(err)
+	}
+	ok(t, scoped, "finish_acceptance_batch", map[string]any{"source_body": "fixture corrected: legal random key; actual assertion passed", "runs": []map[string]any{{"run_id": second, "exit_code": pass.ProcessState.ExitCode(), "outcome": "passed"}}})
+	target := scope["target"].(map[string]any)
+	result := ok(t, scoped, "get_acceptance_matrix", map[string]any{"target": target, "history": true}).Data
+	development := items(t, result, "items")[0]["development"].(map[string]any)
+	if development["state"] != "valid" {
+		t.Fatalf("exact prior target not recovered: %v", development)
+	}
+
+	// A real target change cannot be relabeled as a retry even with the
+	// original run ID. The host owns revision and dirty observations.
+	retryInput := func(key string) map[string]any {
+		return map[string]any{"runs": []map[string]any{{"request_id": key, "command": "test", "scope": "cfg", "retry_of_run_id": first}}}
+	}
+	actual = strings.Repeat("b", 40)
+	if r := call(t, scoped, "start_acceptance_batch", retryInput("wrong-head")); !r.IsError {
+		t.Fatal("different observed revision accepted")
+	}
+	actual = strings.Repeat("a", 40)
+	dirty = true
+	if r := call(t, scoped, "start_acceptance_batch", retryInput("wrong-dirty")); !r.IsError {
+		t.Fatal("different observed dirty state accepted")
+	}
+	dirty = false
+	// Public MCP has no local Git observation capability: it must supply the
+	// exact previous actual target, not an omitted or rewritten parameters.
+	absent := retryInput("public-absent")
+	absent["card_id"] = card.ID
+	if r := call(t, sess, "start_acceptance_batch", absent); !r.IsError {
+		t.Fatal("public MCP omitted actual target")
+	}
+	scope["target"].(map[string]any)["revision"] = actual
+	targetMap := scope["target"].(map[string]any)
+	targetMap["parameters"] = "normal valid key (fixed fixture)"
+	public := func(key string) map[string]any {
+		return map[string]any{"card_id": card.ID, "runs": []map[string]any{{"request_id": key, "command": "test", "scope": "cfg", "retry_of_run_id": first, "acceptance": scope}}}
+	}
+	if r := call(t, sess, "start_acceptance_batch", public("public-wrong")); !r.IsError {
+		t.Fatal("public MCP changed parameter accepted")
+	}
+	targetMap["parameters"] = "normal valid key"
+	freshPublic := items(t, ok(t, sess, "start_acceptance_batch", public("public-real")).Data, "runs")[0]["run_id"].(string)
+	if freshPublic == first || freshPublic == second {
+		t.Fatal("public rerun not independently timed")
+	}
+	real := exec.CommandContext(t.Context(), "sh", "-c", "test 1 = 1")
+	if err := real.Run(); err != nil {
+		t.Fatal(err)
+	}
+	ok(t, sess, "finish_acceptance_batch", map[string]any{"card_id": card.ID, "source_body": "independent real recheck; fixture note not identity", "runs": []map[string]any{{"run_id": freshPublic, "exit_code": real.ProcessState.ExitCode(), "outcome": "passed", "scope": scope}}})
+}

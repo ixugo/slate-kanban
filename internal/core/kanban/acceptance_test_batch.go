@@ -3,6 +3,10 @@ package kanban
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
 )
 
 // Batch inputs cannot choose actor, engineer, version, clock or card per item.
@@ -14,23 +18,28 @@ type StartAcceptanceBatchInput struct {
 	Runs    []AcceptanceBatchStart `json:"runs" jsonschema:"即将实际开始的1到32个测试；顺序运行的测试应逐次开始"`
 }
 type AcceptanceBatchStart struct {
-	RequestID            string                `json:"request_id" jsonschema:"同一运行请求重试保持不变，重新执行换新标识"`
-	Command              string                `json:"command" jsonschema:"脱敏命令标签"`
-	Scope                string                `json:"scope" jsonschema:"脱敏运行范围标签"`
-	Acceptance           AcceptanceRunScope    `json:"acceptance"`
-	AdditionalAcceptance []AcceptanceCriterion `json:"additional_acceptance,omitempty" jsonschema:"同一真实suite验证的其他断言，继承主断言的完整版本、环境、制品及参数；不能用于假装多个命令同时运行"`
-	Rerun                bool                  `json:"rerun,omitempty"`
+	RequestID             string                `json:"request_id" jsonschema:"同一运行请求重试保持不变，重新执行换新标识"`
+	Command               string                `json:"command" jsonschema:"脱敏命令标签"`
+	Scope                 string                `json:"scope" jsonschema:"脱敏运行范围标签"`
+	Acceptance            AcceptanceRunScope    `json:"acceptance,omitempty,omitzero" jsonschema:"新目标必须提供实际完整条件；仅同目标 retry_of_run_id 的本机可信工具可省略"`
+	RetryOfRunID          string                `json:"retry_of_run_id,omitempty" jsonschema:"实际重新执行同一个失败目标时引用本卡同角色同轮真实失败 UUID；换新 request_id，参数环境制品均相同，修正备注仅写 finish source_body"`
+	RetryObservedRevision string                `json:"-"`
+	RetryObservedDirty    *bool                 `json:"-"`
+	AdditionalAcceptance  []AcceptanceCriterion `json:"additional_acceptance,omitempty" jsonschema:"同一真实suite验证的其他断言，继承主断言的完整版本、环境、制品及参数；不能用于假装多个命令同时运行"`
+	Rerun                 bool                  `json:"rerun,omitempty"`
 }
 type AcceptanceBatchStarted struct {
-	RequestID string `json:"request_id"`
-	RunID     string `json:"run_id"`
-	State     string `json:"state"`
+	RequestID            string                `json:"request_id"`
+	RunID                string                `json:"run_id"`
+	State                string                `json:"state"`
+	Acceptance           *AcceptanceRunScope   `json:"acceptance,omitempty"`
+	AdditionalAcceptance []AcceptanceCriterion `json:"additional_acceptance,omitempty"`
 }
 type FinishAcceptanceBatchInput struct {
 	CardID     int64                   `json:"card_id"`
 	Desktop    bool                    `json:"-"`
 	Runs       []AcceptanceBatchFinish `json:"runs" jsonschema:"1到32个实际已经结束或中断的测试"`
-	SourceBody string                  `json:"source_body,omitempty" jsonschema:"本批实际观测，最多1000字，与逐项已有source_comment_id二选一"`
+	SourceBody string                  `json:"source_body,omitempty" jsonschema:"本批实际观测与夹具修正备注，最多1000字，不改变验收目标；与逐项已有source_comment_id二选一"`
 }
 type AcceptanceBatchFinish struct {
 	RunID              string                       `json:"run_id" jsonschema:"服务端实际开始返回的UUID"`
@@ -106,42 +115,40 @@ func (c Core) StartAcceptanceBatch(ctx context.Context, actor Actor, in StartAcc
 	if len(in.Runs) == 0 || len(in.Runs) > maxAcceptanceCriteria {
 		return nil, invalidf("每批测试需包含1到%d项", maxAcceptanceCriteria)
 	}
-	type preparedRun struct {
-		start       StartTestInput
-		fingerprint string
-	}
-	prepared := make([]preparedRun, 0, len(in.Runs))
-	seen := make(map[string]bool, len(in.Runs))
-	criteriaCount := 0
-	for i, r := range in.Runs {
-		criteriaCount += 1 + len(r.AdditionalAcceptance)
-		if criteriaCount > maxAcceptanceCriteria {
-			return nil, invalidf("一批实际测试最多验证 %d 个断言", maxAcceptanceCriteria)
-		}
-		if seen[r.RequestID] {
-			return nil, invalidf("runs[%d].request_id 在本批重复", i)
-		}
-		seen[r.RequestID] = true
-		criterion := AcceptanceCriterion{ID: r.Acceptance.CriterionID, Assertion: r.Acceptance.Assertion}
-		if err := validateAcceptanceCriterion(criterion); err != nil {
-			return nil, acceptanceItemError("runs", i, err)
-		}
-		start := StartTestInput{CardID: in.CardID, Desktop: in.Desktop, RequestID: r.RequestID, Revision: r.Acceptance.Target.Revision, Environment: r.Acceptance.Target.Environment, Command: r.Command, Scope: r.Scope, Rerun: r.Rerun, Acceptance: &r.Acceptance, AdditionalAcceptance: r.AdditionalAcceptance}
-		fp, err := validateStartTestInput(start)
-		if err != nil {
-			return nil, acceptanceItemError("runs", i, err)
-		}
-		prepared = append(prepared, preparedRun{start, fp})
-	}
-	out := make([]AcceptanceBatchStarted, 0, len(prepared))
+	out := make([]AcceptanceBatchStarted, 0, len(in.Runs))
 	err := c.withAcceptanceBatch(ctx, actor, in.CardID, func(u *unit, card *Card) error {
-		for i, r := range prepared {
-			key := clockKey{card: card.ID, request: r.start.RequestID, desktop: in.Desktop}
-			run, err := u.withClock(ctx, actor, card, key, startClock(ctx, actor, r.start, r.fingerprint))
+		seen := make(map[string]bool, len(in.Runs))
+		criteriaCount := 0
+		for i, r := range in.Runs {
+			if seen[r.RequestID] {
+				return invalidf("runs[%d].request_id 在本批重复", i)
+			}
+			seen[r.RequestID] = true
+			if r.RetryOfRunID != "" {
+				if err := u.resolveAcceptanceRetry(ctx, card, &r); err != nil {
+					return acceptanceItemError("runs", i, err)
+				}
+			}
+			criteriaCount += 1 + len(r.AdditionalAcceptance)
+			if criteriaCount > maxAcceptanceCriteria {
+				return invalidf("一批实际测试最多验证 %d 个断言", maxAcceptanceCriteria)
+			}
+			start := StartTestInput{CardID: in.CardID, Desktop: in.Desktop, RequestID: r.RequestID, Revision: r.Acceptance.Target.Revision, Environment: r.Acceptance.Target.Environment, Command: r.Command, Scope: r.Scope, Rerun: r.Rerun, Acceptance: &r.Acceptance, AdditionalAcceptance: r.AdditionalAcceptance, RetryOfRunID: r.RetryOfRunID}
+			fp, err := validateStartTestInput(start)
 			if err != nil {
 				return acceptanceItemError("runs", i, err)
 			}
-			out = append(out, AcceptanceBatchStarted{RequestID: r.start.RequestID, RunID: run.ID, State: run.State})
+			key := clockKey{card: card.ID, request: start.RequestID, desktop: in.Desktop}
+			run, err := u.withClock(ctx, actor, card, key, startClock(ctx, actor, start, fp))
+			if err != nil {
+				return acceptanceItemError("runs", i, err)
+			}
+			started := AcceptanceBatchStarted{RequestID: start.RequestID, RunID: run.ID, State: run.State}
+			if r.RetryOfRunID != "" {
+				started.Acceptance = &r.Acceptance
+				started.AdditionalAcceptance = r.AdditionalAcceptance
+			}
+			out = append(out, started)
 		}
 		return nil
 	})
@@ -149,6 +156,97 @@ func (c Core) StartAcceptanceBatch(ctx context.Context, actor Actor, in StartAcc
 		return nil, err
 	}
 	return out, nil
+}
+
+// resolveAcceptanceRetry reconstructs the exact prior failed run's immutable
+// acceptance scopes; it never reuses the old result, changes a failed target,
+// infers semantic equivalence or permits arbitrary cross-role proof reuse.
+func (u *unit) resolveAcceptanceRetry(ctx context.Context, card *Card, in *AcceptanceBatchStart) error {
+	if uuid.Validate(in.RetryOfRunID) != nil {
+		return invalidf("retry_of_run_id 必须是真实服务器 UUID")
+	}
+	row, err := u.timedTest.Find(ctx, card.ID, "", in.RetryOfRunID)
+	if err != nil {
+		return wrapDB("读取待复验运行", err)
+	}
+	role, err := acceptanceRole(ctx, u, card)
+	if err != nil {
+		return err
+	}
+	old := row.Run
+	if row.ID == "" || old.State != "failed" || old.BaselineComparison || old.AcceptanceRole != role || role == "" || old.Iteration != card.Iteration || old.CardID != card.ID || old.AcceptanceFingerprint == "" {
+		return invalidf("同目标重试必须引用本卡、同角色同轮、已实际失败且有验收凭证的运行")
+	}
+	if strings.HasSuffix(row.Request, "/"+in.RequestID) {
+		return invalidf("真实重新执行必须更换原 request_id")
+	}
+	comments, err := u.comment.ListByCard(ctx, card.ID)
+	if err != nil {
+		return err
+	}
+	criteria, history, err := recoverAcceptance(comments)
+	if err != nil {
+		return err
+	}
+	known := map[string]string{}
+	for _, c := range criteria {
+		known[c.ID] = c.Assertion
+	}
+	scopes := []AcceptanceRunScope{}
+	fingerprints := []string{}
+	seen := map[string]bool{}
+	actualFailure := false
+	for _, ev := range history {
+		if ev.RunID != old.ID || ev.Role != role || ev.Iteration != card.Iteration || ev.Correction != nil {
+			continue
+		}
+		if known[ev.Scope.CriterionID] != ev.Scope.Assertion {
+			return invalidf("原验收断言已变更，必须登记真实新目标")
+		}
+		fp, err := ev.Scope.fingerprint()
+		if err != nil {
+			return err
+		}
+		if !old.matchesAcceptanceFingerprint(fp) {
+			return invalidf("原凭证与运行条件不匹配")
+		}
+		if seen[fp] {
+			continue
+		}
+		seen[fp] = true
+		scopes = append(scopes, ev.Scope)
+		fingerprints = append(fingerprints, fp)
+		actualFailure = actualFailure || ev.Outcome == "failed"
+	}
+	slices.Sort(fingerprints)
+	if !actualFailure || len(scopes) == 0 || strings.Join(fingerprints, ",") != old.AcceptanceFingerprint {
+		return invalidf("原失败运行没有完整匹配的验收凭证；请显式登记实际完整条件")
+	}
+	first := scopes[0]
+	additional := []AcceptanceCriterion{}
+	for _, scope := range scopes[1:] {
+		if scope.Target != first.Target {
+			return invalidf("原套件验收目标不一致")
+		}
+		additional = append(additional, AcceptanceCriterion{ID: scope.CriterionID, Assertion: scope.Assertion})
+	}
+	if in.RetryObservedDirty != nil {
+		if in.RetryObservedRevision != first.Target.Revision || *in.RetryObservedDirty != first.Target.WorktreeDirty {
+			return invalidf("当前宿主实际 Git 版本或工作树状态与原目标不同；不可当作同目标复验")
+		}
+	} else if in.Acceptance == (AcceptanceRunScope{}) {
+		return invalidf("非本机可信宿主必须显式提供与原失败运行完全一致的实际验收条件")
+	}
+	if in.Acceptance != (AcceptanceRunScope{}) && (in.Acceptance != first || !slices.Equal(in.AdditionalAcceptance, additional)) {
+		return invalidf("retry_of_run_id 的业务断言或完整条件发生变化；修正备注仅写 finish source_body，不要修改 target；真实新条件必须新建目标")
+	}
+	if in.Acceptance == (AcceptanceRunScope{}) && len(in.AdditionalAcceptance) != 0 {
+		return invalidf("省略验收条件时不得单独变更原套件断言")
+	}
+	in.Acceptance = first
+	in.AdditionalAcceptance = additional
+	in.Rerun = true
+	return nil
 }
 
 // FinishAcceptanceBatch atomically finishes the previously recorded runs and
