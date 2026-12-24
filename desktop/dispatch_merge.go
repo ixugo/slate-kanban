@@ -156,7 +156,8 @@ func rebaseTarget(card *kanban.CardDetail) string {
 
 // completeReviewPassed 处理审查通过的结论：需要合并的分支先留下带审批行的评论再合并，
 // 无代码任务保留技术结论并进入待用户验收。
-func (d *dispatchRun) completeReviewPassed(ctx context.Context, job dispatchJob, card *kanban.CardDetail, summary, head string, text desktopText, baseline **dispatchBlock, stopRenew func()) error {
+func (d *dispatchRun) completeReviewPassed(ctx context.Context, job dispatchJob, card *kanban.CardDetail, reply dispatchReply, head, verifiedBase string, text desktopText, baseline **dispatchBlock, stopRenew func()) error {
+	summary := reply.Summary
 	if strings.HasPrefix(card.Branch, "slate/"+strings.ToLower(card.Key)+"-") {
 		if err := checkIntegrationTarget(ctx, job.project, card); err != nil {
 			return d.recordMergeFailure(ctx, job, err, text)
@@ -184,6 +185,14 @@ func (d *dispatchRun) completeReviewPassed(ctx context.Context, job dispatchJob,
 			return d.recordReviewRejected(ctx, job, err, text, baseline)
 		}
 		return nil
+	}
+	// Target can advance into a task ancestor while review is finishing.
+	// Revalidate the SAME immutable review receipt against the new approval
+	// range in this episode; no model, no tests repeated, and no stale proof.
+	if verifiedBase != "" && base != verifiedBase {
+		if err := verifyReceiptRegression(ctx, job.project, base, head, reply); err != nil {
+			return d.recordReviewRejected(ctx, job, kanban.ErrInvalidInput.WithMsg("审查范围已变化，需更正回归证据声明："+err.Error()), text, baseline)
+		}
 	}
 	comment, err := d.core.AddFencedReviewApproval(ctx, job.actor(), job.id, summary+"\n\n"+approvalLine(base, head), card.Version, card.ClaimEngineerID, kanban.DispatchFeedbackDigest(card.Comments, job.actor().Name), base, head, true)
 	if err != nil {

@@ -38,11 +38,7 @@ func localAgentTools(core kanban.Core, logs *dispatchTranscripts, d *desktopDisp
 			if err != nil || !merge || actualBase != base {
 				return kanban.ErrInvalidInput.WithMsg("审查范围已变化")
 			}
-			regressionBase := c.BaseSHA
-			if regressionBase == "" {
-				regressionBase = base
-			}
-			if err := verifyRegressionEntries(ctx, b.ProjectPath, regressionBase, head, regression); err != nil {
+			if err := verifyRegressionEntries(ctx, b.ProjectPath, actualBase, head, regression); err != nil {
 				return kanban.ErrInvalidInput.WithMsg(err.Error())
 			}
 			return nil

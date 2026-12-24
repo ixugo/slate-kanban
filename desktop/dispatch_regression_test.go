@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"slate-kanban/internal/core/kanban"
+	"slate-kanban/internal/web/mcpapi"
 )
 
 func TestRegressionEvidenceUsesCommittedTree(t *testing.T) {
@@ -183,5 +184,73 @@ func TestStructuredRegressionRebaseCorrectionInOriginalMCP(t *testing.T) {
 	got, err := core.GetCardDetail(t.Context(), card.ID)
 	if err != nil || !got.PendingAcceptance || calls != 1 {
 		t.Fatalf("corrected structured evidence did not hand off in original session: %+v %v calls=%d", got, err, calls)
+	}
+}
+
+func TestGuardianRegressionUsesActualRebasedRange(t *testing.T) {
+	core, human, board, flow := setupMergeTest(t)
+	card, source := newMergeTestCard(t, core, human, board, flow)
+	mergeTestCommit(t, source, "task_test.go", "task-specific assertion")
+	target := mergeTestCommit(t, board.ProjectPath, "target_test.go", "target historical assertion")
+	mergeTestGit(t, source, "rebase", target)
+	head := mergeTestGit(t, source, "rev-parse", "HEAD")
+	actor := kanban.Actor{Kind: kanban.ActorAgent, Name: "guard-review"}
+	if _, err := core.ClaimCard(t.Context(), actor, card.ID, kanban.ClaimCardInput{EngineerID: board.Engineers[2].ID}); err != nil {
+		t.Fatal(err)
+	}
+	verify := localAgentTools(core, nil, nil).VerifyReviewReceipt
+	for _, tc := range []struct {
+		kind, path string
+		valid      bool
+	}{
+		{"file", "target_test.go", false}, {"reuse", "target_test.go", true}, {"file", "task_test.go", true},
+	} {
+		err := verify(t.Context(), actor, card.ID, target, head, []mcpapi.RegressionReceipt{{Kind: tc.kind, Path: tc.path}})
+		if (err == nil) != tc.valid {
+			t.Errorf("%s %s: %v", tc.kind, tc.path, err)
+		}
+	}
+	if err := verify(t.Context(), actor, card.ID, card.BaseSHA, head, []mcpapi.RegressionReceipt{{Kind: "reuse", Path: "target_test.go"}}); err == nil {
+		t.Fatal("stale base accepted")
+	}
+}
+
+func TestReviewApprovalRechecksRangeAfterTargetAdvance(t *testing.T) {
+	for _, kind := range []string{"file", "reuse"} {
+		t.Run(kind, func(t *testing.T) {
+			core, human, board, flow := setupMergeTest(t)
+			card, source := newMergeTestCard(t, core, human, board, flow)
+			first := mergeTestCommit(t, source, "first_test.go", "test included by concurrent target change")
+			head := mergeTestCommit(t, source, "remaining.go", "remaining task code")
+			job := dispatchJob{id: card.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("pi"), flow: flow, project: board.ProjectPath}
+			held, err := core.ClaimCard(t.Context(), job.actor(), card.ID, kanban.ClaimCardInput{EngineerID: board.Engineers[2].ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reply := dispatchReply{Outcome: "passed", Summary: "Independent checks", Items: "Regression " + kind + ": first_test.go"}
+			// Original validation passed. A concurrent fast-forward then changes
+			// the task-only range without changing the review checkout's HEAD.
+			if err := verifyReceiptRegression(t.Context(), source, card.BaseSHA, head, reply); err != nil {
+				t.Fatal(err)
+			}
+			mergeTestGit(t, board.ProjectPath, "merge", "--ff-only", first)
+			run := dispatchRun{core: core, sessions: t.TempDir()}
+			var baseline *dispatchBlock
+			err = run.completeReviewPassed(t.Context(), job, held, reply, head, card.BaseSHA, desktopTexts["en"], &baseline, func() {})
+			got, readErr := core.GetCardDetail(t.Context(), card.ID)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if kind == "file" {
+				if err == nil || got.PendingAcceptance || got.ColumnID != flow.review || mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD") != first {
+					t.Fatalf("stale regression range authorized approval: %+v %v", got, err)
+				}
+				if _, _, _, approved := pendingApproval(got); approved {
+					t.Fatal("stale approval persisted")
+				}
+			} else if err != nil || !got.PendingAcceptance || got.ColumnID != flow.done {
+				t.Fatalf("valid reuse was not revalidated: %+v %v", got, err)
+			}
+		})
 	}
 }

@@ -309,11 +309,13 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		if err := checkoutUnchanged(ctx, workDir, before); err != nil {
 			return d.recordDispatchFailure(ctx, job, errUnconfirmedRun, text, &failureBaseline)
 		}
+		verifiedRegressionBase := ""
 		if final.Outcome == "passed" && latest.BaseSHA != "" {
 			base, rangeErr := reviewRegressionBase(ctx, job.project, latest, before)
 			if rangeErr != nil {
 				return d.recordReviewRejected(ctx, job, rangeErr, text, &failureBaseline)
 			}
+			verifiedRegressionBase = base
 			if base != "" && base != before {
 				if err := verifyReceiptRegression(ctx, workDir, base, before, final); err != nil {
 					final.Outcome = "failed"
@@ -378,7 +380,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 			return nil
 		}
 		if final.Outcome == "passed" {
-			return d.completeReviewPassed(ctx, job, latest, final.Summary, before, text, &failureBaseline, stopRenew)
+			return d.completeReviewPassed(ctx, job, latest, final, before, verifiedRegressionBase, text, &failureBaseline, stopRenew)
 		}
 		if _, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, final.Summary, markerExt(completedReview)); err != nil {
 			return d.recordReviewRejected(ctx, job, err, text, &failureBaseline)
