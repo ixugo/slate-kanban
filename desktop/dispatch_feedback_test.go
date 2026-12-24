@@ -13,13 +13,40 @@ import (
 	"slate-kanban/internal/core/kanban"
 )
 
+// Inject feedback after the first failed approval note has committed but
+// before the caller receives its old event cursor. The final parking note
+// must supersede that stale baseline, otherwise the already-observed comment
+// can immediately wake the same review.
+type lateNoteFeedbackCore struct {
+	dispatchCore
+	approvalFailed bool
+	injectedSeq    int64
+}
+
+func (c *lateNoteFeedbackCore) AddFencedReviewApproval(context.Context, kanban.Actor, int64, string, int64, int64, string, string, string, bool) (*kanban.CommentWriteResult, error) {
+	c.approvalFailed = true
+	return nil, errors.New("synthetic approval store failure")
+}
+
+func (c *lateNoteFeedbackCore) AddComment(ctx context.Context, actor kanban.Actor, id int64, body string) (*kanban.CommentWriteResult, error) {
+	written, err := c.dispatchCore.AddComment(ctx, actor, id, body)
+	if err == nil && c.approvalFailed && c.injectedSeq == 0 {
+		feedback, e := c.dispatchCore.AddComment(ctx, kanban.Actor{Kind: kanban.ActorAgent, Name: "guardian"}, id, "Feedback after the failed approval note")
+		if e != nil {
+			return nil, e
+		}
+		c.injectedSeq = feedback.EventSeq
+	}
+	return written, err
+}
+
 func TestReviewFeedbackRechecksOriginalNativeSession(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("fixture requires Python")
 	}
 	for _, tc := range []struct {
-		name                                                                                           string
-		pre, repeated, nativeFailure, versionChanged, targetChanged, noSession, canceled, lateFeedback bool
+		name                                                                                                                                          string
+		pre, repeated, nativeFailure, versionChanged, targetChanged, noSession, canceled, lateFeedback, firstLateFeedback, leaseChanged, lateBaseline bool
 	}{
 		{name: "before_acceptance", pre: true},
 		{name: "after_acceptance"},
@@ -30,6 +57,9 @@ func TestReviewFeedbackRechecksOriginalNativeSession(t *testing.T) {
 		{name: "no_trusted_session_stops", noSession: true},
 		{name: "explicit_cancel_stops", canceled: true},
 		{name: "second_feedback_at_approval_stops", lateFeedback: true},
+		{name: "first_feedback_at_approval_stops", firstLateFeedback: true},
+		{name: "lease_change_keeps_fence", leaseChanged: true},
+		{name: "late_feedback_replaces_old_failure_baseline", firstLateFeedback: true, lateBaseline: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			core, human, board, flow := setupMergeTest(t)
@@ -38,7 +68,9 @@ func TestReviewFeedbackRechecksOriginalNativeSession(t *testing.T) {
 			fixture := t.TempDir()
 			t.Setenv("PATH", fixture+string(os.PathListSeparator)+os.Getenv("PATH"))
 			t.Setenv("FEEDBACK_FIXTURE", fixture)
-			if tc.pre {
+			if tc.firstLateFeedback {
+				t.Setenv("FEEDBACK_TIMING", "late")
+			} else if tc.pre {
 				t.Setenv("FEEDBACK_TIMING", "pre")
 			} else {
 				t.Setenv("FEEDBACK_TIMING", "post")
@@ -86,7 +118,7 @@ if not first and os.environ.get("FEEDBACK_REPEAT"):signal("second")
 accepted=submit()
 if first and os.environ["FEEDBACK_TIMING"]=="post":
  assert accepted;signal("first")
-elif first or os.environ.get("FEEDBACK_REPEAT"): assert not accepted
+elif first and os.environ["FEEDBACK_TIMING"]=="pre" or os.environ.get("FEEDBACK_REPEAT"): assert not accepted
 else: assert accepted
 if not (first and os.environ.get("FEEDBACK_NO_SESSION")):print(json.dumps(dict(type="result",subtype="success",session_id=session,result="native fixture exit",is_error=False)),flush=True)
 if first and os.environ.get("FEEDBACK_NONZERO"):sys.exit(7)
@@ -96,7 +128,11 @@ if first and os.environ.get("FEEDBACK_NONZERO"):sys.exit(7)
 			}
 			sessions := t.TempDir()
 			var dispatchBackend dispatchCore = core
-			if tc.lateFeedback {
+			var baselineFixture *lateNoteFeedbackCore
+			if tc.lateBaseline {
+				baselineFixture = &lateNoteFeedbackCore{dispatchCore: core}
+				dispatchBackend = baselineFixture
+			} else if tc.lateFeedback || tc.firstLateFeedback {
 				dispatchBackend = &reviewApprovalFeedbackCore{dispatchCore: core, cardID: card.ID, when: "before-approval"}
 			}
 			run := dispatchRun{core: dispatchBackend, host: localDispatchHost, structuredReceipts: true, sessions: sessions, prepareHost: func(context.Context, dispatchProfile, string, string, bool, dispatchSession) (dispatchReply, error) {
@@ -116,25 +152,32 @@ if first and os.environ.get("FEEDBACK_NONZERO"):sys.exit(7)
 					t.Fatal(e)
 				}
 			}
-			handshake("first", func() {
-				if tc.versionChanged {
-					description := "Actual card change"
-					if _, e := core.UpdateCard(ctx, human, card.ID, kanban.UpdateCardInput{Description: &description}); e != nil {
-						t.Fatal(e)
+			mainBefore := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
+			if !tc.firstLateFeedback {
+				handshake("first", func() {
+					if tc.leaseChanged {
+						if _, e := core.ReleaseCard(ctx, job.actor(), card.ID); e != nil {
+							t.Fatal(e)
+						}
+					} else if tc.versionChanged {
+						description := "Actual card change"
+						if _, e := core.UpdateCard(ctx, human, card.ID, kanban.UpdateCardInput{Description: &description}); e != nil {
+							t.Fatal(e)
+						}
+					} else {
+						if _, e := core.AddComment(ctx, human, card.ID, "Accept the rare 20ms case"); e != nil {
+							t.Fatal(e)
+						}
 					}
-				} else {
-					if _, e := core.AddComment(ctx, human, card.ID, "Accept the rare 20ms case"); e != nil {
-						t.Fatal(e)
+					if tc.targetChanged {
+						mergeTestCommit(t, board.ProjectPath, "other.txt", "new target\\n")
 					}
-				}
-				if tc.targetChanged {
-					mergeTestCommit(t, board.ProjectPath, "other.txt", "new target\\n")
-				}
-				if tc.canceled {
-					cancel()
-				}
+					if tc.canceled {
+						cancel()
+					}
 
-			})
+				})
+			}
 			if tc.repeated {
 				handshake("second", func() {
 					if _, e := core.AddComment(ctx, human, card.ID, "Another acceptance update"); e != nil {
@@ -155,13 +198,13 @@ if first and os.environ.get("FEEDBACK_NONZERO"):sys.exit(7)
 			}
 			calls := strings.Fields(string(raw))
 			wantCalls := 2
-			if tc.nativeFailure || tc.versionChanged || tc.targetChanged || tc.noSession || tc.canceled {
+			if tc.nativeFailure || tc.versionChanged || tc.targetChanged || tc.noSession || tc.canceled || tc.leaseChanged || tc.firstLateFeedback {
 				wantCalls = 1
 			}
 			if len(calls) != wantCalls || (len(calls) == 2 && calls[0] != calls[1]) {
 				t.Fatalf("unexpected native sessions: %v; err=%v", calls, err)
 			}
-			if tc.repeated || tc.nativeFailure || tc.noSession || tc.lateFeedback {
+			if tc.repeated || tc.nativeFailure || tc.noSession || tc.lateFeedback || tc.firstLateFeedback {
 				if !errors.Is(err, errReviewFeedbackUnconfirmed) || block == nil || got.ColumnID != flow.review || got.ClaimActive {
 					t.Fatalf("feedback should park without handoff: err=%v block=%+v column=%d claim=%v", err, block, got.ColumnID, got.ClaimActive)
 				}
@@ -169,22 +212,40 @@ if first and os.environ.get("FEEDBACK_NONZERO"):sys.exit(7)
 				if !errors.Is(err, context.Canceled) || got.ColumnID != flow.review || got.ClaimActive {
 					t.Fatalf("explicit cancel crossed fence: %v %+v", err, got.Card)
 				}
-			} else if tc.versionChanged || tc.targetChanged {
+			} else if tc.versionChanged || tc.targetChanged || tc.leaseChanged {
 				if err == nil || got.ColumnID != flow.review || got.ClaimActive {
 					t.Fatalf("changed input crossed fence: %v %+v", err, got.Card)
 				}
 			} else if err != nil || !got.PendingAcceptance || !got.Done || got.ClaimActive {
 				t.Fatalf("focused review should deliver for user acceptance: %v %+v", err, got.Card)
 			}
+			if tc.firstLateFeedback && mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD") != mainBefore {
+				t.Fatal("late feedback must not merge")
+			}
+			if tc.lateBaseline {
+				if baselineFixture.injectedSeq == 0 || block.seq <= baselineFixture.injectedSeq || block.supersededBy(baselineFixture.injectedSeq) {
+					t.Fatalf("parking retained stale failure baseline: injected=%d block=%+v", baselineFixture.injectedSeq, block)
+				}
+				newFeedback, e := core.AddComment(t.Context(), human, card.ID, "Genuinely new instructions after parking")
+				if e != nil || !block.supersededBy(newFeedback.EventSeq) {
+					t.Fatalf("new feedback should unblock: %+v %v", newFeedback, e)
+				}
+			}
 			if !tc.versionChanged {
 				var checkpoints int
-				filepath.WalkDir(sessions, func(_ string, d os.DirEntry, e error) error {
+				var originalSaved bool
+				filepath.WalkDir(sessions, func(path string, d os.DirEntry, e error) error {
 					if e == nil && d.IsDir() && (strings.HasPrefix(d.Name(), "unaccepted-receipt-") || strings.HasPrefix(d.Name(), "uncommitted-receipt-")) {
 						checkpoints++
 					}
+					if e == nil && d.Name() == "receipt.json" {
+						if raw, readErr := os.ReadFile(path); readErr == nil && strings.Contains(string(raw), "Original review evidence") {
+							originalSaved = true
+						}
+					}
 					return nil
 				})
-				if checkpoints == 0 {
+				if checkpoints == 0 || (tc.firstLateFeedback && !originalSaved) {
 					t.Fatal("previous review evidence was not retained")
 				}
 			}

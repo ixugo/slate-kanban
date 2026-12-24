@@ -132,7 +132,7 @@ func homebrewNodeBin(opt string) string {
 
 type dispatchReply struct {
 	structured               *structuredDispatchReceipt
-	feedbackExpected         *kanban.CardDetail // refreshed fence after confirmed same-session feedback check
+	feedbackExpected         *kanban.CardDetail // trusted original or refreshed review fence for late feedback
 	feedbackRefs             reviewFeedbackRefs
 	deferred                 bool
 	continuationExhausted    bool

@@ -219,6 +219,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 			if latest, checkErr := d.checkJob(ctx, job); checkErr == nil {
 				if _, onlyFeedback := appendedReviewFeedback(card, latest, job.actor().Name); onlyFeedback {
 					formalInput = latest
+					failureBaseline = nil // the parking note, not an older failure, is the new retry fence
 				} else if !sameReviewFeedbackFence(card, latest) || !sameDispatchFeedback(card.Comments, latest.Comments, job.actor().Name) {
 					return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, latest, text)
 				}
@@ -246,15 +247,18 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	if latest.ColumnInstruction != card.ColumnInstruction || latest.Version != card.Version || !sameDispatchFeedback(card.Comments, latest.Comments, job.actor().Name) {
 		if final.feedbackExpected != nil {
 			if _, appendOnly := appendedReviewFeedback(card, latest, job.actor().Name); appendOnly {
-				formalInput = latest
-				return d.recordDispatchPreparationFailure(ctx, job, errReviewFeedbackUnconfirmed,
-					text.dispatchFeedbackUnconfirmed, &failureBaseline)
+				if refs, refErr := readReviewFeedbackRefs(ctx, job, latest); refErr == nil && refs == final.feedbackRefs && checkoutUnchanged(ctx, workDir, before) == nil {
+					formalInput = latest
+					failureBaseline = nil
+					return d.recordDispatchPreparationFailure(ctx, job, errReviewFeedbackUnconfirmed,
+						text.dispatchFeedbackUnconfirmed, &failureBaseline)
+				}
 			}
 		}
 		return d.supersedeFormalRun(ctx, job, workDir, branch, before, ancestor, latest, text)
 	}
 	if final.feedbackExpected != nil && job.review {
-		// A second comment can race the final transactional handoff as well
+		// A comment can race the final transactional handoff as well
 		// as the CLI itself. If publication has not changed either Git ref
 		// and this was still append-only feedback, park instead of requeueing
 		// another expensive review. Preserve the original merge safety path
@@ -263,6 +267,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 			if err == nil || ctx.Err() != nil || errors.Is(err, errReviewFeedbackUnconfirmed) {
 				return
 			}
+			observedSeq, _ := d.core.LatestSeq(ctx, job.boardID)
 			current, checkErr := d.checkJob(ctx, job)
 			if checkErr != nil {
 				return
@@ -270,8 +275,10 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 			if _, appendOnly := appendedReviewFeedback(final.feedbackExpected, current, job.actor().Name); !appendOnly {
 				return
 			}
-			if refs, refErr := readReviewFeedbackRefs(ctx, job, current); refErr == nil && refs == final.feedbackRefs {
+			if refs, refErr := readReviewFeedbackRefs(ctx, job, current); refErr == nil && refs == final.feedbackRefs && checkoutUnchanged(ctx, workDir, before) == nil {
 				formalInput = current
+				formalSeq = max(formalSeq, observedSeq)
+				failureBaseline = nil // the parking note must replace any older failed write
 				err = d.recordDispatchPreparationFailure(ctx, job, errReviewFeedbackUnconfirmed, text.dispatchFeedbackUnconfirmed, &failureBaseline)
 			}
 		}()
@@ -1144,8 +1151,21 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			}
 		}
 		reply.hostCleanup = hostCleanup
-		if formal && job.review && session.structuredReceipt && result != nil && ctx.Err() != nil {
+		// An accepted review is only provisional until its fenced handoff.
+		// Save the raw receipt and staged screenshots while they still exist,
+		// even for a first normal run with no feedback yet.
+		var checkpoint string
+		var checkpointErr error
+		if formal && job.review && session.structuredReceipt && result != nil && nativeAcceptedExit {
 			if raw, accepted := result.Accepted(); accepted {
+				checkpoint, checkpointErr = keepUncommittedReceipt(session, images, raw, true)
+				if checkpointErr != nil {
+					slog.Warn("could not fully preserve review checkpoint", "card_id", job.id, "error", checkpointErr)
+				}
+			}
+		}
+		if formal && job.review && session.structuredReceipt && result != nil && ctx.Err() != nil {
+			if raw, accepted := result.Accepted(); accepted && checkpoint == "" {
 				_, _ = keepUncommittedReceipt(session, images, raw, true)
 			}
 			finish(ctx.Err())
@@ -1158,7 +1178,10 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				raw, accepted := result.Accepted()
 				var saveErr error
 				if accepted {
-					_, saveErr = keepUncommittedReceipt(session, images, raw, true)
+					saveErr = checkpointErr
+					if checkpoint == "" && checkpointErr == nil {
+						_, saveErr = keepUncommittedReceipt(session, images, raw, true)
+					}
 				} else if result.HasSubmission() {
 					_, saveErr = keepRejectedReceipt(session, images, result.LastRejected())
 				}
@@ -1196,7 +1219,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				if currentErr != nil || !sameReviewFeedbackFence(expected, latest) ||
 					!sameDispatchFeedback(expected.Comments, latest.Comments, job.actor().Name) ||
 					refErr != nil || refs != feedbackRefs || checkoutUnchanged(ctx, dir, before) != nil {
-					if raw, accepted := result.Accepted(); accepted {
+					if raw, accepted := result.Accepted(); accepted && checkpoint == "" {
 						_, _ = keepUncommittedReceipt(session, images, raw, true)
 					}
 					finish(errDispatchSuperseded)
@@ -1301,13 +1324,22 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			finish(errReviewFeedbackUnconfirmed)
 			return reply, started, errReviewFeedbackUnconfirmed
 		}
-		if feedbackResumes > 0 && err == nil {
-			// Retain the new actual receipt as well until the fenced handoff
-			// succeeds; a late feedback event can otherwise discard staging.
-			if raw, accepted := result.Accepted(); accepted {
-				if _, checkpointErr := keepUncommittedReceipt(session, images, raw, true); checkpointErr != nil {
-					finish(errReviewFeedbackUnconfirmed)
-					return reply, started, errReviewFeedbackUnconfirmed
+		if formal && job.review && session.structuredReceipt && result != nil && nativeAcceptedExit && err == nil {
+			if checkpointErr != nil && (feedbackResumes > 0 || checkpoint == "") {
+				finish(errReviewFeedbackUnconfirmed)
+				return reply, started, errReviewFeedbackUnconfirmed
+			}
+			if checkpoint != "" && feedbackRefsOK {
+				refs, refErr := readReviewFeedbackRefs(ctx, job, expected)
+				if refErr == nil && refs == feedbackRefs && checkoutUnchanged(ctx, dir, before) == nil {
+					// The first late feedback is no longer a reason to discard the
+					// review evidence and automatically restart it on a new claim.
+					// This fence authorizes parking only, never an old approval.
+					reply.feedbackExpected = expected
+					reply.feedbackRefs = feedbackRefs
+				} else if feedbackResumes > 0 {
+					finish(errDispatchSuperseded)
+					return reply, started, errDispatchSuperseded
 				}
 			}
 		}
