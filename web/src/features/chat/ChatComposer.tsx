@@ -96,6 +96,7 @@ export function ChatComposer(p: Props) {
   const activeIndex = Math.min(active, Math.max(0, matches.length - 1))
   const list = useRef<HTMLDivElement>(null)
   const mirror = useRef<HTMLDivElement>(null)
+  const mirrorText = useRef<HTMLDivElement>(null)
   const names = p.skills.map(skill => skill.name)
   const parts = skillParts(p.prompt, names)
   useLayoutEffect(() => {
@@ -108,13 +109,32 @@ export function ChatComposer(p: Props) {
     else if (rect.top < bounds.top) menu.scrollTop -= bounds.top - rect.top
   }, [showSkills, activeIndex, matches.length])
 
-  // Mirror the native control so IME composition, selection and undo stay native.
+  // Only the native textarea paints glyphs, preserving IME, selection and
+  // undo. The clipped layer behind it paints skill backgrounds, not text.
+  // Translate the content instead of scrolling a second element: its scroll
+  // height can differ from a native textarea and clamp to the wrong offset.
+  function scrollMirror() {
+    const area = input.current
+    const content = mirrorText.current
+    if (area && content) content.style.transform = 'translate(' + -area.scrollLeft + 'px, ' + -area.scrollTop + 'px)'
+  }
   function alignMirror() {
     const area = input.current
     const layer = mirror.current
-    if (!area || !layer) return
+    const content = mirrorText.current
+    if (!area || !layer || !content) return
+    const style = getComputedStyle(area)
     layer.style.width = area.clientWidth + 'px'
-    layer.scrollTop = area.scrollTop
+    layer.style.height = area.clientHeight + 'px'
+    Object.assign(content.style, {
+      boxSizing: 'border-box', width: layer.style.width, padding: style.padding,
+      fontFamily: style.fontFamily, fontSize: style.fontSize, fontWeight: style.fontWeight,
+      fontStyle: style.fontStyle, fontVariant: style.fontVariant,
+      lineHeight: style.lineHeight, letterSpacing: style.letterSpacing, wordSpacing: style.wordSpacing,
+      whiteSpace: 'pre-wrap', overflowWrap: style.overflowWrap, wordBreak: style.wordBreak,
+      tabSize: style.tabSize, textIndent: style.textIndent, textAlign: style.textAlign, direction: style.direction,
+    })
+    scrollMirror()
   }
   useLayoutEffect(() => {
     if (!mirror.current || !input.current) return
@@ -202,18 +222,20 @@ export function ChatComposer(p: Props) {
         </div>)}</div>
     </div>}
     <div className="relative">
-      {names.length > 0 && <div ref={mirror} aria-hidden className="pointer-events-none absolute inset-0 z-10 overflow-hidden px-2 pt-1.5 pb-2 text-base whitespace-pre-wrap text-transparent [overflow-wrap:break-word] md:text-ui">
-        {parts.map((part, i) => i % 2
-          ? <span key={i} className="rounded bg-blue-500/10 text-blue-600 dark:text-blue-300">{part}</span>
-          : part)}{'\u200b'}
+      {names.length > 0 && <div ref={mirror} aria-hidden className="pointer-events-none absolute left-0 top-0 overflow-hidden">
+        <div ref={mirrorText} className="absolute left-0 top-0 text-transparent">
+          {parts.map((part, i) => i % 2
+            ? <span key={i} className="rounded bg-blue-500/15">{part}</span>
+            : part)}{'\u200b'}
+        </div>
       </div>}
-    <Textarea autoFocus={p.autoFocus} ref={input} onScroll={alignMirror}
+    <Textarea autoFocus={p.autoFocus} ref={input} onScroll={scrollMirror}
       onPaste={event => {
         if (event.clipboardData.files.length) {
           event.preventDefault()
           attach(event.clipboardData.files)
         }
-      }} rows={2} className="max-h-48 min-h-14 resize-none border-0 bg-transparent px-2 pt-1.5 shadow-none focus-visible:ring-0"
+      }} rows={2} className="relative z-10 max-h-48 min-h-14 resize-none border-0 bg-transparent px-2 pt-1.5 shadow-none focus-visible:ring-0"
       placeholder={t(p.busy ? 'chat.steer' : 'chat.prompt')} aria-label={t('chat.prompt')} value={p.prompt}
       aria-controls={showSkills ? listId : undefined} aria-activedescendant={showSkills && matches.length && p.skills.length < 4 ? listId+'-'+activeIndex : undefined}
       onSelect={event => setCaret(event.currentTarget.selectionStart)}

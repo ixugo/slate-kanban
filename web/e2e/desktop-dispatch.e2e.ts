@@ -753,3 +753,34 @@ test('chat composer stays below the message area and restores independent input 
   panel=await openQuick(second.id)
   await expect(panel.getByRole('textbox',{name:en.chat.prompt})).toHaveValue('Project B')
 })
+
+test('scrolling a long skill prompt keeps one visible text layer and the skill highlight aligned', async ({page,request}) => {
+  await page.addInitScript({content:readFileSync(join(root,'connection.js'),'utf8')})
+  await page.route(url=>url.searchParams.get('action')==='skills',route=>route.fulfill({json:[{name:'ask',description:'Ask a question',source:'agents'}]}))
+  const board=await json<{id:number}>(await request.post('/api/v1/boards',{data:{name:'Scroll skill',slug:'SKILLSCR',template:'dev',locale:'en'}}))
+  await page.goto('/chat?board='+board.id)
+  const prompt=page.getByRole('textbox',{name:en.chat.prompt})
+  await prompt.fill('/as')
+  await page.getByRole('option',{name:/ask/}).click()
+  const text='/ask 原型图参考\n'+Array.from({length:32},(_,i)=>'第'+i+'行 mixed URL https://example.invalid/long/path/for/wrapping').join('\n')
+  await prompt.fill(text)
+  const parent=prompt.locator('..')
+  const token=parent.locator('[aria-hidden=true] span').filter({hasText:'/ask'})
+  await expect(token).toHaveCount(1)
+  // The native textarea is the only layer that draws glyphs, irrespective of scroll.
+  await expect(token).toHaveCSS('color','rgba(0, 0, 0, 0)')
+  expect(await prompt.evaluate(el=>getComputedStyle(el).color)).not.toBe('rgba(0, 0, 0, 0)')
+  const offsets=async()=>prompt.evaluate(el=>{
+    const area=el as HTMLTextAreaElement
+    const track=area.parentElement!.querySelector('[aria-hidden=true] > div') as HTMLElement
+    const matrix=new DOMMatrix(getComputedStyle(track).transform)
+    return {textarea:area.scrollTop, mirror:matrix.m42, viewport:area.clientHeight, clip:track.parentElement!.clientHeight}
+  })
+  await prompt.evaluate(el=>{(el as HTMLTextAreaElement).scrollTop=100})
+  await expect.poll(async()=>{const p=await offsets();return p.textarea>0 && Math.abs(p.mirror+p.textarea)<1 && p.clip===p.viewport}).toBe(true)
+  await prompt.evaluate(el=>{(el as HTMLTextAreaElement).scrollTop=el.scrollHeight})
+  await expect.poll(async()=>{const p=await offsets();return p.textarea>100 && Math.abs(p.mirror+p.textarea)<1}).toBe(true)
+  await prompt.evaluate(el=>{(el as HTMLTextAreaElement).scrollTop=0})
+  await expect.poll(async()=>{const p=await offsets();return p.textarea===0 && Math.abs(p.mirror)<1}).toBe(true)
+  await expect(prompt).toHaveValue(text)
+})
