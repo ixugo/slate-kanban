@@ -15,40 +15,44 @@ import (
 	"slate-kanban/internal/core/kanban"
 )
 
-// 假的 claude 命令行程序：按提示词判断当前是规划、研发还是审查阶段，
-// 把每次被调用的阶段、权限模式、工作目录和会话号追加到日志里，再按阶段给出和真实 claude
-// 一致的 `--output-format json` 回执。研发阶段会在工作目录里真的写文件（不提交，由桌面端代提交），
-// 审查阶段会检查被审文件确实在检出里。环境变量可让研发中途失败，或让审查给出指定结论。
+// Fake Claude exercises the same private MCP result transport as production.
+// Native output is only a process/session envelope; it is never the receipt.
 const fakeClaudeScript = `#!/bin/sh
 prompt=$(cat)
 mode=""
 session=""
+mcp_config=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --permission-mode) mode="$2"; shift ;;
     --dangerously-skip-permissions) mode=dangerously-skip-permissions ;;
     --session-id|--resume) session="$2"; shift ;;
+    --mcp-config) mcp_config="$2"; shift ;;
   esac
   shift
 done
 emit() {
-  case "$prompt" in
-    *"Submit the final result using scoped submit_result"*)
-      SLATE_FIXTURE_OUTCOME="$1" SLATE_FIXTURE_SESSION="$session" python3 - <<'PYCODE'
-import json,os
+  SLATE_FIXTURE_OUTCOME="$1" SLATE_FIXTURE_SESSION="$session" SLATE_FIXTURE_MCP="$mcp_config" python3 - <<'PYCODE'
+import json,os,urllib.request
 outcome=os.environ["SLATE_FIXTURE_OUTCOME"]
-r=dict(version=2,outcome=outcome,summary="Reviewed by claude",solution="",evidence="Actual fixture checks",risks="",preview="",task_items=None,blockers=None,replies=None,return_kind=None,delivery_scope=None,regression=None,screenshots=None,tests=None,decision_replies=None,runtime_screenshot_deferral=None)
+session=os.environ["SLATE_FIXTURE_SESSION"]
+url=json.loads(os.environ["SLATE_FIXTURE_MCP"])["mcpServers"]["slate"]["url"]
+assert url.startswith("http://127.0.0.1:"), "fixture must use only the private local transport"
+result=dict(outcome=outcome)
+summary="Reviewed by claude"
 if outcome=="ready":
- r.update(summary="Implemented by claude",task_items=[dict(text="Add feature",done=True)],delivery_scope=dict(kind="full",unverified=None,follow_up_of=None,regression_of=None,verifies=None))
-elif outcome=="passed":r["regression"]=[dict(kind="file",path="test-feature.sh",reason="")]
-elif outcome=="failed":r.update(return_kind="defect",blockers=[dict(id="R1-01",text="Fixture test failed")])
-print(json.dumps(dict(is_error=False,session_id=os.environ["SLATE_FIXTURE_SESSION"],result=json.dumps(r))))
+ summary="Implemented by claude"
+ result.update(task_items=[dict(text="Add feature",done=True)],replies=[],delivery_scope=dict(kind="full",unverified=[],follow_up_of=[],regression_of=[],verifies=[]),decision_replies=[],runtime_screenshot_deferral=None)
+elif outcome=="passed":
+ result["regression"]=[dict(kind="file",path="test-feature.sh",reason="")]
+elif outcome=="failed":
+ result.update(return_kind="defect",blockers=[dict(id="R1-01",text="Fixture test failed; correct feature.txt and rerun test-feature.sh")])
+receipt=dict(summary=summary,solution="",evidence="Actual fixture checks",risks="",preview="",screenshots=[],tests=[],result=result)
+request=urllib.request.Request(url,json.dumps(dict(jsonrpc="2.0",id=1,method="tools/call",params=dict(name="submit_result",arguments=receipt))).encode(),{"Content-Type":"application/json","Accept":"application/json, text/event-stream"})
+data=json.load(urllib.request.urlopen(request,timeout=10))
+assert "error" not in data and not data["result"].get("isError") and data["result"]["structuredContent"]["accepted"] is True,data
+print(json.dumps(dict(type="result",subtype="success",is_error=False,session_id=session,result="Fixture finished through scoped MCP")),flush=True)
 PYCODE
-      ;;
-    *)
-  printf '{"is_error":false,"session_id":"%s","result":"{\\"outcome\\":\\"%s\\",\\"summary\\":\\"%s\\",\\"items\\":\\"%s\\"}"}' "$session" "$1" "$2" "$3"
-      ;;
-  esac
 }
 case "$prompt" in
   *"Slate preparation only."*) exit 0 ;;
@@ -61,10 +65,11 @@ case "$stage" in
     printf '%s\n' "${FAKE_CLAUDE_CONTENT:-from claude}" > feature.txt
     if [ -n "$FAKE_CLAUDE_FAIL" ]; then exit 1; fi
     echo 'test -s feature.txt' > test-feature.sh
-    emit ready 'Implemented by claude\\nSlate scope: {\\\"kind\\\":\\\"full\\\"}' "- [x] Add feature" ;;
+    sh test-feature.sh || exit 1
+    emit ready ;;
   review)
-    if ! sh test-feature.sh; then emit failed "feature.txt is missing" ""; exit 0; fi
-    emit "${FAKE_CLAUDE_REVIEW:-passed}" "Reviewed by claude" "Regression file: test-feature.sh" ;;
+    if ! sh test-feature.sh; then emit failed; exit $?; fi
+    emit "${FAKE_CLAUDE_REVIEW:-passed}" ;;
 esac
 `
 
@@ -83,6 +88,16 @@ func installFakeClaude(t *testing.T) string {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE_CLAUDE_LOG", log)
 	return log
+}
+
+// The catalog/settings fixtures only need a discoverable executable; the end
+// to end flows also run its local HTTP client and therefore require Python.
+func installFakeClaudeMCP(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("MCP fixture requires Python 3")
+	}
+	return installFakeClaude(t)
 }
 
 // claudeCall 是日志里的一次 claude 调用。
@@ -132,7 +147,7 @@ func waitCardColumn(t *testing.T, core kanban.Core, id, column int64, timeout ti
 // 桌面端代为提交后交接到审查列；审查工程师再启动 claude 审查，通过后桌面端把提交合并进项目分支，
 // 任务进入完成列并清理工作树和分支。全过程用生产代码里的 localDispatchHost，不替换任何一环。
 func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
-	log := installFakeClaude(t)
+	log := installFakeClaudeMCP(t)
 	ctx := t.Context()
 	core, human, board, flow := setupMergeTest(t)
 	card, err := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Add feature file", ColumnID: flow.todo})
@@ -143,11 +158,12 @@ func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	run := dispatchRun{
-		core:     core,
-		config:   dispatchConfig{Profiles: testDispatchProfiles(map[int64]string{dev.ID: "claude", review.ID: "claude"})},
-		host:     localDispatchHost,
-		sessions: t.TempDir(),
-		update:   func(int64, engineerStatus) {},
+		core:               core,
+		config:             dispatchConfig{Profiles: testDispatchProfiles(map[int64]string{dev.ID: "claude", review.ID: "claude"})},
+		host:               localDispatchHost,
+		structuredReceipts: true,
+		sessions:           t.TempDir(),
+		update:             func(int64, engineerStatus) {},
 	}
 	go func() {
 		defer close(done)
@@ -212,7 +228,7 @@ func TestDesktopDispatchClaudeRunsFullFlowThroughMerge(t *testing.T) {
 // 任务留在进行中并留一条说明，项目分支不受影响；半成品留在工作树里，
 // 卡片有新变化后再次派发时先存成 WIP 提交，claude 在其上继续，最终交接并合并前先走审查。
 func TestDesktopDispatchClaudeCrashResumesFromLeftoverWork(t *testing.T) {
-	log := installFakeClaude(t)
+	log := installFakeClaudeMCP(t)
 	t.Setenv("FAKE_CLAUDE_FAIL", "1")
 	ctx := t.Context()
 	core, human, board, flow := setupMergeTest(t)
@@ -221,7 +237,7 @@ func TestDesktopDispatchClaudeCrashResumesFromLeftoverWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	mainBefore := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
-	run := dispatchRun{core: core, host: localDispatchHost, sessions: t.TempDir()}
+	run := dispatchRun{core: core, host: localDispatchHost, sessions: t.TempDir(), structuredReceipts: true}
 	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("claude"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(ctx, job, nil); !errors.Is(err, errUnconfirmedRun) {
 		t.Fatalf("a crashed host must be reported as unconfirmed, got %v", err)
@@ -266,7 +282,7 @@ func TestDesktopDispatchClaudeCrashResumesFromLeftoverWork(t *testing.T) {
 
 // 审查的 claude 判定不通过：任务退回进行中，桌面端不合并任何提交。
 func TestDesktopDispatchClaudeReviewFailureReturnsTaskWithoutMerge(t *testing.T) {
-	installFakeClaude(t)
+	installFakeClaudeMCP(t)
 	t.Setenv("FAKE_CLAUDE_REVIEW", "failed")
 	ctx := t.Context()
 	core, human, board, flow := setupMergeTest(t)
@@ -275,7 +291,7 @@ func TestDesktopDispatchClaudeReviewFailureReturnsTaskWithoutMerge(t *testing.T)
 		t.Fatal(err)
 	}
 	mainBefore := mergeTestGit(t, board.ProjectPath, "rev-parse", "HEAD")
-	run := dispatchRun{core: core, host: localDispatchHost, sessions: t.TempDir()}
+	run := dispatchRun{core: core, host: localDispatchHost, sessions: t.TempDir(), structuredReceipts: true}
 	devJob := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("claude"), flow: flow, project: board.ProjectPath}
 	if err := run.handle(ctx, devJob, nil); err != nil {
 		t.Fatal(err)
@@ -337,8 +353,10 @@ func TestDesktopDispatchRealClaudeRunsFullFlowThroughMerge(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	run := dispatchRun{
-		core:   core,
-		config: dispatchConfig{Profiles: map[int64]dispatchProfile{dev.ID: {Host: "claude", Model: model}, review.ID: {Host: "claude", Model: model}}},
+		core:               core,
+		config:             dispatchConfig{Profiles: map[int64]dispatchProfile{dev.ID: {Host: "claude", Model: model}, review.ID: {Host: "claude", Model: model}}},
+		structuredReceipts: true,
+		sessions:           t.TempDir(),
 		host: func(ctx context.Context, host dispatchProfile, dir, prompt string, readOnly bool, session dispatchSession) (dispatchReply, error) {
 			started := time.Now()
 			reply, err := localDispatchHost(ctx, host, dir, prompt, readOnly, session)
@@ -371,7 +389,7 @@ func TestDesktopDispatchRealClaudeRunsFullFlowThroughMerge(t *testing.T) {
 }
 
 func TestProjectDispatchRequiresBothSwitches(t *testing.T) {
-	log := installFakeClaude(t)
+	log := installFakeClaudeMCP(t)
 	ctx := t.Context()
 	core, human, board, flow := setupMergeTest(t)
 	dir := t.TempDir()
