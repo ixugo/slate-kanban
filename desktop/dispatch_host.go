@@ -209,6 +209,9 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	if err != nil {
 		return dispatchReply{}, err
 	}
+	if session.expectedNative != "" && session.nativePromptIdentity(host) != session.expectedNative {
+		return dispatchReply{}, errors.Join(errUnconfirmedRun, errHostNoSession)
+	}
 	if session.mustResume && (session.dir == "" || !session.hasConversation(host) || ((host == "codex" || host == "claude") && threadID == "")) {
 		return dispatchReply{}, errors.Join(errUnconfirmedRun, errHostNoSession)
 	}
@@ -224,6 +227,9 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	} else if session.resultURL != "" {
 		url = session.resultURL
 		toolNames = []string{"submit_result"}
+	}
+	if session.resultTool.HasTaskContext() {
+		toolNames = append(toolNames, "get_task_context")
 	}
 	if session.resultTool.HasAcceptanceScope() {
 		toolNames = append(toolNames, "get_acceptance_matrix", "start_acceptance_batch", "finish_acceptance_batch", "put_acceptance_criterion", "start_test_run", "finish_test_run", "record_acceptance_evidence", "correct_acceptance_evidence")
@@ -396,6 +402,9 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		}
 		return usage
 	})
+	if session.promptCompacted != nil {
+		outWriter = io.MultiWriter(outWriter, &dispatchCompactionObserver{flag: session.promptCompacted})
+	}
 	cmd.Stdout, cmd.Stderr = outWriter, errWriter
 	runErr := cmd.Start()
 	if runErr == nil {

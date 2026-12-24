@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slate-kanban/internal/web/mcpapi"
 	"strings"
+	"sync/atomic"
 	"uuid"
 )
 
@@ -28,6 +29,10 @@ type dispatchSession struct {
 	requireScope      bool // 仅新派发的正式研发会话校验交付范围，历史回执保持兼容。
 	dir               string
 	name              string
+	taskContext       string
+	contextAnchor     string
+	expectedNative    string
+	promptCompacted   *atomic.Bool
 }
 
 // taskDispatchSession 按项目、任务、阶段和工具保存会话，续接时仍由当前工程师配置指定模型和 effort。

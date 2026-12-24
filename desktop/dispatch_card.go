@@ -199,19 +199,32 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	}
 	formalInput = card
 	prompt := dispatchPrompt(job, card, related, text.dispatchOutputLanguage, d.structuredReceipts) + peerNotice
+	extra := peerNotice
 	if authorization := gitFence.prompt(); authorization != "" {
 		prompt = strings.Replace(prompt, dispatchPromptDataMarker, dispatchPromptDataMarker+authorization+"\n", 1)
+		extra = "\n" + authorization + "\n" + extra
 	}
 	phase := "development"
 	session.requireScope = !job.review
 	session.structuredReceipt = d.structuredReceipts
 	session.reviewReceipt = job.review
 	if job.review {
-		prompt += reviewPreflight(ctx, job.project, card, before, d.core)
+		preflight := reviewPreflight(ctx, job.project, card, before, d.core)
+		prompt += preflight
+		extra += preflight
 
 		phase = "review"
 	}
+	profile := job.formalProfile(ctx, phase)
+	job.profile = profile
+	prompt, anchor := prepareRoleResumePrompt(&session, job, card, profile, workDir, before, prompt, related, extra)
 	final, started, err := d.hostWithBackoff(ctx, job, workDir, prompt, false, session, card, phase)
+	samePromptFeedback := final.feedbackExpected == nil || final.feedbackExpected.Version == card.Version && sameDispatchFeedback(card.Comments, final.feedbackExpected.Comments, job.actor().Name)
+	if err == nil && samePromptFeedback && !final.deferred && anchor.Contract != "" && (final.Outcome == "ready" || final.Outcome == "reported" || final.Outcome == "passed" || final.Outcome == "failed") {
+		session.savePromptAnchor(anchor, profile.Host)
+	} else if errors.Is(err, errHostNoSession) || session.promptCompacted != nil && session.promptCompacted.Load() {
+		session.invalidatePromptAnchor()
+	}
 	if final.feedbackExpected != nil {
 		card = final.feedbackExpected
 		formalInput = card
@@ -977,7 +990,11 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			return dispatchReply{}, false, err
 		}
 		defer images.Close()
-		prompt += fmt.Sprintf("\nScreenshot staging directory (data): save screenshots directly in %q.", staging)
+		stagingInstruction := fmt.Sprintf("\nScreenshot staging directory (data): save screenshots directly in %q.", staging)
+		prompt += stagingInstruction
+		if session.taskContext != "" {
+			session.taskContext += stagingInstruction
+		}
 
 		before, _ = gitOutput(ctx, dir, "rev-parse", "HEAD")
 		if job.review && session.structuredReceipt {
@@ -1026,7 +1043,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		hostCtx = withDispatchUsage(hostCtx, d.core, dispatchTranscriptKey{usageBoard, job.id}, phase)
 		attemptSession := session
 		attemptSession.receiptOnly = correctingReceipt
-		attemptSession.mustResume = continuations > 0 || missingReceiptResumes > 0 || feedbackResumes > 0 || correctingReceipt || correctingImages
+		attemptSession.mustResume = session.mustResume || continuations > 0 || missingReceiptResumes > 0 || feedbackResumes > 0 || correctingReceipt || correctingImages
 		var result *mcpapi.ResultTool
 		var stopTool func()
 		runHostCtx, cancelHost := context.WithCancel(hostCtx)
@@ -1079,6 +1096,12 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				return dispatchReply{}, started, setupErr
 			}
 			result.BindCard(job.id)
+			if session.taskContext != "" && !correctingReceipt && !correctingImages {
+				result.ScopeTaskContext(session.contextAnchor, session.taskContext, func(callCtx context.Context) error {
+					_, e := d.checkDispatchInputs(callCtx, job, expected)
+					return e
+				})
+			}
 			if job.review {
 				round, _ := kanban.ReviewBatch(expected.Comments)
 				result.BindReviewRound(round)
@@ -1275,6 +1298,9 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 						feedbackResumes++
 						expected = latest
 						prompt = nextPrompt
+						if session.taskContext != "" {
+							session.taskContext += "\nAuthoritative newer append-only feedback (supersedes the older feedback): " + nextPrompt
+						}
 						correctingReceipt, correctingImages, failedVerdict = false, false, false
 						attempt--
 						continue
