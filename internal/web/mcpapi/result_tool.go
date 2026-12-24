@@ -80,6 +80,7 @@ func (e stoppedResultValidation) Unwrap() error { return e.cause }
 // caller remains responsible for checking the lease and atomically committing
 // accepted data after the host has finished.
 type ResultTool struct {
+	acceptance        *acceptanceScope
 	mu                sync.Mutex
 	serial            scopedOperationGate
 	validationTimeout time.Duration
@@ -356,6 +357,11 @@ func (t *ResultTool) register(s *mcp.Server, gates ...scopedOperationGate) {
 	if t == nil {
 		return
 	}
+	gate := t.serial
+	if len(gates) > 0 {
+		gate = gates[0]
+	}
+	t.registerAcceptance(s, gate)
 	// Use the SDK's raw API: its generic API rejects malformed arguments
 	// before the callback, which would circumvent the correction budget.
 	s.AddTool(&mcp.Tool{Name: "submit_result", Description: "Stage the final task result using the supplied role schema. Validation errors include the exact reason; correct the result in this conversation, without repeating work or inventing evidence. At most four submissions are permitted. A successful submission is final for this run; it does not move the card.", InputSchema: json.RawMessage(bytes.Clone(t.schema)), Annotations: kindWrite.annotations()}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {

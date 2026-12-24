@@ -16,7 +16,7 @@ export const zhCN: Messages = {
     cacheWrite: "缓存写入 Token",
     reasoning: "推理 Token",
     cacheRate: "缓存命中率",
-    cacheRateHint: "仅在同时报告了输入和缓存读取的运行中，以缓存读取量 ÷ 输入量。",
+    cacheRateHint: "仅统计有完整结束报告且同时报告输入与缓存读取的运行；途中观察不计入命中率。",
     tools: "工具调用",
     mcp: "MCP 调用",
     commands: "命令调用",

@@ -1,0 +1,216 @@
+package kanban
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"slices"
+	"strings"
+)
+
+// ReviewLoopState is stored on the card, independent of folded comments.
+type ReviewLoopState struct {
+	Signature string         `json:"signature"`
+	Count     int            `json:"count"`
+	Counts    map[string]int `json:"counts,omitempty"`
+	Blocked   bool           `json:"blocked,omitempty"`
+	Evidence  []string       `json:"evidence,omitempty"`
+}
+
+func (c *Card) ReviewLoopBlocked() bool {
+	return c.ReviewLoop != nil && c.ReviewLoop.Blocked
+}
+
+func reviewFingerprint(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func normalizedFailureText(text string) string {
+	return strings.ToLower(strings.Join(strings.Fields(canonicalReplyEvidence(text)), " "))
+}
+
+func failedReviewSignatures(body string, typed []ReworkItem, stableKeys []string) ([]string, error) {
+	items := typed
+	if items == nil {
+		var err error
+		items, err = parseReviewBlockers(body)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var keys []string
+	if stableKeys != nil {
+		if len(stableKeys) != len(items) || len(stableKeys) == 0 {
+			return nil, invalidf("故障特征键须与阻塞项一一对应")
+		}
+		for _, key := range stableKeys {
+			if err := checkLine("稳定故障特征键", key, 1, 128); err != nil {
+				return nil, err
+			}
+			key = normalizedFailureText(key)
+			if key == "" {
+				return nil, invalidf("稳定故障特征键不能为空")
+			}
+			keys = append(keys, key)
+		}
+	} else {
+		for _, item := range items {
+			keys = append(keys, normalizedFailureText(item.Text))
+		}
+	}
+	slices.Sort(keys)
+	keys = slices.Compact(keys)
+	historical := make([]string, 0, len(keys))
+	for _, key := range keys {
+		historical = append(historical, reviewFingerprint(key))
+	}
+	// No blocker means unknown; avoid inferring repetitions from arbitrary prose.
+	return historical, nil
+}
+
+// prepareFailedReview links existing prerequisite cards without touching their
+// contents, then updates the consecutive failure tracker in the same move tx.
+func (u *unit) prepareFailedReview(ctx context.Context, actor Actor, card *Card, rows []*Comment, reason, body string, f *FailedReview) (string, error) {
+	newDependency := false
+	newUnfinished := false
+	if len(f.DependencyIDs) > 0 {
+		ids, err := normalizeWaitsOn(append(slices.Clone(card.WaitsOn), f.DependencyIDs...))
+		if err != nil {
+			return "", err
+		}
+		if err = u.checkWaitsOn(ctx, card.BoardID, card.ID, ids); err != nil {
+			return "", err
+		}
+		before := *card
+		newDependency = !slices.Equal(ids, card.WaitsOn)
+		if newDependency {
+			card.WaitsOn = ids
+			ix, err := u.boardIndex(ctx, card.BoardID)
+			if err != nil {
+				return "", err
+			}
+			newUnfinished = slices.ContainsFunc(unfinishedDeps(card, ix.cards, ix.doneCols), func(dep *Card) bool {
+				return !slices.Contains(before.WaitsOn, dep.ID)
+			})
+			if err = u.emitCardUpdates(ctx, actor, card, []string{"waits_on"}, 0, &before); err != nil {
+				return "", err
+			}
+		}
+	}
+	keys, err := failedReviewSignatures(body, f.Blockers, f.FailureKeys)
+	if err != nil {
+		return "", err
+	}
+	if len(keys) == 0 {
+		card.ReviewLoop = nil
+		return body, nil
+	}
+	evidence := strings.TrimSpace(f.RootCauseEvidence)
+	proof, err := u.newRootCauseProof(ctx, actor, card, rows, evidence, f.RootCauseTestID)
+	if err != nil {
+		return "", err
+	}
+	loop := &ReviewLoopState{
+		Signature: reviewFingerprint(strings.Join(keys, "\x00")),
+		Counts:    make(map[string]int, len(keys)),
+	}
+	previous := card.ReviewLoop
+	if previous != nil {
+		loop.Evidence = slices.Clone(previous.Evidence)
+	}
+	newProof := proof != "" && !slices.Contains(loop.Evidence, proof)
+	if newProof {
+		loop.Evidence = append(loop.Evidence, proof)
+		body += "\n\n审查报告的新增根因定位证据（本轮测试 " + f.RootCauseTestID + "）：" + evidence
+	}
+	if len(f.FailureKeys) > 0 {
+		body += "\n\n稳定故障特征键：" + strings.Join(f.FailureKeys, "、")
+	}
+	for _, key := range keys {
+		count := 1
+		if previous != nil && !newProof && !newUnfinished {
+			count += previous.Counts[key]
+		}
+		loop.Counts[key] = count
+		loop.Count = max(loop.Count, count)
+	}
+	loop.Blocked = loop.Count >= 3
+	if loop.Blocked {
+		body += "\n\nSlate 已暂停自动调度：同一审核阻塞连续三轮且无新增根因定位证据。请补充新定位证据、关联实际前置任务或由人工反馈后重试。"
+	}
+	if err = ValidateFailedReviewReceiptWithBlockers(body, reason == "correction", f.Blockers); err != nil {
+		return "", err
+	}
+	card.ReviewLoop = loop
+	return body, nil
+}
+
+// Only a completed server-timed run can corroborate a new root-cause
+// observation. The model may describe a diagnosis, but its prose, test token,
+// revision, and caller-chosen labels do not establish a new source by themselves.
+func (u *unit) newRootCauseProof(ctx context.Context, actor Actor, card *Card, rows []*Comment, evidence, testID string) (string, error) {
+	if evidence == "" && testID == "" {
+		return "", nil
+	}
+	if evidence == "" || testID == "" {
+		return "", invalidf("新增根因定位证据须同时提供本轮完成的测试运行 ID")
+	}
+	if err := checkLine("新增根因定位证据", evidence, 1, maxReworkText); err != nil {
+		return "", err
+	}
+	role, err := acceptanceRole(ctx, u, card)
+	if err != nil {
+		return "", err
+	}
+	if role != EngineerReview || !claimActive(card, u.now()) || card.ClaimedBy != actor.Name {
+		return "", ErrNotHolder
+	}
+	row, err := u.timedTest.Find(ctx, card.ID, "", testID)
+	if err != nil {
+		return "", wrapDB("读取新增根因定位测试", err)
+	}
+	r := row.Run
+	if row.ID == "" || row.ID != r.ID || row.CardID != card.ID || row.BoardID != card.BoardID || r.CardID != card.ID ||
+		r.Agent != actor.Name || r.EngineerID != card.ClaimEngineerID || r.Iteration != card.Iteration || r.AcceptanceClaimVersion != card.Version ||
+		r.StartMS < card.ColumnEnteredMS || r.StartMS <= 0 || r.End < r.Start ||
+		(r.AcceptanceRole != "" && r.AcceptanceRole != EngineerReview) ||
+		(r.State != "passed" && r.State != "failed") {
+		return "", invalidf("新增根因定位证据必须引用本卡当前审查工程师已完成的服务端计时测试")
+	}
+	// For unscoped runs, one terminal outcome is at most one source; varying
+	// labels, revisions, run IDs or exit codes cannot continuously reset a loop.
+	// A validated observation for a human-defined stable criterion provides a
+	// genuinely distinct source without trusting an agent-chosen test label.
+	source := "unscoped"
+	if r.AcceptanceFingerprint != "" {
+		criteria, history, err := recoverAcceptance(rows)
+		if err != nil {
+			return "", err
+		}
+		for _, ev := range history {
+			if ev.RunID != r.ID || ev.CardID != card.ID || ev.Role != EngineerReview || ev.Actor != actor.Name ||
+				ev.EngineerID != card.ClaimEngineerID || ev.Iteration != card.Iteration || ev.Outcome != r.State {
+				continue
+			}
+			fp, err := ev.Scope.fingerprint()
+			if err != nil || fp != r.AcceptanceFingerprint {
+				continue
+			}
+			if !slices.ContainsFunc(criteria, func(c AcceptanceCriterion) bool {
+				return c.ID == ev.Scope.CriterionID && c.Assertion == ev.Scope.Assertion
+			}) {
+				continue
+			}
+			if !slices.ContainsFunc(rows, func(c *Comment) bool {
+				return c.ID == ev.SourceCommentID && c.AuthorKind == string(ActorAgent) &&
+					c.Author == actor.Name && sourceDigest(c) == ev.SourceHash
+			}) {
+				continue
+			}
+			source = "criterion:" + ev.Scope.CriterionID
+			break
+		}
+	}
+	return reviewFingerprint("timed-root-cause/v1\x00" + source + "\x00" + r.State), nil
+}

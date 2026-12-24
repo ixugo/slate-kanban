@@ -15,12 +15,12 @@ import (
 )
 
 var (
-	agentTools = []string{"get_dispatch_status", "dispatch_heartbeat",
+	agentTools = []string{"get_dispatch_status", "get_acceptance_matrix", "put_acceptance_criterion", "record_acceptance_evidence", "dispatch_heartbeat",
 		"list_schedules", "save_schedule", "list_schedule_recipes", "propose_schedule_recipe", "get_schedule_run", "whoami", "list_boards", "get_board", "list_cards", "get_card", "pull_updates", "wait_for_updates",
-		"start_test_run", "finish_test_run", "submit_for_review", "get_test_runs", "next_card", "claim_card", "release_card", "finish_card", "comment_card", "create_card", "update_card",
+		"start_test_run", "finish_test_run", "submit_for_review", "submit_development_receipt", "submit_review_receipt", "get_test_runs", "next_card", "claim_card", "release_card", "finish_card", "comment_card", "create_card", "update_card",
 		"move_card", "set_project_path", "create_board", "upload_image", "get_image", "enable_management",
 	}
-	adminTools = []string{"get_dispatch_status",
+	adminTools = []string{"get_dispatch_status", "get_acceptance_matrix", "put_acceptance_criterion",
 		"list_schedules", "save_schedule", "list_schedule_recipes", "propose_schedule_recipe", "get_schedule_run", "whoami", "list_boards", "get_board", "list_cards", "get_card",
 		"release_card", "finish_card", "comment_card", "create_card", "update_card", "move_card",
 		"create_board", "update_board", "create_column", "update_column", "reorder_columns", "delete_column",

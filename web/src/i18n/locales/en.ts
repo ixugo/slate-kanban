@@ -19,7 +19,7 @@ export const en = {
     cacheWrite: "Cache write tokens",
     reasoning: "Reasoning tokens",
     cacheRate: "Cache hit rate",
-    cacheRateHint: "Cache reads ÷ input tokens, only for runs reporting both.",
+    cacheRateHint: "Cache reads ÷ input tokens for completed provider reports containing both. Partial observations are excluded.",
     tools: "Tool calls",
     mcp: "MCP calls",
     commands: "Command calls",

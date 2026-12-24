@@ -95,6 +95,7 @@ func templateFlow(columns []*kanban.Column) (dispatchFlow, error) {
 var errDispatchTemplate = errors.New("desktop dispatch requires a development board template")
 
 type dispatchCore interface {
+	AddFencedReviewApproval(context.Context, kanban.Actor, int64, string, int64, int64, string, string, string, bool) (*kanban.CommentWriteResult, error)
 	PrepareDispatch(context.Context, kanban.Actor, *kanban.CardDetail, kanban.DispatchPreparation) (*kanban.Card, []kanban.PreparationHit, error)
 	DeferReview(context.Context, kanban.Actor, *kanban.CardDetail, int64, int64, int64, kanban.ReviewDeferral) ([]string, error)
 	LastCorrection(context.Context, *kanban.CardDetail) (*kanban.CorrectionProof, error)
@@ -682,31 +683,15 @@ func dispatchCardAvailable(card *kanban.CardView, flow dispatchFlow, req dispatc
 		return false
 	}
 	block := blocked[card.ID]
-	return !card.PendingAcceptance && card.AutoClaimAfter <= time.Now().UnixMilli() && !card.Waiting && !card.HumanOnly && !card.HumanGate && !card.ClaimActive && !reserved[card.ID] &&
+	return kanban.FreshDispatchEligible(card, time.Now()) && !reserved[card.ID] &&
 		(block == nil || (block.version != 0 && card.Version > block.version) || block.retryDue()) &&
-		(req.review || card.EngineerID == 0 || card.EngineerID == req.engineer.ID)
+		kanban.DispatchEngineerMatches(card.Card, &req.engineer, req.review)
 }
 
-// compareDispatchCards 定义桌面全局自动调度顺序，与 MCP NextCard 的语义无关。
+// compareDispatchCards maps the desktop workflow into the shared automatic dispatch order.
 func compareDispatchCards(a *kanban.CardView, aFlow dispatchFlow, b *kanban.CardView, bFlow dispatchFlow) int {
-	if a.Priority != b.Priority {
-		return cmp.Compare(b.Priority, a.Priority)
-	}
-	if a.ColumnID == aFlow.review && b.ColumnID == bFlow.review && a.ColumnEnteredMS != b.ColumnEnteredMS {
-		return cmp.Compare(a.ColumnEnteredMS, b.ColumnEnteredMS)
-	}
-	aDev := a.ColumnID == aFlow.dev
-	bDev := b.ColumnID == bFlow.dev
-	if aDev != bDev {
-		if aDev {
-			return -1
-		}
-		return 1
-	}
-	if a.Position != b.Position {
-		return cmp.Compare(a.Position, b.Position)
-	}
-	return cmp.Compare(a.ID, b.ID)
+	return kanban.CompareDispatchCards(a.Card, a.ColumnID == aFlow.review, a.ColumnID == aFlow.dev,
+		b.Card, b.ColumnID == bFlow.review, b.ColumnID == bFlow.dev)
 }
 
 // worker 反复领取并执行任务；始终只持有一张卡，取消时三个等待位置均可退出。

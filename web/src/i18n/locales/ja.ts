@@ -16,7 +16,7 @@ export const ja: Messages = {
     cacheWrite: "キャッシュ書込トークン",
     reasoning: "推論トークン",
     cacheRate: "キャッシュヒット率",
-    cacheRateHint: "入力とキャッシュ読取が両方報告された実行のみ、読取量 ÷ 入力量。",
+    cacheRateHint: "完全な終了レポートで入力とキャッシュ読取が両方報告された実行のみ集計。途中観測は除外。",
     tools: "ツール呼び出し",
     mcp: "MCP 呼び出し",
     commands: "コマンド呼び出し",

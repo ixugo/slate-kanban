@@ -104,3 +104,23 @@ open(os.path.join(os.environ["HOME"],"calls"),"a").write("1")
 		})
 	}
 }
+
+func TestDependencyHistoryUsesSameSafeCompaction(t *testing.T) {
+	long := strings.Repeat("old repeated implementation log; ", 1000)
+	older := promptHistoryRow(1, "agent", long, `{"report_kind":"development_handoff"}`, 0)
+	newer := promptHistoryRow(2, "agent", "Current verified evidence", `{"report_kind":"development_handoff"}`, 0)
+	user := promptHistoryRow(3, "human", "Keep actual behavior", "", 0)
+	dep := &kanban.CardDetail{
+		CardView: &kanban.CardView{Card: &kanban.Card{ID: 2, BoardID: 1, Title: "fixture", Description: "dependency scope"}},
+		Comments: []*kanban.Comment{older, newer, user},
+	}
+	before := historyCardOf(dep.CardView, dep.Comments)
+	got := dependencyHistoryCard(dep)
+	if len(got.Comments) != 3 || strings.Contains(got.Comments[0].Body, long) || !strings.Contains(got.Comments[0].Body, "comment ID 1") {
+		t.Fatalf("historical dependency not compacted: comments=%d first=%d chars", len(got.Comments), len(got.Comments[0].Body))
+	}
+	t.Logf("historical dependency body: %d -> %d bytes", len(before.Comments[0].Body), len(got.Comments[0].Body))
+	if got.Comments[1].Body != newer.Body || got.Comments[2].Body != user.Body || older.Body != long {
+		t.Fatal("lost current evidence, user instruction, or mutated source")
+	}
+}

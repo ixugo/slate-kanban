@@ -1,11 +1,13 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -192,9 +194,21 @@ func (d *dispatchRun) dependencyContext(ctx context.Context, card *kanban.CardDe
 	for _, id := range card.WaitsOn {
 		dep, err := d.core.GetCardDetail(ctx, id)
 		if err == nil && dep.BoardID == card.BoardID {
-			related = append(related, historyCardOf(dep.CardView, dep.Comments))
+			related = append(related, dependencyHistoryCard(dep))
 		}
 	}
 	data, _ := json.Marshal(related)
 	return string(data)
+}
+
+// Dependency references are historical context, not additional task authority.
+// Apply the same conservative projection as the current card, preserving
+// user feedback, protected/relevant evidence, and full source comment IDs.
+func dependencyHistoryCard(dep *kanban.CardDetail) historyCard {
+	ordered := slices.Clone(dep.Comments)
+	slices.SortFunc(ordered, func(a, b *kanban.Comment) int { return cmp.Compare(a.ID, b.ID) })
+	if pending, err := kanban.PendingReworkIDs(ordered); err == nil {
+		ordered = dispatchPromptComments(ordered, pending)
+	}
+	return historyCardOf(dep.CardView, ordered)
 }

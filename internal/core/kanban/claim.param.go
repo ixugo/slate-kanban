@@ -16,10 +16,11 @@ type ClaimCardInput struct {
 // NextCardInput 是取下一张卡的入参，租约时长的含义同 ClaimCardInput。
 type NextCardInput struct {
 	// FreshOnly 供新派发排除有效租约，防止同名会话重复开工。
-	FreshOnly    bool  `json:"-" form:"-"`
-	ColumnID     int64 `json:"column_id"` // 必填；agent 阅读列提示词后选择处理的列。
-	LeaseMinutes int   `json:"lease_minutes"`
-	EngineerID   int64 `json:"engineer_id"`
+	FreshOnly    bool    `json:"-" form:"-"`
+	ColumnID     int64   `json:"column_id"`            // 与 ColumnIDs 二选一；普通领取必须指定单列。
+	ColumnIDs    []int64 `json:"column_ids,omitempty"` // 仅 FreshOnly：同一看板、同一自动化角色的列一起排序。
+	LeaseMinutes int     `json:"lease_minutes"`
+	EngineerID   int64   `json:"engineer_id"`
 }
 
 // FinishCardInput 是完成交接的入参。Summary 是必填的工作总结，会作为评论写在任务下；

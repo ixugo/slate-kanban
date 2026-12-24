@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -26,13 +25,13 @@ func (c *reviewApprovalFeedbackCore) feedback(ctx context.Context, id int64) err
 	return err
 }
 
-func (c *reviewApprovalFeedbackCore) AddCommentWithExt(ctx context.Context, actor kanban.Actor, id int64, body, ext string) (*kanban.CommentWriteResult, error) {
-	if c.when == "before-approval" && strings.Contains(ext, reviewApproved) {
+func (c *reviewApprovalFeedbackCore) AddFencedReviewApproval(ctx context.Context, actor kanban.Actor, id int64, body string, version, engineer int64, feedback, base, head string, trusted bool) (*kanban.CommentWriteResult, error) {
+	if c.when == "before-approval" {
 		if err := c.feedback(ctx, id); err != nil {
 			return nil, err
 		}
 	}
-	return c.dispatchCore.AddCommentWithExt(ctx, actor, id, body, ext)
+	return c.dispatchCore.AddFencedReviewApproval(ctx, actor, id, body, version, engineer, feedback, base, head, trusted)
 }
 
 func (c *reviewApprovalFeedbackCore) FinishCardWithExt(ctx context.Context, actor kanban.Actor, id int64, input kanban.FinishCardInput, ext string) (*kanban.CardDetail, error) {
@@ -84,14 +83,15 @@ type legacyApprovalReceiptFailure struct {
 	failed atomic.Bool
 }
 
-func (c *legacyApprovalReceiptFailure) AddCommentWithExt(ctx context.Context, actor kanban.Actor, id int64, body, ext string) (*kanban.CommentWriteResult, error) {
-	if strings.Contains(ext, reviewApproved) {
-		if before, _, ok := strings.Cut(ext, `,"dispatch_feedback":`); ok {
-			ext = before + "}"
-		}
+func (c *legacyApprovalReceiptFailure) AddFencedReviewApproval(ctx context.Context, actor kanban.Actor, id int64, body string, version, engineer int64, feedback, base, head string, trusted bool) (*kanban.CommentWriteResult, error) {
+	card, err := c.dispatchCore.GetCardDetail(ctx, id)
+	if err != nil {
+		return nil, err
 	}
-	return c.dispatchCore.AddCommentWithExt(ctx, actor, id, body, ext)
+	// Deliberately emulate the old publisher: legacy marker without feedback.
+	return c.dispatchCore.AddCommentWithExt(ctx, actor, id, body, fmt.Sprintf(`{%q:%q,"proof":%q}`, markerExtKey, reviewApproved, approvalProof(card, base, head)))
 }
+
 func (c *legacyApprovalReceiptFailure) FinishCardWithExt(ctx context.Context, actor kanban.Actor, id int64, in kanban.FinishCardInput, ext string) (*kanban.CardDetail, error) {
 	if len(in.MergedCommits) > 0 && !c.failed.Swap(true) {
 		return nil, context.DeadlineExceeded

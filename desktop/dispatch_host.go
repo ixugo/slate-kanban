@@ -147,9 +147,9 @@ type dispatchHost func(ctx context.Context, profile dispatchProfile, dir, prompt
 
 var (
 	errEnvelope                = errors.New("missing or invalid result envelope")
-	errReceiptSize             = errors.New("receipt exceeds limit")
-	errReceiptObservationLimit = errors.New("receipt exceeds safe observation limit; fresh independent verification required")
-	errReceiptFields           = errors.New("invalid receipt fields")
+	errReceiptSize             = mcpapi.ErrReceiptSize
+	errReceiptObservationLimit = mcpapi.ErrReceiptObservationLimit
+	errReceiptFields           = mcpapi.ErrReceiptFields
 	errReceiptJSON             = errors.New("invalid receipt JSON")
 	errReceiptScope            = errors.New("invalid receipt delivery scope")
 	errHostStart               = errors.New("could not start host")
@@ -158,7 +158,7 @@ var (
 	errMissingReceipt          = errors.New("host returned no receipt")
 	errHostUnavailable         = errors.New("selected host executable is unavailable")
 	errProviderBackoff         = errors.New("provider rate limit or usage quota")
-	errUnconfirmedRun          = errors.New("host result could not be confirmed")
+	errUnconfirmedRun          = mcpapi.ErrUnconfirmedRun
 	// errHostRunFailed 表示宿主进程没能正常跑完（异常退出、没有回执或自报错误）。
 	// 网络中断、账号或额度故障最常见，过一阵多半会恢复，值得自动重试；
 	// 宿主跑完但内容不合格不带这个标记。它总是和 errUnconfirmedRun 一起返回。
@@ -221,6 +221,9 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	} else if session.resultURL != "" {
 		url = session.resultURL
 		toolNames = []string{"submit_result"}
+	}
+	if session.resultTool.HasAcceptanceScope() {
+		toolNames = append(toolNames, "get_acceptance_matrix", "put_acceptance_criterion", "start_test_run", "finish_test_run", "record_acceptance_evidence")
 	}
 	toolList, _ := json.Marshal(toolNames)
 	switch host {

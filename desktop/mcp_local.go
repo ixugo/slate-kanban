@@ -15,6 +15,38 @@ import (
 func localAgentTools(core kanban.Core, logs *dispatchTranscripts, d *desktopDispatch) mcpapi.LocalTools {
 	checks := desktopChecks(core, logs, d)
 	return mcpapi.LocalTools{Verified: checks.verified,
+		VerifyReviewReceipt: func(ctx context.Context, actor kanban.Actor, id int64, base, head string, regression []mcpapi.RegressionReceipt) error {
+			c, err := core.GetCardDetail(ctx, id)
+			if err != nil {
+				return err
+			}
+			if !actor.IsAgent() || !c.ClaimActive || c.ClaimedBy != actor.Name {
+				return kanban.ErrNotHolder
+			}
+			b, err := core.GetBoard(ctx, c.BoardID)
+			if err != nil {
+				return err
+			}
+			if err := checkIntegrationTarget(ctx, b.ProjectPath, c); err != nil {
+				return kanban.ErrInvalidInput.WithMsg(err.Error())
+			}
+			actual, err := gitOutput(ctx, b.ProjectPath, "rev-parse", "--verify", "refs/heads/"+c.Branch+"^{commit}")
+			if err != nil || actual != head {
+				return kanban.ErrInvalidInput.WithMsg("审查提交已变化")
+			}
+			actualBase, merge, err := reviewedMergeBase(ctx, b.ProjectPath, c.Key, c.Branch, head, c.TargetBranch)
+			if err != nil || !merge || actualBase != base {
+				return kanban.ErrInvalidInput.WithMsg("审查范围已变化")
+			}
+			regressionBase := c.BaseSHA
+			if regressionBase == "" {
+				regressionBase = base
+			}
+			if err := verifyRegressionEntries(ctx, b.ProjectPath, regressionBase, head, regression); err != nil {
+				return kanban.ErrInvalidInput.WithMsg(err.Error())
+			}
+			return nil
+		},
 		// 只在本机读取提交，无法核对时退回普通复审。
 		Correction: func(ctx context.Context, actor kanban.Actor, id int64) *kanban.CorrectionProof {
 			c, err := core.GetCardDetail(ctx, id)

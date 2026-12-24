@@ -69,13 +69,7 @@ func reviewedMergeBase(ctx context.Context, project, key, branch, head, target s
 
 // approvalProof 绑定审批范围和验收要求，避免重新领取后沿用已经失效的结论。
 func approvalProof(c *kanban.CardDetail, base, head string) string {
-	fields := []any{c.Title, c.Description, c.Tags, c.ColumnInstruction, c.Dependencies, kanban.HumanDigest(c.Comments), c.Branch, c.TargetBranch, c.BaseSHA, c.Iteration, base, head}
-	// 旧卡默认自动判断，保留原有审批凭证。
-	if c.EvidenceType != "" && c.EvidenceType != "auto" {
-		fields = append(fields, c.EvidenceType)
-	}
-	raw, _ := json.Marshal(fields)
-	return cardDescriptionHash(string(raw))
+	return kanban.ReviewApprovalProof(c, base, head)
 }
 
 // validApproval 只解码审批标记和凭证，让同一评论中的测试记录等其他类型不影响合并。
@@ -102,13 +96,7 @@ func approvalFields(c *kanban.CardDetail, id int64) (reviewApprovalFields, *kanb
 // Merge-blocked notices are operational and may be written by a different
 // reviewer when recovering a durable receipt. They do not change requirements.
 func approvalFeedback(c *kanban.CardDetail, reviewer string) string {
-	var meaningful []*kanban.Comment
-	for _, comment := range c.Comments {
-		if commentMarker(comment) != mergeBlocked {
-			meaningful = append(meaningful, comment)
-		}
-	}
-	return kanban.DispatchFeedbackDigest(meaningful, reviewer)
+	return kanban.ReviewApprovalFeedback(c, reviewer)
 }
 
 func validApproval(c *kanban.CardDetail, id int64, base, head string) bool {
@@ -197,8 +185,11 @@ func (d *dispatchRun) completeReviewPassed(ctx context.Context, job dispatchJob,
 		}
 		return nil
 	}
-	comment, err := d.core.AddCommentWithExt(ctx, job.actor(), job.id, summary+"\n\n"+approvalLine(base, head), fmt.Sprintf(`{%q:%q,"proof":%q,"dispatch_feedback":%q}`, markerExtKey, reviewApproved, approvalProof(card, base, head), approvalFeedback(card, job.actor().Name)))
+	comment, err := d.core.AddFencedReviewApproval(ctx, job.actor(), job.id, summary+"\n\n"+approvalLine(base, head), card.Version, card.ClaimEngineerID, kanban.DispatchFeedbackDigest(card.Comments, job.actor().Name), base, head, true)
 	if err != nil {
+		if current, changed := d.changedDuringRun(ctx, job, card); changed {
+			return d.supersedeFormalRun(ctx, job, "", "", "", "", current, text)
+		}
 		return d.recordReviewRejected(ctx, job, err, text, baseline)
 	}
 	return d.integrateApproved(ctx, job, comment.ID, base, head, text, card)

@@ -1,6 +1,7 @@
 package kanban
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math/rand/v2"
@@ -64,21 +65,21 @@ func (p *engineerPool) free(id, cardID int64) bool {
 
 // engineerFor 决定这次领取由哪位工程师承担，返回他的主键；0 表示不涉及工程师。
 // 优先级：调用方指定的 requested → 任务上已绑定的研发工程师（研发时）→ 随机一位空闲的同类型工程师。
-// 指定工程师的类型由 agent 按列提示词选择，服务端不从列推断；他必须在名册且空闲，研发领取还要符合任务绑定；
+// 自动派发在标准阶段明确要求角色；普通领取或自定义阶段由 agent 按列提示词选择。工程师必须在名册且空闲，研发还要符合绑定；
 // 同类型的工程师全在忙时返回 ErrNoIdleEngineer，调用方应当排队等一等。
 // 看板里没有这种类型的工程师（例如简单模板没有测试）时不要求工程师。
-func (p *engineerPool) engineerFor(card *Card, requested int64) (int64, error) {
+func (p *engineerPool) engineerFor(card *Card, requested int64, role string) (int64, error) {
 	if p == nil {
 		return 0, nil
 	}
-	kind := EngineerDev
-	if requested != 0 {
+	kind := cmp.Or(role, EngineerDev)
+	if role == "" && requested != 0 {
 		if engineer := p.find(requested); engineer != nil {
 			kind = stageOf(engineer.Kind)
 		}
 	}
 	bound := int64(0)
-	if kind == EngineerDev && card.EngineerID != 0 && p.find(card.EngineerID) != nil {
+	if kind == EngineerDev && card.EngineerID != 0 && (role != "" || p.find(card.EngineerID) != nil) {
 		bound = card.EngineerID
 	}
 	switch {
@@ -87,7 +88,11 @@ func (p *engineerPool) engineerFor(card *Card, requested int64) (int64, error) {
 	case bound != 0:
 		return p.checkChoice(card, kind, bound, 0)
 	}
-	return p.randomFree(card, kind)
+	id, err := p.randomFree(card, kind)
+	if err == nil && id == 0 && role != "" {
+		return 0, ErrNoIdleEngineer
+	}
+	return id, err
 }
 
 // checkChoice 校验一个明确选定的工程师：存在、类型对、没被别的卡占着、没有和任务的绑定冲突。
@@ -99,8 +104,11 @@ func (p *engineerPool) checkChoice(card *Card, kind string, id, bound int64) (in
 	if stageOf(e.Kind) != kind {
 		return 0, invalidf("%s 的类型不符：这个任务现在要 %s 工程师", e.Name, kindLabel(kind))
 	}
-	if bound != 0 && bound != id {
-		return 0, ErrEngineerBound.WithMsg(fmt.Sprintf("任务绑定了 %s，只能由他承担", p.find(bound).Name))
+	if !dispatchBindingMatches(bound, id, kind == EngineerReview) {
+		if engineer := p.find(bound); engineer != nil {
+			return 0, ErrEngineerBound.WithMsg(fmt.Sprintf("任务绑定了 %s，只能由他承担", engineer.Name))
+		}
+		return 0, ErrEngineerBound
 	}
 	if !p.free(id, card.ID) {
 		return 0, ErrEngineerBusy.WithMsg(fmt.Sprintf("%s 正在做别的任务，换一位空闲的工程师，或者排队等一等", e.Name))

@@ -20,10 +20,11 @@ function phaseText(phase: string, t: TFunction) {
 export function UsageNumber({ value, incomplete = false, percent = false, token = false }: { value: number | null | undefined; incomplete?: boolean; percent?: boolean; token?: boolean }) {
   const { t, i18n } = useTranslation()
   if (value == null) return <span className="text-muted-foreground" title={t('usage.unknown')}>{t('usage.unknown')}</span>
-  const unit = token && value >= 1_000_000 ? 'M' : token && value >= 1_000 ? 'K' : ''
-  const divisor = unit === 'M' ? 1_000_000 : unit === 'K' ? 1_000 : 1
-  const text = new Intl.NumberFormat(i18n.language, percent ? { style: 'percent', maximumFractionDigits: 1 } : { maximumFractionDigits: 2 }).format(value / divisor) + unit
-  const exact = unit ? new Intl.NumberFormat(i18n.language).format(value) : undefined
+  const unit = token ? 'K' : ''
+  const divisor = token ? 1_000 : 1
+  const formatter = new Intl.NumberFormat(i18n.language, percent ? { style: 'percent', maximumFractionDigits: 1 } : { maximumFractionDigits: 2 })
+  const text = token && value > 0 && value < 10 ? '<' + formatter.format(0.01) + unit : formatter.format(value / divisor) + unit
+  const exact = token ? new Intl.NumberFormat(i18n.language).format(value) : undefined
   const title = [exact, incomplete ? t('usage.partialHint') : undefined].filter(Boolean).join(' · ') || undefined
   return <span className="tabular-nums whitespace-nowrap" title={title}>{text}{incomplete && <span className="ms-1 text-[0.7rem] text-muted-foreground">{t('usage.partial')}</span>}</span>
 }
@@ -39,7 +40,7 @@ export function UsageMetrics({ usage, compact = false }: { usage: UsageTotals; c
       <div className="rounded-xl border bg-card px-3 py-3"><dt className="text-xs text-muted-foreground">{t('usage.total')}</dt><dd className="mt-1 text-xl font-semibold tracking-tight"><UsageNumber value={tokenTotal(usage)} token incomplete={totalPartial(usage)} /></dd></div>
       <div className="rounded-xl border bg-card px-3 py-3"><dt className="text-xs text-muted-foreground">{t('usage.input')}</dt><dd className="mt-1 text-xl font-semibold tracking-tight"><FieldValue usage={usage} field="input_tokens" /></dd></div>
       <div className="rounded-xl border bg-card px-3 py-3"><dt className="text-xs text-muted-foreground">{t('usage.output')}</dt><dd className="mt-1 text-xl font-semibold tracking-tight"><FieldValue usage={usage} field="output_tokens" /></dd></div>
-      <div className="min-w-0 rounded-xl border bg-card px-3 py-3"><dt className="text-xs text-muted-foreground" title={t('usage.cacheRateHint')}>{t('usage.cacheRate')}</dt><dd className="mt-1 text-xl font-semibold tracking-tight"><UsageNumber value={rate} percent /></dd></div>
+      <div className="min-w-0 rounded-xl border bg-card px-3 py-3"><dt className="text-xs text-muted-foreground" title={t('usage.cacheRateHint')}>{t('usage.cacheRate')}</dt><dd className="mt-1 text-xl font-semibold tracking-tight"><UsageNumber value={rate} percent incomplete={rate != null && (usage.cache_eligible_runs ?? 0) < usage.runs} /></dd></div>
     </dl>
     <p className="text-xs text-muted-foreground">{t('usage.coverage', { known: usage.known_runs, runs: usage.runs })} · {t('usage.cacheRateHint')}</p>
     <dl className={`grid grid-cols-2 gap-x-4 gap-y-2 rounded-xl border px-3 py-3 text-ui ${compact ? '' : 'sm:grid-cols-3'}`}>

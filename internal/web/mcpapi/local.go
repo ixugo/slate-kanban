@@ -17,11 +17,12 @@ type MergeRequest struct {
 }
 
 type LocalTools struct {
-	Correction func(context.Context, kanban.Actor, int64) *kanban.CorrectionProof
-	Verified   func(context.Context, kanban.Actor, int64, kanban.FinishCardInput) (string, error)
-	Preflight  func(context.Context, kanban.Actor, int64) (any, error)
-	Merge      func(context.Context, kanban.Actor, MergeRequest) (any, error)
-	Terminal   func(context.Context, kanban.Actor, int64) (any, error)
+	VerifyReviewReceipt func(context.Context, kanban.Actor, int64, string, string, []RegressionReceipt) error
+	Correction          func(context.Context, kanban.Actor, int64) *kanban.CorrectionProof
+	Verified            func(context.Context, kanban.Actor, int64, kanban.FinishCardInput) (string, error)
+	Preflight           func(context.Context, kanban.Actor, int64) (any, error)
+	Merge               func(context.Context, kanban.Actor, MergeRequest) (any, error)
+	Terminal            func(context.Context, kanban.Actor, int64) (any, error)
 }
 
 type localKey struct{}

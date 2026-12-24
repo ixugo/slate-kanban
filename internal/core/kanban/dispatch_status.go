@@ -210,6 +210,8 @@ func (r *DispatchReport) reason(v *CardView, p DispatchCapacity, now time.Time) 
 		return "claimed"
 	case v.HumanOnly || v.HumanGate || v.PendingAcceptance:
 		return "human"
+	case v.ReviewLoopBlocked():
+		return "backoff"
 	case v.Waiting:
 		return "waiting"
 	case v.AutoClaimAfter > now.UnixMilli():

@@ -160,6 +160,7 @@ func (a API) cardResult(actor kanban.Actor, in contextCursor, c *kanban.CardDeta
 	if err == nil {
 		addLease(out, c.ClaimExpiresAt)
 		out["human_digest"] = kanban.HumanDigest(c.Comments)
+		out["feedback_digest"] = kanban.DispatchFeedbackDigest(c.Comments, actor.Name)
 	}
 	return out, err
 }

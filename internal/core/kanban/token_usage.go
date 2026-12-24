@@ -145,10 +145,22 @@ func (t *UsageTotals) add(u TokenUsage) {
 			t.Reported[f.name]++
 		}
 	}
-	if u.InputTokens != nil && u.CacheReadTokens != nil && *u.CacheReadTokens >= 0 && *u.CacheReadTokens <= *u.InputTokens {
+	if completeCacheReport(u.Source) && u.InputTokens != nil && u.CacheReadTokens != nil && *u.CacheReadTokens >= 0 && *u.CacheReadTokens <= *u.InputTokens {
 		t.CacheEligibleRuns++
 		addKnown(&t.CacheEligibleInputTokens, u.InputTokens)
 		addKnown(&t.CacheEligibleReadTokens, u.CacheReadTokens)
+	}
+}
+
+// Observed assistant/message snapshots may not cover a complete CLI run.
+// Their reported numeric totals remain visible, but must not dilute or inflate
+// the completed-run cache rate. Unknown sources are intentionally excluded.
+func completeCacheReport(source string) bool {
+	switch source {
+	case "claude.result_top_level", "codex.turn_completed", "pi.agent_end":
+		return true
+	default:
+		return false
 	}
 }
 

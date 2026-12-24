@@ -39,10 +39,19 @@ func (c Core) ClaimCard(ctx context.Context, actor Actor, cardID int64, in Claim
 			if !claimActive(card, ix.now) || card.ClaimedBy != actor.Name || card.ClaimEngineerID != in.EngineerID {
 				return ErrNotHolder
 			}
-		} else if (in.DesktopDispatch || in.FreshOnly) && (claimActive(card, ix.now) || card.AutoClaimAfter > ix.now.UnixMilli()) {
-			return ErrCardClaimed
 		}
-		engineer, err := u.chooseEngineer(ctx, actor, card, in.EngineerID)
+		var role string
+		fresh := !in.RenewOnly && (in.DesktopDispatch || in.FreshOnly)
+		if fresh {
+			if err := checkFreshLease(claimActive(card, ix.now), card.AutoClaimAfter, ix.now); err != nil {
+				return err
+			}
+			if err := checkAutomaticColumn(ix.columns[card.ColumnID]); err != nil {
+				return err
+			}
+			role = automaticClaimRole(ix.columns[card.ColumnID], ix.cols)
+		}
+		engineer, err := u.chooseEngineer(ctx, actor, card, in.EngineerID, role, fresh)
 		if err != nil {
 			return err
 		}
@@ -56,7 +65,8 @@ func (c Core) ClaimCard(ctx context.Context, actor Actor, cardID int64, in Claim
 
 // NextCard 给 agent 取下一个该做的任务并领取。取卡在锁住看板行的事务里完成，
 // 所以多个 agent 同时取也不会拿到同一张。顺序完全由人决定：agent 按提示词选定一列，该列从上到下，
-// 新派发审查按优先级和入列时间，其余沿用看板位置。默认自己已经持有的可领任务优先，这样 agent 重启后能接着做原来的活。
+// 新派发可同时选同角色的多列，统一按优先级排序，同优先级研发先进行中、审查按入列时间；
+// 非新派发沿用所选单列看板位置，自己的任务优先，便于恢复原来的活。
 // 没有可做的任务不是错误，返回 nil，由 agent 决定是等待还是结束。
 func (c Core) NextCard(ctx context.Context, actor Actor, boardID int64, in NextCardInput) (*CardDetail, error) {
 	if err := requireAgent(actor); err != nil {
@@ -84,33 +94,63 @@ func (c Core) NextCard(ctx context.Context, actor Actor, boardID int64, in NextC
 // FreshOnly 跳过有效租约；其余请求只有自己接着做时才会再次取到：指定了工程师就必须是原来那一位，没指定视为接着做原来那一位。
 // 同名的多个 agent 只要各自带着自己的工程师来取，就不会互相抢卡。
 func (u *unit) claimNext(ctx context.Context, actor Actor, boardID int64, in NextCardInput, lease time.Duration) (int64, error) {
-	columnID, engineerID := in.ColumnID, in.EngineerID
 	ix, err := u.boardIndex(ctx, boardID)
 	if err != nil {
 		return 0, err
 	}
-	col := ix.columns[columnID]
-	if col == nil {
-		return 0, invalidf("必须指定本看板的 column_id，并按该列提示词选择任务")
+	columns := in.ColumnIDs
+	switch {
+	case len(columns) == 0:
+		columns = []int64{in.ColumnID}
+	case in.ColumnID != 0 || !in.FreshOnly:
+		return 0, invalidf("column_ids 仅可用于 fresh_only，且不能同时指定 column_id")
 	}
-	if col.IsDone {
-		return 0, invalidf("不能从完成列领取下一个任务")
+
+	selected := make(map[int64]*Column, len(columns))
+	var role string
+	for _, id := range columns {
+		col := ix.columns[id]
+		if col == nil {
+			return 0, invalidf("必须指定本看板的列，并按该列提示词选择任务")
+		}
+		if col.IsDone {
+			return 0, invalidf("不能从完成列领取下一个任务")
+		}
+		if in.FreshOnly {
+			if err := checkAutomaticColumn(col); err != nil {
+				return 0, err
+			}
+			columnRole := automaticClaimRole(col, ix.cols)
+			if len(in.ColumnIDs) > 0 && (columnRole == "" || (role != "" && columnRole != role)) {
+				return 0, invalidf("column_ids 必须是同一种自动化角色的列")
+			}
+			role = columnRole
+		}
+		selected[id] = col
 	}
 	pool, err := u.loadEngineerPool(ctx, boardID, ix.all)
 	if err != nil {
 		return 0, err
 	}
-	review := in.FreshOnly && (col.WorkflowStage == "review" || deliveryReviewColumn(col, ix.cols))
+	review := role == EngineerReview
 	var pick *Card
 	var pickBy *Engineer
-	for _, card := range ix.sortCards(ix.all) {
-		if in.FreshOnly && claimActive(card, ix.now) {
+	cards := ix.all
+	if !in.FreshOnly {
+		cards = ix.sortCards(cards)
+	}
+	for _, card := range cards {
+		col := selected[card.ColumnID]
+		if col == nil {
 			continue
 		}
-		if card.ColumnID != columnID || card.AutoClaimAfter > ix.now.UnixMilli() || checkClaimable(actor, card, ix) != nil {
+		if in.FreshOnly && checkFreshLease(claimActive(card, ix.now), card.AutoClaimAfter, ix.now) != nil {
 			continue
 		}
-		by, ok := pickEngineerFor(pool, actor, card, engineerID, ix.now)
+		if card.AutoClaimAfter > ix.now.UnixMilli() || checkClaimable(actor, card, ix) != nil {
+			continue
+		}
+		by, ok := pickEngineerFor(pool, actor, card, in.EngineerID, role, in.FreshOnly, ix.now)
 		if !ok {
 			continue
 		}
@@ -118,7 +158,7 @@ func (u *unit) claimNext(ctx context.Context, actor Actor, boardID int64, in Nex
 			pick, pickBy = card, by
 			break
 		}
-		if pick == nil || (review && ReviewBefore(card, pick)) {
+		if pick == nil || (in.FreshOnly && CompareDispatchCards(card, review, automaticDevelopmentColumn(col), pick, review, automaticDevelopmentColumn(selected[pick.ColumnID])) < 0) {
 			pick, pickBy = card, by
 		}
 	}
@@ -128,19 +168,11 @@ func (u *unit) claimNext(ctx context.Context, actor Actor, boardID int64, in Nex
 	return pick.ID, u.grantClaim(ctx, actor, pick, ix.now, lease, pickBy, false)
 }
 
-// ReviewBefore 在相同优先级按入列先后分配；升级前已在队列的卡优先，时间相同沿用看板顺序。
-func ReviewBefore(a, b *Card) bool {
-	if a.Priority != b.Priority {
-		return a.Priority > b.Priority
-	}
-	return a.ColumnEnteredMS < b.ColumnEnteredMS
-}
-
 // pickEngineerFor 判断取下一张卡时这张卡能不能由工程师承担，返回承担者和是否可领。
 // 看板没有工程师时永远可领；有工程师时，租约有效的任务只有持有者带着同一位工程师才可领。
-func pickEngineerFor(pool *engineerPool, actor Actor, card *Card, engineerID int64, now time.Time) (*Engineer, bool) {
+func pickEngineerFor(pool *engineerPool, actor Actor, card *Card, engineerID int64, role string, fresh bool, now time.Time) (*Engineer, bool) {
 	if pool == nil {
-		return nil, true
+		return nil, !fresh || engineerID == 0
 	}
 	if claimActive(card, now) {
 		if card.ClaimedBy != actor.Name || (engineerID != 0 && card.ClaimEngineerID != engineerID) {
@@ -148,7 +180,7 @@ func pickEngineerFor(pool *engineerPool, actor Actor, card *Card, engineerID int
 		}
 		engineerID = card.ClaimEngineerID
 	}
-	id, err := pool.engineerFor(card, engineerID)
+	id, err := pool.engineerFor(card, engineerID, role)
 	if err != nil {
 		return nil, false
 	}
@@ -157,16 +189,22 @@ func pickEngineerFor(pool *engineerPool, actor Actor, card *Card, engineerID int
 
 // chooseEngineer 为领取指定的任务决定承担的工程师，并核对租约有效时的持有者。
 // 没有指定工程师而任务正由自己持有时，视为接着做原来的工程师那一份（续租）。
-func (u *unit) chooseEngineer(ctx context.Context, actor Actor, card *Card, requested int64) (*Engineer, error) {
+func (u *unit) chooseEngineer(ctx context.Context, actor Actor, card *Card, requested int64, role string, fresh bool) (*Engineer, error) {
 	pool, err := u.loadEngineerPool(ctx, card.BoardID, nil)
-	if err != nil || pool == nil {
+	if err != nil {
 		return nil, err
+	}
+	if pool == nil {
+		if fresh && requested != 0 {
+			return nil, invalidf("工程师 %d 不属于这个看板", requested)
+		}
+		return nil, nil
 	}
 	now := u.now()
 	if requested == 0 && card.ClaimedBy == actor.Name && claimActive(card, now) {
 		requested = card.ClaimEngineerID
 	}
-	id, err := pool.engineerFor(card, requested)
+	id, err := pool.engineerFor(card, requested, role)
 	if err != nil {
 		return nil, err
 	}

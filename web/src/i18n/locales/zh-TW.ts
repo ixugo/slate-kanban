@@ -16,7 +16,7 @@ export const zhTW: Messages = {
     cacheWrite: "快取寫入 Token",
     reasoning: "推理 Token",
     cacheRate: "快取命中率",
-    cacheRateHint: "僅在同時回報輸入和快取讀取的執行中，以快取讀取量 ÷ 輸入量。",
+    cacheRateHint: "僅統計有完整結束回報且同時回報輸入與快取讀取的執行；途中觀測不計入命中率。",
     tools: "工具呼叫",
     mcp: "MCP 呼叫",
     commands: "命令呼叫",

@@ -26,10 +26,11 @@ type nextCardOut struct {
 type nextCardIn struct {
 	FreshOnly bool `json:"fresh_only,omitempty" jsonschema:"新派发传 true，跳过包括同名会话在内的所有有效领取"`
 	contextCursor
-	ColumnID     int64 `json:"column_id" jsonschema:"必填，先读取 get_board 各列的 instruction，再选择应由你处理的列编号"`
-	BoardID      int64 `json:"board_id" jsonschema:"看板编号，来自 list_boards"`
-	LeaseMinutes int   `json:"lease_minutes,omitempty" jsonschema:"领取的租约分钟数，默认 30，最多 1440"`
-	EngineerID   int64 `json:"engineer_id,omitempty" jsonschema:"由哪位工程师承担（按列提示词选择研发或测试），来自 get_board 的 engineers；不填则由服务端挑一位空闲的；看板没有工程师时忽略"`
+	ColumnID     int64   `json:"column_id,omitempty" jsonschema:"单列编号，与 column_ids 二选一"`
+	ColumnIDs    []int64 `json:"column_ids,omitempty" jsonschema:"仅 fresh_only=true 时允许多个同板同角色工作列，共用自动调度的优先级；与 column_id 二选一"`
+	BoardID      int64   `json:"board_id" jsonschema:"看板编号，来自 list_boards"`
+	LeaseMinutes int     `json:"lease_minutes,omitempty" jsonschema:"领取的租约分钟数，默认 30，最多 1440"`
+	EngineerID   int64   `json:"engineer_id,omitempty" jsonschema:"由哪位工程师承担（按列提示词选择研发或测试），来自 get_board 的 engineers；不填则由服务端挑一位空闲的；看板没有工程师时忽略"`
 }
 
 // claimCardIn 是 claim_card 的入参。
@@ -188,6 +189,7 @@ func (in updateCardAdminIn) patch() kanban.UpdateCardInput {
 // registerWorkTools 注册干活用的工具。两个视图都有的几个（释放、交接、评论、移动）先注册；
 // 之后 agent 视图加上领取类、创建和修改任务、写项目路径，管理视图加上带规划类字段的创建和修改。
 func (a API) registerWorkTools(s *mcp.Server, v view) {
+	a.registerAcceptanceMatrix(s, v)
 	a.registerSharedWork(s)
 	if v == viewAdmin {
 		a.registerAdminCards(s)
@@ -219,13 +221,14 @@ func (a API) registerSharedWork(s *mcp.Server) {
 
 // registerAgentWork 注册只有 agent 视图才有的干活工具。
 func (a API) registerAgentWork(s *mcp.Server) {
+	a.registerCardReceiptTools(s)
 	register(s, spec{name: "submit_for_review", kind: kindWrite, desc: "新版研发交审与返工必用。必须提供 delivery_scope，每项未验内容须有归属。审批后的合并回执用 finish_card。"}, a.submitForReview)
 	register(s, spec{name: "start_test_run", kind: kindWrite, desc: "按本轮请求键记录测试开始，传完整提交及脱敏标签，返回服务生成的 id。"}, a.startTestRun)
 	register(s, spec{name: "finish_test_run", kind: kindWrite, desc: "按运行 id 记录实际退出码或中断，自动计算耗时。"}, a.finishTestRun)
 	register(s, spec{name: "get_test_runs", kind: kindRead, desc: "按卡读取长测检查点、脱敏命令累计耗时、重复率、并行重叠和跨度。记录不能替代原证据。"}, a.getTestRuns)
 	register(s, spec{
 		name: "next_card", kind: kindWrite,
-		desc: "检查前置依赖全部完成再派发。按列顺序领取首张可做任务，新派发传 fresh_only=true，默认优先返回自己已持有的；card 为 null 表示本列无任务。返回详情、评论及列指令。",
+		desc: "检查前置依赖全部完成。新派发传 fresh_only=true，研发可传同板同角色 column_ids（待办、进行中）；与桌面自动调度共享优先级及审查FIFO。交互续领沿用单列。card 为 null 表示无可领任务。返回详情、评论及列指令。",
 	}, a.nextCard)
 	register(s, spec{
 		name: "claim_card", kind: kindWrite,
@@ -260,7 +263,7 @@ func (a API) registerAdminCards(s *mcp.Server) {
 
 // nextCard 为 agent 领取下一个该做的任务，没有时返回 card 为 null。
 func (a API) nextCard(ctx context.Context, actor kanban.Actor, in nextCardIn) (any, error) {
-	card, err := a.core.NextCard(ctx, actor, in.BoardID, kanban.NextCardInput{FreshOnly: in.FreshOnly, ColumnID: in.ColumnID, LeaseMinutes: in.LeaseMinutes, EngineerID: in.EngineerID})
+	card, err := a.core.NextCard(ctx, actor, in.BoardID, kanban.NextCardInput{FreshOnly: in.FreshOnly, ColumnID: in.ColumnID, ColumnIDs: in.ColumnIDs, LeaseMinutes: in.LeaseMinutes, EngineerID: in.EngineerID})
 	if err != nil {
 		return nil, err
 	}

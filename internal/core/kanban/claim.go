@@ -51,11 +51,8 @@ func claimActive(card *Card, now time.Time) bool {
 // 由列的提示词约定，这里不按列限制，审查 agent 才能领审查列的任务。
 // ix 里必须有任务的全部依赖。
 func checkClaimable(actor Actor, card *Card, ix *boardIndex) error {
-	if err := checkCardUnarchived(card); err != nil {
+	if err := checkClaimGate(card, ix.columns[card.ColumnID] != nil && ix.columns[card.ColumnID].HumanGate); err != nil {
 		return err
-	}
-	if card.PendingAcceptance || card.HumanOnly || (ix.columns[card.ColumnID] != nil && ix.columns[card.ColumnID].HumanGate) {
-		return ErrCardHumanOnly
 	}
 	if waiting := unfinishedDeps(card, ix.cards, ix.doneCols); len(waiting) > 0 {
 		keys := make([]string, len(waiting))

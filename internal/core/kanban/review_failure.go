@@ -13,10 +13,14 @@ import (
 // FailedReview is written only as part of an actual technical return. Historical
 // comments with no outcome (including old desktop review markers) are ambiguous.
 type FailedReview struct {
-	Summary       string       `json:"summary" jsonschema:"本轮失败证据；旧客户端可在正文列出 - [ ] Rn-01 阻塞 问题"`
-	Blockers      []ReworkItem `json:"blockers,omitempty" jsonschema:"结构化阻塞项，不能和正文阻塞行混用"`
-	History       string       `json:"history,omitempty" jsonschema:"旧客户端兼容字段；服务自动归档旧报告并保留原证据"`
-	DesktopMarker string       `json:"-"`
+	Summary           string       `json:"summary" jsonschema:"本轮失败证据；旧客户端可在正文列出 - [ ] Rn-01 阻塞 问题"`
+	Blockers          []ReworkItem `json:"blockers,omitempty" jsonschema:"结构化阻塞项，不能和正文阻塞行混用"`
+	DependencyIDs     []int64      `json:"dependency_ids,omitempty" jsonschema:"本卡需要等待交付的同看板现有任务 ID，只追加依赖，不修改其他卡"`
+	FailureKeys       []string     `json:"failure_keys,omitempty" jsonschema:"与 blockers 对应的一组稳定故障特征键，例如 upload.timeout；同一故障在各轮沿用原键，不包含轮次、日志时间或提交号"`
+	RootCauseEvidence string       `json:"root_cause_evidence,omitempty" jsonschema:"本轮新增且实际观察的根因定位证据，不要重复旧证据"`
+	RootCauseTestID   string       `json:"root_cause_test_id,omitempty" jsonschema:"新增根因定位证据对应的本轮 start_test_run/finish_test_run 返回的实际运行 UUID；不能使用自报测试行或自定义测试 ID"`
+	History           string       `json:"history,omitempty" jsonschema:"旧客户端兼容字段；服务自动归档旧报告并保留原证据"`
+	DesktopMarker     string       `json:"-"`
 }
 
 type failureMeta struct {
@@ -104,6 +108,10 @@ func (u *unit) recordFailure(ctx context.Context, actor Actor, card *Card, in *M
 	round, old := ReviewBatch(rows)
 	body := strings.TrimSpace(f.Summary)
 	if err = ValidateFailedReviewReceiptWithBlockers(body, in.ReturnReason == "correction", f.Blockers); err != nil {
+		return err
+	}
+	body, err = u.prepareFailedReview(ctx, actor, card, rows, in.ReturnReason, body, f)
+	if err != nil {
 		return err
 	}
 	index := reviewHistoryIndex(rows, old)

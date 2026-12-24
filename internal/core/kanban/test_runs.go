@@ -22,25 +22,28 @@ var testToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$`)
 
 // TestRun 是一次真实运行的自报记录。成功状态也需要回查原始证据。
 type TestRun struct {
-	Desktop     bool   `json:"desktop,omitempty"`
-	CardID      int64  `json:"card_id,omitempty"`
-	EngineerID  int64  `json:"engineer_id,omitempty"`
-	Agent       string `json:"agent,omitempty"`
-	Iteration   int    `json:"iteration,omitempty"`
-	StartMS     int64  `json:"start_ms,omitempty"`
-	DurationMS  int64  `json:"duration_ms,omitempty"`
-	ID          string `json:"id"`
-	Revision    string `json:"revision"`
-	Environment string `json:"environment"`
-	Command     string `json:"command"`
-	Scope       string `json:"scope"`
-	Start       int64  `json:"start"`
-	End         int64  `json:"end"`
-	State       string `json:"state"`
-	Exit        string `json:"exit"`
-	Intent      string `json:"intent"`
-	Evidence    string `json:"evidence"`
-	CommentID   int64  `json:"comment_id"`
+	AcceptanceClaimVersion int64  `json:"acceptance_claim_version,omitempty"`
+	AcceptanceRole         string `json:"acceptance_role,omitempty"`
+	AcceptanceFingerprint  string `json:"acceptance_fingerprint,omitempty"`
+	Desktop                bool   `json:"desktop,omitempty"`
+	CardID                 int64  `json:"card_id,omitempty"`
+	EngineerID             int64  `json:"engineer_id,omitempty"`
+	Agent                  string `json:"agent,omitempty"`
+	Iteration              int    `json:"iteration,omitempty"`
+	StartMS                int64  `json:"start_ms,omitempty"`
+	DurationMS             int64  `json:"duration_ms,omitempty"`
+	ID                     string `json:"id"`
+	Revision               string `json:"revision"`
+	Environment            string `json:"environment"`
+	Command                string `json:"command"`
+	Scope                  string `json:"scope"`
+	Start                  int64  `json:"start"`
+	End                    int64  `json:"end"`
+	State                  string `json:"state"`
+	Exit                   string `json:"exit"`
+	Intent                 string `json:"intent"`
+	Evidence               string `json:"evidence"`
+	CommentID              int64  `json:"comment_id"`
 }
 
 // TestReport 分开累计命令工作量和真实时间，未结束的记录只列状态。
@@ -265,7 +268,7 @@ func (c Core) CardTestRuns(ctx context.Context, id int64) (TestReport, error) {
 	for _, row := range timed {
 		r := row.Run
 		// 服务重启或原领取已结束时，数据库记录不能单独证明进程仍在执行。
-		if r.State == "running" && (row.Session != c.clockSession || !detail.ClaimActive || detail.ClaimedBy != r.Agent || detail.ClaimEngineerID != r.EngineerID || detail.Iteration != r.Iteration) {
+		if r.State == "running" && (row.Session != c.clockSession || !detail.ClaimActive || detail.ClaimedBy != r.Agent || detail.ClaimEngineerID != r.EngineerID || detail.Iteration != r.Iteration || detail.Version != r.AcceptanceClaimVersion) {
 			r.State = "unknown"
 		}
 		all[row.ID] = r

@@ -170,6 +170,12 @@ func (u *unit) addComment(ctx context.Context, actor Actor, card *Card, body, ex
 			ext = marked
 		}
 	}
+	if actor.IsHuman() && strings.TrimSpace(body) != "" && card.ReviewLoop != nil {
+		card.ReviewLoop = nil
+		if err := u.saveCardChange(ctx, actor, card, EventCardUpdated, map[string]any{"fields": []string{"review_loop"}}); err != nil {
+			return nil, 0, err
+		}
+	}
 	now := u.now()
 	comment := &Comment{
 		BoardID: card.BoardID, CardID: card.ID, AuthorKind: string(actor.Kind), Author: actor.Name,

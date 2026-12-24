@@ -13,6 +13,9 @@ func checkCardMovable(actor Actor, card *Card, now time.Time) error {
 	if err := checkCardUnarchived(card); err != nil {
 		return err
 	}
+	if actor.IsAgent() && card.ReviewLoopBlocked() {
+		return ErrCardWaiting.WithMsg("同一审核故障已连续三轮，等待新的根因定位证据或人工反馈")
+	}
 	if actor.IsAgent() && card.ClaimedBy == actor.Name && !claimActive(card, now) {
 		return ErrNotHolder
 	}
@@ -221,6 +224,9 @@ func (u *unit) commitMove(ctx context.Context, actor Actor, card *Card, from, to
 		return err
 	}
 
+	if to.IsDone || from.IsDone {
+		card.ReviewLoop = nil
+	}
 	if from.IsDone && !to.IsDone {
 		card.clearScope()
 		card.DeliveryApproved = false
