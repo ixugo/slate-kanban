@@ -16,7 +16,7 @@ const webSource={...source,id:'c'.repeat(32),host:'chatgpt',title:'Imported Chat
 const hosts=[{id:'codex',name:'Codex',available:true,efforts:['low','high']},{id:'pi',name:'Pi',available:true,efforts:['high']},{id:'chatgpt',name:'ChatGPT',available:false,efforts:[]}]
 afterEach(()=>vi.unstubAllGlobals())
 
-function setup(route='/chat?board=1', profile={host:'',model:'',effort:''}, installed=hosts) {
+function setup(route='/chat?board=1', profile={host:'',model:'',effort:''}, installed=hosts, quickBoard?:number) {
   vi.stubGlobal('slateDesktopChat','/chat-bridge')
   const board=makeBoard({id:1,name:'Slate',project_path:'/project'})
   const api=installFakeApi({
@@ -38,12 +38,12 @@ function setup(route='/chat?board=1', profile={host:'',model:'',effort:''}, inst
       ...((call.body as {task_board_id?:number}).task_board_id ? {tasks:[{id:4,key:'SLATE-4',board_id:1,title:'Build navigation'},{id:5,key:'SLATE-5',board_id:1,title:'Export report',moved_to:'To do'}]} : {}),
     }}),
   })
-  renderApp(<Routes>
+  const ui=renderApp(<Routes>
     <Route path="/start" element={<Navigate to="/chat?board=1" state={{starter:profile,newSession:true}}/>}/>
-    <Route path="/chat" element={<ChatPage/>}/>
+    <Route path="/chat" element={<ChatPage quickBoard={quickBoard}/>}/>
     <Route path="/b/1" element={<p>First project board</p>}/>
   </Routes>,{route})
-  return api
+  return {...api, unmount:ui.unmount}
 }
 
 async function selectOption(label: string, option: string) {
@@ -59,6 +59,49 @@ async function setChatModel() {
 }
 
 describe('Chat workspace',()=>{
+  it('restores independent project shortcut input and one global conversation input', async () => {
+    const global=setup()
+    const prompt=()=>screen.getByRole('textbox',{name:en.chat.prompt})
+    fireEvent.change(prompt(),{target:{value:'全局草稿\n下一行'}})
+    global.unmount()
+    const first=setup('/chat?board=1',undefined,hosts,1)
+    expect(prompt()).toHaveValue('')
+    fireEvent.change(prompt(),{target:{value:'项目一'}})
+    first.unmount()
+    const second=setup('/chat?board=2',undefined,hosts,2)
+    expect(prompt()).toHaveValue('')
+    fireEvent.change(prompt(),{target:{value:'项目二'}})
+    second.unmount()
+    const restored=setup('/chat?board=1',undefined,hosts,1)
+    expect(prompt()).toHaveValue('项目一')
+    fireEvent.change(prompt(),{target:{value:''}})
+    restored.unmount()
+    const cleared=setup('/chat?board=1',undefined,hosts,1)
+    expect(prompt()).toHaveValue('')
+    cleared.unmount()
+    const other=setup('/chat?board=2',undefined,hosts,2)
+    expect(prompt()).toHaveValue('项目二')
+    other.unmount()
+    setup('/chat?board=2')
+    expect(prompt()).toHaveValue('全局草稿\n下一行')
+  })
+
+  it('keeps the global input while switching conversation and clears it after successful send', async () => {
+    const api=setup('/chat?board=1',{host:'codex',model:'model-test',effort:''})
+    const prompt=screen.getByRole('textbox',{name:en.chat.prompt})
+    fireEvent.change(prompt,{target:{value:'同一个草稿'}})
+    await userEvent.click(await screen.findByRole('button',{name:/Discuss navigation/}))
+    expect(screen.getByRole('textbox',{name:en.chat.prompt})).toHaveValue('同一个草稿')
+    await userEvent.click(screen.getByRole('button',{name:en.chat.new}))
+    expect(screen.getByRole('textbox',{name:en.chat.prompt})).toHaveValue('同一个草稿')
+    await waitFor(()=>expect(screen.getByRole('button',{name:en.chat.send})).toBeEnabled())
+    await userEvent.click(screen.getByRole('button',{name:en.chat.send}))
+    await screen.findByText('The navigation plan is ready.')
+    api.unmount()
+    setup()
+    expect(screen.getByRole('textbox',{name:en.chat.prompt})).toHaveValue('')
+  })
+
   it('never sends without a project, even through a legacy task=0 URL', async () => {
     const api=setup('/chat?task=0', {host:'codex',model:'model-test',effort:''})
     const prompt = await screen.findByRole('textbox',{name:en.chat.prompt})

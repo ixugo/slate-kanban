@@ -22,10 +22,12 @@ import { draftDescription, newDraft, type TaskDraft } from './chatDrafts'
 import { saveDraftSet, useDraftSets } from './draftStore'
 import { TaskDraftPanel } from './TaskDraftPanel'
 import { ChatComposer } from './ChatComposer'
+import { usePromptDraft } from './promptDraftStore'
 
 const nativeHosts = new Set(['codex', 'claude', 'pi', 'on-my-pi'])
 const emptyProfile: DispatchProfile = { host: '', model: '', effort: '' }
 const allHistoryTools = 'all'
+type ActiveTurn = { id:string; sending:boolean; guidance:string[]; finished?: 'success'|'failed' }
 
 export default function ChatPage({quickBoard,onOpenTask}:{quickBoard?:number;onOpenTask?:()=>void}) {
   const location=useLocation()
@@ -37,7 +39,7 @@ export default function ChatPage({quickBoard,onOpenTask}:{quickBoard?:number;onO
   return !bridge ? <div className="m-auto max-w-md space-y-3 p-6 text-center">
     <h1 className="text-title font-semibold">{t('chat.title')}</h1>
     <p className="text-ui text-muted-foreground">{t('chat.desktopOnly')}</p>
-  </div> : <ChatWorkspace key={workspace} bridge={bridge} quickBoard={quickBoard} onOpenTask={onOpenTask}/>
+  </div> : <ChatWorkspace key={workspace + ':' + (quickBoard ?? 'global')} bridge={bridge} quickBoard={quickBoard} onOpenTask={onOpenTask}/>
 }
 function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?:number;onOpenTask?:()=>void}) {
   const {t}=useTranslation()
@@ -81,7 +83,7 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
     setSelection(next)
     if (!editing && next.model.trim()) preference.mutate({ ...next, model: next.model.trim() })
   }
-  const [prompt,setPrompt]=useState('')
+  const {prompt,setPrompt,beginPrompt,finishPrompt}=usePromptDraft(quickBoard)
   const [files,setFiles]=useState<File[]>([])
   const [skills,setSkills]=useState<ChatSkill[]>([])
   const [lastTurn,setLastTurn]=useState<{ id: string; recoveredEffort?: string; usage?: ChatUsage; tasks: ChatCreatedTask[] }>()
@@ -106,7 +108,7 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
   function setTargetColumn(id:number) {
     saveDraftSet(draftKey,old=>({boardId:old?.boardId??boardId,columnId:id,host:old?.host??profile.host,drafts:old?.drafts??[]}))
   }
-  const turn = useRef<{id:string; sending:boolean; guidance:string[]}>({id:'',sending:false,guidance:[]})
+  const turn = useRef<ActiveTurn>({id:'',sending:false,guidance:[]})
   const [steering,setSteering]=useState(false)
   const [busy,setBusy]=useState(false)
   const [creating,setCreating]=useState(false)
@@ -167,12 +169,12 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
     setGuideBoard(undefined)
     setParams({session:item.id,host:item.host,...taskParam,...(boardId?{board:String(boardId)}:{})})
     if (item.resumable && profile.host !== item.host) setSelection(undefined)
-    setTransfer(false);setHandoff('');setLive([]);setOptimistic([]);setProblem('');setPrompt('');setSkills([]);setFiles([])
+    setTransfer(false);setHandoff('');setLive([]);setOptimistic([]);setProblem('');setSkills([]);setFiles([])
   }
   function reset() {
     if(busy) return
     setParams({task:'1',...(boardId?{board:String(boardId)}:{})})
-    setLive([]);setOptimistic([]);setPrompt('');setProblem('');setTransfer(false);setHandoff('');setSkills([]);setFiles([])
+    setLive([]);setOptimistic([]);setProblem('');setTransfer(false);setHandoff('');setSkills([]);setFiles([])
     if (!profile.model.trim()) setSelection(undefined)
   }
 
@@ -183,19 +185,23 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
       if (!signal || signal.aborted || active.sending || !text.trim()) return
       active.sending = true
       setSteering(true)
-      setPrompt('')
+      const guidanceId=crypto.randomUUID()
+      beginPrompt(guidanceId,text)
       try {
         await steerChat(bridge, active.id, text, signal)
-        if (active !== turn.current) return
-        active.guidance.push(text)
+        if (active !== turn.current || active.finished) {
+          finishPrompt([guidanceId],active.finished==='success')
+          return
+        }
+        active.guidance.push(guidanceId)
         if (controller.current?.signal === signal) {
           setLive([])
           setOptimistic(old => [...old,{role:'user',text}])
           followOutput.current=true
         }
       } catch (error) {
+        finishPrompt([guidanceId],false)
         if (active !== turn.current) return
-        setPrompt(old => [text, old].filter(Boolean).join('\n'))
         if (!signal.aborted) setProblem(error instanceof Error ? error.message : t('chat.failed'))
       } finally {
         active.sending=false
@@ -204,7 +210,7 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
       return
     }
     if((!text.trim()&&!files.length)||!canSend||controller.current) return
-    const active = {id:crypto.randomUUID(), sending:false, guidance:[] as string[]}
+    const active: ActiveTurn = {id:crypto.randomUUID(), sending:false, guidance:[]}
     turn.current=active
     const draft = text
     if (files.length) {
@@ -214,7 +220,7 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
     const ac=new AbortController();controller.current=ac
     setBusy(true);setProblem('');setLive([]);followOutput.current=true
     setOptimistic(old=>[...old,{role:'user',text}])
-    setPrompt('')
+    beginPrompt(active.id,draft)
     const source=resume?sessionId:''
     try {
       const input = transfer && handoff.trim()
@@ -227,6 +233,8 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
         if (role==='assistant' && last?.role===role) return [...old.slice(0,-1),{role,text:last.text+text}]
         return [...old,event ?? {role,text}]
       }))
+      active.finished='success'
+      finishPrompt([active.id,...active.guidance],true)
       setLive([])
       const tasks = reply.tasks ?? (reply.task ? [reply.task] : [])
       setLastTurn({id: reply.id, recoveredEffort:reply.recovered_effort, usage:reply.usage, tasks})
@@ -255,7 +263,8 @@ function ChatWorkspace({bridge,quickBoard,onOpenTask}:{bridge:string;quickBoard?
       } catch { /* transcript may be flushed by the CLI shortly after response */ }
       setParams(nextParams);setHostFilter(profile.host);setTransfer(false);setHandoff('')
     } catch(e) {
-      setPrompt(old => [draft,...active.guidance,old].filter(Boolean).join('\n'))
+      active.finished='failed'
+      finishPrompt([active.id,...active.guidance],false)
       setOptimistic(old => old.slice(0,-1-active.guidance.length))
       if (!ac.signal.aborted) {
         const detail = e instanceof Error ? e.message.trim() : t('chat.failed')
