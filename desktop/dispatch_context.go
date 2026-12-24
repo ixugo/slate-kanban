@@ -57,10 +57,45 @@ func historyCardOf(card *kanban.CardView, comments []*kanban.Comment) historyCar
 	return data
 }
 
+// preparationCandidates only proves obvious absences. A real candidate
+// still requires relevance assessment, and archived cards are not searchable.
+func preparationCandidates(snapshot *kanban.Snapshot, id int64) (deps, tags bool) {
+	for _, card := range snapshot.Cards {
+		if card != nil && card.Card != nil && card.ID != id && card.ArchivedAt == nil {
+			deps = true
+			break
+		}
+	}
+	for _, tag := range snapshot.Tags {
+		if strings.TrimSpace(tag.Text) != "" {
+			tags = true
+			break
+		}
+	}
+	return
+}
+
 // Preparation has a single short-lived capability and no formal receipt.
 func (d *dispatchRun) prepare(ctx context.Context, job dispatchJob, card *kanban.CardDetail) {
 	deps, tags := len(card.WaitsOn) == 0, len(card.TagIDs) == 0
 	if (!deps && !tags) || d.prepareHost == nil {
+		return
+	}
+	// An optional preparation model cannot find a dependency in a board
+	// without another non-archived card, or choose a tag from an empty list.
+	// A complete fresh snapshot confirms the absence; never infer it from a
+	// missing or stale campaign snapshot, nor skip an actual candidate.
+	if job.peers != nil && job.peers.BoardDetail != nil && job.peers.ID == card.BoardID {
+		possibleDeps, possibleTags := preparationCandidates(job.peers, card.ID)
+		if (deps && !possibleDeps) || (tags && !possibleTags) {
+			if fresh, err := d.core.BoardSnapshot(ctx, card.BoardID); err == nil && fresh != nil && fresh.BoardDetail != nil && fresh.ID == card.BoardID {
+				possibleDeps, possibleTags = preparationCandidates(fresh, card.ID)
+				deps, tags = deps && possibleDeps, tags && possibleTags
+				job.peers = fresh
+			}
+		}
+	}
+	if !deps && !tags {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
