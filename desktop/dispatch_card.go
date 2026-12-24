@@ -1087,6 +1087,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		attemptSession.mustResume = session.mustResume || continuations > 0 || missingReceiptResumes > 0 || feedbackResumes > 0 || correctingReceipt || correctingImages
 		var result *mcpapi.ResultTool
 		var stopTool func()
+		receiptAttempt := newDispatchReceiptAttempt()
 		runHostCtx, cancelHost := context.WithCancel(hostCtx)
 		if formal && session.structuredReceipt {
 			budget := 1 + dispatchFormatCorrections - corrections
@@ -1162,8 +1163,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 						}
 					}
 					checkpoint := makeReceiptCheckpoint(current, job.actor(), revision, dirty, job.review, raw)
-					_, err = keepValidatedReceipt(callCtx, session, images, raw, checkpoint)
-					return err
+					return receiptAttempt.stage(callCtx, session, images, raw, checkpoint)
 				})
 			}
 			if core, ok := d.core.(mcpapi.AcceptanceCore); ok && !correctingReceipt && !correctingImages && expected != nil {
@@ -1234,7 +1234,11 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			cancelDrain()
 			if errors.Is(err, errHostOutputPipes) || errors.Is(err, errHostCompletionStalled) || errors.Is(err, errHostTerminalUnconfirmed) {
 				if raw, ok := result.Accepted(); ok {
-					if _, checkpointErr := keepUncommittedReceipt(session, images, raw, job.review); checkpointErr != nil {
+					dir, checkpointErr := receiptAttempt.preserve(session, images, raw, job.review)
+					if checkpointErr == nil {
+						checkpointErr = receiptAttempt.recordUnconfirmedTerminal(dir, raw, err)
+					}
+					if checkpointErr != nil {
 						err = errors.Join(err, checkpointErr)
 					}
 				}
@@ -1296,15 +1300,19 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		var checkpointErr error
 		if formal && job.review && session.structuredReceipt && result != nil && nativeAcceptedExit {
 			if raw, accepted := result.Accepted(); accepted {
-				checkpoint, checkpointErr = keepUncommittedReceipt(session, images, raw, true)
+				checkpoint, checkpointErr = receiptAttempt.preserve(session, images, raw, true)
 				if checkpointErr != nil {
 					slog.Warn("could not fully preserve review checkpoint", "card_id", job.id, "error", checkpointErr)
 				}
 			}
 		}
 		if formal && job.review && session.structuredReceipt && result != nil && ctx.Err() != nil {
-			if raw, accepted := result.Accepted(); accepted && checkpoint == "" {
-				_, _ = keepUncommittedReceipt(session, images, raw, true)
+			if raw, accepted := result.Accepted(); accepted {
+				dir := checkpoint
+				if dir == "" {
+					dir, _ = receiptAttempt.preserve(session, images, raw, true)
+				}
+				_ = receiptAttempt.recordUnconfirmedTerminal(dir, raw, ctx.Err())
 			}
 			finish(ctx.Err())
 			return reply, started, ctx.Err()
@@ -1318,7 +1326,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				if accepted {
 					saveErr = checkpointErr
 					if checkpoint == "" && checkpointErr == nil {
-						_, saveErr = keepUncommittedReceipt(session, images, raw, true)
+						_, saveErr = receiptAttempt.preserve(session, images, raw, true)
 					}
 				} else if result.HasSubmission() {
 					_, saveErr = keepRejectedReceipt(session, images, result.LastRejected())
@@ -1361,7 +1369,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 					!sameDispatchFeedback(expected.Comments, latest.Comments, job.actor().Name) ||
 					refErr != nil || refs != feedbackRefs || checkoutUnchanged(ctx, dir, before) != nil {
 					if raw, accepted := result.Accepted(); accepted && checkpoint == "" {
-						_, _ = keepUncommittedReceipt(session, images, raw, true)
+						_, _ = receiptAttempt.preserve(session, images, raw, true)
 					}
 					finish(errDispatchSuperseded)
 					return reply, started, errDispatchSuperseded

@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	json "encoding/json/v2"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slate-kanban/internal/core/kanban"
+	"sync"
 )
 
 // validatedReceiptCheckpoint is a diagnostic stage, not a final approval.
@@ -18,6 +20,7 @@ import (
 // Never import this file alone as a completed dispatch after a crash.
 type validatedReceiptCheckpoint struct {
 	State           string `json:"state"`
+	AttemptID       string `json:"attempt_id,omitempty"`
 	CardID          int64  `json:"card_id"`
 	BoardID         int64  `json:"board_id"`
 	ColumnID        int64  `json:"column_id"`
@@ -111,4 +114,84 @@ func keepValidatedReceipt(ctx context.Context, session dispatchSession, images *
 		return dir, err
 	}
 	return dir, errors.Join(d.Sync(), d.Close())
+}
+
+// One native invocation owns one private receipt-stage identity. Never search
+// other attempts/leases for a matching digest: identical payloads from two
+// different invocations are still distinct observations.
+type dispatchReceiptAttempt struct {
+	mu         sync.Mutex
+	id         string
+	dir        string
+	checkpoint validatedReceiptCheckpoint
+}
+
+func newDispatchReceiptAttempt() *dispatchReceiptAttempt {
+	return &dispatchReceiptAttempt{id: rand.Text()}
+}
+
+func (a *dispatchReceiptAttempt) stage(ctx context.Context, session dispatchSession, images *os.Root, raw []byte, checkpoint validatedReceiptCheckpoint) error {
+	checkpoint.AttemptID = a.id
+	dir, err := keepValidatedReceipt(ctx, session, images, raw, checkpoint)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	a.dir, a.checkpoint = dir, checkpoint
+	a.mu.Unlock()
+	return nil
+}
+
+func (a *dispatchReceiptAttempt) preserve(session dispatchSession, images *os.Root, raw []byte, review bool) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.dir != "" && a.checkpoint.AttemptID == a.id && a.checkpoint.Review == review && a.checkpoint.ReceiptHash == checkpointHash(raw) {
+		// Verify the exact durable marker and raw payload in this attempt's
+		// directory before reusing them. Partial or changed files fall back
+		// to a new private copy; no receipt is ever imported or auto-applied.
+		manifest, e := os.ReadFile(filepath.Join(a.dir, "validated-stage.json"))
+		var got validatedReceiptCheckpoint
+		if e == nil && json.Unmarshal(manifest, &got) == nil && got == a.checkpoint {
+			saved, e := os.ReadFile(filepath.Join(a.dir, "receipt.json"))
+			if e == nil && checkpointHash(saved) == got.ReceiptHash {
+				return a.dir, nil
+			}
+		}
+	}
+	return keepUncommittedReceipt(session, images, raw, review)
+}
+
+func (a *dispatchReceiptAttempt) recordUnconfirmedTerminal(dir string, raw []byte, cause error) error {
+	if dir == "" || cause == nil {
+		return nil
+	}
+	reason := []rune(cause.Error())
+	if len(reason) > 2048 {
+		reason = reason[:2048]
+	}
+	status, err := json.Marshal(map[string]string{"state": "native_completion_unconfirmed", "attempt_id": a.id, "receipt_sha256": checkpointHash(raw), "reason": string(reason)})
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".terminal-status-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(status)
+	if err == nil {
+		err = f.Sync()
+	}
+	err = errors.Join(err, f.Close())
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(f.Name(), filepath.Join(dir, "unconfirmed-terminal.json")); err != nil {
+		return err
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
 }

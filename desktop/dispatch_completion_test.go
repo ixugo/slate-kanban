@@ -271,6 +271,22 @@ sys.exit(7 if case=='unsuccessful_exit' else 0)
 				if globErr != nil || len(checkpoints) != want {
 					t.Fatalf("private receipt checkpoints=%v, err=%v, want=%d", checkpoints, globErr, want)
 				}
+				if want == 1 {
+					dir := filepath.Dir(checkpoints[0])
+					manifest, e := os.ReadFile(filepath.Join(dir, "validated-stage.json"))
+					if e != nil {
+						t.Fatal(e)
+					}
+					terminal, e := os.ReadFile(filepath.Join(dir, "unconfirmed-terminal.json"))
+					if e != nil {
+						t.Fatal(e)
+					}
+					var cp validatedReceiptCheckpoint
+					var status map[string]string
+					if json.Unmarshal(manifest, &cp) != nil || json.Unmarshal(terminal, &status) != nil || cp.AttemptID == "" || status["attempt_id"] != cp.AttemptID || status["receipt_sha256"] != cp.ReceiptHash || status["state"] != "native_completion_unconfirmed" || status["reason"] == "" {
+						t.Fatalf("terminal diagnostic not linked to exact validated stage: %+v %+v", cp, status)
+					}
+				}
 			}
 			if tc.name == "leader_hangup" && !strings.Contains(err.Error(), "hangup") {
 				t.Fatalf("actual SIGHUP cause not retained: %v", err)
