@@ -122,6 +122,8 @@ func dispatchFailureCode(err error) string {
 		return "missing_receipt"
 	case errors.Is(err, errHostRunFailed):
 		return "host_failed"
+	case errors.Is(err, errDevelopmentGitHandoff):
+		return "git_handoff_rejected"
 	case errors.Is(err, errUnconfirmedRun):
 		return "invalid_receipt"
 	default:
