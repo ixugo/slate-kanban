@@ -187,7 +187,7 @@ export function TerminalOutput({ data, current, isError, runId, setRunId }: Retu
           }}
         >
           {current && (current.text || current.messages?.length) ? <div className="space-y-4">
-            <ChatTranscript key={current.run_id} messages={current.messages?.length ? current.messages : [{ role: 'assistant', text: current.text }]} showThinking/>
+            <ChatTranscript key={current.run_id} messages={current.messages?.length ? current.messages : [{ role: 'assistant', text: current.text }]} showThinking compact/>
           </div> : (!isError && (
             !current ? t('card.terminal.loading')
               : selected ? t('card.terminal.noOutput') : t('card.terminal.empty')

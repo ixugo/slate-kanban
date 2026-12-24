@@ -278,7 +278,7 @@ export function ChatComposer(p: Props) {
           event.preventDefault()
           attach(event.clipboardData.files)
         }
-      }} rows={2} className="relative z-10 max-h-48 min-h-14 resize-none border-0 bg-transparent px-2 pt-1.5 shadow-none focus-visible:ring-0"
+      }} rows={2} className="relative z-10 max-h-48 min-h-14 resize-none border-0 bg-transparent px-2 pt-1.5 shadow-none focus-visible:ring-0 text-body md:text-body leading-6 font-[450]"
       placeholder={t(p.busy ? 'chat.steer' : 'chat.prompt')} aria-label={t('chat.prompt')} value={p.prompt}
       aria-controls={showSkills ? listId : undefined} aria-activedescendant={showSkills && matches.length && p.skills.length < 4 ? listId+'-'+activeIndex : undefined}
       onSelect={event => setCaret(event.currentTarget.selectionStart)}
