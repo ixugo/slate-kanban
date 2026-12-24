@@ -27,7 +27,7 @@ func TestNativeCompletionCleansOnlyOwnedChildrenAndPreservesHandoff(t *testing.T
 	}{
 		{"ready", false, true, "ready"}, {"failed", true, true, "failed"}, {"waiting", true, true, "waiting"},
 		{"wrong_session", false, false, "ready"}, {"nested_result", false, false, "ready"}, {"no_acceptance", false, false, "ready"}, {"native_provider_error_no_submission", false, false, "ready"}, {"native_empty_no_submission", false, false, "ready"}, {"unsuccessful_exit", false, false, "ready"},
-		{"inherited_pipe", false, true, "ready"}, {"wrong_session_exit0", false, false, "ready"}, {"user_cancel", false, false, "ready"}, {"feedback_change", false, false, "ready"}, {"lease_change", false, false, "ready"}, {"optional_result", false, true, "ready"}, {"aborted_result", false, false, "ready"}, {"fork_race", false, true, "ready"}, {"reparented_child", false, true, "ready"}, {"leader_hangup", false, false, "ready"},
+		{"inherited_pipe", false, true, "ready"}, {"slow_clean_exit", false, true, "ready"}, {"wrong_session_exit0", false, false, "ready"}, {"user_cancel", false, false, "ready"}, {"feedback_change", false, false, "ready"}, {"lease_change", false, false, "ready"}, {"optional_result", false, true, "ready"}, {"aborted_result", false, false, "ready"}, {"fork_race", false, true, "ready"}, {"reparented_child", false, true, "ready"}, {"leader_hangup", false, false, "ready"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := t.TempDir()
@@ -94,6 +94,7 @@ if case=='inherited_pipe':sys.exit(0)
 if case in ('wrong_session_exit0','aborted_result'):
  child.terminate();child2.terminate();child.wait();child2.wait();sys.exit(0)
 child.wait();child2.wait()
+if case=='slow_clean_exit':time.sleep(6)
 if case=='leader_hangup':os.kill(os.getpid(),signal.SIGHUP)
 sys.exit(7 if case=='unsuccessful_exit' else 0)
 `
@@ -110,6 +111,9 @@ sys.exit(7 if case=='unsuccessful_exit' else 0)
 			budget := 6 * time.Second
 			if tc.accepted {
 				budget = 12 * time.Second
+			}
+			if tc.name == "slow_clean_exit" {
+				budget = 25 * time.Second
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), budget)
 			defer cancel()
@@ -186,7 +190,11 @@ sys.exit(7 if case=='unsuccessful_exit' else 0)
 					t.Fatalf("native terminal frame missing: %v", frameErr)
 				}
 				elapsed := finished.Sub(terminal.ModTime())
-				if err != nil || got.ColumnID != want || !strings.Contains(body, "isolated child process") || !strings.Contains(body, "Actual test result") || elapsed < 0 || elapsed >= 6*time.Second {
+				maxElapsed := 6 * time.Second
+				if tc.name == "slow_clean_exit" {
+					maxElapsed = 20 * time.Second
+				}
+				if err != nil || got.ColumnID != want || !strings.Contains(body, "isolated child process") || !strings.Contains(body, "Actual test result") || elapsed < 0 || elapsed >= maxElapsed {
 					t.Fatalf("no bounded actual handoff: %v col=%d want=%d comment=%q elapsed=%s", err, got.ColumnID, want, body, elapsed)
 				}
 			} else if err == nil || got.ColumnID != flow.dev || strings.Contains(body, "Actual test result") {
@@ -199,6 +207,16 @@ sys.exit(7 if case=='unsuccessful_exit' else 0)
 			}
 			if (tc.name == "unsuccessful_exit" || tc.name == "leader_hangup") && (!errors.Is(err, errHostCompletionStalled) || !strings.Contains(body, "did not exit normally")) {
 				t.Fatalf("abnormal exit not reported: %v %q", err, body)
+			}
+			if tc.name == "unsuccessful_exit" || tc.name == "no_acceptance" {
+				checkpoints, globErr := filepath.Glob(filepath.Join(run.sessions, "*", "*", "development", "claude", "uncommitted-receipt-*", "receipt.json"))
+				want := 0
+				if tc.name == "unsuccessful_exit" {
+					want = 1
+				}
+				if globErr != nil || len(checkpoints) != want {
+					t.Fatalf("private receipt checkpoints=%v, err=%v, want=%d", checkpoints, globErr, want)
+				}
 			}
 			if tc.name == "leader_hangup" && !strings.Contains(err.Error(), "hangup") {
 				t.Fatalf("actual SIGHUP cause not retained: %v", err)

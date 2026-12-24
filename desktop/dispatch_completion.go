@@ -12,7 +12,11 @@ import (
 )
 
 const dispatchCompletionGrace = 2 * time.Second
-const dispatchCompletionExitGrace = 4 * time.Second
+
+// A trusted terminal envelope may arrive before the CLI flushes its own
+// transcript and performs other shutdown work. Keep cleanup bounded without
+// killing an otherwise successful leader during this final local work.
+const dispatchCompletionExitGrace = 20 * time.Second
 
 type dispatchHostCompletion struct {
 	expectedID    string

@@ -927,6 +927,13 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				err = errors.Join(errHostMCPTimeout, e)
 			}
 			cancelDrain()
+			if errors.Is(err, errHostCompletionStalled) || errors.Is(err, errHostTerminalUnconfirmed) {
+				if raw, ok := result.Accepted(); ok {
+					if _, checkpointErr := keepUncommittedReceipt(session, images, raw, job.review); checkpointErr != nil {
+						err = errors.Join(err, checkpointErr)
+					}
+				}
+			}
 			if result.SawFailedOutcome() {
 				failedVerdict = true
 			}
