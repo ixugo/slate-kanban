@@ -234,7 +234,7 @@ type dispatchRun struct {
 	sessions           string
 	transcripts        *dispatchTranscripts
 	update             func(int64, engineerStatus)
-	// 运行中的配置变更只重启受影响的工程师，其他工程师继续执行。
+	// 配置变更不打断已领取任务，完成后才替换受影响的 worker。
 	settings <-chan dispatchSettingsUpdate
 	// installed 在测试中可替换为隔离夹具里的宿主可用性。
 	installed func() map[string]bool
@@ -534,38 +534,46 @@ func fillDispatchBlocks(snapshot *kanban.Snapshot, blocked map[int64]*dispatchBl
 	}
 }
 
-// refreshWorkers 根据各项目成员和本机配置增减 worker，配置改变时等待旧 worker 退出再启动替代者。
+// refreshWorkers distinguishes a real roster removal from a temporary
+// executable/model discovery failure. Running tasks keep their original
+// profile; changes take effect before the next task is assigned.
 func (d *dispatchRun) refreshWorkers(ctx context.Context, schedule *dispatchSchedule, workers *sync.WaitGroup, boards []*kanban.Board) {
 	availability := d.installed
 	if availability == nil {
 		availability = desktopHostAvailability
 	}
 	installed := availability()
-	desired := make(map[int64]*kanban.Engineer)
+	roster := make(map[int64]*kanban.Engineer)
 	profiles := make(map[int64]dispatchProfile)
+	ready := make(map[int64]bool)
 	for _, board := range boards {
 		for _, e := range board.Engineers {
 			profile := d.config.Profiles[cmp.Or(e.RoleID, e.ID)]
-			if profile.available(ctx, installed) {
-				desired[e.ID] = e
-				profiles[e.ID] = profile
-			}
+			roster[e.ID] = e
+			profiles[e.ID] = profile
+			ready[e.ID] = profile.available(ctx, installed)
 		}
 	}
 	for id, worker := range schedule.workers {
-		e := desired[id]
-		profile := profiles[id]
+		e := roster[id]
 		rosterChanged := e == nil || worker.review != (e.Kind == kanban.EngineerReview)
-		if rosterChanged || worker.profile != profile || !profile.available(ctx, installed) {
-			worker.cancel()
-			<-worker.done
-			delete(schedule.workers, id)
-			delete(schedule.active, id)
-			d.update(id, engineerStatus{State: "idle"})
+		// A profile change or transient probe failure cannot interrupt a
+		// running host. On completion active is cleared before reconciliation,
+		// so the old worker is canceled before it can receive another task.
+		if !rosterChanged && (schedule.active[id] != 0 || (worker.profile == profiles[id] && ready[id])) {
+			continue
 		}
+		if rosterChanged {
+			slog.Info("desktop dispatch worker removed or changed role", "engineer_id", id, "card_id", schedule.active[id])
+		}
+		worker.cancel()
+		<-worker.done
+		delete(schedule.workers, id)
+		delete(schedule.active, id)
+		d.update(id, engineerStatus{State: "idle"})
 	}
-	for id, engineer := range desired {
-		if _, ok := schedule.workers[id]; !ok {
+	for id, engineer := range roster {
+		if _, ok := schedule.workers[id]; !ok && ready[id] {
 			schedule.workers[id] = d.startWorker(ctx, workers, *engineer, profiles[id])
 		}
 	}

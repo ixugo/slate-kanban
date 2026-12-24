@@ -100,7 +100,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		text = d.text()
 	}
 	// 续租覆盖数据库检索、只读宿主以及第一次访问项目目录（可能被系统授权卡住）。
-	stopRenew := sync.OnceFunc(d.keepLease(ctx, cancel, job))
+	stopRenew := sync.OnceFunc(d.keepLease(ctx, cancel, job, card.ClaimExpiresAt))
 	defer stopRenew()
 	workDir := job.project
 	if !filepath.IsAbs(workDir) {
@@ -445,41 +445,109 @@ func (d *dispatchRun) saveLeftoverWork(ctx context.Context, card *kanban.CardDet
 	}
 }
 
-// keepLease 在后台定期核对任务仍归这位工程师持有，并在租约快到期时续上；
-// 核对不过或续租失败就调用 cancel 中止本次派发。返回的函数用来停掉后台协程并等它退出。
-// 间隔取 d.renewEvery，零值用 dispatchRenewEvery。
-func (d *dispatchRun) keepLease(ctx context.Context, cancel context.CancelFunc, job dispatchJob) func() {
+// keepLease monitors ownership, distinguishing a confirmed lost lease from
+// temporary read or renewal failure. Never assume a failed renewal extended
+// the lease: stop by the last server-confirmed expiry even if reads stay down.
+func (d *dispatchRun) keepLease(ctx context.Context, cancel context.CancelFunc, job dispatchJob, initialExpiry *time.Time) func() {
 	every := d.renewEvery
 	if every <= 0 {
 		every = dispatchRenewEvery
 	}
 	renewal := kanban.ClaimCardInput{EngineerID: job.engineer.ID, LeaseMinutes: dispatchLeaseMinutes, RenewOnly: true}
-	stop := make(chan struct{})
+	monitorCtx, stopMonitor := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		var expires time.Time
+		if initialExpiry != nil {
+			expires = *initialExpiry
+		}
+		var uncertain bool
 		for {
+			if monitorCtx.Err() != nil {
+				return
+			}
+			remaining := time.Until(expires)
+			if remaining <= 0 {
+				slog.Warn("desktop dispatch lease expired without confirmation", "card_id", job.id, "engineer_id", job.engineer.ID)
+				cancel()
+				return
+			}
 			select {
-			case <-stop:
+			case <-monitorCtx.Done():
 				return
-			case <-ctx.Done():
+			case <-time.After(min(every, remaining)):
+			}
+			if monitorCtx.Err() != nil {
 				return
-			case <-time.After(every):
-				current, err := d.checkJob(ctx, job)
-				if err != nil {
-					cancel()
-					return
-				}
-				if till := current.ClaimExpiresAt; till != nil && time.Until(*till) < dispatchRenewWithin {
-					if _, err := d.core.ClaimCard(ctx, job.actor(), job.id, renewal); err != nil {
-						cancel()
-						return
+			}
+			if !time.Now().Before(expires) {
+				cancel()
+				return
+			}
+			// Bound each store operation by the currently confirmed deadline.
+			// The parent context still wins on an explicit stop.
+			readCtx, cancelRead := context.WithDeadline(monitorCtx, minLeaseCheckDeadline(expires))
+			current, err := d.checkJob(readCtx, job)
+			cancelRead()
+			if err == nil {
+				if current.ClaimExpiresAt == nil {
+					err = errDesktopClaimChanged
+				} else {
+					expires = *current.ClaimExpiresAt
+					if time.Until(expires) < dispatchRenewWithin {
+						renewCtx, cancelRenew := context.WithDeadline(monitorCtx, minLeaseCheckDeadline(expires))
+						var renewed *kanban.CardDetail
+						renewed, err = d.core.ClaimCard(renewCtx, job.actor(), job.id, renewal)
+						cancelRenew()
+						if err == nil {
+							if renewed == nil || renewed.ClaimExpiresAt == nil {
+								err = errDesktopClaimChanged
+							} else {
+								expires = *renewed.ClaimExpiresAt
+							}
+						}
 					}
 				}
 			}
+			if err == nil {
+				if uncertain {
+					slog.Info("desktop dispatch lease checks recovered", "card_id", job.id, "engineer_id", job.engineer.ID)
+					uncertain = false
+				}
+				continue
+			}
+			if monitorCtx.Err() != nil {
+				return
+			}
+			if leaseDefinitelyLost(err) {
+				slog.Info("desktop dispatch lease no longer valid", "card_id", job.id, "engineer_id", job.engineer.ID, "error", err)
+				cancel()
+				return
+			}
+			if !uncertain {
+				slog.Warn("desktop dispatch lease check temporarily failed; retry before confirmed expiry", "card_id", job.id, "engineer_id", job.engineer.ID, "error", err, "expires_at", expires)
+				uncertain = true
+			}
 		}
 	}()
-	return func() { close(stop); <-done }
+	return func() { stopMonitor(); <-done }
+}
+
+func minLeaseCheckDeadline(expires time.Time) time.Time {
+	deadline := time.Now().Add(dispatchRenewEvery)
+	if expires.Before(deadline) {
+		return expires
+	}
+	return deadline
+}
+
+func leaseDefinitelyLost(err error) bool {
+	return errors.Is(err, errDesktopClaimChanged) || errors.Is(err, kanban.ErrNotHolder) ||
+		errors.Is(err, kanban.ErrCardClaimed) || errors.Is(err, kanban.ErrCardNotFound) ||
+		errors.Is(err, kanban.ErrBoardNotFound) || errors.Is(err, kanban.ErrCardArchived) ||
+		errors.Is(err, kanban.ErrCardHumanOnly) || errors.Is(err, kanban.ErrCardWaiting) ||
+		errors.Is(err, kanban.ErrEngineerBound) || errors.Is(err, kanban.ErrEngineerNotFound)
 }
 
 // checkDispatchInputs 只在宿主开始正式工作前使用，核对任务在准备期间没有变化。

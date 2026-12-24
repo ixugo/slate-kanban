@@ -64,7 +64,7 @@ func testInstalledHosts() map[string]bool {
 	return map[string]bool{"codex": true, "claude": true, "pi": true, "on-my-pi": true}
 }
 
-// TestGlobalDispatchKeepsOneWorkerPerEngineer 验证同岗位跨项目并行、单成员并发上限，以及运行中只调整被修改的工程师。
+// TestGlobalDispatchKeepsOneWorkerPerEngineer 验证同岗位跨项目并行、单成员并发上限，以及模型调整不打断当前任务、下一次派发使用新设置。
 func TestGlobalDispatchKeepsOneWorkerPerEngineer(t *testing.T) {
 	core, human, board, flow := newDispatchTestBoard(t)
 	ctx := t.Context()
@@ -105,6 +105,7 @@ func TestGlobalDispatchKeepsOneWorkerPerEngineer(t *testing.T) {
 	}
 	formal := make(chan attempt, 4)
 	release := make(chan struct{})
+	releasePi := make(chan struct{})
 	changed := make(chan dispatchSettingsUpdate)
 	started := make(chan int64, 100)
 	run := dispatchRun{
@@ -124,8 +125,12 @@ func TestGlobalDispatchKeepsOneWorkerPerEngineer(t *testing.T) {
 			}
 			formal <- attempt{profile, prompt}
 			if profile.Host == "pi" {
-				<-ctx.Done()
-				return dispatchReply{}, ctx.Err()
+				select {
+				case <-ctx.Done():
+					return dispatchReply{}, ctx.Err()
+				case <-releasePi:
+					return dispatchReply{Outcome: "reported", Summary: "Done", Items: "- [x] Report"}, nil
+				}
 			}
 			select {
 			case <-ctx.Done():
@@ -174,10 +179,10 @@ func TestGlobalDispatchKeepsOneWorkerPerEngineer(t *testing.T) {
 	checkIdleCard(low.ID)
 	checkIdleCard(missing.ID)
 
-	changeProfile := func(profile dispatchProfile) {
+	changeProfile := func(roleID int64, profile dispatchProfile) {
 		t.Helper()
 		next := dispatchConfig{Profiles: maps.Clone(config.Profiles)}
-		next.Profiles[second] = profile
+		next.Profiles[roleID] = profile
 		config = next
 		change := dispatchSettingsUpdate{config: next, applied: make(chan struct{})}
 		select {
@@ -191,22 +196,27 @@ func TestGlobalDispatchKeepsOneWorkerPerEngineer(t *testing.T) {
 			t.Fatal("scheduler did not apply settings")
 		}
 	}
-	changeProfile(dispatchProfile{Host: "pi", Model: "provider/model-b", Effort: "medium"})
+	changeProfile(second, dispatchProfile{Host: "pi", Model: "provider/model-b", Effort: "medium"})
 	another := await()
 	if another.profile != config.Profiles[second] || !strings.Contains(another.prompt, missing.Title) {
 		t.Fatal("newly configured engineer did not receive its task with the selected profile")
 	}
-	changeProfile(dispatchProfile{Host: "pi"})
-	checkIdleCard(missing.ID)
-	current, err := core.GetCardDetail(ctx, high.ID)
+	changeProfile(second, dispatchProfile{Host: "pi"})
+	current, err := core.GetCardDetail(ctx, missing.ID)
+	if err != nil || !current.ClaimActive || current.ClaimEngineerID != second {
+		t.Fatalf("clearing a profile interrupted current work: %+v (%v)", current, err)
+	}
+	changeProfile(dev, dispatchProfile{Host: "codex", Model: "new-model", Effort: "medium"})
+	current, err = core.GetCardDetail(ctx, high.ID)
 	if err != nil || !current.ClaimActive || current.ClaimEngineerID != dev {
-		t.Fatalf("editing another engineer interrupted the running worker: %+v (%v)", current, err)
+		t.Fatalf("editing an active engineer interrupted its running worker: %+v (%v)", current, err)
 	}
 	checkIdleCard(low.ID)
+	close(releasePi)
 	close(release)
 	last := await()
 	if last.profile != config.Profiles[dev] || !strings.Contains(last.prompt, low.Title) {
-		t.Fatal("first engineer did not continue to its remaining task")
+		t.Fatal("first engineer's next task did not use the new profile")
 	}
 	waitDesktopCheck(t, func() bool {
 		card, err := core.GetCardDetail(ctx, low.ID)

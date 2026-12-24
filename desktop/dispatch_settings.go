@@ -247,7 +247,7 @@ func (d *desktopDispatch) applyConfig(cfg dispatchConfig) error {
 		if d.cancel == nil {
 			d.start(cfg)
 		} else {
-			// 等待调度循环撤销旧配置对应的 worker，避免保存成功后继续领取旧模型的任务。
+			// 等待调度循环应用新的配置；已在运行的任务继续原 profile，下一次领取前切换。
 			change := dispatchSettingsUpdate{config: cfg, applied: make(chan struct{})}
 			select {
 			case d.settings <- change:
