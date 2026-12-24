@@ -15,6 +15,7 @@ import (
 func localAgentTools(core kanban.Core, logs *dispatchTranscripts, d *desktopDispatch) mcpapi.LocalTools {
 	checks := desktopChecks(core, logs, d)
 	return mcpapi.LocalTools{Verified: checks.verified,
+		AfterFinish: func(ctx context.Context, card *kanban.CardDetail) { cleanupRecordedCard(ctx, core, card) },
 		VerifyReviewReceipt: func(ctx context.Context, actor kanban.Actor, id int64, base, head string, regression []mcpapi.RegressionReceipt) error {
 			c, err := core.GetCardDetail(ctx, id)
 			if err != nil {

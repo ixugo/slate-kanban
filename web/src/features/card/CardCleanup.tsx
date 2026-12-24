@@ -61,13 +61,24 @@ function LocalCleanup({ endpoint, cardID, commits }: { endpoint: string; cardID:
 
   useEffect(() => {
     const controller = new AbortController()
-    void requestCleanup(endpoint, cardID, 'cleanup-status', controller.signal).then((value) => {
-      if (!controller.signal.aborted) setStatus(value)
-    }).catch((cause: Error) => {
-      if (!controller.signal.aborted) setError(cause.message)
-    })
-    return () => controller.abort()
-  }, [cardID, endpoint])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    function refresh() {
+      void requestCleanup(endpoint, cardID, 'cleanup-status', controller.signal).then((value) => {
+        if (controller.signal.aborted) return
+        setStatus(value)
+        setError('')
+        // A local integration may finish its cleanup after the card event.
+        // Stop polling terminal receipts; blocked ones can recover in the background.
+        if (value.status !== 'cleaned' && value.status !== 'unknown') timer = setTimeout(refresh, 30_000)
+      }).catch((cause: Error) => {
+        if (controller.signal.aborted) return
+        setError(cause.message)
+        timer = setTimeout(refresh, 30_000)
+      })
+    }
+    refresh()
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [cardID, endpoint, commits.join(',')])
 
   async function retry() {
     setBusy(true)

@@ -326,6 +326,9 @@ func (a API) finishHandoff(ctx context.Context, actor kanban.Actor, in finishCar
 	if err != nil {
 		return nil, err
 	}
+	if a.local.AfterFinish != nil {
+		a.local.AfterFinish(ctx, detail)
+	}
 	if in.Compact {
 		return writeResult(detail.Card), nil
 	}

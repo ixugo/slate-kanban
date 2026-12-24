@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -51,18 +52,50 @@ def git(path, *args, check=True, index=None, raw=False):
 
 
 @contextlib.contextmanager
-def lock_index(path):
+def lock_index(path, receipt=None, receipt_path=None):
     index = Path(git(path, "rev-parse", "--path-format=absolute", "--git-path", "index"))
     lock_path = index.with_name(index.name + ".lock")
+    if receipt is None:
+        try:
+            lock_path.touch(exist_ok=False)
+        except FileExistsError as error:
+            raise IntegrationError(f"another Git operation holds the index: {path}") from error
+        try:
+            yield index
+        finally:
+            lock_path.unlink(missing_ok=True)
+        return
+
+    # Automatic cleanup is interruptible. Journal a random ownership token
+    # before acquiring this synthetic index lock; a later process may clear
+    # ONLY a lock whose content proves Slate owns it. The repository flock
+    # remains held throughout, so no other Slate process can be using it.
+    previous = receipt.get("cleanup_index_lock", {})
+    if path_present(lock_path):
+        if (previous.get("path") != str(lock_path) or not previous.get("token")
+                or lock_path.is_symlink() or not lock_path.is_file()
+                or lock_path.stat().st_size > 128
+                or lock_path.read_bytes() != previous["token"].encode()):
+            raise IntegrationError(f"another Git operation holds the index: {path}")
+        lock_path.unlink()
+    token = "Slate cleanup " + secrets.token_hex(24)
+    receipt["cleanup_index_lock"] = {"path": str(lock_path), "token": token}
+    write_receipt(receipt_path, receipt)
     try:
-        lock_path.touch(exist_ok=False)
+        with lock_path.open("xb") as handle:
+            handle.write(token.encode())
+            handle.flush()
+            os.fsync(handle.fileno())
     except FileExistsError as error:
         raise IntegrationError(f"another Git operation holds the index: {path}") from error
     try:
         yield index
     finally:
-        # Removing a linked worktree also removes its index lock.
-        lock_path.unlink(missing_ok=True)
+        if (lock_path.is_file() and not lock_path.is_symlink()
+                and lock_path.stat().st_size <= 128 and lock_path.read_bytes() == token.encode()):
+            lock_path.unlink()
+        receipt.pop("cleanup_index_lock", None)
+        write_receipt(receipt_path, receipt)
 
 
 @contextlib.contextmanager
@@ -477,22 +510,35 @@ def stage(project, state, requested, before, receipt_path, title):
             git(project, "worktree", "remove", "--force", str(stage_path))
 
 
-def cleanup(args, project, receipt_path, task_path, branch_ref):
+def cleanup(args, project, receipt_path, task_path, branch_ref, *, safe=False):
     if not receipt_path.exists():
         raise IntegrationError("saved integration for the approved review is missing")
     receipt = cleanup_receipt(args, project, receipt_path)
     integrated_tip(project, receipt)
 
     reviewed = receipt["reviewed_head"]
-    source = cleanup_worktree(project, branch_ref, task_path)
     tip = git(project, "rev-parse", "--verify", branch_ref, check=False)
+    if safe and tip is None:
+        remove_missing_cleanup_registration(project, receipt, task_path)
+    source = cleanup_worktree(project, branch_ref, task_path)
     if tip is not None and tip != reviewed:
         raise IntegrationError("task branch has changed since review")
     if tip is not None and (source is None or source.get("branch") != branch_ref):
         raise IntegrationError("task branch has lost its dedicated checkout. Preserve it for inspection.")
     if source is not None:
         identity = worktree_identity(task_path)
-        with lock_index(task_path):
+        with lock_index(task_path, receipt if safe else None, receipt_path):
+            # A previous cleanup may have deleted the branch but exited before
+            # detaching HEAD. Restore only its previously recorded checkout;
+            # this changes the HEAD ref, not the worktree or index contents.
+            if safe and tip is None and source.get("branch") == branch_ref:
+                if receipt.get("cleanup_worktree") != identity:
+                    raise IntegrationError("task worktree is no longer the checkout recorded for cleanup")
+                prepare_worktree_removal(project, receipt, receipt_path.parent, task_path, branch_ref, source)
+                source = cleanup_worktree(project, branch_ref, task_path)
+            if safe:
+                require_visible_index_entries(task_path)
+                require_clean(task_path, include_ignored=True)
             if "cleanup_worktree" not in receipt:
                 if tip is None or source["HEAD"] != reviewed or "locked" in source:
                     raise IntegrationError("task worktree is locked or has changed since review")
@@ -507,7 +553,11 @@ def cleanup(args, project, receipt_path, task_path, branch_ref):
                 raise IntegrationError("task worktree changed before removal")
             # Only the reviewed, integrated checkout may discard local changes.
             # Never use double force: an external lock must still block removal.
-            git(project, "worktree", "remove", "--force", "--", str(task_path))
+            if safe:
+                require_clean(task_path, include_ignored=True)
+                git(project, "worktree", "remove", "--", str(task_path))
+            else:
+                git(project, "worktree", "remove", "--force", "--", str(task_path))
     if (cleanup_worktree(project, branch_ref, task_path) is not None
             or git(project, "rev-parse", "--verify", branch_ref, check=False) is not None):
         raise IntegrationError("task branch or worktree is still present after cleanup")
@@ -527,6 +577,32 @@ def integrated_tip(project, receipt):
     if not is_ancestor(project, receipt["head"], target):
         raise IntegrationError("recorded target branch no longer contains the integrated commits")
     return target
+
+
+def remove_missing_cleanup_registration(project, receipt, task):
+    # Git may have removed the directory but not its worktree registration
+    # when shutdown interrupted it. Do not prune other worktrees.
+    if path_present(task):
+        return
+    rows = [row for row in worktrees(project) if Path(row["worktree"]).resolve() == task]
+    if not rows:
+        return
+    row = rows[0]
+    identity = receipt.get("cleanup_worktree")
+    if (not identity or "prunable" not in row or "locked" in row
+            or "detached" not in row or row.get("HEAD") != receipt["reviewed_head"]):
+        raise IntegrationError("missing task worktree has no verified cleanup registration")
+    directory = Path(identity[0])
+    common = Path(git(project, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    if directory.parent != common / "worktrees" or directory.is_symlink() or not directory.is_dir():
+        raise IntegrationError("missing task worktree registration has changed")
+    info = directory.stat()
+    if [str(directory), info.st_dev, info.st_ino] != identity:
+        raise IntegrationError("missing task worktree registration has changed")
+    if (directory / "gitdir").read_text().strip() != str(task / ".git"):
+        raise IntegrationError("missing task worktree registration points elsewhere")
+    # No --force: Git preserves any newly appeared dirty path.
+    git(project, "worktree", "remove", "--", str(task))
 
 
 def cleanup_worktree(project, branch_ref, task_path):
@@ -732,7 +808,7 @@ def preview_local_archive(project, task, branch_ref, args, receipt, index):
     return preview
 
 
-def prepare_archive(project, destination, task, index, receipt, receipt_path, branch_ref, preview):
+def prepare_archive(project, destination, task, index, receipt, receipt_path, branch_ref, preview, *, automatic=False):
     destination.parent.mkdir(mode=0o700, exist_ok=True)
     check_private_directory(destination.parent)
     if path_present(destination):
@@ -755,6 +831,8 @@ def prepare_archive(project, destination, task, index, receipt, receipt_path, br
         journal = {**preview, "source": path_identity(task), "replacement": path_identity(replacement),
                    "worktree": worktree_identity(task), "prepared": setup.name,
                    "prepared_identity": setup_identity}
+        if automatic:
+            journal["automatic"] = True
         receipt["cleanup_archive"] = journal
         write_receipt(receipt_path, receipt)
         saved = True
@@ -830,6 +908,17 @@ def cleanup_status(receipt):
     return result
 
 
+def automatic_archive_eligible(task):
+    # Only ignored build/cache output under explicitly recognised directory names.
+    # Untracked secrets, tracked edits and arbitrary ignored files remain untouched.
+    rows = git(task, "status", "--porcelain=v1", "-z", "--untracked-files=all",
+               "--ignored=matching", "--ignore-submodules=none", "--no-renames", raw=True)
+    entries = [row for row in rows.split(b"\0") if row]
+    known = {"node_modules", "dist", "build", "coverage", ".vite", ".cache"}
+    return bool(entries) and all(row.startswith(b"!! ") and
+        Path(os.fsdecode(row[3:])).parts[0] in known for row in entries)
+
+
 def cleanup_local(args, project, state, task, branch_ref):
     card = json.loads(args.card_json.read_text(encoding="utf-8"))
     candidates = []
@@ -876,17 +965,40 @@ def cleanup_local(args, project, state, task, branch_ref):
         if action == "cleanup-retry":
             cleanup(args, project, receipt_path, task, branch_ref)
             return cleanup_status(json.loads(receipt_path.read_text(encoding="utf-8")))
+        automatic = action == "cleanup-reconcile"
+        if automatic:
+            if card.get("claim_active") or receipt["target_ref"] != f"refs/heads/{card.get('target_branch')}":
+                raise IntegrationError("card no longer confirms the recorded target branch or is claimed")
+            if journal and journal.get("automatic"):
+                args.preview_token = journal["preview_token"]
+            elif journal:
+                raise IntegrationError("an explicit recovery archive is awaiting confirmation")
+            else:
+                if (not path_present(task) or git(project, "rev-parse", "--verify", branch_ref, check=False) is None
+                        or not automatic_archive_eligible(task)):
+                    cleanup(args, project, receipt_path, task, branch_ref, safe=True)
+                    return cleanup_status(json.loads(receipt_path.read_text(encoding="utf-8")))
+                with lock_index(task, receipt, receipt_path) as index:
+                    preview = preview_local_archive(project, task, branch_ref, args, receipt, index)
+                    if not automatic_archive_eligible(task):
+                        raise IntegrationError(f"worktree has changes: {task}")
+                    destination = Path(preview["destination"])
+                    journal = prepare_archive(project, destination, task, index, receipt, receipt_path,
+                                              branch_ref, preview, automatic=True)
+                    args.preview_token = journal["preview_token"]
         if action == "cleanup-preview" and archive_started:
             publish_archive(destination, journal)
             return {key: journal[key] for key in ("status", "files", "destination", "preview_token")}
         if not archive_started:
-            with lock_index(task) as index:
+            with lock_index(task, receipt if automatic else None, receipt_path) as index:
                 preview = preview_local_archive(project, task, branch_ref, args, receipt, index)
                 if action == "cleanup-preview":
                     return preview
                 if preview["preview_token"] != args.preview_token:
                     raise IntegrationError("archive confirmation is stale; review the current files")
                 destination = Path(preview["destination"])
+                if automatic and not automatic_archive_eligible(task):
+                    raise IntegrationError(f"worktree has changes: {task}")
                 if not journal or journal["preview_token"] != args.preview_token:
                     journal = prepare_archive(project, destination, task, index, receipt, receipt_path,
                                               branch_ref, preview)
@@ -897,13 +1009,15 @@ def cleanup_local(args, project, state, task, branch_ref):
         publish_archive(destination, journal)
         if not archive_started or not task.exists() or (destination / "clean-index").exists():
             lock_target = task if task.exists() else destination / "files"
-            with lock_index(lock_target) as index:
+            with lock_index(lock_target, receipt if automatic else None, receipt_path) as index:
                 integrated_tip(project, receipt)
                 archive_paths(project, destination, task, index, receipt, branch_ref, journal)
-        cleanup(args, project, receipt_path, task, branch_ref)
+        cleanup(args, project, receipt_path, task, branch_ref, safe=automatic)
         return cleanup_status(json.loads(receipt_path.read_text(encoding="utf-8")))
     except (IntegrationError, OSError) as error:
         record_cleanup_error(receipt_path, error)
+        if action == "cleanup-reconcile":
+            return cleanup_status(json.loads(receipt_path.read_text(encoding="utf-8")))
         raise
 
 
@@ -984,6 +1098,7 @@ def main():
     actions.add_parser("cleanup-status")
     actions.add_parser("cleanup-preview")
     actions.add_parser("cleanup-retry")
+    actions.add_parser("cleanup-reconcile")
     actions.add_parser("cleanup-archive").add_argument("--preview-token", required=True)
     actions.add_parser("pending")
     try:

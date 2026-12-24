@@ -93,6 +93,7 @@ func startService(bc conf.Bootstrap, build app.BuildInfo, language *desktopLangu
 	}
 	localCleanup := newWorktreeCleanup()
 	var dispatch *desktopDispatch
+	var cleanupDone <-chan struct{}
 	var menu *desktopMenuBridge
 	var chat *chatBridge
 	if language != nil {
@@ -116,6 +117,7 @@ func startService(bc conf.Bootstrap, build app.BuildInfo, language *desktopLangu
 				return nil, errors.Join(seedErr, listener.Close())
 			}
 		}
+		cleanupDone = startWorktreeCleanupReconciler(closing, services.Kanban)
 		handler = dispatch.wrap(origin, handler)
 		handler = mcpapi.WithLocalTools(handler, localAgentTools(services.Kanban, &dispatch.transcripts, dispatch))
 		chat = newChatBridge(closing, bc.Runtime.ConfigDir, services.Kanban)
@@ -164,6 +166,9 @@ func startService(bc conf.Bootstrap, build app.BuildInfo, language *desktopLangu
 			err = errors.Join(err, httpServer.Close())
 		}
 		<-done
+		if cleanupDone != nil {
+			<-cleanupDone
+		}
 		cleanup()
 		closeLog()
 		return errors.Join(serveErr, err)

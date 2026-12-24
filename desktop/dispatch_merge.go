@@ -409,11 +409,7 @@ func (d *dispatchRun) integrateApproved(ctx context.Context, job dispatchJob, ap
 // cleanupMerged 在合并记入看板后清理任务工作树和分支。清理失败不影响已完成的合并，
 // 卡片详情里的清理入口会显示阻断原因，并支持重试，所以这里只记日志。
 func (d *dispatchRun) cleanupMerged(ctx context.Context, job dispatchJob, card *kanban.CardDetail) {
-	run, stop := context.WithTimeout(context.WithoutCancel(ctx), integrateTimeout)
-	defer stop()
-	if _, err := runIntegrate(run, job.project, card, 0, "cleanup-retry"); err != nil {
-		slog.Warn("desktop dispatch could not clean the merged task worktree", "card", card.Key, "error", err)
-	}
+	cleanupFinishedCard(ctx, job.project, card)
 }
 
 // recordMergeFailure 处理合并失败：冲突时退回研发，其余情况在卡片上留下原因并保留审查状态。

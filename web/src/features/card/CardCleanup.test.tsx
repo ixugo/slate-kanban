@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { en } from '@/i18n/locales/en'
 import { CardCleanup } from './CardCleanup'
 
@@ -24,4 +24,23 @@ it.each(['pending','blocked'])('shows %s until retry succeeds', async status => 
   expect(await screen.findByText('5321d7')).toBeVisible()
   fireEvent.click(screen.getByRole('button', {name:en.card.cleanup.retry}))
   await waitFor(() => expect(screen.queryByText('5321d7')).toBeNull())
+})
+
+it('refreshes a blocked receipt after background recovery without reopening the card', async () => {
+  vi.stubGlobal('slateLocalCleanup', '/cleanup')
+  vi.useFakeTimers()
+  try {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({status:'blocked',reason:'worktree locked'}))
+      .mockResolvedValueOnce(Response.json({status:'cleaned'}))
+    vi.stubGlobal('fetch', fetch)
+    render(<CardCleanup card={card} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByText('worktree locked')).toBeVisible()
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    expect(screen.queryByText('worktree locked')).toBeNull()
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.useRealTimers()
+  }
 })

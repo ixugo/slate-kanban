@@ -17,6 +17,7 @@ type MergeRequest struct {
 }
 
 type LocalTools struct {
+	AfterFinish         func(context.Context, *kanban.CardDetail)
 	VerifyReviewReceipt func(context.Context, kanban.Actor, int64, string, string, []RegressionReceipt) error
 	Correction          func(context.Context, kanban.Actor, int64) *kanban.CorrectionProof
 	Verified            func(context.Context, kanban.Actor, int64, kanban.FinishCardInput) (string, error)

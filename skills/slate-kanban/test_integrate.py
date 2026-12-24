@@ -211,6 +211,26 @@ if 'update-ref' in args and '--stdin' in args:
         self.assertTrue(self.run_script("cleanup")["cleaned"])
         self.assertFalse(self.source.exists())
 
+    @unittest.skipIf(os.name == "nt", "executable Git shim requires a POSIX shebang")
+    def test_automatic_cleanup_recovers_after_interrupted_branch_removal(self):
+        head = self.commit(self.source, "one", "task one")
+        self.write_card(head)
+        receipt = self.apply(head)
+        self.write_card(head, merged=receipt["merged_commits"])
+        env = self.git_shim(f"""
+marker = pathlib.Path({str(self.root / 'delete-started')!r})
+if 'update-ref' in args and '--stdin' in args:
+    if marker.exists():
+        sys.exit(1)
+    marker.touch()
+""")
+        first = self.run_script("cleanup-reconcile", env=env)
+        self.assertEqual(first["status"], "blocked")
+        self.assertTrue(self.source.exists())
+        self.assertEqual(self.git(self.project, "branch", "--list", BRANCH), "")
+        self.assertEqual(self.run_script("cleanup-reconcile")["status"], "cleaned")
+        self.assertFalse(self.source.exists())
+
     # 只看最终差异，避免已经撤销的中间改动与目标分支产生冲突。
     def test_squash_precedes_rebase(self):
         self.commit(self.source, "shared", "temporary")
@@ -270,6 +290,112 @@ if 'update-ref' in args and '--stdin' in args:
         self.assertEqual(self.git(self.project, "rev-parse", "refs/slate/reviews/42/77"), head)
         self.assertEqual(self.run_script("pending"), [])
         self.assertTrue(self.run_script("cleanup")["cleaned"])
+
+    def test_automatic_cleanup_protects_unknown_changes_and_retries(self):
+        head = self.commit(self.source, "tracked", "reviewed")
+        self.write_card(head)
+        receipt = self.apply(head)
+        self.write_card(head, merged=receipt["merged_commits"])
+        local = self.source / "user-notes"
+        local.write_text("keep")
+        unknown = self.run_script("cleanup-reconcile")
+        self.assertEqual(unknown["status"], "blocked")
+        self.assertIn("worktree has changes", unknown["reason"])
+        self.assertEqual(local.read_text(), "keep")
+        self.assertEqual(self.git(self.source, "rev-parse", "HEAD"), head)
+        local.unlink()
+        self.assertEqual(self.run_script("cleanup-reconcile")["status"], "cleaned")
+        self.assertFalse(self.source.exists())
+        self.assertEqual(self.run_script("cleanup-reconcile")["status"], "cleaned")
+
+    def test_automatic_cleanup_rejects_changed_target_without_deleting(self):
+        head = self.commit(self.source, "tracked", "reviewed")
+        self.write_card(head)
+        receipt = self.apply(head)
+        self.write_card(head, merged=receipt["merged_commits"])
+        card = json.loads(self.card_json.read_text())
+        card["target_branch"] = "another"
+        self.card_json.write_text(json.dumps(card))
+        state = self.run_script("cleanup-reconcile")
+        self.assertEqual(state["status"], "blocked")
+        self.assertIn("target branch", state["reason"])
+        self.assertEqual(self.git(self.source, "rev-parse", "HEAD"), head)
+        self.assertTrue(self.source.exists())
+
+    def test_automatic_cleanup_archives_only_known_ignored_outputs(self):
+        head = self.commit(self.source, "tracked", "reviewed")
+        self.write_card(head)
+        receipt = self.apply(head)
+        self.write_card(head, merged=receipt["merged_commits"])
+        (self.project / ".git" / "info" / "exclude").write_text("dist/\n.env\n")
+        dist = self.source / "dist"
+        dist.mkdir()
+        (dist / "generated.js").write_text("keep generated")
+        env = self.source / ".env"
+        env.write_text("secret")
+        self.assertEqual(self.run_script("cleanup-reconcile")["status"], "blocked")
+        self.assertEqual(env.read_text(), "secret")
+        env.unlink()
+        state = self.run_script("cleanup-reconcile")
+        self.assertEqual(state["status"], "cleaned")
+        self.assertEqual((Path(state["destination"]) / "files" / "dist" / "generated.js").read_text(), "keep generated")
+        self.assertFalse(self.source.exists())
+        self.assertEqual(self.run_script("cleanup-reconcile"), state)
+
+    def test_automatic_cleanup_recovers_only_its_own_interrupted_index_lock(self):
+        head = self.commit(self.source, "tracked", "reviewed")
+        self.write_card(head)
+        receipt = self.apply(head)
+        self.write_card(head, merged=receipt["merged_commits"])
+        code = """
+import os
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(sys.argv[1]).parent))
+import integrate
+sys.argv = sys.argv[1:]
+def interrupt(*args, **kwargs):
+    os._exit(93)
+integrate.require_visible_index_entries = interrupt
+sys.exit(integrate.main())
+"""
+        args = [str(SCRIPT), "--project", str(self.project), "--card-id", "42",
+                "--key", KEY, "--branch", BRANCH, "--card-json", str(self.card_json),
+                "cleanup-reconcile"]
+        result = subprocess.run([sys.executable, "-c", code, *args], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 93, result.stderr)
+        index = Path(self.git(self.source, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+        lock = index.with_name("index.lock")
+        token = lock.read_bytes()
+        self.assertTrue(token.startswith(b"Slate cleanup "))
+        lock.write_text("other operation")
+        self.assertEqual(self.run_script("cleanup-reconcile")["status"], "blocked")
+        self.assertEqual(lock.read_text(), "other operation")
+        lock.write_bytes(token)
+        self.assertEqual(self.run_script("cleanup-reconcile")["status"], "cleaned")
+        self.assertFalse(self.source.exists())
+
+    @unittest.skipIf(os.name == "nt", "executable Git shim requires a POSIX shebang")
+    def test_automatic_cleanup_recovers_missing_directory_registration_only(self):
+        head = self.commit(self.source, "tracked", "reviewed")
+        self.write_card(head)
+        receipt = self.apply(head)
+        self.write_card(head, merged=receipt["merged_commits"])
+        other = self.root / "other"
+        self.git(self.project, "worktree", "add", "--detach", str(other))
+        env = self.git_shim(f"""
+if 'worktree' in args and 'remove' in args:
+    import shutil
+    shutil.rmtree({str(self.source)!r})
+    sys.exit(1)
+""")
+        first = self.run_script("cleanup-reconcile", env=env)
+        self.assertEqual(first["status"], "blocked")
+        self.assertFalse(self.source.exists())
+        self.assertIn(str(self.source.resolve()), self.git(self.project, "worktree", "list", "--porcelain"))
+        self.assertEqual(self.run_script("cleanup-reconcile")["status"], "cleaned")
+        self.assertNotIn(str(self.source.resolve()), self.git(self.project, "worktree", "list", "--porcelain"))
+        self.assertTrue(other.exists())
 
     def test_confirmed_archive_keeps_staged_unstaged_and_ignored_files(self):
         head = self.commit(self.source, "tracked", "reviewed")
