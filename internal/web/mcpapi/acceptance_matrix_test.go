@@ -262,7 +262,7 @@ func TestScopedAcceptanceBatchHostOwnsRevisionAndScope(t *testing.T) {
 	defer scoped.Close()
 	start := func(key string) string {
 		t.Helper()
-		in := map[string]any{"runs": []map[string]any{{"request_id": key, "command": "unit", "scope": "config", "acceptance": map[string]any{"criterion_id": "config", "assertion": "默认配置可加载", "target": map[string]any{"revision": "invented SHA with extra text", "environment": "local macOS", "binary": "not-applicable", "parameters": "fixture"}}}}}
+		in := map[string]any{"runs": []map[string]any{{"request_id": key, "command": "go test -v -count=1 ./...", "scope": "full committed suite including seven additional boundaries", "acceptance": map[string]any{"criterion_id": "config", "assertion": "默认配置可加载", "target": map[string]any{"revision": "invented SHA with extra text", "environment": "local macOS", "binary": "not-applicable", "parameters": "fixture"}}}}}
 		rows := items(t, ok(t, scoped, "start_acceptance_batch", in).Data, "runs")
 		return rows[0]["run_id"].(string)
 	}

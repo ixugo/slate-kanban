@@ -51,12 +51,13 @@ func (t *ResultTool) BindAcceptanceTarget(observe func(context.Context) (string,
 	}
 }
 
-func acceptanceEnvironmentLabel(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return runtime.GOOS + "-" + runtime.GOARCH
+// Scoped labels are machine bookkeeping, not free-text control signals.
+// Preserve valid legacy identifiers, turn other nonempty values into stable
+// opaque labels, and never fabricate an absent request ID or actual command.
+func acceptanceMachineLabel(prefix, value string) string {
+	if strings.TrimSpace(value) == "" {
+		return ""
 	}
-	value = strings.Join(strings.Fields(value), "-")
 	valid := len(value) > 0 && len(value) <= 48
 	for i, r := range value {
 		alnum := r >= '0' && r <= '9' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z'
@@ -68,7 +69,16 @@ func acceptanceEnvironmentLabel(value string) string {
 	if valid {
 		return value
 	}
-	return fmt.Sprintf("environment-%x", sha256.Sum256([]byte(value)))[:44]
+	digest := sha256.Sum256([]byte(value))
+	return fmt.Sprintf("%s-%x", prefix, digest[:16])
+}
+
+func acceptanceEnvironmentLabel(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return runtime.GOOS + "-" + runtime.GOARCH
+	}
+	return acceptanceMachineLabel("environment", strings.Join(strings.Fields(value), "-"))
 }
 
 func (a *acceptanceScope) bindTarget(ctx context.Context, target *kanban.AcceptanceTarget) error {
@@ -168,7 +178,11 @@ func (t *ResultTool) registerAcceptance(s *mcp.Server, gate scopedOperationGate)
 	})
 	scopedAcceptanceTool(s, t, gate, "start_acceptance_batch", "Start actual test runs immediately before execution. Omit card_id and revision; Slate binds them. One real suite may bind additional_acceptance assertions sharing its target; only group separate runs which actually start together.", true, func(in scopedStartBatchIn) int64 { return in.CardID }, func(ctx context.Context, in scopedStartBatchIn) (any, error) {
 		for i := range in.Runs {
-			if err := a.bindTarget(ctx, &in.Runs[i].Acceptance.Target); err != nil {
+			run := &in.Runs[i]
+			run.RequestID = acceptanceMachineLabel("request", run.RequestID)
+			run.Command = acceptanceMachineLabel("command", run.Command)
+			run.Scope = acceptanceMachineLabel("scope", run.Scope)
+			if err := a.bindTarget(ctx, &run.Acceptance.Target); err != nil {
 				return nil, err
 			}
 		}
@@ -243,6 +257,9 @@ func (t *ResultTool) registerAcceptance(s *mcp.Server, gate scopedOperationGate)
 	})
 	scopedAcceptanceTool(s, t, gate, "start_test_run", "Record an actual test start; supply acceptance scope before running the test.", true, func(in kanban.StartTestInput) int64 { return in.CardID }, func(ctx context.Context, in kanban.StartTestInput) (any, error) {
 		in.Desktop, in.CardID = true, a.card
+		in.RequestID = acceptanceMachineLabel("request", in.RequestID)
+		in.Command = acceptanceMachineLabel("command", in.Command)
+		in.Scope = acceptanceMachineLabel("scope", in.Scope)
 		if in.Acceptance != nil {
 			if err := a.bindTarget(ctx, &in.Acceptance.Target); err != nil {
 				return nil, err
