@@ -194,6 +194,15 @@ func (d *dispatchRun) completeReviewPassed(ctx context.Context, job dispatchJob,
 			return d.recordReviewRejected(ctx, job, kanban.ErrInvalidInput.WithMsg("审查范围已变化，需更正回归证据声明："+err.Error()), text, baseline)
 		}
 	}
+	// Resolve machine labels from the same actual approval range; never from
+	// model claims or the historical card base.
+	if reply.structured != nil {
+		resolved, err := resolveRegressionEntries(ctx, job.project, base, head, reply.structured.Regression)
+		if err != nil {
+			return d.recordReviewRejected(ctx, job, kanban.ErrInvalidInput.WithMsg(err.Error()), text, baseline)
+		}
+		summary += "\n\n" + mcpapi.RegressionLines(resolved)
+	}
 	comment, err := d.core.AddFencedReviewApproval(ctx, job.actor(), job.id, summary+"\n\n"+approvalLine(base, head), card.Version, card.ClaimEngineerID, kanban.DispatchFeedbackDigest(card.Comments, job.actor().Name), base, head, true)
 	if err != nil {
 		if current, changed := d.changedDuringRun(ctx, job, card); changed {

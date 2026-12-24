@@ -253,14 +253,23 @@ func (a API) submitCardReceipt(ctx context.Context, actor kanban.Actor, in cardR
 				return nil, kanban.ErrInvalidInput.WithMsg("receipt_format: 审批需要实际完整起止 SHA 与回归声明")
 			}
 			// Existing local merge gate independently verifies scope against Git.
-			summary := reply.Summary + "\n\n" + reply.Items + "\n\nSlate review: " + in.Base[:6] + ".." + in.Head[:6]
+			items := reply.Items
 			trustedLocal := false
 			if a.local.VerifyReviewReceipt != nil {
-				if err := a.local.VerifyReviewReceipt(ctx, actor, card.ID, in.Base, in.Head, reply.Structured.Regression); err != nil {
+				resolved, err := a.local.VerifyReviewReceipt(ctx, actor, card.ID, in.Base, in.Head, reply.Structured.Regression)
+				if err != nil {
 					return nil, err
 				}
+				items = RegressionLines(resolved)
 				trustedLocal = true
+			} else {
+				for _, entry := range reply.Structured.Regression {
+					if entry.Kind == "auto" {
+						return nil, kanban.ErrInvalidInput.WithMsg("receipt_format: regression_paths requires the registered local Git host; use the existing verified legacy regression handoff when unavailable")
+					}
+				}
 			}
+			summary := reply.Summary + "\n\n" + items + "\n\nSlate review: " + in.Base[:6] + ".." + in.Head[:6]
 			written, err := a.core.AddFencedReviewApproval(ctx, actor, card.ID, summary, in.Version, in.EngineerID, in.Feedback, in.Base, in.Head, trustedLocal)
 			if err != nil {
 				return nil, err

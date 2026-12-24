@@ -16,33 +16,34 @@ func localAgentTools(core kanban.Core, logs *dispatchTranscripts, d *desktopDisp
 	checks := desktopChecks(core, logs, d)
 	return mcpapi.LocalTools{Verified: checks.verified,
 		AfterFinish: func(ctx context.Context, card *kanban.CardDetail) { cleanupRecordedCard(ctx, core, card) },
-		VerifyReviewReceipt: func(ctx context.Context, actor kanban.Actor, id int64, base, head string, regression []mcpapi.RegressionReceipt) error {
+		VerifyReviewReceipt: func(ctx context.Context, actor kanban.Actor, id int64, base, head string, regression []mcpapi.RegressionReceipt) ([]mcpapi.RegressionReceipt, error) {
 			c, err := core.GetCardDetail(ctx, id)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if !actor.IsAgent() || !c.ClaimActive || c.ClaimedBy != actor.Name {
-				return kanban.ErrNotHolder
+				return nil, kanban.ErrNotHolder
 			}
 			b, err := core.GetBoard(ctx, c.BoardID)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if err := checkIntegrationTarget(ctx, b.ProjectPath, c); err != nil {
-				return kanban.ErrInvalidInput.WithMsg(err.Error())
+				return nil, kanban.ErrInvalidInput.WithMsg(err.Error())
 			}
 			actual, err := gitOutput(ctx, b.ProjectPath, "rev-parse", "--verify", "refs/heads/"+c.Branch+"^{commit}")
 			if err != nil || actual != head {
-				return kanban.ErrInvalidInput.WithMsg("审查提交已变化")
+				return nil, kanban.ErrInvalidInput.WithMsg("审查提交已变化")
 			}
 			actualBase, merge, err := reviewedMergeBase(ctx, b.ProjectPath, c.Key, c.Branch, head, c.TargetBranch)
 			if err != nil || !merge || actualBase != base {
-				return kanban.ErrInvalidInput.WithMsg("审查范围已变化")
+				return nil, kanban.ErrInvalidInput.WithMsg("审查范围已变化")
 			}
-			if err := verifyRegressionEntries(ctx, b.ProjectPath, actualBase, head, regression); err != nil {
-				return kanban.ErrInvalidInput.WithMsg(err.Error())
+			resolved, err := resolveRegressionEntries(ctx, b.ProjectPath, actualBase, head, regression)
+			if err != nil {
+				return nil, kanban.ErrInvalidInput.WithMsg("receipt_format: " + err.Error())
 			}
-			return nil
+			return resolved, nil
 		},
 		// 只在本机读取提交，无法核对时退回普通复审。
 		Correction: func(ctx context.Context, actor kanban.Actor, id int64) *kanban.CorrectionProof {

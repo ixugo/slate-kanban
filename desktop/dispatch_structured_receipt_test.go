@@ -328,7 +328,23 @@ func TestStructuredReceiptSchemaShape(t *testing.T) {
 	if err := json.Unmarshal(structuredReceiptSchema(true), &schema); err != nil {
 		t.Fatal(err)
 	}
-	if len(schema["required"].([]any)) != 8 {
+	if len(schema["required"].([]any)) != 2 {
 		t.Fatalf("wrong projected schema: %v", schema["required"])
+	}
+}
+
+func TestCompactMinimalRegressionReceipt(t *testing.T) {
+	raw := []byte(`{"summary":"independently executed tests","evidence":"go test passed","result":{"outcome":"passed","regression_paths":["limit_test.go"]}}`)
+	reply, err := parseStructuredReceipt(raw, true)
+	if err != nil || len(reply.structured.Regression) != 1 || reply.structured.Regression[0].Kind != "auto" {
+		t.Fatalf("minimal paths rejected: %+v %v", reply, err)
+	}
+}
+
+func TestCompactMinimalDevelopmentReceipt(t *testing.T) {
+	raw := []byte(`{"summary":"implementation completed","result":{"outcome":"reported","task_items":[{"text":"actual change","done":true}],"delivery_scope":{"kind":"full"}}}`)
+	reply, err := parseStructuredReceipt(raw, false)
+	if err != nil || reply.DeliveryScope == nil || reply.DeliveryScope.Kind != "full" || reply.DeliveryScope.FollowUpOf != nil {
+		t.Fatalf("minimal development rejected or existing links lost: %+v %v", reply, err)
 	}
 }

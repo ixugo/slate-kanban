@@ -202,15 +202,19 @@ func TestGuardianRegressionUsesActualRebasedRange(t *testing.T) {
 	for _, tc := range []struct {
 		kind, path string
 		valid      bool
+		resolved   string
 	}{
-		{"file", "target_test.go", false}, {"reuse", "target_test.go", true}, {"file", "task_test.go", true},
+		{"file", "target_test.go", false, ""}, {"reuse", "target_test.go", true, "reuse"}, {"file", "task_test.go", true, "file"}, {"auto", "target_test.go", true, "reuse"}, {"auto", "task_test.go", true, "file"},
 	} {
-		err := verify(t.Context(), actor, card.ID, target, head, []mcpapi.RegressionReceipt{{Kind: tc.kind, Path: tc.path}})
+		resolved, err := verify(t.Context(), actor, card.ID, target, head, []mcpapi.RegressionReceipt{{Kind: tc.kind, Path: tc.path}})
 		if (err == nil) != tc.valid {
 			t.Errorf("%s %s: %v", tc.kind, tc.path, err)
 		}
+		if err == nil && (len(resolved) != 1 || resolved[0].Kind != tc.resolved) {
+			t.Errorf("wrong classification: %+v", resolved)
+		}
 	}
-	if err := verify(t.Context(), actor, card.ID, card.BaseSHA, head, []mcpapi.RegressionReceipt{{Kind: "reuse", Path: "target_test.go"}}); err == nil {
+	if _, err := verify(t.Context(), actor, card.ID, card.BaseSHA, head, []mcpapi.RegressionReceipt{{Kind: "reuse", Path: "target_test.go"}}); err == nil {
 		t.Fatal("stale base accepted")
 	}
 }
@@ -252,5 +256,61 @@ func TestReviewApprovalRechecksRangeAfterTargetAdvance(t *testing.T) {
 				t.Fatalf("valid reuse was not revalidated: %+v %v", got, err)
 			}
 		})
+	}
+}
+
+func TestRegressionPathsClassifiedByTaskRange(t *testing.T) {
+	_, _, board, _ := setupMergeTest(t)
+	dir := board.ProjectPath
+	base := mergeTestCommit(t, dir, "limit_test.go", "existing assertion")
+	head := mergeTestCommit(t, dir, "new_test.go", "new assertion")
+	head = mergeTestCommit(t, dir, "implementation.go", "not a test")
+	for _, tt := range []struct {
+		path string
+		ok   bool
+	}{
+		{"limit_test.go", true}, {"new_test.go", true}, {"implementation.go", false}, {"missing_test.go", false},
+	} {
+		if err := verifyRegressionEntries(t.Context(), dir, base, head, []regressionReceipt{{Kind: "auto", Path: tt.path}}); (err == nil) != tt.ok {
+			t.Errorf("%s: %v", tt.path, err)
+		}
+	}
+}
+
+func TestCompactRegressionMCPClassifiesFirstTry(t *testing.T) {
+	core, human, board, flow := setupMergeTest(t)
+	card, source := newMergeTestCard(t, core, human, board, flow)
+	mergeTestCommit(t, source, "new_test.go", "new test")
+	target := mergeTestCommit(t, board.ProjectPath, "limit_test.go", "historical test")
+	mergeTestGit(t, source, "rebase", target)
+	calls := 0
+	run := dispatchRun{core: core, sessions: t.TempDir(), structuredReceipts: true,
+		prepareHost: func(context.Context, dispatchProfile, string, string, bool, dispatchSession) (dispatchReply, error) {
+			return dispatchReply{}, nil
+		},
+		host: func(_ context.Context, _ dispatchProfile, _, _ string, _ bool, s dispatchSession) (dispatchReply, error) {
+			calls++
+			receipt := map[string]any{"summary": "independent review", "evidence": "actual observed fixture assertions passed", "result": map[string]any{"outcome": "passed", "regression_paths": []string{"limit_test.go", "new_test.go"}}}
+			if err := dispatchToolForTest(s.reviewURL, "submit_result", receipt); err != nil {
+				t.Fatalf("compact receipt should succeed first try: %v", err)
+			}
+			return dispatchReply{}, nil
+		}}
+	job := dispatchJob{id: card.ID, boardID: board.ID, review: true, engineer: *board.Engineers[2], profile: testDispatchProfile("claude"), flow: flow, project: board.ProjectPath}
+	if err := run.handle(t.Context(), job, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := core.GetCardDetail(t.Context(), card.ID)
+	if err != nil || !got.PendingAcceptance || calls != 1 {
+		t.Fatalf("handoff not complete %v calls=%d", err, calls)
+	}
+	var found bool
+	for _, comment := range got.Comments {
+		if strings.Contains(comment.Body, "Regression reuse: limit_test.go") && strings.Contains(comment.Body, "Regression file: new_test.go") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("host did not record actual classifications")
 	}
 }

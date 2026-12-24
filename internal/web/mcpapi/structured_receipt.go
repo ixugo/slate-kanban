@@ -102,7 +102,7 @@ func LegacyStructuredReceiptSchema(review bool) json.RawMessage {
  "kind":{"type":"string","enum":["prototype","full","limited","integration"]},
  "unverified":{"type":["array","null"],"maxItems":20,"items":{"type":"object","additionalProperties":false,"required":["item","owner"],"properties":{"item":{"type":"string"},"owner":{"type":"string"}}}},
  "follow_up_of":{"type":["array","null"],"uniqueItems":true,"description":"Same-board active task id from get_card/list_cards, never a comment id or own card. Null retains existing links; [] clears.","items":{"type":"integer","minimum":1}},"regression_of":{"type":["array","null"],"uniqueItems":true,"description":"Same-board active task id from get_card/list_cards, never a comment id or own card. Null retains existing links; [] clears.","items":{"type":"integer","minimum":1}},"verifies":{"type":["array","null"],"uniqueItems":true,"description":"Same-board active task id from get_card/list_cards, never a comment id or own card. Null retains existing links; [] clears.","items":{"type":"integer","minimum":1}}}},
- "regression":{"type":["array","null"],"maxItems":64,"items":{"type":"object","additionalProperties":false,"required":["kind","path","reason"],"properties":{"kind":{"type":"string","enum":["file","reuse","not_applicable"]},"path":{"type":"string"},"reason":{"type":"string"}}}},
+ "regression":{"type":["array","null"],"maxItems":64,"items":{"type":"object","additionalProperties":false,"required":["kind","path","reason"],"properties":{"kind":{"type":"string","enum":["file","reuse","not_applicable","auto"]},"path":{"type":"string"},"reason":{"type":"string"}}}},
  "screenshots":{"type":["array","null"],"maxItems":12,"items":{"type":"object","additionalProperties":false,"required":["filename","caption"],"properties":{"filename":{"type":"string","minLength":1,"maxLength":128},"caption":{"type":"string","minLength":1,"maxLength":200}}}},
  "tests":{"type":["array","null"],"maxItems":4,"items":{"type":"object","additionalProperties":false,"required":["id","revision","environment","command","scope","start","end","state","exit","intent","evidence"],"properties":{"id":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Unique actual run label (include role); not a UUID with spaces or a sentence."},"revision":{"type":"string","minLength":40,"maxLength":64,"pattern":"%[3]s","description":"Actual full lowercase Git commit SHA (40 or 64 hex characters)."},"environment":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Sanitized environment label, e.g. macos-arm64; not a description."},"command":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Sanitized command label such as pnpm-test; not the actual shell command, flags or secrets."},"scope":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Sanitized test scope label, e.g. preview-regression; not paths or prose."},"start":{"type":"integer"},"end":{"type":"integer"},"state":{"type":"string","enum":["running","passed","failed","interrupted"]},"exit":{"type":"string"},"intent":{"type":"string","enum":["normal","rerun"]},"evidence":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Sanitized evidence label, e.g. preview-test-output; actual observed output belongs in top-level evidence."}}}},
  "dependency_ids":{"type":"array","maxItems":20,"uniqueItems":true,"items":{"type":"integer","minimum":1}},
@@ -125,8 +125,8 @@ func StructuredReceiptSchema(review bool) json.RawMessage {
 	}
 	type object = map[string]any
 	properties := object{}
-	required := []string{"summary", "solution", "evidence", "risks", "preview", "screenshots", "tests", "result"}
-	for _, key := range required[:7] {
+	required := []string{"summary", "result"}
+	for _, key := range []string{"summary", "solution", "evidence", "risks", "preview", "screenshots", "tests"} {
 		properties[key] = v2.Properties[key]
 	}
 	branch := func(outcomes []string, fields ...string) object {
@@ -145,6 +145,7 @@ func StructuredReceiptSchema(review bool) json.RawMessage {
 				spec["enum"] = []string{"defect", "correction", "merge", "other"}
 			case "delivery_scope":
 				spec["type"] = "object"
+				spec["required"] = []string{"kind"}
 			}
 			props[field] = spec
 		}
@@ -156,13 +157,25 @@ func StructuredReceiptSchema(review bool) json.RawMessage {
 		for _, field := range []string{"dependency_ids", "failure_keys", "root_cause_evidence", "root_cause_test_id"} {
 			failedProps[field] = v2.Properties[field]
 		}
+		passBranch := branch([]string{"passed"})
+		passProps := passBranch["properties"].(object)
+		var legacyRegression object
+		if err := json.Unmarshal(v2.Properties["regression"], &legacyRegression); err != nil {
+			panic(err)
+		}
+		legacyRegression["deprecated"] = true
+		legacyRegression["description"] = "Historical compatibility only; prefer regression_paths or regression_exemption."
+		passProps["regression"] = legacyRegression
+		passProps["regression_paths"] = object{"type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": object{"type": "string", "minLength": 1, "maxLength": 1024}, "description": "Literal repository-relative test paths actually independently executed. Slate determines changed versus reused from Git. Do not list ordinary implementation files."}
+		passProps["regression_exemption"] = object{"type": "string", "minLength": 1, "maxLength": 1000, "description": "Only non-behavioral change; explain why no regression test applies. Mutually exclusive with regression_paths."}
 		properties["result"] = object{"anyOf": []object{
-			branch([]string{"passed"}, "regression"),
+			passBranch,
 			failedBranch,
 			branch([]string{"waiting", "blocked", "continue"}),
 		}}
 	} else {
 		completed := branch([]string{"ready", "reported"}, "task_items", "replies", "delivery_scope", "decision_replies", "runtime_screenshot_deferral")
+		completed["required"] = []string{"outcome", "task_items", "delivery_scope"}
 		completed["properties"].(object)["commit_message"] = v2.Properties["commit_message"]
 		properties["result"] = object{"anyOf": []object{
 			completed,
@@ -207,6 +220,47 @@ func expandStructuredReceipt(raw []byte, shape any, review bool) ([]byte, error)
 		return nil, structuredFormat("invalid outcome members")
 	}
 	canonical := map[string]json.RawMessage{"version": json.RawMessage("2")}
+	for _, key := range []string{"solution", "evidence", "risks", "preview"} {
+		canonical[key] = json.RawMessage(`""`)
+	}
+	for _, key := range []string{"screenshots", "tests"} {
+		canonical[key] = json.RawMessage("null")
+	}
+	// Compact paths are intent, not a claim about the Git diff. Keep the old
+	// canonical receipt for transport; only the repository host resolves auto.
+	_, paths := result["regression_paths"]
+	_, exemption := result["regression_exemption"]
+	if paths || exemption {
+		if _, legacy := result["regression"]; legacy || paths && exemption {
+			return nil, structuredFormat("use exactly one of regression_paths, regression_exemption or legacy regression")
+		}
+		var entries []RegressionReceipt
+		if paths {
+			var declared []string
+			if err := json.Unmarshal(result["regression_paths"], &declared); err != nil {
+				return nil, structuredFormat("invalid regression_paths")
+			}
+			for i, path := range declared {
+				if path == "." || !fs.ValidPath(path) || strings.ContainsAny(path, "\\\x00\r\n") {
+					return nil, structuredFormat(fmt.Sprintf("regression_paths[%d]: literal relative test path required", i))
+				}
+				entries = append(entries, RegressionReceipt{Kind: "auto", Path: path})
+			}
+		} else {
+			var reason string
+			if err := json.Unmarshal(result["regression_exemption"], &reason); err != nil {
+				return nil, structuredFormat("invalid regression_exemption")
+			}
+			entries = []RegressionReceipt{{Kind: "not_applicable", Reason: reason}}
+		}
+		encoded, err := json.Marshal(entries)
+		if err != nil {
+			return nil, err
+		}
+		result["regression"] = encoded
+		delete(result, "regression_paths")
+		delete(result, "regression_exemption")
+	}
 	for _, key := range []string{"task_items", "blockers", "replies", "return_kind", "delivery_scope", "regression", "decision_replies", "runtime_screenshot_deferral"} {
 		canonical[key] = json.RawMessage("null")
 	}
@@ -217,6 +271,22 @@ func expandStructuredReceipt(raw []byte, shape any, review bool) ([]byte, error)
 	}
 	for key, value := range result {
 		canonical[key] = value
+	}
+	if rawScope, ok := result["delivery_scope"]; ok {
+		var scope map[string]json.RawMessage
+		if err := json.Unmarshal(rawScope, &scope); err != nil {
+			return nil, structuredFormat("invalid delivery_scope")
+		}
+		for _, key := range []string{"unverified", "follow_up_of", "regression_of", "verifies"} {
+			if _, present := scope[key]; !present {
+				scope[key] = json.RawMessage("null")
+			}
+		}
+		encoded, err := json.Marshal(scope)
+		if err != nil {
+			return nil, err
+		}
+		canonical["delivery_scope"] = encoded
 	}
 	return json.Marshal(canonical)
 }
@@ -562,9 +632,17 @@ func (r StructuredReceipt) Render(review bool) (ReceiptReply, error) {
 	}
 	for _, v := range r.Regression {
 		switch v.Kind {
-		case "file", "reuse":
+		case "file", "reuse", "auto":
 			if v.Path == "." || !fs.ValidPath(v.Path) || strings.ContainsAny(v.Path, "\\\x00\r\n") || v.Reason != "" {
 				return ReceiptReply{}, structuredFormat("regression file/reuse requires a literal relative path and empty reason")
+			}
+			if v.Kind == "auto" {
+				if strings.TrimSpace(r.Evidence) == "" {
+					return ReceiptReply{}, structuredFormat("evidence: describe the actual independent regression executions and observed results")
+				}
+				// Do not render guessed machine classification. The Git host
+				// appends the evidence after validating the task-only range.
+				continue
 			}
 			key := "Regression file"
 			if v.Kind == "reuse" {
@@ -669,4 +747,20 @@ func ValidateStructuredAgainstCard(reply ReceiptReply, expected *kanban.CardDeta
 		return structuredFormat("passed requires actual independent verification evidence")
 	}
 	return nil
+}
+
+// RegressionLines renders the repository host's verified classifications.
+func RegressionLines(entries []RegressionReceipt) string {
+	var lines strings.Builder
+	for _, entry := range entries {
+		switch entry.Kind {
+		case "file":
+			fmt.Fprintf(&lines, "Regression file: %s\n", entry.Path)
+		case "reuse":
+			fmt.Fprintf(&lines, "Regression reuse: %s\n", entry.Path)
+		case "not_applicable":
+			fmt.Fprintf(&lines, "Regression N/A: %s\n", entry.Reason)
+		}
+	}
+	return strings.TrimSpace(lines.String())
 }
