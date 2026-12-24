@@ -152,3 +152,11 @@ func TestProjectedReceiptOversizeFailedObservationAndStop(t *testing.T) {
 		t.Fatalf("unbounded receipt did not stop correction: %q %v", tooBig.Outcome, err)
 	}
 }
+
+func TestNativeCheckpointCorrectionExactFields(t *testing.T) {
+	raw := []byte(`{"summary":"actual development result","solution":"","evidence":"actual observed test","risks":"","preview":"","screenshots":null,"tests":[{"id":"dev-113","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","environment":"mac arm64","command":"pnpm test --token SECRET_VALUE","scope":"preview","start":100,"end":101,"state":"passed","exit":"0","intent":"normal","evidence":"observed exit zero"}],"result":{"outcome":"reported","task_items":[{"text":"fix","done":true}],"replies":null,"delivery_scope":{"kind":"full","unverified":null,"follow_up_of":null,"regression_of":null,"verifies":null},"decision_replies":null,"runtime_screenshot_deferral":null}}`)
+	_, err := parseStructuredReceipt(raw, false)
+	if err == nil || developmentFormatError(err) == nil || !strings.Contains(err.Error(), "tests[0].environment") || strings.Contains(err.Error(), "SECRET_VALUE") {
+		t.Fatalf("not actionable same-session correction: %v", err)
+	}
+}

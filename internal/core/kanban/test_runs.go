@@ -18,7 +18,12 @@ const maxTestNames = 10
 const testPrefix = "Slate test:"
 const testExtKey = "test_runs"
 
-var testToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$`)
+// TestReceiptLabelPattern and TestReceiptRevisionPattern are shared by the
+// advertised role schema and the authoritative checkpoint parser.
+const TestReceiptLabelPattern = `^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$`
+const TestReceiptRevisionPattern = `^[a-f0-9]{40}([a-f0-9]{24})?$`
+
+var testToken = regexp.MustCompile(TestReceiptLabelPattern)
 
 // TestRun 是一次真实运行的自报记录。成功状态也需要回查原始证据。
 type TestRun struct {
@@ -113,16 +118,66 @@ type TestReceipt struct {
 // authoritative parser. Reject whitespace in individual token fields instead
 // of accidentally allowing adjacent fields to be shifted or injected.
 func TestReceiptLine(r TestReceipt) (string, error) {
-	for _, value := range []string{r.ID, r.Revision, r.Environment, r.Command, r.Scope, r.State, r.Exit, r.Intent, r.Evidence} {
-		if value == "" || len(strings.Fields(value)) != 1 || strings.TrimSpace(value) != value {
-			return "", invalidf("测试字段必须是单个非空标识")
-		}
+	if err := ValidateTestReceiptFields(r); err != nil {
+		return "", err
 	}
 	raw := fmt.Sprintf("%s %s %s %s %s %d %d %s %s %s %s", r.ID, r.Revision, r.Environment, r.Command, r.Scope, r.Start, r.End, r.State, r.Exit, r.Intent, r.Evidence)
 	if _, err := parseTestRun(raw); err != nil {
 		return "", err
 	}
 	return testPrefix + " " + raw, nil
+}
+
+// ValidateTestReceiptFields validates typed fields with actionable, redacted
+// diagnostics. Values may contain copied commands or secrets: never include
+// them in errors. Legacy text parsing retains its original rules.
+func ValidateTestReceiptFields(r TestReceipt) error {
+	if problems := TestReceiptFieldProblems(r); len(problems) > 0 {
+		return invalidf("%s", strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// TestReceiptFieldProblems returns every invalid field so one correction can
+// fix them together. Every diagnostic begins with a trusted field name.
+func TestReceiptFieldProblems(r TestReceipt) []string {
+	var problems []string
+	for _, field := range []struct{ name, value string }{{"id", r.ID}, {"environment", r.Environment}, {"command", r.Command}, {"scope", r.Scope}, {"evidence", r.Evidence}} {
+		if !testToken.MatchString(field.value) {
+			problems = append(problems, field.name+": use a single sanitized label (1–48 ASCII letters/digits, dot, hyphen, underscore; starts with letter/digit), not a full command, path or prose")
+		}
+	}
+	if !fullCommit.MatchString(r.Revision) {
+		problems = append(problems, "revision: use the actual full lowercase Git SHA (40 or 64 hex characters)")
+	}
+	if r.Intent != "normal" && r.Intent != "rerun" {
+		problems = append(problems, "intent: must be normal or rerun")
+	}
+	if r.State != "running" && r.State != "passed" && r.State != "failed" && r.State != "interrupted" {
+		problems = append(problems, "state: must be running, passed, failed or interrupted")
+	}
+	if r.Start <= 0 || r.Start >= 1<<34 {
+		problems = append(problems, "start: must be positive Unix seconds within 34 bits")
+	}
+	if r.End < 0 || r.End >= 1<<34 || r.State == "running" && r.End != 0 || r.State != "running" && r.End < r.Start {
+		problems = append(problems, "end: must be Unix seconds not before start (0 only for running)")
+	}
+	switch r.State {
+	case "passed":
+		if r.Exit != "0" {
+			problems = append(problems, "exit: passed requires string 0")
+		}
+	case "failed":
+		code, err := strconv.ParseUint(r.Exit, 10, 8)
+		if err != nil || code == 0 {
+			problems = append(problems, "exit: failed requires a decimal string from 1 to 255")
+		}
+	case "running", "interrupted":
+		if r.Exit != "-" {
+			problems = append(problems, "exit: running or interrupted requires string -")
+		}
+	}
+	return problems
 }
 
 // ValidateTestReceiptLines checks syntax and, when history is supplied, uses the

@@ -172,7 +172,7 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 	return u.handOver(ctx, actor, card, from, to, in)
 }
 
-var fullCommit = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+var fullCommit = regexp.MustCompile(TestReceiptRevisionPattern)
 var shortCommit = regexp.MustCompile(`^[0-9a-f]{6}$`)
 
 // finishSummary 把合并提交一并写入审查评论，和卡片的状态使用同一份数据。

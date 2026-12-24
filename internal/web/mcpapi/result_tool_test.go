@@ -733,3 +733,32 @@ func TestDecodeReceiptShapeBoundsUntrustedPaths(t *testing.T) {
 		})
 	}
 }
+
+func TestResultToolCheckpointCorrectionsAreIndexedAndRedacted(t *testing.T) {
+	checked := 0
+	tool, err := NewCompatibleResultTool(StructuredReceiptSchema(false), LegacyStructuredReceiptSchema(false), func(_ context.Context, raw json.RawMessage) error {
+		checked++
+		_, err := ParseStructuredReceipt(raw, false)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(tool.Handler())
+	defer server.Close()
+	raw := `{"summary":"actual development result","solution":"","evidence":"actual observed test","risks":"","preview":"","screenshots":null,"tests":[{"id":"dev-113","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","environment":"mac arm64","command":"pnpm test --token SECRET_VALUE","scope":"preview","start":100,"end":101,"state":"passed","exit":"0","intent":"normal","evidence":"observed exit zero"}],"result":{"outcome":"reported","task_items":[{"text":"fix","done":true}],"replies":null,"delivery_scope":{"kind":"full","unverified":null,"follow_up_of":null,"regression_of":null,"verifies":null},"decision_replies":null,"runtime_screenshot_deferral":null}}`
+	got := callResult(t, server.URL, raw)
+	feedback := got.Result.Content[0].Text
+	for _, field := range []string{"environment", "command", "evidence"} {
+		if !got.Result.IsError || !strings.Contains(feedback, "tests[0]."+field) {
+			t.Fatalf("lost field %s: %s", field, feedback)
+		}
+	}
+	if strings.Contains(feedback, "SECRET_VALUE") || checked != 0 {
+		t.Fatalf("raw command leaked or callback incorrectly invoked: %s", feedback)
+	}
+	fixed := strings.NewReplacer("mac arm64", "mac-arm64", "pnpm test --token SECRET_VALUE", "pnpm-test", "observed exit zero", "exit-zero").Replace(raw)
+	if got = callResult(t, server.URL, fixed); got.Result.IsError || checked != 1 || tool.Attempts() != 2 {
+		t.Fatalf("single corrected receipt must succeed: %+v checked=%d", got, checked)
+	}
+}

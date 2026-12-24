@@ -100,12 +100,12 @@ func LegacyStructuredReceiptSchema(review bool) json.RawMessage {
  "follow_up_of":{"type":["array","null"],"uniqueItems":true,"items":{"type":"integer","minimum":1}},"regression_of":{"type":["array","null"],"uniqueItems":true,"items":{"type":"integer","minimum":1}},"verifies":{"type":["array","null"],"uniqueItems":true,"items":{"type":"integer","minimum":1}}}},
  "regression":{"type":["array","null"],"maxItems":64,"items":{"type":"object","additionalProperties":false,"required":["kind","path","reason"],"properties":{"kind":{"type":"string","enum":["file","reuse","not_applicable"]},"path":{"type":"string"},"reason":{"type":"string"}}}},
  "screenshots":{"type":["array","null"],"maxItems":12,"items":{"type":"object","additionalProperties":false,"required":["filename","caption"],"properties":{"filename":{"type":"string","minLength":1,"maxLength":128},"caption":{"type":"string","minLength":1,"maxLength":200}}}},
- "tests":{"type":["array","null"],"maxItems":4,"items":{"type":"object","additionalProperties":false,"required":["id","revision","environment","command","scope","start","end","state","exit","intent","evidence"],"properties":{"id":{"type":"string"},"revision":{"type":"string"},"environment":{"type":"string"},"command":{"type":"string"},"scope":{"type":"string"},"start":{"type":"integer"},"end":{"type":"integer"},"state":{"type":"string","enum":["running","passed","failed","interrupted"]},"exit":{"type":"string"},"intent":{"type":"string","enum":["normal","rerun"]},"evidence":{"type":"string"}}}},
+ "tests":{"type":["array","null"],"maxItems":4,"items":{"type":"object","additionalProperties":false,"required":["id","revision","environment","command","scope","start","end","state","exit","intent","evidence"],"properties":{"id":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Unique actual run label (include role); not a UUID with spaces or a sentence."},"revision":{"type":"string","minLength":40,"maxLength":64,"pattern":"%[3]s","description":"Actual full lowercase Git commit SHA (40 or 64 hex characters)."},"environment":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Sanitized environment label, e.g. macos-arm64; not a description."},"command":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Sanitized command label such as pnpm-test; not the actual shell command, flags or secrets."},"scope":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Sanitized test scope label, e.g. preview-regression; not paths or prose."},"start":{"type":"integer"},"end":{"type":"integer"},"state":{"type":"string","enum":["running","passed","failed","interrupted"]},"exit":{"type":"string"},"intent":{"type":"string","enum":["normal","rerun"]},"evidence":{"type":"string","minLength":1,"maxLength":48,"pattern":"%[2]s","description":"Sanitized evidence label, e.g. preview-test-output; actual observed output belongs in top-level evidence."}}}},
  "dependency_ids":{"type":"array","maxItems":20,"uniqueItems":true,"items":{"type":"integer","minimum":1}},
  "failure_keys":{"type":"array","maxItems":16,"items":{"type":"string","minLength":1,"maxLength":128}},
  "root_cause_evidence":{"type":"string","maxLength":1000},"root_cause_test_id":{"type":"string","maxLength":48},
  "runtime_screenshot_deferral":{"type":["string","null"]},"decision_replies":{"type":["array","null"],"maxItems":20,"items":{"type":"object","additionalProperties":false,"required":["id","text"],"properties":{"id":{"type":"integer"},"text":{"type":"string","minLength":1,"maxLength":1000}}}}
- }}`, outcomes))
+ }}`, outcomes, kanban.TestReceiptLabelPattern, kanban.TestReceiptRevisionPattern))
 }
 
 // StructuredReceiptSchema advertises only the current role's machine contract.
@@ -276,6 +276,69 @@ func validScreenshotName(name string) bool {
 	return true
 }
 
+// validateReceiptCheckpoints safely diagnoses known typed fields before regex
+// schema validation. The shape decoder has already preserved exact integers.
+func validateReceiptCheckpoints(shape map[string]any) error {
+	data, ok := shape["tests"]
+	if !ok || data == nil {
+		return nil
+	}
+	tests, ok := data.([]any)
+	if !ok {
+		return structuredFormat("tests: expected an array or null")
+	}
+	if len(tests) > 4 {
+		return structuredFormat("tests: at most four actual checkpoints")
+	}
+	var problems []string
+	for i, value := range tests {
+		prefix := fmt.Sprintf("tests[%d]", i)
+		fields, ok := value.(map[string]any)
+		if !ok {
+			problems = append(problems, prefix+": expected a checkpoint object")
+			continue
+		}
+		var test kanban.TestReceipt
+		invalid := map[string]bool{}
+		for _, field := range []struct {
+			name string
+			dest *string
+		}{
+			{"id", &test.ID}, {"revision", &test.Revision}, {"environment", &test.Environment}, {"command", &test.Command}, {"scope", &test.Scope}, {"state", &test.State}, {"exit", &test.Exit}, {"intent", &test.Intent}, {"evidence", &test.Evidence},
+		} {
+			v, ok := fields[field.name].(string)
+			if !ok {
+				problems = append(problems, prefix+"."+field.name+": expected a string")
+				invalid[field.name] = true
+				continue
+			}
+			*field.dest = v
+		}
+		for _, field := range []struct {
+			name string
+			dest *int64
+		}{{"start", &test.Start}, {"end", &test.End}} {
+			v, ok := fields[field.name].(int64)
+			if !ok {
+				problems = append(problems, prefix+"."+field.name+": expected integer Unix seconds")
+				invalid[field.name] = true
+				continue
+			}
+			*field.dest = v
+		}
+		for _, problem := range kanban.TestReceiptFieldProblems(test) {
+			field, _, _ := strings.Cut(problem, ":")
+			if !invalid[field] {
+				problems = append(problems, prefix+"."+problem)
+			}
+		}
+	}
+	if len(problems) > 0 {
+		return structuredFormat(strings.Join(problems, "; "))
+	}
+	return nil
+}
+
 func ParseStructuredReceipt(raw []byte, review bool) (ReceiptReply, error) {
 	raw = bytes.TrimSpace(raw)
 	// Legal markdown fence transport from non-schema CLIs is compatibility only;
@@ -298,6 +361,11 @@ func ParseStructuredReceipt(raw []byte, review bool) (ReceiptReply, error) {
 	shape, err := DecodeReceiptShape(raw)
 	if err != nil {
 		return stub, structuredFormat(err.Error())
+	}
+	// Validate checkpoints before the general schema validator can echo a raw
+	// command in a pattern/type diagnostic. Both wire formats use this path.
+	if err := validateReceiptCheckpoints(shape); err != nil {
+		return stub, err
 	}
 	canonical, err := expandStructuredReceipt(raw, shape, review)
 	if err != nil {
@@ -432,9 +500,16 @@ func (r StructuredReceipt) Render(review bool) (ReceiptReply, error) {
 			fmt.Fprintf(&body, "<!-- slate-delivery:%s -->\n", section.kind)
 		}
 		if section.kind == "evidence" {
-			for _, test := range r.Tests {
+			for i, test := range r.Tests {
 				line, err := kanban.TestReceiptLine(test)
 				if err != nil {
+					problems := kanban.TestReceiptFieldProblems(test)
+					for j := range problems {
+						problems[j] = fmt.Sprintf("tests[%d].%s", i, problems[j])
+					}
+					if len(problems) > 0 {
+						return ReceiptReply{}, structuredFormat(strings.Join(problems, "; "))
+					}
 					return ReceiptReply{}, formatReceiptError(err)
 				}
 				body.WriteString(line + "\n")

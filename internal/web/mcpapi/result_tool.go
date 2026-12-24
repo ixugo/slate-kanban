@@ -501,6 +501,9 @@ func (t *ResultTool) validateShape(raw json.RawMessage) error {
 	var err error
 	if t.legacyResolved != nil {
 		fields, err = DecodeReceiptShape(raw)
+		if err == nil {
+			err = validateReceiptCheckpoints(fields)
+		}
 	} else {
 		err = jsonv2.Unmarshal(raw, &fields)
 	}
