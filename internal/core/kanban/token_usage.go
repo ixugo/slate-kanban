@@ -17,6 +17,8 @@ type TokenUsage struct {
 	CacheReadTokens     *int64 `json:"cache_read_tokens"`
 	CacheWriteTokens    *int64 `json:"cache_write_tokens"`
 	ReasoningTokens     *int64 `json:"reasoning_tokens"`
+	ModelRequests       *int64 `json:"model_requests"`
+	ActualModel         string `json:"actual_model,omitempty" gorm:"size:256;not null;default:''"`
 	ToolCalls           *int64 `json:"tool_calls"`
 	MCPCalls            *int64 `json:"mcp_calls"`
 	CommandCalls        *int64 `json:"command_calls"`
@@ -75,17 +77,23 @@ type UsageTotals struct {
 	CacheEligibleRuns        int64            `json:"cache_eligible_runs"`
 	CacheEligibleInputTokens *int64           `json:"cache_eligible_input_tokens"`
 	CacheEligibleReadTokens  *int64           `json:"cache_eligible_read_tokens"`
+	OrdinaryInputTokens      *int64           `json:"ordinary_input_tokens"`
+	AverageInputTokens       *int64           `json:"average_input_tokens"`
+	AverageEligibleRuns      int64            `json:"average_eligible_runs"`
+	averageEligibleInput     int64
+	averageEligibleRequests  int64
 }
 type UsageDay struct {
 	Day   string      `json:"day"`
 	Usage UsageTotals `json:"usage"`
 }
 type UsageGroup struct {
-	BoardID int64       `json:"board_id"`
-	Phase   string      `json:"phase"`
-	Host    string      `json:"host"`
-	Model   string      `json:"model"`
-	Usage   UsageTotals `json:"usage"`
+	BoardID     int64       `json:"board_id"`
+	Phase       string      `json:"phase"`
+	Host        string      `json:"host"`
+	Model       string      `json:"model"`
+	ActualModel string      `json:"actual_model"`
+	Usage       UsageTotals `json:"usage"`
 }
 type TokenUsageSummary struct {
 	From     string       `json:"from"`
@@ -140,6 +148,7 @@ func (t *UsageTotals) add(u TokenUsage) {
 		{"cache_read_tokens", &t.CacheReadTokens, u.CacheReadTokens, true},
 		{"cache_write_tokens", &t.CacheWriteTokens, u.CacheWriteTokens, true},
 		{"reasoning_tokens", &t.ReasoningTokens, u.ReasoningTokens, true},
+		{"model_requests", &t.ModelRequests, u.ModelRequests, true},
 		{"tool_calls", &t.ToolCalls, u.ToolCalls, false},
 		{"mcp_calls", &t.MCPCalls, u.MCPCalls, false},
 		{"command_calls", &t.CommandCalls, u.CommandCalls, false},
@@ -154,6 +163,24 @@ func (t *UsageTotals) add(u TokenUsage) {
 			addKnown(f.dst, f.src)
 			t.Reported[f.name]++
 		}
+	}
+	// Ordinary input is derived per run, never by subtracting independently
+	// covered aggregate counters. Missing components remain unknown.
+	if finalReport && u.InputTokens != nil && u.CacheReadTokens != nil && u.CacheWriteTokens != nil &&
+		*u.InputTokens >= 0 && *u.CacheReadTokens >= 0 && *u.CacheWriteTokens >= 0 &&
+		*u.CacheReadTokens <= *u.InputTokens && *u.CacheWriteTokens <= *u.InputTokens-*u.CacheReadTokens {
+		ordinary := *u.InputTokens - *u.CacheReadTokens - *u.CacheWriteTokens
+		addKnown(&t.OrdinaryInputTokens, &ordinary)
+		t.Reported["ordinary_input_tokens"]++
+	}
+	// The average uses exactly the same runs for numerator and denominator.
+	// Do not divide all recorded input by a partly observed request count.
+	if finalReport && u.InputTokens != nil && *u.InputTokens >= 0 && u.ModelRequests != nil && *u.ModelRequests > 0 {
+		t.AverageEligibleRuns++
+		t.averageEligibleInput += *u.InputTokens
+		t.averageEligibleRequests += *u.ModelRequests
+		t.AverageInputTokens = new(t.averageEligibleInput / t.averageEligibleRequests)
+		t.Reported["average_input_tokens"]++
 	}
 	if finalReport && u.InputTokens != nil && u.CacheReadTokens != nil && *u.CacheReadTokens >= 0 && *u.CacheReadTokens <= *u.InputTokens {
 		t.CacheEligibleRuns++
@@ -241,8 +268,8 @@ func (c Core) TokenUsageSummary(ctx context.Context, actor Actor, in TokenUsageF
 	}
 	days := map[string]*UsageTotals{}
 	type groupKey struct {
-		board              int64
-		phase, host, model string
+		board                           int64
+		phase, host, model, actualModel string
 	}
 	groups := map[groupKey]*UsageTotals{}
 	err := c.store.TokenUsage().ForEach(ctx, TokenUsageRange{BoardID: in.BoardID, CardID: in.CardID, Start: start, End: end.AddDate(0, 0, 1)}, func(row TokenUsageRun) {
@@ -250,7 +277,7 @@ func (c Core) TokenUsageSummary(ctx context.Context, actor Actor, in TokenUsageF
 		if days[key] == nil {
 			days[key] = new(UsageTotals)
 		}
-		group := groupKey{row.BoardID, row.Phase, row.Host, row.Model}
+		group := groupKey{row.BoardID, row.Phase, row.Host, row.Model, row.ActualModel}
 		if groups[group] == nil {
 			groups[group] = new(UsageTotals)
 		}
@@ -265,7 +292,7 @@ func (c Core) TokenUsageSummary(ctx context.Context, actor Actor, in TokenUsageF
 		out.Days = append(out.Days, UsageDay{key, *v})
 	}
 	for key, v := range groups {
-		out.Groups = append(out.Groups, UsageGroup{key.board, key.phase, key.host, key.model, *v})
+		out.Groups = append(out.Groups, UsageGroup{BoardID: key.board, Phase: key.phase, Host: key.host, Model: key.model, ActualModel: key.actualModel, Usage: *v})
 	}
 	slices.SortFunc(out.Days, func(a, b UsageDay) int { return strings.Compare(a.Day, b.Day) })
 	slices.SortFunc(out.Groups, func(a, b UsageGroup) int {
@@ -275,7 +302,7 @@ func (c Core) TokenUsageSummary(ctx context.Context, actor Actor, in TokenUsageF
 		if a.BoardID > b.BoardID {
 			return 1
 		}
-		for _, pair := range [][2]string{{a.Phase, b.Phase}, {a.Host, b.Host}, {a.Model, b.Model}} {
+		for _, pair := range [][2]string{{a.Phase, b.Phase}, {a.Host, b.Host}, {a.Model, b.Model}, {a.ActualModel, b.ActualModel}} {
 			if n := strings.Compare(pair[0], pair[1]); n != 0 {
 				return n
 			}

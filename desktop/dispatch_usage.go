@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 
@@ -147,10 +148,12 @@ type dispatchUsageCollector struct {
 
 	// One exec prompt yields one turn.completed; the newest snapshot replaces
 	// the previous one rather than adding cumulative/duplicate events.
-	codex          *dispatchUsage
-	claudeResult   *dispatchUsage
-	claudeMessages map[[32]byte]dispatchUsage
-	claudeOverflow bool
+	codex                 *dispatchUsage
+	claudeResult          *dispatchUsage
+	claudeMessages        map[[32]byte]dispatchUsage
+	claudeOverflow        bool
+	claudeModels          map[[32]byte]string
+	claudeModelIncomplete bool
 
 	// Pi can run multiple low-level loops (e.g. after compaction). agent_end
 	// contains that loop's messages. It replaces provisional message_end
@@ -242,6 +245,7 @@ func (c *dispatchUsageCollector) flushLocked() {
 	if c.discard {
 		c.discard = false
 		c.piPartial = true
+		c.claudeModelIncomplete = true
 		c.toolOverflow = true // a skipped line may contain an unobserved tool
 		c.pending = nil
 		return
@@ -253,6 +257,9 @@ func (c *dispatchUsageCollector) flushLocked() {
 	}
 	event := usageObject(line)
 	if event == nil {
+		if c.host == "claude" {
+			c.claudeModelIncomplete = true
+		}
 		return
 	}
 	switch c.host {
@@ -325,11 +332,12 @@ func (c *dispatchUsageCollector) claudeEvent(e usageJSONObject) {
 			return
 		}
 		id := msg.str("id")
-		if id == "" {
-			return
-		}
 		value := claudeReportedUsage(msg.obj("usage"), false)
 		if !usageHasTokens(value) {
+			return
+		}
+		if id == "" {
+			c.claudeModelIncomplete = true
 			return
 		}
 		if c.claudeMessages == nil {
@@ -341,6 +349,15 @@ func (c *dispatchUsageCollector) claudeEvent(e usageJSONObject) {
 			return
 		}
 		c.claudeMessages[key] = value
+		if c.claudeModels == nil {
+			c.claudeModels = make(map[[32]byte]string)
+		}
+		if model := msg.str("model"); validUsageModel(model) {
+			if previous := c.claudeModels[key]; previous != "" && previous != model {
+				c.claudeModelIncomplete = true
+			}
+			c.claudeModels[key] = model
+		}
 	case "user":
 		// A result may also appear in a resumed conversation. Only update
 		// IDs whose actual invocation was observed in this collector.
@@ -528,6 +545,18 @@ func (c *dispatchUsageCollector) snapshotLocked() dispatchUsage {
 		if c.claudeResult != nil {
 			value = *c.claudeResult
 			value.Source = "claude.result_top_level"
+			// Observed response model names are independent of snapshot token
+			// reconciliation. No request count is inferred from message IDs.
+			if !c.claudeOverflow && !c.claudeModelIncomplete && len(c.claudeModels) > 0 && len(c.claudeModels) == len(c.claudeMessages) {
+				models := make([]string, 0, len(c.claudeModels))
+				for _, model := range c.claudeModels {
+					models = append(models, model)
+				}
+				slices.Sort(models)
+				if model := strings.Join(slices.Compact(models), ", "); len(model) <= 256 {
+					value.ActualModel = model
+				}
+			}
 		} else if len(c.claudeMessages) > 0 {
 			var batch usageBatch
 			for _, msg := range c.claudeMessages {

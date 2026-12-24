@@ -3,8 +3,10 @@ import { useQuery } from '@tanstack/react-query'
 
 export const tokenFields = ['input_tokens', 'uncached_input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'reasoning_tokens'] as const
 export const toolFields = ['tool_calls', 'mcp_calls', 'command_calls', 'other_tool_calls', 'tool_input_bytes', 'tool_output_bytes'] as const
-export type UsageField = typeof tokenFields[number] | typeof toolFields[number]
-export type UsageTotals = Record<UsageField, number | null> & {
+export const compositionFields = ['cache_read_tokens', 'cache_write_tokens', 'ordinary_input_tokens', 'output_tokens'] as const
+export const metricFields = ['model_requests', 'average_input_tokens'] as const
+export type UsageField = typeof tokenFields[number] | typeof toolFields[number] | typeof compositionFields[number] | typeof metricFields[number]
+export type UsageTotals = Record<typeof tokenFields[number] | typeof toolFields[number], number | null> & Partial<Record<typeof compositionFields[number] | typeof metricFields[number], number | null>> & {
   runs: number
   known_runs: number
   reported?: Partial<Record<UsageField, number>>
@@ -12,6 +14,7 @@ export type UsageTotals = Record<UsageField, number | null> & {
   cache_eligible_runs?: number
   cache_eligible_input_tokens?: number | null
   cache_eligible_read_tokens?: number | null
+  average_eligible_runs?: number
 }
 
 export interface UsageSummary {
@@ -20,7 +23,7 @@ export interface UsageSummary {
   timezone: string
   total: UsageTotals
   days: { day: string; usage: UsageTotals }[]
-  groups: { board_id: number; phase: string; host: string; model: string; usage: UsageTotals }[]
+  groups: { board_id: number; phase: string; host: string; model: string; actual_model?: string; usage: UsageTotals }[]
 }
 export interface UsageFilter { board_id?: number; card_id?: number; from?: string; to?: string; all?: 1 }
 
@@ -50,11 +53,6 @@ export function tokenTotal(usage: UsageTotals) {
 }
 export function totalPartial(usage: UsageTotals) {
   return usage.input_tokens == null || usage.output_tokens == null || partial(usage, 'input_tokens') || partial(usage, 'output_tokens')
-}
-export function nonHitInput(usage: UsageTotals) {
-  const input = usage.cache_eligible_input_tokens
-  const read = usage.cache_eligible_read_tokens
-  return input != null && read != null && read >= 0 && read <= input ? input - read : null
 }
 export function cacheRate(usage: UsageTotals) {
   const input = usage.cache_eligible_input_tokens

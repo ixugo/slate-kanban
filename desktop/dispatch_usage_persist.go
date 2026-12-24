@@ -33,7 +33,7 @@ func withDispatchUsage(ctx context.Context, core dispatchCore, key dispatchTrans
 	return context.WithValue(ctx, dispatchUsageContextKey{}, dispatchUsageScope{recorder, key, phase})
 }
 
-func meteredDispatchOutput(ctx context.Context, out io.Writer, profile dispatchProfile, tools []string) (io.Writer, func()) {
+func meteredDispatchOutput(ctx context.Context, out io.Writer, profile dispatchProfile, tools []string, finalize ...func(kanban.TokenUsage) kanban.TokenUsage) (io.Writer, func()) {
 	scope, ok := ctx.Value(dispatchUsageContextKey{}).(dispatchUsageScope)
 	if !ok {
 		return out, func() {}
@@ -77,7 +77,11 @@ func meteredDispatchOutput(ctx context.Context, out io.Writer, profile dispatchP
 	submit(kanban.TokenUsage{})
 	collector := newDispatchUsageCollector(profile.Host, submit, tools...)
 	return io.MultiWriter(out, collector), func() {
-		submit(collector.Finish())
+		usage := collector.Finish()
+		for _, fn := range finalize {
+			usage = fn(usage)
+		}
+		submit(usage)
 		close(pending)
 		<-done
 	}

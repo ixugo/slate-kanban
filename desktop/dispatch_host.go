@@ -378,7 +378,17 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	if url == "" {
 		toolNames = nil
 	}
-	outWriter, finishUsage := meteredDispatchOutput(ctx, outWriter, profile, toolNames)
+	var usageCursor *claudeUsageCursor
+	if host == "claude" && claudeExpectedID != "" {
+		usageCursor = beginClaudeUsageCursor(cmd.Dir, claudeUsageConfig(cmd.Env), claudeExpectedID)
+	}
+	outWriter, finishUsage := meteredDispatchOutput(ctx, outWriter, profile, toolNames, func(usage kanban.TokenUsage) kanban.TokenUsage {
+		if usageCursor != nil && claude.envelope != nil && claude.envelope.SessionID == claudeExpectedID &&
+			(claude.initializedSession == "" || claude.initializedSession == claudeExpectedID) {
+			return usageCursor.complete(usage, claude.envelope.SessionID)
+		}
+		return usage
+	})
 	cmd.Stdout, cmd.Stderr = outWriter, errWriter
 	runErr := cmd.Start()
 	if runErr == nil {
@@ -390,11 +400,11 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		}
 		untrack()
 	}
+	claude.flush()
 	finishUsage()
 	if cleaned > 0 {
 		_, _ = fmt.Fprintf(errWriter, "Slate: cleaned %d isolated child process(es) after accepted MCP receipt; CLI exit is still required.\n", cleaned)
 	}
-	claude.flush()
 	if entry, ok := ctx.Value(dispatchTranscriptContextKey{}).(*dispatchTranscript); ok {
 		proc := &dispatchProcessMetric{Envelope: claude.status, Started: cmd.Process != nil, Persistent: session.dir != "", StdoutBytes: stdout.size, StderrBytes: stderr.size}
 		if cmd.ProcessState != nil {

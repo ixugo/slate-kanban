@@ -68,3 +68,26 @@ func TestTokenUsageRESTSummary(t *testing.T) {
 	wantFail(t, "wrong board", s.human(t, http.MethodGet, "/usage?board_id="+id(b2.ID)+"&card_id="+id(c1.ID), nil), http.StatusNotFound, "ErrCardNotFound")
 	wantFail(t, "bad date", s.human(t, http.MethodGet, "/usage?from=2026-02-30", nil), http.StatusBadRequest, "ErrInvalidInput")
 }
+
+// This uses the same local test database as the other REST contract tests.
+func TestTokenUsageRESTRequestsAndActualModel(t *testing.T) {
+	s := newStack(t)
+	b := s.newBoard(t, "REQUSAGE")
+	c := s.newCard(t, b, b.pickup(t).ID, "Requests")
+	day := time.Date(2026, 1, 10, 13, 0, 0, 0, time.Local)
+	for _, usage := range []kanban.TokenUsage{
+		{Source: "claude.result_top_level", ActualModel: "deepseek-v4.1-flash", ModelRequests: new(int64(95)), InputTokens: new(int64(9000)), CacheReadTokens: new(int64(6000)), CacheWriteTokens: new(int64(1000)), OutputTokens: new(int64(123))},
+		{Source: "claude.result_top_level", InputTokens: new(int64(7000)), CacheReadTokens: new(int64(0)), OutputTokens: new(int64(10))},
+	} {
+		row := kanban.TokenUsageRun{ID: uuid.NewString(), BoardID: b.ID, CardID: c.ID, Phase: "development", Host: "claude", Model: "sonnet", StartedAt: day.UTC(), Revision: 1, TokenUsage: usage}
+		if err := s.db.TokenUsage().SaveSnapshot(t.Context(), &row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := decode[kanban.TokenUsageSummary](t, s.human(t, http.MethodGet, "/usage?all=1&to=2026-01-10", nil))
+	if got.Total.ModelRequests == nil || *got.Total.ModelRequests != 95 || got.Total.AverageInputTokens == nil || *got.Total.AverageInputTokens != 94 ||
+		got.Total.OrdinaryInputTokens == nil || *got.Total.OrdinaryInputTokens != 2000 || got.Total.Reported["model_requests"] != 1 ||
+		len(got.Groups) != 2 || got.Groups[0].ActualModel != "" || got.Groups[1].ActualModel != "deepseek-v4.1-flash" || got.Groups[1].Model != "sonnet" {
+		t.Fatalf("new usage API contract: %+v / %+v", got.Total, got.Groups)
+	}
+}

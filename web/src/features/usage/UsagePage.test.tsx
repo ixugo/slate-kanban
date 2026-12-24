@@ -8,20 +8,20 @@ import { en } from '@/i18n/locales/en'
 import { CardUsage } from './CardUsage'
 import UsagePage from './UsagePage'
 import { UsageNumber } from './UsageViews'
-import { cacheRate, nonHitInput, partial, tokenTotal, totalPartial, type UsageSummary, type UsageTotals } from './usageApi'
+import { cacheRate, partial, tokenTotal, totalPartial, type UsageSummary, type UsageTotals } from './usageApi'
 
 const totals: UsageTotals = {
   runs: 3, known_runs: 1,
-  input_tokens: 1000, uncached_input_tokens: 500, output_tokens: 100, reasoning_tokens: 40, cache_read_tokens: 500, cache_write_tokens: null,
+  input_tokens: 1000, uncached_input_tokens: 500, output_tokens: 100, reasoning_tokens: 40, cache_read_tokens: 500, cache_write_tokens: null, ordinary_input_tokens: null, model_requests: 95, average_input_tokens: 102500, average_eligible_runs: 1,
   tool_calls: 0, mcp_calls: 0, command_calls: 0, other_tool_calls: 0, tool_input_bytes: 0, tool_output_bytes: 0,
-  reported: { input_tokens: 1, output_tokens: 1, cache_read_tokens: 1, reasoning_tokens: 1, tool_calls: 3 },
+  reported: { input_tokens: 1, output_tokens: 1, cache_read_tokens: 1, reasoning_tokens: 1, tool_calls: 3, model_requests: 1, average_input_tokens: 1 },
   cache_eligible_runs: 1, cache_eligible_input_tokens: 1000, cache_eligible_read_tokens: 500,
   sources: { 'claude.result_top_level': 1, 'pi.message_end_observed': 1, unknown: 1 },
 }
 const summary: UsageSummary = {
   from: '2026-11-24', to: '2026-12-23', timezone: 'Asia/Shanghai', total: totals,
   days: [{ day: '2026-12-23', usage: totals }],
-  groups: [{ board_id: 8, host: 'codex', model: 'sol', phase: 'development', usage: totals }],
+  groups: [{ board_id: 8, host: 'claude', model: 'sonnet', actual_model: 'deepseek-v4.1-flash', phase: 'development', usage: totals }],
 }
 
 describe('usage accounting', () => {
@@ -32,16 +32,16 @@ describe('usage accounting', () => {
       <UsageNumber value={null} token />
       <UsageNumber value={0.5} percent />
     </>)
-    for (const label of ['0K', '<1K', '1K', '1,000K', '1,235K', '96,660K', '1,234', '50%']) {
+    for (const label of ['0K', '1K', '999K', '1,000K', '1,234K', '96,660K', '1,234', '50%']) {
       expect(screen.getAllByText(label, { exact: true }).length).toBeGreaterThan(0)
     }
     expect(screen.getByTitle('1,234')).toHaveTextContent('1K')
-    expect(screen.getByText('1,235K')).toHaveAttribute('title', '1,234,567')
+    expect(screen.getByText('1,234K')).toHaveAttribute('title', '1,234,567')
     expect(screen.getByText('96,660K')).toHaveAttribute('title', '96,660,000')
     expect(screen.queryByText(/\dM$/)).not.toBeInTheDocument()
     expect(screen.queryByText(/\d+[.,]\d{1,2}K$/)).not.toBeInTheDocument()
-    expect(screen.getByTitle('1')).toHaveTextContent('<1K')
-    expect(screen.getByTitle('999')).toHaveTextContent('<1K')
+    expect(screen.getByTitle('1')).toHaveTextContent('0K')
+    expect(screen.getByTitle('999')).toHaveTextContent('0K')
     expect(screen.getByTitle('1,000')).toHaveTextContent('1K')
     expect(screen.getByText(en.usage.unknown)).toBeInTheDocument()
   })
@@ -49,9 +49,6 @@ describe('usage accounting', () => {
     expect(tokenTotal(totals)).toBe(1100)
     expect(totalPartial(totals)).toBe(true)
     expect(cacheRate(totals)).toBe(.5)
-    expect(nonHitInput(totals)).toBe(500)
-    expect(nonHitInput({ ...totals, cache_eligible_read_tokens: null })).toBeNull()
-    expect(nonHitInput({ ...totals, cache_eligible_read_tokens: 1000 })).toBe(0)
     expect(partial(totals, 'tool_calls')).toBe(false) // observed zero is real zero
     expect(cacheRate({ ...totals, cache_eligible_input_tokens: null })).toBeNull()
     expect(cacheRate({ ...totals, cache_eligible_read_tokens: 0 })).toBe(0)
@@ -68,11 +65,20 @@ describe('usage accounting', () => {
     expect(screen.getAllByText('1K', { exact: false }).length).toBeGreaterThan(0)
     expect(screen.getAllByText(en.usage.unknown).length).toBeGreaterThan(0)
     expect(screen.getAllByText(en.usage.partial).length).toBeGreaterThan(0)
-    expect(screen.getByText(en.usage.nonHitInput)).toBeInTheDocument()
+    for (const label of [en.usage.ordinaryInput,en.usage.modelRequests,en.usage.averageInput,en.usage.cacheRead,en.usage.cacheWrite,en.usage.output]) {
+      expect(screen.getAllByText(label,{exact:true}).length).toBeGreaterThan(0)
+    }
+    expect(screen.getAllByText('95',{exact:false}).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('102K',{exact:false}).length).toBeGreaterThan(0)
+    expect(screen.queryByText(en.usage.nonHitInput)).not.toBeInTheDocument()
+    expect(screen.queryByText(en.usage.reasoning)).not.toBeInTheDocument()
+    expect(screen.queryByText(en.usage.mcp)).not.toBeInTheDocument()
+    expect(screen.getByText(/deepseek-v4.1-flash/)).toBeInTheDocument()
+    expect(screen.queryByText(/sonnet/)).not.toBeInTheDocument()
     expect(screen.getByText('2026-12-23', {selector:'th'})).toBeInTheDocument()
-    expect(screen.getByText('claude.result_top_level')).toBeInTheDocument()
-    expect(screen.getByText('pi.message_end_observed')).toBeInTheDocument()
-    expect(screen.getByText(en.usage.sourceHint)).toBeInTheDocument()
+    expect(screen.queryByText('claude.result_top_level')).not.toBeInTheDocument()
+    expect(screen.queryByText('pi.message_end_observed')).not.toBeInTheDocument()
+    expect(screen.queryByText(en.usage.sourceHint)).not.toBeInTheDocument()
     expect(screen.getAllByText('Final Token report coverage: 1 / 3 runs', { exact: false }).length).toBeGreaterThan(0)
     expect(screen.getByText('Asia/Shanghai', {exact:false})).toBeInTheDocument()
     expect(screen.getByText(en.usage.dailyHint,{exact:false})).toBeInTheDocument()
