@@ -74,8 +74,8 @@ type stoppedResultValidation struct{ cause error }
 func (e stoppedResultValidation) Error() string { return e.cause.Error() }
 func (e stoppedResultValidation) Unwrap() error { return e.cause }
 
-// ResultTool stages one validated model receipt in memory. It has no card or
-// repository capabilities, does not persist or apply a receipt, and is intended
+// ResultTool stages one validated model receipt in memory with an optional
+// caller-owned durable staging hook. It never applies a receipt and is intended
 // only for a single desktop run's existing private loopback endpoint. The
 // caller remains responsible for checking the lease and atomically committing
 // accepted data after the host has finished.
@@ -95,6 +95,7 @@ type ResultTool struct {
 	resolved          *jsonschema.Resolved
 	legacyResolved    *jsonschema.Resolved
 	validate          func(context.Context, json.RawMessage) error
+	stageValidated    func(context.Context, json.RawMessage) error
 	accepted          json.RawMessage
 	acceptedSignal    chan struct{}
 	lastRejected      json.RawMessage
@@ -152,6 +153,15 @@ func NewCompatibleResultTool(schema, legacySchema json.RawMessage, validate func
 // BindCard configures the trusted run-local card before starting the transport.
 // A redundant matching card_id is harmless; a foreign card can never be selected.
 func (t *ResultTool) BindCard(id int64) { t.boundCardID = id }
+
+// StageValidatedReceipt configures a caller-owned private checkpoint before
+// transport startup. The hook runs once for a validated candidate, under the
+// submit serialization gate, before ACK. It preserves evidence only: a staged
+// record is not proof of terminal process completion or permission to apply.
+// Failure is operational, not a model-correctable format error.
+func (t *ResultTool) StageValidatedReceipt(stage func(context.Context, json.RawMessage) error) {
+	t.stageValidated = stage
+}
 
 // Accepted returns a copy of the first valid receipt, if one was staged.
 func (t *ResultTool) Accepted() (json.RawMessage, bool) {
@@ -466,6 +476,16 @@ func (t *ResultTool) submitWithGate(parent context.Context, req *mcp.CallToolReq
 		} else {
 			defer unblock()
 			validationErr = t.validateBounded(ctx, raw)
+		}
+	}
+	if validationErr == nil && t.stageValidated != nil {
+		// Do not hold the state mutex across filesystem I/O. A terminal seal or
+		// timeout still wins the verdict below; a partial checkpoint is never
+		// an approved result. The serial gate prevents another candidate doing so.
+		if contextErr := context.Cause(ctx); contextErr != nil {
+			validationErr = contextErr
+		} else if err := t.stageValidated(ctx, raw); err != nil {
+			validationErr = StopResultValidation(err)
 		}
 	}
 	// Deadline can win even if validation returned at the same instant.

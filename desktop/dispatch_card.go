@@ -1079,6 +1079,25 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				return dispatchReply{}, started, setupErr
 			}
 			result.BindCard(job.id)
+			if session.dir != "" {
+				result.StageValidatedReceipt(func(callCtx context.Context, raw stdjson.RawMessage) error {
+					current, err := d.checkDispatchInputs(callCtx, job, expected)
+					if err != nil {
+						return err
+					}
+					var revision string
+					var dirty bool
+					if job.project != "" {
+						revision, dirty, err = observeDispatchAcceptanceTarget(callCtx, dir)
+						if err != nil {
+							return err
+						}
+					}
+					checkpoint := makeReceiptCheckpoint(current, job.actor(), revision, dirty, job.review, raw)
+					_, err = keepValidatedReceipt(callCtx, session, images, raw, checkpoint)
+					return err
+				})
+			}
 			if core, ok := d.core.(mcpapi.AcceptanceCore); ok && !correctingReceipt && !correctingImages && expected != nil {
 				result.ScopeAcceptance(core, job.id, job.actor(), kanban.NewAcceptanceFence(expected, job.actor()), func(callCtx context.Context) error {
 					if runHostCtx.Err() != nil {
