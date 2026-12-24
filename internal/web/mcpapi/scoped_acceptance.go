@@ -3,6 +3,7 @@ package mcpapi
 import (
 	"context"
 	"crypto/sha256"
+	json "encoding/json/v2"
 	"fmt"
 	"runtime"
 	"strings"
@@ -35,12 +36,25 @@ type acceptanceScope struct {
 	mu              sync.Mutex
 	runScopes       map[string]kanban.AcceptanceRunScope
 	finishedChanged map[string]bool
+	compactMatrix   bool
+	reviewMatrix    bool
+	lastMatrix      [32]byte
+	lastMatrixSet   bool
 }
 
 // ScopeAcceptance is configured before serving the formal run, never during
 // a receipt-only correction. The check fences the current dispatch snapshot.
 func (t *ResultTool) ScopeAcceptance(core AcceptanceCore, card int64, actor kanban.Actor, fence kanban.AcceptanceFence, check func(context.Context) error) {
 	t.acceptance = &acceptanceScope{core: core, card: card, actor: actor, check: check, fence: fence, runScopes: make(map[string]kanban.AcceptanceRunScope), finishedChanged: make(map[string]bool)}
+}
+
+// CompactAcceptanceMatrix enables the desktop role-local model projection.
+// Full persisted proofs stay in Core; an explicit history request is unchanged.
+// The run knows its role before serving any tool, never trusts model input.
+func (t *ResultTool) CompactAcceptanceMatrix(review bool) {
+	if t.acceptance != nil {
+		t.acceptance.compactMatrix, t.acceptance.reviewMatrix = true, review
+	}
 }
 
 // BindAcceptanceTarget supplies the authoritative, local Git identity. A dirty
@@ -112,6 +126,7 @@ type scopedMatrixIn struct {
 	CardID  int64                    `json:"card_id,omitempty"`
 	Target  *kanban.AcceptanceTarget `json:"target,omitempty"`
 	History bool                     `json:"history,omitempty"`
+	Full    bool                     `json:"full,omitempty" jsonschema:"Return the current role matrix even if unchanged; use after context compaction"`
 }
 type scopedStartBatchIn struct {
 	CardID int64                         `json:"card_id,omitempty"`
@@ -161,20 +176,65 @@ func scopedAcceptanceTool[I any](s *mcp.Server, t *ResultTool, gate scopedOperat
 	})
 }
 
+// compactRoleMatrix preserves every criterion, state and same-role proof.
+// Peer proofs can only be historical context, never reusable by this role.
+func compactRoleMatrix(m kanban.AcceptanceMatrix, review bool) kanban.AcceptanceMatrix {
+	m.Items = append([]kanban.AcceptanceMatrixItem(nil), m.Items...)
+	for i := range m.Items {
+		peer := &m.Items[i].Review
+		if review {
+			peer = &m.Items[i].Development
+		}
+		if proof := peer.Evidence; proof != nil {
+			peer.Reason = strings.TrimSpace(fmt.Sprintf("%s Peer observation: %s (run %s, source comment %d); use history=true for full proof; not reusable in this role.", peer.Reason, proof.Outcome, proof.RunID, proof.SourceCommentID))
+			peer.Evidence = nil
+		}
+	}
+	return m
+}
+
+func (a *acceptanceScope) projectMatrix(m kanban.AcceptanceMatrix, in scopedMatrixIn) (any, error) {
+	if in.History || !a.compactMatrix {
+		return m, nil
+	}
+	m = compactRoleMatrix(m, a.reviewMatrix)
+	// A repeated no-target query is frequently byte-for-byte identical.
+	// Refresh Core first (above), and only elide a validated identical response.
+	// Never elide a targeted proof lookup or an explicit full/history request.
+	if in.Target != nil {
+		return m, nil
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256(raw)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !in.Full && a.lastMatrixSet && a.lastMatrix == digest {
+		return map[string]any{"unchanged": true, "items_count": len(m.Items), "message": "Reuse the previous matrix in this conversation; request full=true if it is no longer in context."}, nil
+	}
+	a.lastMatrix, a.lastMatrixSet = digest, true
+	return m, nil
+}
+
 func (t *ResultTool) registerAcceptance(s *mcp.Server, gate scopedOperationGate) {
 	a := t.acceptance
 	if a == nil {
 		return
 	}
-	scopedAcceptanceTool(s, t, gate, "get_acceptance_matrix", "Read acceptance evidence for the current bound card. Omit card_id; supply actual binary/parameters/environment only when checking reuse (Slate binds Git revision).", false, func(in scopedMatrixIn) int64 { return in.CardID }, func(ctx context.Context, in scopedMatrixIn) (any, error) {
+	scopedAcceptanceTool(s, t, gate, "get_acceptance_matrix", "Read the role-local acceptance matrix. Omit card_id; supply actual binary/parameters/environment for proof reuse (Slate binds Git revision). Identical repeated untargeted reads may return unchanged; full=true restores the matrix, history=true includes full peer evidence.", false, func(in scopedMatrixIn) int64 { return in.CardID }, func(ctx context.Context, in scopedMatrixIn) (any, error) {
 		if err := a.bindTarget(ctx, in.Target); err != nil {
 			return nil, err
 		}
 		m, err := a.core.GetAcceptanceMatrix(ctx, a.card, in.Target)
+		if err != nil {
+			return nil, err
+		}
 		if !in.History {
 			m.History = nil
 		}
-		return m, err
+		return a.projectMatrix(m, in)
 	})
 	scopedAcceptanceTool(s, t, gate, "start_acceptance_batch", "Start actual test runs immediately before execution. Omit card_id and revision; Slate binds them. One real suite may bind additional_acceptance assertions sharing its target; only group separate runs which actually start together.", true, func(in scopedStartBatchIn) int64 { return in.CardID }, func(ctx context.Context, in scopedStartBatchIn) (any, error) {
 		for i := range in.Runs {
