@@ -3,9 +3,11 @@ package desktop
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -435,5 +437,169 @@ func TestReviewFeedbackRecoveryRejectsStaleClaimAndAuthority(t *testing.T) {
 	job.feedbackRecovery = ticket
 	if newReviewFeedbackRecovery(job, old, latest, refs, session, profile) != nil {
 		t.Fatal("another ticket issued after prior recovery")
+	}
+}
+
+// Exercise real desktop dispatch + native CLI result endpoint. The first
+// invocation creates dirty work and records an unaffected check exactly once.
+func TestDevelopmentFeedbackRechecksOriginalNativeSession(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("fixture requires Python")
+	}
+	for _, scenario := range []string{"none", "pre", "post", "changed-card", "changed-target", "removed-comment", "missing-ack", "second"} {
+		t.Run(scenario, func(t *testing.T) {
+			core, human, board, flow := newDispatchTestBoard(t)
+			card, err := core.CreateCard(t.Context(), human, board.ID, kanban.CreateCardInput{Title: "Late development feedback", ColumnID: flow.dev})
+			if err != nil {
+				t.Fatal(err)
+			}
+			original, err := core.AddComment(t.Context(), human, card.ID, "Prior unchanged instruction")
+			if err != nil {
+				t.Fatal(err)
+			}
+			fixture := t.TempDir()
+			t.Setenv("PATH", fixture+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("DEV_FEEDBACK_FIXTURE", fixture)
+			t.Setenv("DEV_FEEDBACK_SCENARIO", scenario)
+			const script = `#!/usr/bin/env python3
+import os,sys,pathlib,time,json,urllib.request,urllib.error
+p=pathlib.Path(os.environ["DEV_FEEDBACK_FIXTURE"]); scenario=os.environ["DEV_FEEDBACK_SCENARIO"];args=sys.argv[1:];prompt=sys.stdin.read()
+if "Slate preparation only." in prompt:sys.exit(0)
+session=args[args.index("--session-id")+1] if "--session-id" in args else args[args.index("--resume")+1]
+url=json.loads(args[args.index("--mcp-config")+1])["mcpServers"]["slate"]["url"]
+calls=p/"calls";first=not calls.exists();prior=calls.read_text() if not first else ""
+with calls.open("a") as f:f.write(session+"\n")
+if first:
+ pathlib.Path("feature.txt").write_text("original work")
+ (p/"checks").write_text("one unaffected check")
+ (p/"old-url").write_text(url)
+else:
+ assert "--resume" in args and session==prior.splitlines()[0]
+ assert ("DEVELOPMENT FEEDBACK RECHECK 1/1" in prompt and "New requirement only" in prompt) or (scenario=="missing-ack" and "FORMAT CORRECTION" in prompt),prompt
+ old_url=(p/"old-url").read_text()
+ assert url!=old_url
+ try:
+  urllib.request.urlopen(urllib.request.Request(old_url,b'{}',{"Content-Type":"application/json"}),timeout=1)
+  raise AssertionError("old receipt endpoint remains accessible")
+ except urllib.error.URLError:pass
+ assert pathlib.Path("feature.txt").read_text()=="original work"
+ pathlib.Path("affected.txt").write_text("new requirement")
+def signal(name):
+ (p/(name+"-ready")).write_text("yes")
+ deadline=time.monotonic()+10
+ while not (p/(name+"-go")).exists():
+  assert time.monotonic()<deadline,name
+  time.sleep(.02)
+def submit():
+ r=dict(summary="Changed scope verified" if not first else "Implemented feature",result=dict(outcome="ready",task_items=[dict(text="Implemented and verified",done=True)],delivery_scope=dict(kind="full")))
+ if not first and not (scenario=="missing-ack" and len(prior.splitlines())==1):r["result"]["feedback_ack_ids"]=[int((p/"id").read_text())]
+ req=urllib.request.Request(url,json.dumps(dict(jsonrpc="2.0",id=1,method="tools/call",params=dict(name="submit_result",arguments=r))).encode(),{"Content-Type":"application/json","Accept":"application/json, text/event-stream"})
+ data=json.load(urllib.request.urlopen(req,timeout=10))["result"]
+ return data.get("structuredContent",{}).get("accepted",False)
+if first and scenario in ("pre","changed-card","changed-target","removed-comment","missing-ack","second"):signal("first")
+if not first and scenario=="second":signal("second")
+accepted=submit()
+if first and scenario=="post":
+ assert accepted;signal("first")
+elif first and scenario in ("pre","changed-card","changed-target","removed-comment","missing-ack","second") or not first and (scenario=="second" or scenario=="missing-ack" and len(prior.splitlines())==1):assert not accepted
+else:assert accepted
+print(json.dumps(dict(type="result",subtype="success",session_id=session,result="native fixture exit",is_error=False)),flush=True)
+`
+			if err := os.WriteFile(filepath.Join(fixture, "claude"), []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			run := dispatchRun{core: core, host: localDispatchHost, structuredReceipts: true, sessions: t.TempDir(), prepareHost: func(context.Context, dispatchProfile, string, string, bool, dispatchSession) (dispatchReply, error) {
+				return dispatchReply{}, nil
+			}}
+			job := dispatchJob{id: card.ID, boardID: board.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("claude"), flow: flow, project: board.ProjectPath}
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			result := make(chan error, 1)
+			go func() { result <- run.handle(ctx, job, nil) }()
+			handshake := func(name string, mutate func()) {
+				t.Helper()
+				waitDesktopCheck(t, func() bool { _, e := os.Stat(filepath.Join(fixture, name+"-ready")); return e == nil })
+				mutate()
+				if e := os.WriteFile(filepath.Join(fixture, name+"-go"), []byte("yes"), 0600); e != nil {
+					t.Fatal(e)
+				}
+			}
+			if scenario != "none" {
+				handshake("first", func() {
+					if scenario == "changed-card" {
+						description := "Changed authoritative card"
+						if _, e := core.UpdateCard(ctx, human, card.ID, kanban.UpdateCardInput{Description: &description}); e != nil {
+							t.Fatal(e)
+						}
+						return
+					}
+					if scenario == "removed-comment" {
+						if e := core.DeleteComment(ctx, human, original.Comment.ID); e != nil {
+							t.Fatal(e)
+						}
+					}
+					written, e := core.AddComment(ctx, human, card.ID, "New requirement only")
+					if e != nil {
+						t.Fatal(e)
+					}
+					if e := os.WriteFile(filepath.Join(fixture, "id"), []byte(fmt.Sprint(written.Comment.ID)), 0600); e != nil {
+						t.Fatal(e)
+					}
+					if scenario == "changed-target" {
+						mergeTestCommit(t, board.ProjectPath, "target.txt", "changed")
+					}
+				})
+			}
+			if scenario == "second" {
+				handshake("second", func() {
+					if _, e := core.AddComment(ctx, human, card.ID, "Second new requirement"); e != nil {
+						t.Fatal(e)
+					}
+				})
+			}
+			var runErr error
+			select {
+			case runErr = <-result:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			got := mustCard(t, core, card.ID)
+			names, _ := os.ReadFile(filepath.Join(fixture, "calls"))
+			calls := strings.Fields(string(names))
+			success := scenario == "none" || scenario == "pre" || scenario == "post" || scenario == "missing-ack"
+			if success {
+				want := 2
+				if scenario == "none" {
+					want = 1
+				}
+				if scenario == "missing-ack" {
+					want = 3
+				}
+				if runErr != nil || len(calls) != want || (want >= 2 && slices.ContainsFunc(calls, func(id string) bool { return id != calls[0] })) || got.ColumnID != flow.review || got.ClaimActive {
+					t.Fatalf("scenario=%s err=%v calls=%v column=%d claim=%v", scenario, runErr, calls, got.ColumnID, got.ClaimActive)
+				}
+				if want >= 2 && !strings.Contains(mergeTestGit(t, board.ProjectPath, "ls-tree", "-r", "--name-only", got.Branch), "affected.txt") {
+					t.Fatal("new work missing")
+				}
+			} else if got.ColumnID == flow.review || got.ClaimActive {
+				t.Fatalf("stale handoff: %s %v %v", scenario, runErr, got)
+			}
+		})
+	}
+}
+
+func TestDevelopmentFeedbackRejectsChangedAcceptanceContract(t *testing.T) {
+	old := &kanban.CardDetail{CardView: &kanban.CardView{Card: &kanban.Card{ID: 1, BoardID: 2, ColumnID: 3, Version: 4, ClaimedBy: "developer", ClaimEngineerID: 5, Branch: "task", TargetBranch: "main", BaseSHA: "base"}, ClaimActive: true}}
+	current := *old
+	view := *old.CardView
+	card := *view.Card
+	view.Card = &card
+	current.CardView = &view
+	if !sameDevelopmentFeedbackFence(old, &current) {
+		t.Fatal("same authority rejected")
+	}
+	current.EvidenceType = "frontend"
+	if sameDevelopmentFeedbackFence(old, &current) {
+		t.Fatal("changed evidence type reused authority")
 	}
 }

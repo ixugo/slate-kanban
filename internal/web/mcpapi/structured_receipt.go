@@ -60,6 +60,7 @@ type StructuredReceipt struct {
 	Version                   int                    `json:"version"`
 	Outcome                   string                 `json:"outcome"`
 	Summary                   string                 `json:"summary"`
+	FeedbackAckIDs            []int64                `json:"feedback_ack_ids,omitempty"`
 	CommitMessage             string                 `json:"commit_message,omitempty"`
 	Solution                  string                 `json:"solution"`
 	Evidence                  string                 `json:"evidence"`
@@ -84,7 +85,7 @@ type StructuredReceipt struct {
 
 func LegacyStructuredReceiptSchema(review bool) json.RawMessage {
 	outcomes := `["ready","reported","blocked","continue"]`
-	roleProperty := `,"commit_message":{"type":["string","null"],"description":"Optional one-line conventional Git subject for this development change, e.g. fix: correct cached nickname. Slate commits; invalid or missing subject falls back without blocking."}`
+	roleProperty := `,"feedback_ack_ids":{"type":"array","maxItems":64,"uniqueItems":true,"items":{"type":"integer","minimum":1}},"commit_message":{"type":["string","null"],"description":"Optional one-line conventional Git subject for this development change, e.g. fix: correct cached nickname. Slate commits; invalid or missing subject falls back without blocking."}`
 	if review {
 		roleProperty = `,"review_wait":{"type":"object","additionalProperties":false,"required":["external_blockers","completed_checks","remaining_local_checks"],"properties":{"external_blockers":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["kind","criterion_ids","check","observed"],"properties":{"kind":{"type":"string","enum":["authorization","physical_environment","external_service","external_dependency"]},"criterion_ids":{"type":"array","maxItems":64,"uniqueItems":true,"items":{"type":"string"}},"check":{"type":"string","minLength":1,"maxLength":500},"observed":{"type":"string","minLength":1,"maxLength":1000}}}},"completed_checks":{"type":"array","maxItems":64,"items":{"type":"object","additionalProperties":false,"required":["criterion_id","evidence"],"properties":{"criterion_id":{"type":"string"},"evidence":{"type":"string","minLength":1,"maxLength":1000},"run_ids":{"type":"array","maxItems":16,"uniqueItems":true,"items":{"type":"string"}}}}},"remaining_local_checks":{"type":"array","maxItems":64,"items":{"type":"string"}}}}`
 		outcomes = `["passed","failed","waiting","blocked","continue"]`
@@ -183,6 +184,7 @@ func StructuredReceiptSchema(review bool) json.RawMessage {
 		completed := branch([]string{"ready", "reported"}, "task_items", "replies", "delivery_scope", "decision_replies", "runtime_screenshot_deferral")
 		completed["required"] = []string{"outcome", "task_items", "delivery_scope"}
 		completed["properties"].(object)["commit_message"] = v2.Properties["commit_message"]
+		completed["properties"].(object)["feedback_ack_ids"] = v2.Properties["feedback_ack_ids"]
 		properties["result"] = object{"anyOf": []object{
 			completed,
 			branch([]string{"blocked", "continue"}),
