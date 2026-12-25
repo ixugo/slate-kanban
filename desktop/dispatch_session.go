@@ -33,6 +33,9 @@ type dispatchSession struct {
 	contextAnchor     string
 	expectedNative    string
 	promptCompacted   *atomic.Bool
+	sentPromptAnchor  *dispatchPromptAnchor
+	nativeDelivery    *dispatchNativeDelivery
+	deliveredNative   *string
 }
 
 // taskDispatchSession 按项目、任务、阶段和工具保存会话，续接时仍由当前工程师配置指定模型和 effort。
@@ -117,6 +120,11 @@ func (s dispatchSession) piArgs(host string) ([]string, error) {
 	}
 	args := []string{"--session-dir", directory}
 	if len(entries) > 0 {
+		if s.structuredReceipt {
+			if _, ok := singlePiConversation(s.dir); !ok {
+				return nil, errors.Join(errUnconfirmedRun, errHostNoSession)
+			}
+		}
 		args = append(args, "--continue")
 	} else if s.mustResume {
 		return nil, errors.Join(errUnconfirmedRun, errHostNoSession)

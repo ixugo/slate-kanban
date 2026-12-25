@@ -359,6 +359,18 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		}
 		args = append(args, "--", "@"+promptFile, "Follow the attached task instructions.")
 	}
+	var piCursor piDeliveryCursor
+	var piCursorOK bool
+	if session.deliveredNative != nil && (host == "pi" || host == "on-my-pi") {
+		piCursor, piCursorOK = beginPiDelivery(session.dir)
+	}
+	if session.nativeDelivery != nil {
+		session.nativeDelivery.host = host
+		session.nativeDelivery.expected = threadID
+		if host == "claude" {
+			session.nativeDelivery.expected = claudeExpectedID
+		}
+	}
 	cmd := exec.CommandContext(ctx, executable, args...)
 	configureDispatchProcess(cmd)
 	cmd.Dir = dir
@@ -415,6 +427,9 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	if session.promptCompacted != nil {
 		outWriter = io.MultiWriter(outWriter, &dispatchCompactionObserver{flag: session.promptCompacted})
 	}
+	if session.nativeDelivery != nil && (host == "codex" || host == "claude") {
+		outWriter = io.MultiWriter(outWriter, session.nativeDelivery)
+	}
 	cmd.Stdout, cmd.Stderr = outWriter, errWriter
 	runErr := cmd.Start()
 	if runErr == nil {
@@ -427,6 +442,14 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		untrack()
 	}
 	claude.flush()
+	if session.deliveredNative != nil && cmd.Process != nil {
+		if session.nativeDelivery != nil && (host == "codex" || host == "claude") {
+			*session.deliveredNative = session.nativeDelivery.confirmed()
+		}
+		if piCursorOK {
+			*session.deliveredNative = piCursor.complete(session.dir, promptFile, prompt)
+		}
+	}
 	finishUsage()
 	if cleaned > 0 {
 		_, _ = fmt.Fprintf(errWriter, "Slate: cleaned %d isolated child process(es) after accepted MCP receipt; CLI exit is still required.\n", cleaned)

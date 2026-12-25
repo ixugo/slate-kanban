@@ -70,7 +70,10 @@ func TestRoleResumePromptOnlyChangedDataAndSafeFullFallback(t *testing.T) {
 	card.Description = originalDesc
 	session.promptCompacted.Store(true)
 	session.savePromptAnchor(b, "codex")
-	checkFull("native compaction")
+	compacted, _ := build("[]")
+	if !strings.Contains(compacted, "same-role resumed") || strings.Contains(compacted, "A private synthetic task") {
+		t.Fatal("native compaction must not replay old task context")
+	}
 	session.invalidatePromptAnchor()
 	checkFull("unconfirmed context")
 	if session.mustResume {
@@ -213,7 +216,10 @@ func TestRoleResumeSameRolePeerLeaseDoesNotReloadStableContract(t *testing.T) {
 	checkFull("old lease identity", "/isolated/task")
 	card.ClaimEngineerID = 102
 	card.Comments = append(card.Comments, &kanban.Comment{ID: 99, Ext: `{"acceptance":{"criterion":{"id":"new","assertion":"new actual acceptance criterion"}}}`})
-	checkFull("changed acceptance definition", "/isolated/task")
+	changed, _ := build("/isolated/task")
+	if !strings.Contains(changed, "effective acceptance definition changed") || !strings.Contains(changed, "replacement current operating contract") || !strings.Contains(changed, "new blocker") || !s.mustResume {
+		t.Fatal("acceptance definition change must send current replacement contract and delta, not silently use stale authority")
+	}
 
 }
 
@@ -410,5 +416,52 @@ func TestRoleResumeMigratesOldAnchorOnlyAfterVerifiedTurn(t *testing.T) {
 	delta, _ := build()
 	if !strings.Contains(delta, "same-role resumed") || !session.mustResume || session.expectedNative != native || session.nativePromptIdentity("claude") != native {
 		t.Fatal("post-migration same-role peer lost original native session")
+	}
+}
+
+// A known v2 accepted anchor already proves sent historical comment hashes,
+// even if its native history was compacted. During migration never trust old
+// role permissions, but a positive same-role fresh assignment can receive
+// replacement authority and only new comments rather than replaying history.
+func TestRoleResumeLegacyV2MigrationDoesNotReplaySentHistory(t *testing.T) {
+	job, card, _, _ := promptCacheFixture()
+	job.profile = dispatchProfile{Host: "claude", Model: "fixture", Effort: "high"}
+	job.engineer.ID, job.engineer.RoleID, job.engineer.Kind = 7, 9, kanban.EngineerDev
+	card.ClaimActive, card.ClaimEngineerID, card.ClaimedBy, card.Version = true, 7, job.engineer.Name, 4
+	card.Comments = []*kanban.Comment{{ID: 1, AuthorKind: "human", Author: "owner", Body: "OLD_ALREADY_SENT_UNIQUE_HISTORY"}}
+	s := dispatchSession{dir: t.TempDir(), structuredReceipt: true}
+	if err := s.rememberThread("11111111-2222-4333-8444-555555555555"); err != nil {
+		t.Fatal(err)
+	}
+	build := func() (string, dispatchPromptAnchor) {
+		return prepareRoleResumePrompt(&s, job, card, job.profile, "/isolated/task", "head", dispatchPrompt(job, card, "[]", "English", true), "[]", "")
+	}
+	_, old := build()
+	old.Authority = ""
+	old.Contract = "trusted-legacy-v2"
+	old.Compacted = true
+	s.savePromptAnchor(old, "claude")
+	card.Version = 6
+	card.Comments = append(card.Comments, &kanban.Comment{ID: 2, AuthorKind: "human", Author: "owner", Body: "NEW_UNIQUE_FEEDBACK"})
+	p, next := build()
+	if !s.mustResume || !strings.Contains(p, "replacement current operating contract") || strings.Contains(p, "OLD_ALREADY_SENT_UNIQUE_HISTORY") || strings.Count(p, "NEW_UNIQUE_FEEDBACK") != 1 || next.Authority == "" {
+		t.Fatalf("migration replayed or lost context: %d", len(p))
+	}
+	// No response/unknown native cannot advance the durable sent watermark.
+	s.commitSentPrompt(&next, "claude", "")
+	s.commitSentPrompt(&next, "claude", "11111111-2222-4333-8444-666666666666")
+	stored, err := s.readPromptAnchor()
+	if err != nil || stored.Authority != "" || stored.Comments[2] != "" {
+		t.Fatal("unconfirmed or wrong ID advanced sent cursor")
+	}
+	s.commitSentPrompt(&next, "claude", "11111111-2222-4333-8444-555555555555")
+	stored, err = s.readPromptAnchor()
+	if err != nil || stored.Authority == "" || stored.Comments[2] == "" {
+		t.Fatal("confirmed current identity did not advance")
+	}
+	card.Version = 8
+	p, _ = build()
+	if strings.Contains(p, "OLD_ALREADY_SENT_UNIQUE_HISTORY") || strings.Contains(p, "NEW_UNIQUE_FEEDBACK") || !s.mustResume {
+		t.Fatal("already delivered N+1 was sent again")
 	}
 }

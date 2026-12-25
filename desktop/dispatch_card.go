@@ -246,6 +246,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	profile := job.formalProfile(ctx, phase)
 	job.profile = profile
 	prompt, anchor := prepareRoleResumePrompt(&session, job, card, profile, workDir, before, prompt, related, extra)
+	session.sentPromptAnchor = &anchor
 	// A guard-authorized recovery is mandatory same-session work, even
 	// when there is no valid prompt anchor and full context must be restored.
 	if recovery != nil {
@@ -258,6 +259,9 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 			return d.recordDispatchPreparationFailure(ctx, job, errReviewFeedbackUnconfirmed, text.dispatchFeedbackUnconfirmed, &failureBaseline)
 		}
 		prompt = r.prompt(job, card)
+		// This specialized prompt carries only its explicit feedback delta.
+		// Never mark the entire current card as sent for it.
+		session.sentPromptAnchor = session.feedbackSentAnchor(job, card, profile.Host, anchor.Contract, r.added)
 		if session.taskContext == "" {
 			session.taskContext = dispatchPrompt(job, card, related, text.dispatchOutputLanguage, d.structuredReceipts) + extra
 		}
@@ -278,10 +282,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		return d.recordDispatchPreparationFailure(ctx, job, errReviewFeedbackUnconfirmed, message, &failureBaseline)
 	}
 	final, started, err := d.hostWithBackoff(ctx, job, workDir, prompt, false, session, card, phase)
-	samePromptFeedback := final.feedbackExpected == nil || final.feedbackExpected.Version == card.Version && sameDispatchFeedback(card.Comments, final.feedbackExpected.Comments, job.actor().Name)
-	if err == nil && samePromptFeedback && !final.deferred && anchor.Contract != "" && (final.Outcome == "ready" || final.Outcome == "reported" || final.Outcome == "passed" || final.Outcome == "failed") {
-		session.savePromptAnchor(anchor, profile.Host)
-	} else if errors.Is(err, errHostNoSession) || session.promptCompacted != nil && session.promptCompacted.Load() {
+	if errors.Is(err, errHostNoSession) {
 		session.invalidatePromptAnchor()
 	}
 	if final.feedbackExpected != nil {
@@ -1082,6 +1083,8 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			feedbackRefsOK = refErr == nil && before != "" && feedbackRefs.branch == before
 		}
 	}
+	var pendingAnchor *dispatchPromptAnchor
+	var pendingPromptDigest string
 	for attempt := 0; ; attempt++ {
 		if expected != nil {
 			var err error
@@ -1121,6 +1124,21 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		}
 		hostCtx = withDispatchUsage(hostCtx, d.core, dispatchTranscriptKey{usageBoard, job.id}, phase)
 		attemptSession := session
+		// Every invocation receives its own response observation. The
+		// pending anchor describes precisely the message sent by this call;
+		// later correction-only invocations cannot claim unsent card data.
+		if session.sentPromptAnchor != nil {
+			pendingAnchor = session.sentPromptAnchor
+			pendingPromptDigest = promptHash(prompt)
+			session.sentPromptAnchor = nil
+		} else if pendingAnchor != nil && pendingPromptDigest != promptHash(prompt) {
+			pendingAnchor = nil
+		}
+		var deliveredNative string
+		if pendingAnchor != nil && pendingAnchor.Contract != "" {
+			attemptSession.nativeDelivery = &dispatchNativeDelivery{}
+			attemptSession.deliveredNative = &deliveredNative
+		}
 		attemptSession.receiptOnly = correctingReceipt
 		attemptSession.mustResume = session.mustResume || continuations > 0 || missingReceiptResumes > 0 || feedbackResumes > 0 || correctingReceipt || correctingImages
 		var result *mcpapi.ResultTool
@@ -1247,6 +1265,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		if formal && job.review && phase == "review" && !correctingReceipt && !correctingImages {
 			reply, err = d.reviewWithTools(runHostCtx, job, profile, dir, before, prompt, attemptSession, expected)
 			if reply.deferred {
+				session.commitSentPrompt(pendingAnchor, profile.Host, deliveredNative)
 				cancelHost()
 				if stopTool != nil {
 					stopTool()
@@ -1257,6 +1276,9 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			}
 		} else {
 			reply, err = d.host(runHostCtx, profile, dir, prompt, readOnly, attemptSession)
+		}
+		if session.commitSentPrompt(pendingAnchor, profile.Host, deliveredNative) {
+			pendingAnchor = nil
 		}
 		// A read-only stale notice explicitly told the native host to finish
 		// without submitting a stale receipt. A confirmed native exit with
@@ -1392,6 +1414,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 						feedbackResumes++
 						expected = latest
 						prompt = nextPrompt
+						session.sentPromptAnchor = session.feedbackSentAnchor(job, latest, profile.Host, session.contextAnchor, added)
 						if session.taskContext != "" {
 							session.taskContext += "\nAuthoritative newer append-only feedback (supersedes the older feedback): " + nextPrompt
 						}
