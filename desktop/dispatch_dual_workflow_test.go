@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,7 +27,7 @@ func TestDualDesktopWorkflowWithPeerAndMerge(t *testing.T) {
 			ctx := t.Context()
 			core, human, board, flow := newDispatchTestBoard(t)
 			bin := t.TempDir()
-			if e := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\ncase \"$1\" in --version) echo 'codex-cli 0.180.0';; app-server) echo '--listen stdio://';; *) exit 1;; esac\n"), 0700); e != nil {
+			if e := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\ncase \"$1\" in --version) echo 'codex-cli 0.180.0';; app-server) echo '--listen stdio://';; mcp) echo '[]';; *) exit 1;; esac\n"), 0700); e != nil {
 				t.Fatal(e)
 			}
 			t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
@@ -123,7 +124,18 @@ func TestDualDesktopWorkflowWithPeerAndMerge(t *testing.T) {
 				}
 				return dispatchReply{}, nil
 			}}
-			dev := dispatchJob{id: card.ID, boardID: board.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath, dualRequested: true}
+			run.config.Profiles = map[int64]dispatchProfile{}
+			for _, seat := range board.Engineers {
+				run.config.Profiles[cmp.Or(seat.RoleID, seat.ID)] = testDispatchProfile("codex")
+			}
+			snap, e := core.BoardSnapshot(ctx, board.ID)
+			if e != nil {
+				t.Fatal(e)
+			}
+			dev, ok := run.pickDispatchJob([]dispatchBoard{{snapshot: snap, flow: flow}}, dispatchWorkRequest{engineer: *board.Engineers[0], profile: testDispatchProfile("codex")}, nil, nil)
+			if !ok || !dev.dualRequested || dev.id != card.ID {
+				t.Fatal("default qualified task not selected for dual session")
+			}
 			rev := dev
 			rev.review = true
 			rev.engineer = *board.Engineers[2]
@@ -138,11 +150,37 @@ func TestDualDesktopWorkflowWithPeerAndMerge(t *testing.T) {
 				}
 			}
 			handle(dev, flow.review)
+			// The developer has already released its ordinary seat. A second
+			// card can hold it while the independent reviewer starts.
+			other, e := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Independent parallel delivery", ColumnID: flow.todo})
+			if e != nil {
+				t.Fatal(e)
+			}
+			if _, e = core.ClaimCard(ctx, dev.actor(), other.ID, kanban.ClaimCardInput{EngineerID: dev.engineer.ID}); e != nil {
+				t.Fatalf("developer waited on reviewer: %v", e)
+			}
+			checkOther := func() {
+				t.Helper()
+				d, e := core.GetCardDetail(ctx, other.ID)
+				if e != nil || !d.ClaimActive || d.ClaimEngineerID != dev.engineer.ID {
+					t.Fatalf("independent development lease changed: %+v %v", d, e)
+				}
+			}
 			if ask || repair {
 				handle(rev, flow.dev)
+				checkOther()
+				if _, e = core.ReleaseCard(ctx, dev.actor(), other.ID); e != nil {
+					t.Fatal(e)
+				}
 				handle(dev, flow.review)
+				handle(rev, flow.done)
+			} else {
+				handle(rev, flow.done)
+				checkOther()
+				if _, e = core.ReleaseCard(ctx, dev.actor(), other.ID); e != nil {
+					t.Fatal(e)
+				}
 			}
-			handle(rev, flow.done)
 			if ids[true] == ids[false] || devCount != 1+btoi(ask || repair) || revCount != 1+btoi(ask || repair) {
 				t.Fatalf("requests dev=%d review=%d", devCount, revCount)
 			}
@@ -164,7 +202,7 @@ func TestDualSchedulerReconcilesBeforeNewClaimTurn(t *testing.T) {
 	ctx := t.Context()
 	core, human, board, flow := newDispatchTestBoard(t)
 	bin := t.TempDir()
-	if e := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\ncase \"$1\" in --version) echo 'codex-cli 0.180.0';; app-server) echo '--listen stdio://';; *) exit 1;; esac\n"), 0700); e != nil {
+	if e := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\ncase \"$1\" in --version) echo 'codex-cli 0.180.0';; app-server) echo '--listen stdio://';; mcp) echo '[]';; *) exit 1;; esac\n"), 0700); e != nil {
 		t.Fatal(e)
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))

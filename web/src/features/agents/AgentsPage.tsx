@@ -13,7 +13,7 @@ import { describeError } from '@/lib/errors'
 import { useDocumentTitle } from '@/lib/useDocumentTitle'
 import { useDesktopDispatch } from '@/lib/useDesktopDispatch'
 import { copyWithToast } from './copyText'
-import { DispatchToggle, ProjectDispatchToggle, ProjectDualSessionToggle } from './DesktopDispatch'
+import { DispatchToggle, ProjectDispatchToggle, ProjectDualSessionStatus } from './DesktopDispatch'
 import { SnippetCard } from './SnippetCard'
 import { useConnectGuide } from './useConnectGuide'
 import { parseAgentsProjectParam } from '@/lib/agentsProject'
@@ -124,7 +124,7 @@ export default function AgentsPage() {
           <div className="mt-3 divide-y border-t">
             {boards?.map(b => <div className="px-3 py-2" key={b.id}>
               <ProjectDispatchToggle settings={dispatch} id={b.id} name={b.name} showName />
-              <ProjectDualSessionToggle settings={dispatch} id={b.id} name={b.name} />
+              <ProjectDualSessionStatus settings={dispatch} id={b.id} />
             </div>)}
           </div>
         </TabsContent>}

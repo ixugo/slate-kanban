@@ -46,7 +46,9 @@ export interface DispatchState {
   members?: DispatchStatus[]
   config: { dual_session_projects?: Record<number, boolean>; disabled_projects?: Record<number, boolean>; verification?: Record<number, VerificationPolicy>; setup?: { step: number; ids: number[]; board?: number }; profiles: Record<string, DispatchProfile>; enabled: boolean }
   /** Absent on older desktop bridges. Eligibility is decided by the local host. */
+  dual_session_automatic?: boolean
   dual_session_eligible_projects?: Record<number, boolean>
+  dual_session_project_reasons?: Record<number, string>
   hosts: DispatchHost[]
   status: Record<string, DispatchStatus>
   engineers: Engineer[]
@@ -83,10 +85,9 @@ export function useDispatchSettings(bridge?: string) {
   const pending = useIsMutating({ mutationKey: key }) > 0
   const save = useMutation({
     mutationKey: key,
-    mutationFn: (change: SetupAction | { board: number; verification: VerificationPolicy } | { enabled: boolean; project?: number } | { dualSession: number; enabled: boolean } | { id: number; profile: DispatchProfile }) =>
+    mutationFn: (change: SetupAction | { board: number; verification: VerificationPolicy } | { enabled: boolean; project?: number } | { id: number; profile: DispatchProfile }) =>
       'step' in change ? dispatchRequest<DispatchState>(bridge ?? '', { method: 'POST', body: JSON.stringify(change) }) :
       'verification' in change ? dispatchRequest<DispatchState>(`${bridge}?verification=${change.board}`, { method: 'PATCH', body: JSON.stringify(change.verification) }) :
-      'dualSession' in change ? dispatchRequest<DispatchState>(`${bridge}?dual_session=${change.dualSession}`, { method: 'PATCH', body: JSON.stringify({ enabled: change.enabled }) }) :
       'project' in change ? dispatchRequest<DispatchState>(`${bridge}?project=${change.project}`, { method: 'PATCH', body: JSON.stringify({ enabled: change.enabled }) }) :
       'id' in change
         ? dispatchRequest<DispatchState>(`${bridge}?engineer_id=${change.id}`, { method: 'PATCH', body: JSON.stringify(change.profile) })
@@ -101,7 +102,6 @@ export function useDispatchSettings(bridge?: string) {
     error: query.isError,
     pending,
     advance: (action: SetupAction) => save.mutateAsync(action),
-    toggleDualSession: (dualSession: number, enabled: boolean) => save.mutateAsync({ dualSession, enabled }),
     toggleProject: (project: number, enabled: boolean) => save.mutateAsync({ project, enabled }),
     toggle: (enabled: boolean) => save.mutateAsync({ enabled }),
     saveVerification: (board: number, verification: VerificationPolicy) => save.mutateAsync({ board, verification }),

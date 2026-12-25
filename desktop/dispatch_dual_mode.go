@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"os/exec"
@@ -101,13 +102,65 @@ func probeDualCodex(ctx context.Context, dir, executable string) bool {
 	return err == nil && strings.Contains(string(out), "--listen") && strings.Contains(string(out), "stdio://")
 }
 
+// The default must not turn off a configured tool simply because the pair
+// supports app-server. The CLI listing is config-only: no connections, model
+// calls, or private server details in logs. Slate's own scoped receipt is
+// replaced by the dual host; any other enabled MCP is conservatively legacy.
+const (
+	dualReady                = "eligible"
+	dualTeamUnavailable      = "team"
+	dualAppServerUnavailable = "app_server"
+	dualExternalMCP          = "external_mcp"
+	dualToolsUnknown         = "tools_unknown"
+	dualNativeEvidence       = "native_evidence"
+)
+
+func dualHostReason(ctx context.Context, project string) string {
+	if !dualCodexCapability(ctx, project) {
+		return dualAppServerUnavailable
+	}
+	exe, err := lookupDesktopHost("codex")
+	if err != nil {
+		return dualAppServerUnavailable
+	}
+	servers, err := guardCodexServers(ctx, exe, project, nil)
+	if err != nil {
+		return dualToolsUnknown
+	}
+	for _, server := range servers {
+		if server.Enabled && server.Name != "slate" {
+			return dualExternalMCP
+		}
+	}
+	return dualReady
+}
+
+func dualNativeTask(card *kanban.CardDetail, projectDescription string) bool {
+	if kanban.RequiresRuntimeScreenshots(card.EvidenceType) {
+		return true
+	}
+	// These explicit tool/environment names are not screenshot gate rules.
+	// Their presence selects the unchanged host, never changes acceptance.
+	return dualNativeText(card.Title + "\n" + card.Description + "\n" + projectDescription)
+}
+
+func dualNativeText(text string) bool {
+	content := strings.ToLower(text)
+	for _, marker := range []string{"figma", "原生桌面", "真实桌面", "原生視窗", "native desktop", "computer use", "控制电脑", "控制電腦"} {
+		if strings.Contains(content, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 type dualBoardDetailReader interface {
 	GetBoard(context.Context, int64) (*kanban.BoardDetail, error)
 }
 
-// UI polls state frequently. Cache only the advisory view; enabling an
-// option and claiming any task still re-evaluate actual role availability.
-func (d *desktopDispatch) dualEligibilityView(ctx context.Context, cfg dispatchConfig) map[int64]bool {
+// UI polls state frequently. Cache only the advisory view; scheduling a new
+// task independently re-evaluates actual role availability and host capability.
+func (d *desktopDispatch) dualEligibilityView(ctx context.Context, cfg dispatchConfig) map[int64]string {
 	d.mu.Lock()
 	if time.Now().Before(d.dualEligibilityUntil) && maps.Equal(d.dualEligibilityProfiles, cfg.Profiles) {
 		out := maps.Clone(d.dualEligibility)
@@ -117,87 +170,50 @@ func (d *desktopDispatch) dualEligibilityView(ctx context.Context, cfg dispatchC
 	d.mu.Unlock()
 	out := d.dualProjectEligibility(ctx, cfg)
 	d.mu.Lock()
-	d.dualEligibilityUntil = time.Now().Add(10 * time.Second)
+	d.dualEligibilityUntil = time.Now().Add(30 * time.Second)
 	d.dualEligibilityProfiles = maps.Clone(cfg.Profiles)
 	d.dualEligibility = maps.Clone(out)
 	d.mu.Unlock()
 	return out
 }
-func (d *desktopDispatch) dualProjectEligibility(ctx context.Context, cfg dispatchConfig) map[int64]bool {
-	result := map[int64]bool{}
+func (d *desktopDispatch) dualProjectEligibility(ctx context.Context, cfg dispatchConfig) map[int64]string {
+	result := map[int64]string{}
 	boards, err := d.core.ListBoards(ctx)
 	if err != nil {
 		return result
 	}
-	capable := false
-	if len(boards) > 0 {
-		capable = dualCodexCapability(ctx, "")
-	}
 	for _, board := range boards {
-		result[board.ID] = false
-		if !capable {
-			continue
-		}
+		result[board.ID] = dualTeamUnavailable
+		var team []*kanban.Engineer
 		if reader, ok := d.core.(dualBoardDetailReader); ok {
-			detail, e := reader.GetBoard(ctx, board.ID)
-			if e == nil && detail != nil {
-				result[board.ID] = dualRoleTeam(ctx, detail.Engineers, cfg.Profiles)
+			if detail, e := reader.GetBoard(ctx, board.ID); e == nil && detail != nil {
+				team = detail.Engineers
 			}
 		} else if s, e := d.core.BoardSnapshot(ctx, board.ID); e == nil && s != nil {
-			result[board.ID] = dualRoleTeam(ctx, s.Engineers, cfg.Profiles)
+			team = s.Engineers
+		}
+		if dualRoleTeam(ctx, team, cfg.Profiles) {
+			if dualNativeText(board.Description) {
+				result[board.ID] = dualNativeEvidence
+			} else {
+				result[board.ID] = dualHostReason(ctx, board.ProjectPath)
+			}
 		}
 	}
 	return result
 }
 
-func (d *desktopDispatch) toggleDualSessionProject(ctx context.Context, id int64, enabled bool) error {
-	d.control.Lock()
-	defer d.control.Unlock()
-	if d.closed {
-		return errors.New("desktop dispatch is shutting down")
-	}
-	boards, err := d.core.ListBoards(ctx)
-	if err != nil {
-		return err
-	}
-	found := false
-	for _, b := range boards {
-		if b.ID == id {
-			found = true
-			break
-		}
-	}
-	if !found {
-		return &dispatchSettingsError{"profile", "unknown project"}
-	}
-	d.mu.Lock()
-	cfg := d.config
-	d.mu.Unlock()
-	if enabled && !d.dualProjectEligibility(ctx, cfg)[id] {
-		return &dispatchSettingsError{"dual_session_unavailable", "dual session requires configured development and review Codex seats and supported Codex app-server"}
-	}
-	cfg.DualSessionProjects = maps.Clone(cfg.DualSessionProjects)
-	if enabled {
-		if cfg.DualSessionProjects == nil {
-			cfg.DualSessionProjects = map[int64]bool{}
-		}
-		cfg.DualSessionProjects[id] = true
-	} else {
-		delete(cfg.DualSessionProjects, id)
-	}
-	return d.applyConfig(cfg)
-}
-
-// Pin the protocol before either role starts. A subsequent project toggle
-// must not silently switch the execution mode of an already-started card.
-// Existing task histories never become dual sessions merely through enabling
-// the project setting. Only within this desktop config directory, not a model
+// Pin the protocol before either role starts. Future recruitment, profile or
+// capability changes must not silently switch an already-started card.
+// Existing histories without a pin remain on the legacy path.
+// Only within this desktop config directory, not a model
 // supplied path, is the mode record trusted.
 type dualModePin struct {
 	CardID  int64  `json:"card_id"`
 	BoardID int64  `json:"board_id"`
 	Key     string `json:"key"`
 	Dual    bool   `json:"dual"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 func dualModePath(root string, job dispatchJob, card *kanban.CardDetail) (string, error) {
@@ -228,14 +244,23 @@ func (d *dispatchRun) pinDualMode(ctx context.Context, job dispatchJob, card *ka
 	} else if !os.IsNotExist(e) {
 		return false, e
 	}
-	if !fresh || job.review || !job.dualRequested {
+	if !fresh || job.review {
 		return false, nil
 	}
-	// Unsupported unstarted cards keep the old path. The caller records why.
-	if job.profile.Host != "codex" || !dualCodexCapability(ctx, job.project) {
-		return false, nil
+	// Pin either path even if work is interrupted before the first handoff.
+	reason := dualTeamUnavailable
+	if job.dualRequested && job.profile.Host == "codex" {
+		if dualNativeTask(card, job.projectDescription) {
+			reason = dualNativeEvidence
+		} else {
+			reason = dualHostReason(ctx, job.project)
+		}
 	}
-	pin := dualModePin{CardID: card.ID, BoardID: card.BoardID, Key: card.Key, Dual: true}
+	dual := reason == dualReady
+	pin := dualModePin{CardID: card.ID, BoardID: card.BoardID, Key: card.Key, Dual: dual, Reason: reason}
+	if !dual {
+		slog.Info("automatic dual-session fallback to legacy host", "card", card.Key, "reason", reason)
+	}
 	b, e := json.Marshal(pin)
 	if e != nil {
 		return false, e
@@ -249,5 +274,5 @@ func (d *dispatchRun) pinDualMode(ctx context.Context, job dispatchJob, card *ka
 	}
 	_, e = f.Write(b)
 	e = errors.Join(e, f.Sync(), f.Close())
-	return e == nil, e
+	return dual && e == nil, e
 }

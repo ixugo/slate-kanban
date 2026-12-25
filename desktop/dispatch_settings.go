@@ -22,7 +22,7 @@ import (
 type desktopDispatch struct {
 	dualEligibilityUntil    time.Time
 	dualEligibilityProfiles map[int64]dispatchProfile
-	dualEligibility         map[int64]bool
+	dualEligibility         map[int64]string
 	core                    dispatchCore
 	host                    dispatchHost
 	text                    func() desktopText
@@ -45,6 +45,8 @@ type desktopDispatch struct {
 }
 
 type dispatchState struct {
+	DualSessionAutomatic        bool                     `json:"dual_session_automatic"`
+	DualSessionProjectReasons   map[int64]string         `json:"dual_session_project_reasons"`
 	DualSessionEligibleProjects map[int64]bool           `json:"dual_session_eligible_projects"`
 	Members                     []engineerStatus         `json:"members,omitempty"`
 	Config                      dispatchConfig           `json:"config"`
@@ -343,7 +345,7 @@ func saveDispatchConfig(file string, cfg dispatchConfig) error {
 // state 返回全部工程师的本机配置和可用性，同时保留执行中、退避等运行状态。
 func (d *desktopDispatch) state(ctx context.Context) dispatchState {
 	d.mu.Lock()
-	state := dispatchState{DualSessionEligibleProjects: map[int64]bool{}, Config: d.config, Failure: d.failure, Status: make(map[int64]engineerStatus), Engineers: []*kanban.Engineer{}}
+	state := dispatchState{DualSessionAutomatic: true, DualSessionEligibleProjects: map[int64]bool{}, DualSessionProjectReasons: map[int64]string{}, Config: d.config, Failure: d.failure, Status: make(map[int64]engineerStatus), Engineers: []*kanban.Engineer{}}
 	statuses := maps.Clone(d.status)
 	d.mu.Unlock()
 	installed := desktopHostAvailability()
@@ -356,7 +358,10 @@ func (d *desktopDispatch) state(ctx context.Context) dispatchState {
 		return state
 	}
 	state.Engineers = engineers
-	state.DualSessionEligibleProjects = d.dualEligibilityView(ctx, state.Config)
+	state.DualSessionProjectReasons = d.dualEligibilityView(ctx, state.Config)
+	for id, reason := range state.DualSessionProjectReasons {
+		state.DualSessionEligibleProjects[id] = reason == dualReady
+	}
 	for _, status := range statuses {
 		if status.RoleID != 0 && status.State != "idle" {
 			state.Members = append(state.Members, status)
@@ -448,16 +453,9 @@ func (d *desktopDispatch) wrap(origin string, next http.Handler) http.Handler {
 			}
 			d.writeSettingsResult(w, req, d.toggle(req.Context(), *input.Enabled))
 		case http.MethodPatch:
+			// Older clients cannot silently turn off automatic selection.
 			if req.URL.Query().Has("dual_session") {
-				id, err := strconv.ParseInt(req.URL.Query().Get("dual_session"), 10, 64)
-				var input struct {
-					Enabled *bool `json:"enabled"`
-				}
-				if err != nil || id <= 0 || json.UnmarshalRead(http.MaxBytesReader(w, req.Body, 4096), &input, json.RejectUnknownMembers(true)) != nil || input.Enabled == nil {
-					http.Error(w, "Invalid dual-session project settings", 400)
-					return
-				}
-				d.writeSettingsResult(w, req, d.toggleDualSessionProject(req.Context(), id, *input.Enabled))
+				d.writeSettingsResult(w, req, &dispatchSettingsError{"dual_session_automatic", "new task session mode is chosen automatically from recruited roles"})
 				return
 			}
 			if req.URL.Query().Has("project") {

@@ -127,10 +127,6 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	if dualErr != nil {
 		return d.recordDispatchPreparationFailure(ctx, job, dualErr, "Dual-session mode could not safely resume. "+dualErr.Error(), &failureBaseline)
 	}
-	if freshDual && job.dualRequested && !dual {
-		// New task only: unsupported capability uses the established legacy host.
-		slog.Info("dual-session project fallback to legacy host", "card", job.cardKey)
-	}
 	if !filepath.IsAbs(workDir) {
 		_, err = d.core.AddComment(ctx, job.actor(), job.id, text.dispatchProjectPath)
 		return errors.Join(err, errors.New("missing local project path"))

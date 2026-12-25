@@ -28,7 +28,7 @@ const (
 
 // dispatchConfig 是桌面端的全局调度设置，工程师可以被多个看板招募。
 type dispatchConfig struct {
-	DualSessionProjects map[int64]bool               `json:"dual_session_projects,omitempty"`
+	DualSessionProjects map[int64]bool               `json:"dual_session_projects,omitempty"` // legacy preference preserved for rollback, not scheduling
 	DisabledProjects    map[int64]bool               `json:"disabled_projects,omitempty"`
 	Verification        map[int64]verificationPolicy `json:"verification,omitempty"`
 	Setup               *setupProgress               `json:"setup,omitempty"`
@@ -686,11 +686,15 @@ func (d *dispatchRun) pickDispatchJob(boards []dispatchBoard, req dispatchWorkRe
 				job = dispatchJob{
 					id: card.ID, boardID: snapshot.ID, cardKey: card.Key, peers: snapshot,
 					review: req.review, guard: guard, guardProfiles: maps.Clone(d.config.Profiles), engineer: *snapshot.Engineers[index], profile: req.profile,
-					dualRequested:    d.config.DualSessionProjects[snapshot.ID] && dualRoleTeam(context.Background(), snapshot.Engineers, d.config.Profiles),
 					feedbackRecovery: blockFeedbackRecovery(blocked[card.ID], card.Version), flow: board.flow, project: snapshot.ProjectPath, projectDescription: snapshot.Description, retries: blockRetries(blocked[card.ID]),
 				}
 			}
 		}
+	}
+	// Determine the new card's protocol from the selected board's recruited
+	// roles, not a saved per-project choice. Existing cards use their pin.
+	if best != nil && !job.review && best.ColumnID == job.flow.todo {
+		job.dualRequested = dualRoleTeam(context.Background(), job.peers.Engineers, d.config.Profiles)
 	}
 	return job, best != nil
 }
