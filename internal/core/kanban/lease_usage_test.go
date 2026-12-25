@@ -238,3 +238,52 @@ func TestEngineerLeaseUsageExpiredTransferKeepsSeparateTotals(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyLeaseUsageKeepClaimMoveAndMissingHistory(t *testing.T) {
+	now := claimNow
+	e := newCardEnv(t, kanban.WithClock(func() time.Time { return now }))
+	ctx := t.Context()
+	dev, _, _ := e.twoDevOneReview(t)
+	card := e.card(t, colTodo, "kept active")
+	if _, err := e.core.ClaimCard(ctx, testAgent, card.ID, kanban.ClaimCardInput{EngineerID: dev.ID, LeaseMinutes: 10}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(5 * time.Second)
+	if _, err := e.core.MoveCard(ctx, testAgent, card.ID, kanban.MoveCardInput{ColumnID: e.col(colDoing), KeepClaimForEngineerID: dev.ID}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(45 * time.Second)
+	old := e.stored(t, card.ID)
+	old.LeaseUsage = nil
+	if err := e.db.Card().Save(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	usage, err := e.core.CardEngineerLeaseUsage(ctx, e.stored(t, card.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !usage.Partial || len(usage.Engineers) != 1 || usage.Engineers[0].Seconds != 50 || !usage.Engineers[0].Active {
+		t.Fatalf("keep-claim move ended lease prematurely: %+v", usage)
+	}
+	// Incomplete legacy history cannot invent earlier occupancy. Begin the
+	// known live lease at first observation, retain Partial permanently.
+	if err := e.db.Event().Prune(ctx, e.board.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	old = e.stored(t, card.ID)
+	old.LeaseUsage = nil
+	if err := e.core.RestoreLegacyLeaseUsage(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.Card().Save(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(30 * time.Second)
+	usage, err = e.core.CardEngineerLeaseUsage(ctx, e.stored(t, card.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !usage.Partial || len(usage.Engineers) != 1 || usage.Engineers[0].Seconds != 30 || !usage.Engineers[0].Active {
+		t.Fatalf("unobserved earlier lease time was fabricated: %+v", usage)
+	}
+}
