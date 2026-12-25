@@ -677,7 +677,7 @@ test('project switches sync across desktop views without enabling global dispatc
     name:'Project switch',slug:'SWITCH',project_path:join(root,'project'),template:'dev',locale:'en',
   }}))
   await page.goto('/')
-  const project = page.getByRole('switch', {name: /Project switch/})
+  const project = page.getByRole('switch', {name: `Project switch · ${en.agents.methods.desktop}`, exact:true})
   await expect(project).toBeChecked()
   await project.click()
   await expect(project).not.toBeChecked()

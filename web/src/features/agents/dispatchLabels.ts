@@ -12,6 +12,10 @@ const copy = {
     errorSave: '无法写入桌面调度设置。请检查 Slate 配置目录的写入权限。',
     configure: '在定向岗位培养中选择 Agent、模型和 effort。',
     tech: '研发', review: '审查',
+    dualSession: '双会话实验模式',
+    dualSessionHint: '仅适用于研发、审查均支持 Codex app-server 的项目。只对新领取且尚未开始的任务生效，已有任务及原验收规则不变。',
+    dualSessionUnavailable: '当前项目不满足条件：研发和审查均须使用支持 Codex app-server 的本机 Agent。',
+    dualSessionClear: '清除已保存的偏好',
   },
   'zh-TW': {
     tool: 'Agent', noHost: '未選擇 Agent', notInstalled: '未偵測到', model: '模型', modelHint: '選擇或輸入模型 ID',
@@ -23,6 +27,10 @@ const copy = {
     errorSave: '無法寫入桌面調度設定。請檢查 Slate 設定目錄的寫入權限。',
     configure: '在培養工程師中選擇 Agent、模型和 effort。',
     tech: '研發', review: '審查',
+    dualSession: '雙會話實驗模式',
+    dualSessionHint: '僅適用於研發、審查均支援 Codex app-server 的專案。只對新領取且尚未開始的任務生效，既有任務及原驗收規則不變。',
+    dualSessionUnavailable: '目前專案不符合條件：研發和審查均須使用支援 Codex app-server 的本機 Agent。',
+    dualSessionClear: '清除已儲存的偏好',
   },
   ja: {
     tool: 'Agent', noHost: 'Agent未選択', notInstalled: '未検出', model: 'モデル', modelHint: 'モデル ID を選択、または入力',
@@ -34,6 +42,10 @@ const copy = {
     errorSave: 'デスクトップの設定を書き込めません。Slate の設定ディレクトリの書き込み権限を確認してください。',
     configure: '担当者の育成画面でAgent、モデル、effort を選択します。',
     tech: '開発', review: 'レビュー',
+    dualSession: 'デュアルセッション実験モード',
+    dualSessionHint: '開発・レビューの両方が Codex app-server に対応するプロジェクト専用です。新規取得・未開始のタスクにのみ適用し、既存タスクと検収ルールは変更しません。',
+    dualSessionUnavailable: '現在のプロジェクトでは利用できません。開発・レビューの両方に Codex app-server 対応のローカル Agent が必要です。',
+    dualSessionClear: '保存済みの設定を解除',
   },
   en: {
     tool: 'Agent', noHost: 'No Agent selected', notInstalled: 'Not found', model: 'Model', modelHint: 'Choose or enter a model ID',
@@ -45,6 +57,10 @@ const copy = {
     errorSave: 'Could not write the dispatch settings. Check write access to the Slate configuration directory.',
     configure: 'Choose an Agent, model, and effort when cultivating an engineer.',
     tech: 'Development', review: 'Review',
+    dualSession: 'Dual-session experimental mode',
+    dualSessionHint: 'Only for projects where both development and review support Codex app-server. Applies to newly claimed, unstarted tasks only. Existing tasks and acceptance rules remain unchanged.',
+    dualSessionUnavailable: 'This project requires Codex app-server support for both development and review on this device.',
+    dualSessionClear: 'Clear saved preference',
   },
 }
 
@@ -66,5 +82,5 @@ export function dispatchProfileText(profile: DispatchProfile | undefined, hosts:
 /** 根据桌面桥接返回的原因展示对应的设置错误。 */
 export function dispatchErrorText(error: unknown, label: DispatchLabels) {
   const code = error instanceof Error ? error.message : ''
-  return ({ host: label.errorHost, profile: label.errorProfile, save: label.errorSave } as Record<string, string>)[code] ?? label.error
+  return ({ host: label.errorHost, profile: label.errorProfile, save: label.errorSave, dual_session_unavailable: label.dualSessionUnavailable } as Record<string, string>)[code] ?? label.error
 }

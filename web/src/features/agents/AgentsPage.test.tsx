@@ -2,6 +2,7 @@ import { act, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { en } from '@/i18n/locales/en'
+import i18n from '@/i18n'
 import { DispatchSidebar } from './DesktopDispatch'
 import AgentsPage from '@/features/agents/AgentsPage'
 import type { ConnectGuide, Engineer } from '@/lib/api/types'
@@ -77,6 +78,139 @@ const manualTab = `Method 2 ${en.agents.methods.manual}`
 const desktopTab = `Method 1 ${en.agents.methods.desktop}`
 
 describe('AgentsPage', () => {
+  it('双会话实验按项目保存，仅允许真实可用项目启用，不影响全局开关', async () => {
+    const user = userEvent.setup()
+    const bridge = '/dispatch-dual-session'
+    const title = 'Dual-session experimental mode'
+    let state: DispatchState = {
+      config: { profiles: {}, enabled: false },
+      hosts: [], status: {}, engineers: [],
+      dual_session_eligible_projects: { 1: true, 2: false },
+    }
+    const api = installAgentsApi({
+      'GET /api/v1/connect': guide,
+      'GET /api/v1/boards': [makeBoard({ id: 1, name: 'Web' }), makeBoard({ id: 2, name: 'Slate' })],
+      [`GET ${bridge}`]: () => ({ body: state }),
+      [`PATCH ${bridge}`]: (call: FakeCall) => {
+        expect(call.query.get('dual_session')).toBe('1')
+        expect(call.body).toEqual({ enabled: !state.config.dual_session_projects?.[1] })
+        state = { ...state, config: { ...state.config, dual_session_projects: { 1: (call.body as { enabled: boolean }).enabled } } }
+        return { body: state }
+      },
+    })
+    vi.stubGlobal('slateDesktopDispatch', bridge)
+    renderApp(<AgentsPage />, { route: '/agents' })
+    const valid = await screen.findByRole('switch', { name: `Web · ${title}` })
+    expect(valid).not.toBeChecked()
+    expect(valid).toBeEnabled()
+    const invalid = screen.getByRole('switch', { name: `Slate · ${title}` })
+    expect(invalid).toBeDisabled()
+    expect(invalid).not.toBeChecked()
+    await user.click(invalid)
+    expect(api.count(`PATCH ${bridge}`)).toBe(0)
+    await user.click(valid)
+    await vi.waitFor(() => expect(valid).toBeChecked())
+    expect(screen.getByRole('switch', { name: en.agents.methods.desktop })).not.toBeChecked()
+    await user.click(valid)
+    await vi.waitFor(() => expect(valid).not.toBeChecked())
+    expect(api.count(`PATCH ${bridge}`)).toBe(2)
+    expect(api.count(`PUT ${bridge}`)).toBe(0)
+  })
+
+  it('旧后端没有明确支持字段不显示实验开关，旧调度仍可切换', async () => {
+    const bridge = '/dispatch-dual-legacy'
+    let state: DispatchState = { config: { profiles: {}, enabled: false }, hosts: [], status: {}, engineers: [] }
+    const api = installAgentsApi({
+      'GET /api/v1/connect': guide,
+      'GET /api/v1/boards': boards,
+      [`GET ${bridge}`]: () => ({ body: state }),
+      [`PATCH ${bridge}`]: (call: FakeCall) => {
+        expect(call.query.get('project')).toBe('1')
+        state = { ...state, config: { ...state.config, disabled_projects: { 1: true } } }
+        return { body: state }
+      },
+    })
+    vi.stubGlobal('slateDesktopDispatch', bridge)
+    renderApp(<AgentsPage />, { route: '/agents' })
+    const project = (await screen.findAllByRole('switch', { name: `${sameName} · ${en.agents.methods.desktop}` }))[0]
+    await vi.waitFor(() => expect(project).toBeEnabled())
+    expect(screen.queryByText('Dual-session experimental mode')).not.toBeInTheDocument()
+    await userEvent.click(project)
+    await vi.waitFor(() => expect(project).not.toBeChecked())
+    expect(api.count(`PATCH ${bridge}`)).toBe(1)
+  })
+
+  it('实验配置保存失败不乐观展示启用；资格丢失时仍能清除旧偏好', async () => {
+    const user = userEvent.setup()
+    const bridge = '/dispatch-dual-failure'
+    const title = 'Dual-session experimental mode'
+    let state: DispatchState = {
+      config: { profiles: {}, enabled: false, dual_session_projects: { 2: true } },
+      hosts: [], status: {}, engineers: [],
+      dual_session_eligible_projects: { 1: true, 2: false },
+    }
+    const api = installAgentsApi({
+      'GET /api/v1/connect': guide,
+      'GET /api/v1/boards': [makeBoard({ id: 1, name: 'Web' }), makeBoard({ id: 2, name: 'Slate' })],
+      [`GET ${bridge}`]: () => ({ body: state }),
+      [`PATCH ${bridge}`]: (call: FakeCall) => {
+        if (call.query.get('dual_session') === '1') return { status: 400, body: { code: 'dual_session_unavailable' } }
+        expect(call.query.get('dual_session')).toBe('2')
+        expect(call.body).toEqual({ enabled: false })
+        state = { ...state, config: { ...state.config, dual_session_projects: {} } }
+        return { body: state }
+      },
+    })
+    vi.stubGlobal('slateDesktopDispatch', bridge)
+    renderApp(<AgentsPage />, { route: '/agents' })
+    const valid = await screen.findByRole('switch', { name: `Web · ${title}` })
+    await user.click(valid)
+    expect(await screen.findByRole('alert')).toHaveTextContent('requires Codex app-server')
+    expect(valid).not.toBeChecked()
+    const invalid = screen.getByRole('switch', { name: `Slate · ${title}` })
+    expect(invalid).toBeDisabled()
+    expect(invalid).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Clear saved preference' }))
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Clear saved preference' })).not.toBeInTheDocument())
+    expect(api.count(`PATCH ${bridge}`)).toBe(2)
+  })
+
+  it('双会话实验配置始终以服务端的实际资格为准，并提供四种语言', async () => {
+    const bridge = '/dispatch-dual-refresh'
+    let state: DispatchState = {
+      config: { profiles: {}, enabled: false, dual_session_projects: { 1: true } },
+      hosts: [], status: {}, engineers: [],
+      dual_session_eligible_projects: { 1: true },
+    }
+    installAgentsApi({
+      'GET /api/v1/connect': guide,
+      'GET /api/v1/boards': [makeBoard({ id: 1, name: 'Web' })],
+      [`GET ${bridge}`]: () => ({ body: state }),
+    })
+    vi.stubGlobal('slateDesktopDispatch', bridge)
+    const { queryClient } = renderApp(<AgentsPage />, { route: '/agents' })
+    const names = {
+      'zh-CN': '双会话实验模式',
+      'zh-TW': '雙會話實驗模式',
+      ja: 'デュアルセッション実験モード',
+      en: 'Dual-session experimental mode',
+    } as const
+    try {
+      for (const lang of ['zh-CN', 'zh-TW', 'ja', 'en'] as const) {
+        await act(async () => { await i18n.changeLanguage(lang) })
+        expect(await screen.findByRole('switch', { name: `Web · ${names[lang]}` })).toBeChecked()
+      }
+      state = { ...state, dual_session_eligible_projects: { 1: false } }
+      await act(async () => { await queryClient.invalidateQueries({ queryKey: ['desktop-dispatch', bridge] }) })
+      const toggle = screen.getByRole('switch', { name: `Web · ${names.en}` })
+      await vi.waitFor(() => expect(toggle).not.toBeChecked())
+      expect(toggle).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Clear saved preference' })).toBeEnabled()
+    } finally {
+      await act(async () => { await i18n.changeLanguage('en') })
+    }
+  })
+
   it('在网页上用键盘切换两种接入方式，每次只显示一种', async () => {
     const user = userEvent.setup()
     installAgentsApi({ 'GET /api/v1/connect': guide, 'GET /api/v1/boards': boards })
