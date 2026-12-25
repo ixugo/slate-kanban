@@ -278,8 +278,9 @@ func codexUsageThread(events string) string {
 	return id
 }
 
-func (c *codexUsageCursor) complete(usage kanban.TokenUsage, events string) kanban.TokenUsage {
-	if c == nil || usage.Source != "codex.turn_completed" {
+func (c *codexUsageCursor) complete(usage kanban.TokenUsage, events string, nativeOnly ...bool) kanban.TokenUsage {
+	derive := len(nativeOnly) > 0 && nativeOnly[0]
+	if c == nil || (!derive && usage.Source != "codex.turn_completed") {
 		return usage
 	}
 	id := codexUsageThread(events)
@@ -372,9 +373,18 @@ func (c *codexUsageCursor) complete(usage kanban.TokenUsage, events string) kanb
 	if scanner.Err() != nil || reported == 0 {
 		return usage
 	}
-	for i, n := range []*int64{usage.InputTokens, usage.CacheReadTokens, usage.CacheWriteTokens, usage.OutputTokens, usage.ReasoningTokens} {
-		if n == nil || *n != total[i] {
-			return usage
+	if derive {
+		usage.Source = "codex.turn_completed"
+		usage.InputTokens = new(total[0])
+		usage.CacheReadTokens = new(total[1])
+		usage.CacheWriteTokens = new(total[2])
+		usage.OutputTokens = new(total[3])
+		usage.ReasoningTokens = new(total[4])
+	} else {
+		for i, n := range []*int64{usage.InputTokens, usage.CacheReadTokens, usage.CacheWriteTokens, usage.OutputTokens, usage.ReasoningTokens} {
+			if n == nil || *n != total[i] {
+				return usage
+			}
 		}
 	}
 	models := make([]string, 0, len(names))

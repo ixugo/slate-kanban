@@ -85,6 +85,28 @@ func (u *unit) moveCard(ctx context.Context, actor Actor, card *Card, in MoveCar
 	if err != nil {
 		return err
 	}
+	if in.Peer != nil {
+		p := *in.Peer
+		if in.FailedReview != nil || in.Correction != nil || in.ExpectedVersion == nil || in.DispatchFeedbackDigest == "" || !actor.IsAgent() || (p.Kind == "ask" && (in.ReturnReason != "clarification" || to.NextColumnID != from.ID)) || (p.Kind == "answer" && (in.ReturnReason != "" || !developmentToReview(from, to))) || (p.Kind != "ask" && p.Kind != "answer") {
+			return ErrInvalidInput
+		}
+		rows, e := u.comment.ListByCard(ctx, card.ID)
+		if e != nil {
+			return e
+		}
+		if p.Kind == "answer" {
+			pending, e := PendingReworkIDs(rows)
+			if e != nil {
+				return e
+			}
+			if len(DecisionHistory(rows)) != 0 || len(pending) != 0 {
+				return ErrCardVersionConflict
+			}
+		}
+		if e = u.recordPeerDialogue(ctx, actor, card, rows, p); e != nil {
+			return e
+		}
+	}
 	if in.FailedReview != nil {
 		if err := u.recordFailure(ctx, actor, card, &in); err != nil {
 			return err
@@ -100,7 +122,7 @@ func (u *unit) moveCard(ctx context.Context, actor Actor, card *Card, in MoveCar
 		return invalidf("请先完成技术审查并交付")
 	}
 	// Agent 直接移列不会写交接总结，界面任务必须通过带截图的交接入口。
-	if actor.IsAgent() && !from.IsDone && from.ID != to.ID && (to.IsDone || to.WorkflowStage == "review") {
+	if actor.IsAgent() && !from.IsDone && from.ID != to.ID && (to.IsDone || to.WorkflowStage == "review") && !(in.Peer != nil && in.Peer.Kind == "answer") {
 		required := RequiresRuntimeScreenshots(card.EvidenceType)
 		if needsTextEvidence(card.EvidenceType) {
 			return invalidf("请通过 finish_card 提交本轮验收证据")

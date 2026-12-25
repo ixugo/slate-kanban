@@ -14,6 +14,7 @@ import (
 )
 
 type dispatchSession struct {
+	dual              bool   // pinned experimental app-server mode; independent native role session
 	prepareURL        string // 辅助阶段的单卡 MCP 入口。
 	reviewURL         string
 	resultURL         string

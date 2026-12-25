@@ -192,10 +192,16 @@ func prepareRoleResumePromptData(session *dispatchSession, job dispatchJob, card
 	// contract changes, not merely a build number. Same-role requirements
 	// can evolve: send the replacement instructions plus new feedback, not
 	// all previous history again. Version the scoped API contract explicitly.
-	authorityData := []any{"role-context-authority-v3", "scoped-tools-v1", profile, role, job.engineer.EffectivePrompt(), card.ColumnInstruction,
+	iteration := card.Iteration
+	authorityVersion := "role-context-authority-v3"
+	if session.dual {
+		iteration = 0
+		authorityVersion = "role-context-authority-dual-v1"
+	}
+	authorityData := []any{authorityVersion, "scoped-tools-v1", profile, role, job.engineer.EffectivePrompt(), card.ColumnInstruction,
 		job.review, job.guard, session.requireScope, session.reviewReceipt, session.guardReceipt,
 		filepath.Clean(job.project), filepath.Clean(worktree), job.projectDescription,
-		card.BoardID, card.ID, card.Key, card.Iteration, card.ColumnID, card.Branch, card.TargetBranch,
+		card.BoardID, card.ID, card.Key, iteration, card.ColumnID, card.Branch, card.TargetBranch,
 		string(structuredReceiptSchema(job.review)), string(legacyStructuredReceiptSchema(job.review))}
 	authorityBytes, e := json.Marshal(authorityData)
 	if e != nil {

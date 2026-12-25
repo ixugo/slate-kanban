@@ -83,6 +83,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		return nil
 	}
 	job.boardID, job.cardKey = card.BoardID, card.Key
+	freshDual := card.ColumnID == job.flow.todo && card.StartedAt == nil && card.Iteration == 0 && card.Branch == "" && card.BaseSHA == ""
 	if r := job.feedbackRecovery; r != nil && (card.Version != r.releasedVersion || kanban.DispatchFeedbackDigest(card.Comments, r.actor) != r.digest || !r.sameReviewer(job)) {
 		return errDispatchSuperseded
 	}
@@ -122,6 +123,14 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	stopRenew := sync.OnceFunc(d.keepLease(ctx, cancel, job, card.ClaimExpiresAt))
 	defer stopRenew()
 	workDir := job.project
+	dual, dualErr := d.pinDualMode(ctx, job, card, freshDual)
+	if dualErr != nil {
+		return d.recordDispatchPreparationFailure(ctx, job, dualErr, "Dual-session mode could not safely resume. "+dualErr.Error(), &failureBaseline)
+	}
+	if freshDual && job.dualRequested && !dual {
+		// New task only: unsupported capability uses the established legacy host.
+		slog.Info("dual-session project fallback to legacy host", "card", job.cardKey)
+	}
 	if !filepath.IsAbs(workDir) {
 		_, err = d.core.AddComment(ctx, job.actor(), job.id, text.dispatchProjectPath)
 		return errors.Join(err, errors.New("missing local project path"))
@@ -140,7 +149,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		}
 	}
 	// 关联上下文准备好以前，不移列也不创建工作树。内容变更或租约丢失时直接重排。
-	if recovery == nil && job.feedbackRecovery == nil {
+	if !dual && recovery == nil && job.feedbackRecovery == nil {
 		d.prepare(ctx, job, card)
 	}
 	card, err = d.checkDispatchInputs(ctx, job, card)
@@ -180,13 +189,16 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		}
 	}
 	sessionKey := card.Key
-	if card.Iteration > 0 {
+	if dual {
+		sessionKey += "-dual"
+	} else if card.Iteration > 0 {
 		sessionKey += fmt.Sprintf("-r%d", card.Iteration+1)
 	}
 	session, err := taskDispatchSession(d.sessions, job, sessionKey)
 	if err != nil {
 		return d.recordDispatchPreparationFailure(ctx, job, err, text.dispatchSession, &failureBaseline)
 	}
+	session.dual = dual
 	if recovery != nil {
 		session.mustResume = true
 	}
@@ -222,6 +234,11 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	formalInput = card
 	prompt := dispatchPrompt(job, card, related, text.dispatchOutputLanguage, d.structuredReceipts) + peerNotice
 	extra := peerNotice
+	if session.dual {
+		dialogue := peerInstruction(card, job.review)
+		prompt += dialogue
+		extra += dialogue
+	}
 	if recovery != nil {
 		decision, _ := json.Marshal(card.ReviewLoop.Decision)
 		recoveryPrompt := "\nResume the existing native session and preserved checkout. The scheduler guard granted exactly one targeted recovery for a deterministic program validation failure, not a full new development/review. Do not repeat finished checks or fabricate evidence. Only address the actual rejected validation and any mandatory missing work. If independent work is unfinished, continue from existing state. Prior validation error: " + recovery.Problem + "\nGuard decision: " + string(decision)
@@ -391,6 +408,29 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 			}
 		}()
 	}
+	if session.dual && isPeerReply(final) {
+		if e := validatePeerReply(ctx, final, latest, job.review, workDir, before, nil); e != nil {
+			return d.recordHandoffRejected(ctx, job, e, text, &failureBaseline)
+		}
+		peer := &kanban.PeerDialogue{Kind: "ask", Head: before, Text: final.Summary}
+		move := kanban.MoveCardInput{ColumnID: job.flow.dev, Top: true, ExpectedVersion: &latest.Version, ReturnReason: "clarification", DispatchFeedbackDigest: kanban.DispatchFeedbackDigest(latest.Comments, job.actor().Name), Peer: peer}
+		if !job.review {
+			if e := dispatchUnchanged(ctx, workDir, branch, before); e != nil {
+				return d.recordHandoffRejected(ctx, job, e, text, &failureBaseline)
+			}
+			pending, _ := kanban.PeerQuestion(latest.Comments)
+			peer.Kind = "answer"
+			peer.QuestionID = pending.QuestionID
+			move.ColumnID = job.flow.review
+			move.ReturnReason = ""
+		}
+		stopRenew()
+		_, err = d.core.MoveCard(ctx, job.actor(), job.id, move)
+		if err != nil {
+			return d.recordHandoffRejected(ctx, job, err, text, &failureBaseline)
+		}
+		return nil
+	}
 	if final.hostCleanup > 0 {
 		final.Summary += "\n\n" + fmt.Sprintf(text.dispatchChildCleanup, final.hostCleanup)
 	}
@@ -527,6 +567,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	if err != nil {
 		return d.recordHandoffRejected(ctx, job, err, text, &failureBaseline)
 	}
+	var peerRepair *kanban.PeerDialogue
 	if final.Outcome == outcomeReported {
 		if err := dispatchUnchanged(ctx, workDir, branch, before); err != nil {
 			if strings.TrimSpace(final.Summary) != "" {
@@ -557,6 +598,14 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 			return d.recordDevelopmentUndelivered(ctx, job, text, &failureBaseline)
 		}
 		summary += "\n\n" + fmt.Sprintf(text.dispatchCommit, head[:6])
+		if session.dual {
+			if pending, _ := kanban.PeerQuestion(latest.Comments); pending != nil && head != pending.Head {
+				peerRepair = &kanban.PeerDialogue{Kind: "repair", Head: head, QuestionID: pending.QuestionID, Text: final.Summary}
+				if len(peerRepair.Text) > 2000 {
+					peerRepair.Text = "Updated candidate " + head + "; see the ordinary development handoff for the full verified answer."
+				}
+			}
+		}
 	}
 	desc := withDeliveredTaskItems(latest.Description, text.dispatchTaskItems, final.Items)
 	var decisionReplies []kanban.DecisionReply
@@ -569,7 +618,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	// 交接校验、任务项更新、总结及移列同一事务，避免校验失败只留下重复任务项。
 	stopRenew()
 	_, err = d.core.FinishCardWithExt(ctx, job.actor(), job.id, kanban.FinishCardInput{
-		HumanDigest: kanban.HumanDigest(latest.Comments), DispatchFeedbackDigest: kanban.DispatchFeedbackDigest(latest.Comments, job.actor().Name), Summary: summary, DeliveryScope: scope,
+		PeerRepair: peerRepair, HumanDigest: kanban.HumanDigest(latest.Comments), DispatchFeedbackDigest: kanban.DispatchFeedbackDigest(latest.Comments, job.actor().Name), Summary: summary, DeliveryScope: scope,
 		Description: &desc, ColumnID: job.flow.review, Branch: branch, Version: &latest.Version, Top: true, Replies: final.Replies, DecisionReplies: decisionReplies,
 	}, markerExt(completedDevelopment))
 	if err != nil {
@@ -919,6 +968,8 @@ func (d *dispatchRun) recordDispatchFailure(ctx context.Context, job dispatchJob
 		message = text.dispatchInterrupted + "\n\n" + text.dispatchCompletionStalled
 	} else if errors.Is(cause, errReceiptObservationLimit) {
 		message = text.dispatchInterrupted + "\n\n" + text.dispatchReceiptObservationLimit
+	} else if errors.Is(cause, errDualTurnUncertain) {
+		message = "Dual-session native turn outcome uncertain; existing work preserved. Slate did not resend the previous message or approve this task."
 	} else if errors.Is(cause, errHostNativeResultMissing) {
 		message = text.dispatchInterrupted + "\n\n" + text.dispatchNativeResultMissing
 	} else if errors.Is(cause, errHostTerminalUnconfirmed) {
@@ -1186,7 +1237,11 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			budget := 1 + dispatchFormatCorrections - corrections
 			previousFailedVerdict := failedVerdict
 			var setupErr error
-			result, setupErr = mcpapi.NewCompatibleResultTool(structuredReceiptSchema(job.review), legacyStructuredReceiptSchema(job.review), func(callCtx context.Context, raw stdjson.RawMessage) error {
+			schema := structuredReceiptSchema(job.review)
+			if session.dual {
+				schema = dualReceiptSchema(job.review)
+			}
+			result, setupErr = mcpapi.NewCompatibleResultTool(schema, legacyStructuredReceiptSchema(job.review), func(callCtx context.Context, raw stdjson.RawMessage) error {
 				callCtx, cancelValidation := context.WithCancel(callCtx)
 				defer cancelValidation()
 				unlink := context.AfterFunc(runHostCtx, cancelValidation)
@@ -1205,9 +1260,15 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 					}
 					return mcpapi.StopResultValidation(e)
 				}
-				parsed, e := parseStructuredReceipt(raw, job.review)
+				parsed, e := parseDispatchReceipt(raw, job.review, session.dual)
 				if e != nil {
 					return e
+				}
+				if isPeerReply(parsed) {
+					if previousFailedVerdict || result.SawFailedOutcome() {
+						return structuredFormat("an observed failure must receive an ordinary independent failed verdict")
+					}
+					return validatePeerReply(callCtx, parsed, current, job.review, dir, before, devFeedbackIDs)
 				}
 				if !job.review && len(devFeedbackIDs) > 0 && (parsed.Outcome == "ready" || parsed.Outcome == "reported") && !slices.Equal(parsed.structured.FeedbackAckIDs, devFeedbackIDs) {
 					return structuredFormat(fmt.Sprintf("feedback_ack_ids must exactly acknowledge new comments %v", devFeedbackIDs))
@@ -1393,7 +1454,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			}
 			if err == nil {
 				if raw, ok := result.Accepted(); ok {
-					reply, err = parseStructuredReceipt(raw, job.review)
+					reply, err = parseDispatchReceipt(raw, job.review, session.dual)
 				} else if result.HasSubmission() {
 					failure := result.LastFailure()
 					if isLocalMCPFault(failure) {
@@ -1543,7 +1604,10 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			finish(ctx.Err())
 			return reply, started, ctx.Err()
 		}
-		if formal && session.structuredReceipt && err == nil {
+		if formal && session.structuredReceipt && err == nil && isPeerReply(reply) {
+			err = validatePeerReply(ctx, reply, expected, job.review, dir, before, devFeedbackIDs)
+		}
+		if formal && session.structuredReceipt && err == nil && !isPeerReply(reply) {
 			err = d.validateFormalReceipt(ctx, job.actor(), reply, expected, job.review, before)
 			if err == nil && job.review {
 				err = validateReviewRegressionReceipt(ctx, job.project, dir, expected, before, reply)
@@ -1556,7 +1620,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				if failedVerdict && reply.Outcome == "passed" {
 					err = newFormatError(fmt.Errorf("%w: a failed review cannot become passed during receipt-only correction; complete a fresh independent review first", errReceiptFields))
 				} else {
-					if reply.structured == nil {
+					if reply.structured == nil && !isPeerReply(reply) {
 						err = validateReviewReceipt(reply, expected.Comments)
 					} else if reply.Outcome == outcomeContinue {
 						err = validateContinuationReceipt(reply)
@@ -1570,7 +1634,9 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 		}
 		if formal && !job.review {
 			if err == nil {
-				err = validateDevelopmentReceipt(reply, expected.Comments)
+				if !isPeerReply(reply) {
+					err = validateDevelopmentReceipt(reply, expected.Comments)
+				}
 			}
 			formatErr = developmentFormatError(err)
 		}
@@ -1613,7 +1679,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			}
 		}
 		imageCorrection := false
-		if formal && err == nil {
+		if formal && err == nil && !isPeerReply(reply) {
 			if imageErr := d.uploadScreenshots(ctx, job, images, &reply); imageErr != nil {
 				if (job.review || reply.Outcome == "blocked") && retainFailedScreenshotReceipt(&reply, imageErr) {
 					// A rejected image is not a reason to discard a safe failed verdict.

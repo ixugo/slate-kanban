@@ -101,6 +101,14 @@ func (u *unit) finishCard(ctx context.Context, actor Actor, card *Card, summary,
 				return err
 			}
 		}
+		if in.PeerRepair != nil {
+			if !checkReplies || !developmentToReview(from, to) || in.PeerRepair.Kind != "repair" || in.Version == nil || in.DispatchFeedbackDigest == "" {
+				return ErrInvalidInput
+			}
+			if err := u.recordPeerDialogue(ctx, actor, card, comments, *in.PeerRepair); err != nil {
+				return err
+			}
+		}
 		if checkReplies {
 			summary, ext, err = checkRework(comments, summary, ext, in.Replies)
 			if err != nil {

@@ -77,6 +77,7 @@ type UpdateCardInput struct {
 // MoveCardInput 是移动任务的入参。ColumnID 为 0 表示留在当前列（只调整顺序）。
 // BeforeID 和 AfterID 最多填一个：放到那个任务的前面或后面；都不填时跨列置顶，同列放末尾。
 type MoveCardInput struct {
+	Peer         *PeerDialogue    `json:"-" form:"-"` // trusted desktop dialogue only
 	FailedReview *FailedReview    `json:"-" form:"-"`
 	ReturnReason string           `json:"return_reason,omitempty"`
 	Correction   *CorrectionProof `json:"-" form:"-"`

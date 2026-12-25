@@ -28,11 +28,12 @@ const (
 
 // dispatchConfig 是桌面端的全局调度设置，工程师可以被多个看板招募。
 type dispatchConfig struct {
-	DisabledProjects map[int64]bool               `json:"disabled_projects,omitempty"`
-	Verification     map[int64]verificationPolicy `json:"verification,omitempty"`
-	Setup            *setupProgress               `json:"setup,omitempty"`
-	Profiles         map[int64]dispatchProfile    `json:"profiles"`
-	Enabled          bool                         `json:"enabled"`
+	DualSessionProjects map[int64]bool               `json:"dual_session_projects,omitempty"`
+	DisabledProjects    map[int64]bool               `json:"disabled_projects,omitempty"`
+	Verification        map[int64]verificationPolicy `json:"verification,omitempty"`
+	Setup               *setupProgress               `json:"setup,omitempty"`
+	Profiles            map[int64]dispatchProfile    `json:"profiles"`
+	Enabled             bool                         `json:"enabled"`
 }
 
 type dispatchFlow struct {
@@ -152,6 +153,7 @@ type dispatchJob struct {
 	// retries 是这张任务此前已经自动放行重试的次数，来自它被屏蔽时的记录。
 	retries          int
 	feedbackRecovery *reviewFeedbackRecovery
+	dualRequested    bool
 }
 
 // dispatchBlock 记录故障后的任务版本和已发生的事件，区分新变化和迟到通知。
@@ -684,6 +686,7 @@ func (d *dispatchRun) pickDispatchJob(boards []dispatchBoard, req dispatchWorkRe
 				job = dispatchJob{
 					id: card.ID, boardID: snapshot.ID, cardKey: card.Key, peers: snapshot,
 					review: req.review, guard: guard, guardProfiles: maps.Clone(d.config.Profiles), engineer: *snapshot.Engineers[index], profile: req.profile,
+					dualRequested:    d.config.DualSessionProjects[snapshot.ID] && dualRoleTeam(snapshot.Engineers, d.config.Profiles),
 					feedbackRecovery: blockFeedbackRecovery(blocked[card.ID], card.Version), flow: board.flow, project: snapshot.ProjectPath, projectDescription: snapshot.Description, retries: blockRetries(blocked[card.ID]),
 				}
 			}

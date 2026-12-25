@@ -21,7 +21,7 @@ func keepUncommittedReceipt(session dispatchSession, images *os.Root, raw []byte
 	if session.dir == "" {
 		return "", nil
 	}
-	reply, err := parseStructuredReceipt(raw, review)
+	reply, err := parseDispatchReceipt(raw, review, session.dual)
 	if err != nil {
 		return "", err
 	}

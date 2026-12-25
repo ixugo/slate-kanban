@@ -28,6 +28,10 @@ func (u *unit) validateReturn(ctx context.Context, actor Actor, card *Card, from
 		return nil
 	}
 	switch in.ReturnReason {
+	case "clarification":
+		if in.Peer == nil || in.Peer.Kind != "ask" {
+			return ErrInvalidInput
+		}
 	case "defect", "correction", "merge", "waiting", "other":
 	default:
 		return invalidf("退回分类无效")
@@ -112,6 +116,9 @@ func (c Core) ReviewReturns(ctx context.Context, board int64) ([]ReviewReturn, e
 		var m returnMove
 		if err := json.Unmarshal([]byte(e.Payload), &m); err != nil {
 			return nil, err
+		}
+		if m.Reason == "clarification" {
+			continue
 		}
 		if m.Reason == "" {
 			to := columnByID(cols, m.To)

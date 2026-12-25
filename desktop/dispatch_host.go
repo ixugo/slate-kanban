@@ -268,6 +268,9 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	}
 	minimalScope := session.guardReceipt || session.prepareURL != ""
 	toolList, _ := json.Marshal(toolNames)
+	if session.dual && host == "codex" {
+		return localDualCodexHost(ctx, executable, dir, prompt, profile, readOnly, session, toolNames)
+	}
 	switch host {
 	case "codex":
 		tmp, err := os.MkdirTemp("", "slate-desktop-receipt-")

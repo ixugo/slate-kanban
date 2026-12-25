@@ -41,12 +41,13 @@ type desktopDispatch struct {
 }
 
 type dispatchState struct {
-	Members   []engineerStatus         `json:"members,omitempty"`
-	Config    dispatchConfig           `json:"config"`
-	Hosts     []availableHost          `json:"hosts"`
-	Status    map[int64]engineerStatus `json:"status"`
-	Failure   string                   `json:"failure,omitempty"`
-	Engineers []*kanban.Engineer       `json:"engineers"`
+	DualSessionEligibleProjects map[int64]bool           `json:"dual_session_eligible_projects"`
+	Members                     []engineerStatus         `json:"members,omitempty"`
+	Config                      dispatchConfig           `json:"config"`
+	Hosts                       []availableHost          `json:"hosts"`
+	Status                      map[int64]engineerStatus `json:"status"`
+	Failure                     string                   `json:"failure,omitempty"`
+	Engineers                   []*kanban.Engineer       `json:"engineers"`
 }
 
 // newDesktopDispatch 恢复本机的全局调度设置，只在已启用时启动调度循环。
@@ -84,13 +85,14 @@ func loadDispatchConfig(file string) (dispatchConfig, error) {
 		return cfg, err
 	}
 	var stored struct {
-		DisabledProjects map[int64]bool               `json:"disabled_projects,omitempty"`
-		Verification     map[int64]verificationPolicy `json:"verification,omitempty"`
-		Setup            *setupProgress               `json:"setup,omitempty"`
-		Profiles         map[int64]dispatchProfile    `json:"profiles"`
-		Enabled          bool                         `json:"enabled"`
-		BoardID          int64                        `json:"board_id"`
-		Hosts            map[int64]string             `json:"hosts"`
+		DualSessionProjects map[int64]bool               `json:"dual_session_projects,omitempty"`
+		DisabledProjects    map[int64]bool               `json:"disabled_projects,omitempty"`
+		Verification        map[int64]verificationPolicy `json:"verification,omitempty"`
+		Setup               *setupProgress               `json:"setup,omitempty"`
+		Profiles            map[int64]dispatchProfile    `json:"profiles"`
+		Enabled             bool                         `json:"enabled"`
+		BoardID             int64                        `json:"board_id"`
+		Hosts               map[int64]string             `json:"hosts"`
 	}
 	if err := json.Unmarshal(raw, &stored, json.RejectUnknownMembers(true)); err != nil {
 		return cfg, err
@@ -105,6 +107,7 @@ func loadDispatchConfig(file string) (dispatchConfig, error) {
 		cfg.Profiles = stored.Profiles
 	}
 	cfg.DisabledProjects = stored.DisabledProjects
+	cfg.DualSessionProjects = stored.DualSessionProjects
 	cfg.Verification = stored.Verification
 	cfg.Setup = stored.Setup
 	cfg.Enabled = stored.Enabled
@@ -223,7 +226,7 @@ func (d *desktopDispatch) setProfile(ctx context.Context, id int64, profile disp
 // applyConfig 在控制锁内原子保存配置，再更新内存状态与调度循环。配置 map 发布后不再修改。
 func (d *desktopDispatch) applyConfig(cfg dispatchConfig) error {
 	d.mu.Lock()
-	same := maps.Equal(cfg.DisabledProjects, d.config.DisabledProjects) && maps.Equal(cfg.Verification, d.config.Verification) && cfg.Setup == d.config.Setup && cfg.Enabled == d.config.Enabled && maps.Equal(cfg.Profiles, d.config.Profiles) && d.failure == ""
+	same := maps.Equal(cfg.DualSessionProjects, d.config.DualSessionProjects) && maps.Equal(cfg.DisabledProjects, d.config.DisabledProjects) && maps.Equal(cfg.Verification, d.config.Verification) && cfg.Setup == d.config.Setup && cfg.Enabled == d.config.Enabled && maps.Equal(cfg.Profiles, d.config.Profiles) && d.failure == ""
 	d.mu.Unlock()
 	if same {
 		return nil
@@ -336,7 +339,7 @@ func saveDispatchConfig(file string, cfg dispatchConfig) error {
 // state 返回全部工程师的本机配置和可用性，同时保留执行中、退避等运行状态。
 func (d *desktopDispatch) state(ctx context.Context) dispatchState {
 	d.mu.Lock()
-	state := dispatchState{Config: d.config, Failure: d.failure, Status: make(map[int64]engineerStatus), Engineers: []*kanban.Engineer{}}
+	state := dispatchState{DualSessionEligibleProjects: map[int64]bool{}, Config: d.config, Failure: d.failure, Status: make(map[int64]engineerStatus), Engineers: []*kanban.Engineer{}}
 	statuses := maps.Clone(d.status)
 	d.mu.Unlock()
 	installed := desktopHostAvailability()
@@ -349,6 +352,7 @@ func (d *desktopDispatch) state(ctx context.Context) dispatchState {
 		return state
 	}
 	state.Engineers = engineers
+	state.DualSessionEligibleProjects = d.dualProjectEligibility(ctx, state.Config)
 	for _, status := range statuses {
 		if status.RoleID != 0 && status.State != "idle" {
 			state.Members = append(state.Members, status)
@@ -440,6 +444,18 @@ func (d *desktopDispatch) wrap(origin string, next http.Handler) http.Handler {
 			}
 			d.writeSettingsResult(w, req, d.toggle(req.Context(), *input.Enabled))
 		case http.MethodPatch:
+			if req.URL.Query().Has("dual_session") {
+				id, err := strconv.ParseInt(req.URL.Query().Get("dual_session"), 10, 64)
+				var input struct {
+					Enabled *bool `json:"enabled"`
+				}
+				if err != nil || id <= 0 || json.UnmarshalRead(http.MaxBytesReader(w, req.Body, 4096), &input, json.RejectUnknownMembers(true)) != nil || input.Enabled == nil {
+					http.Error(w, "Invalid dual-session project settings", 400)
+					return
+				}
+				d.writeSettingsResult(w, req, d.toggleDualSessionProject(req.Context(), id, *input.Enabled))
+				return
+			}
 			if req.URL.Query().Has("project") {
 				id, err := strconv.ParseInt(req.URL.Query().Get("project"), 10, 64)
 				var input struct {
