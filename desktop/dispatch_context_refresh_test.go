@@ -15,7 +15,7 @@ import (
 
 func TestDispatchScopedContextReadsNewFeedbackWithoutRenewingReceiptFence(t *testing.T) {
 	t.Run("old_receipt_rejected", func(t *testing.T) { exerciseScopedContextRefresh(t, true) })
-	t.Run("clean_exit_without_receipt_requeues", func(t *testing.T) { exerciseScopedContextRefresh(t, false) })
+	t.Run("clean_exit_without_receipt_rechecks", func(t *testing.T) { exerciseScopedContextRefresh(t, false) })
 }
 func exerciseScopedContextRefresh(t *testing.T, submitOld bool) {
 	t.Helper()
@@ -24,24 +24,39 @@ func exerciseScopedContextRefresh(t *testing.T, submitOld bool) {
 	card := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Scoped content", ColumnID: flow.dev})
 	job := dispatchJob{id: card.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("claude"), flow: flow, project: board.ProjectPath}
 	calls := 0
-	var worktree string
+	var worktree, sessionDir, oldURL string
+	var feedbackID, firstVersion int64
 	d := dispatchRun{core: core, sessions: t.TempDir(), structuredReceipts: true, prepareHost: func(context.Context, dispatchProfile, string, string, bool, dispatchSession) (dispatchReply, error) {
 		return dispatchReply{}, nil
 	}}
-	d.host = func(ctx context.Context, _ dispatchProfile, dir string, _ string, readOnly bool, s dispatchSession) (dispatchReply, error) {
+	d.host = func(ctx context.Context, _ dispatchProfile, dir string, prompt string, readOnly bool, s dispatchSession) (dispatchReply, error) {
 		if readOnly {
 			t.Fatal("unexpected preparation model")
 		}
 		calls++
-		worktree = dir
-		if e := os.WriteFile(filepath.Join(dir, "preserved-wip.txt"), []byte("already implemented"), 0600); e != nil {
-			t.Fatal(e)
-		}
-		if err := s.rememberThread("11111111-2222-4333-8444-555555555555"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := core.AddComment(ctx, human, card.ID, addition); err != nil {
-			t.Fatal(err)
+		if calls == 1 {
+			worktree, sessionDir, oldURL = dir, s.dir, s.resultURL
+			firstVersion = mustCard(t, core, card.ID).Version
+			if e := os.WriteFile(filepath.Join(dir, "preserved-wip.txt"), []byte("already implemented"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			if err := s.rememberThread("11111111-2222-4333-8444-555555555555"); err != nil {
+				t.Fatal(err)
+			}
+			added, err := core.AddComment(ctx, human, card.ID, addition)
+			if err != nil {
+				t.Fatal(err)
+			}
+			feedbackID = added.Comment.ID
+		} else {
+			current := mustCard(t, core, card.ID)
+			id, err := s.priorThread()
+			if calls != 2 || !s.mustResume || err != nil || id != "11111111-2222-4333-8444-555555555555" || sessionDir != s.dir || dir != worktree || oldURL == s.resultURL || current.Version != firstVersion || !current.ClaimActive || !strings.Contains(prompt, addition) {
+				t.Fatal("feedback did not preserve authoritative same-native claim")
+			}
+			if b, e := os.ReadFile(filepath.Join(dir, "preserved-wip.txt")); e != nil || string(b) != "already implemented" {
+				t.Fatalf("work lost: %q %v", b, e)
+			}
 		}
 		call := func(name string, args map[string]any) map[string]any {
 			t.Helper()
@@ -67,6 +82,14 @@ func exerciseScopedContextRefresh(t *testing.T, submitOld bool) {
 			}
 			return result
 		}
+		if calls == 2 {
+			next := call("submit_result", map[string]any{"summary": "actual new report", "result": map[string]any{"outcome": "ready", "task_items": []any{map[string]any{"text": "checked feedback", "done": true}}, "delivery_scope": map[string]any{"kind": "full"}, "feedback_ack_ids": []int64{feedbackID}}})
+			if _, accepted := s.resultTool.Accepted(); !accepted {
+				t.Fatalf("new exact receipt refused: %v", next)
+			}
+			return dispatchReply{}, nil
+		}
+
 		result := call("get_task_context", map[string]any{"reason": "Instructions changed or context compacted"})
 		encoded, _ := json.Marshal(result)
 		if result["isError"] == true || !strings.Contains(string(encoded), addition) || !strings.Contains(string(encoded), "stale") {
@@ -74,7 +97,7 @@ func exerciseScopedContextRefresh(t *testing.T, submitOld bool) {
 		}
 		if submitOld {
 			old := call("submit_result", map[string]any{"summary": "old plan", "result": map[string]any{"outcome": "reported", "task_items": []any{map[string]any{"text": "old plan", "done": true}}, "delivery_scope": map[string]any{"kind": "full"}}})
-			if _, accepted := s.resultTool.Accepted(); accepted || !errors.Is(s.resultTool.LastFailure(), errDispatchSuperseded) {
+			if _, accepted := s.resultTool.Accepted(); accepted || !errors.Is(s.resultTool.LastFailure(), errReviewFeedbackChanged) {
 				t.Fatalf("old receipt illegally accepted: %v", old)
 			}
 		}
@@ -83,14 +106,14 @@ func exerciseScopedContextRefresh(t *testing.T, submitOld bool) {
 	var block *dispatchBlock
 	err := d.handle(t.Context(), job, &block)
 	got := mustCard(t, core, card.ID)
-	if !errors.Is(err, errDispatchSuperseded) || calls != 1 || got.ClaimActive || got.PendingAcceptance || got.ColumnID != flow.dev {
-		t.Fatalf("stale host should end without handoff: err=%v calls=%d card=%+v", err, calls, got.Card)
+	if err != nil || calls != 2 || got.ClaimActive || got.PendingAcceptance || got.ColumnID != flow.review {
+		t.Fatalf("new receipt should hand off on same lease: err=%v calls=%d card=%+v", err, calls, got.Card)
 	}
 	if b, e := os.ReadFile(filepath.Join(worktree, "preserved-wip.txt")); e != nil || string(b) != "already implemented" {
 		t.Fatalf("work lost on safe exit: %q %v", b, e)
 	}
-	if !strings.Contains(mergeTestGit(t, worktree, "log", "-1", "--pretty=%s"), "WIP") {
-		t.Fatal("existing changes not saved for next role session")
+	if !strings.Contains(mergeTestGit(t, worktree, "ls-tree", "-r", "--name-only", "HEAD"), "preserved-wip.txt") {
+		t.Fatal("existing work not committed on handoff")
 	}
 }
 

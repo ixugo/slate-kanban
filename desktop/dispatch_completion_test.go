@@ -66,6 +66,12 @@ if outcome=='ready':
  pathlib.Path('fixture.txt').write_text('actual change')
  r.update(task_items=[dict(text='Implement',done=True)],delivery_scope=dict(kind='full',unverified=None,follow_up_of=None,regression_of=None,verifies=None))
 if outcome=='failed':r.update(blockers=[dict(id='R1-01',text='Verified real defect')],return_kind='defect')
+if outcome=='waiting':r['review_wait']=dict(external_blockers=[dict(kind='physical_environment',criterion_ids=[],check='Native Office-only synthetic check',observed='Fixture has no native Office')],completed_checks=[],remaining_local_checks=[])
+if case=='feedback_change':
+ if calls==1:(p/'first-session').write_text(session)
+ else:
+  assert calls==2 and '--resume' in argv and session==(p/'first-session').read_text() and 'DEVELOPMENT FEEDBACK RECHECK 1/1' in prompt
+  r['feedback_ack_ids']=[int((p/'feedback-id').read_text())]
 compact=(case in ('compact_then_submit','compact_cancel','compact_stop') or (case=='compact_resume' and calls==1))
 if case=='compact_resume' and calls==2:
  assert '--resume' in argv and 'MISSING RECEIPT RECOVERY' in prompt
@@ -91,7 +97,7 @@ if case in ('native_provider_error_no_submission','native_intermediate_error_wit
 
 if case not in ('no_acceptance','native_provider_error_no_submission','native_empty_no_submission','missing_no_session','missing_feedback'):
  req=urllib.request.Request(url,json.dumps(dict(jsonrpc='2.0',id=1,method='tools/call',params=dict(name='submit_result',arguments=r))).encode(),{'Content-Type':'application/json','Accept':'application/json, text/event-stream'})
- data=json.load(urllib.request.urlopen(req));assert not data['result'].get('isError'),data
+ data=json.load(urllib.request.urlopen(req));assert not data['result'].get('isError') and data['result']['structuredContent']['accepted'],data
 if case=='reparented_child':
  code="import subprocess,time,sys; c=subprocess.Popen(['sleep','60']);open(sys.argv[1],'w').write(str(c.pid));time.sleep(1.3)"
  child=subprocess.Popen([sys.executable,'-c',code,str(p/'forked.pids')])
@@ -109,6 +115,9 @@ for c in children:c.wait()
 else:child=subprocess.Popen(['sleep','60'])
 (p/'child.pid').write_text(str(child.pid))
 child2=subprocess.Popen(['sleep','60']);(p/'child2.pid').write_text(str(child2.pid))
+if case=='feedback_change' and calls==1:
+ (p/'first-child.pid').write_text(str(child.pid))
+ (p/'first-child2.pid').write_text(str(child2.pid))
 if case=='inherited_pipe':time.sleep(1.25)
 result=dict(type='result',subtype='success',is_error=False,session_id=session,result='Actual completed assistant text')
 if case in ('native_provider_error_no_submission','native_intermediate_error_with_acceptance'):result=dict(type='assistant',session_id=session,message=dict(role='assistant',content=[dict(type='text',text='Later normal message')]))
@@ -118,7 +127,7 @@ if case=='aborted_result':result['terminal_reason']='aborted_tools'
 if case in ('wrong_session','wrong_session_exit0','missing_no_session'):result['session_id']='12345678-1234-4234-8234-123456789abc'
 if case=='nested_result':result=dict(type='assistant',message=dict(content=[dict(type='text',text=json.dumps(result))]))
 print(json.dumps(result),flush=True)
-(p/'terminal').write_text('yes')
+(p/('second-terminal' if case=='feedback_change' and calls==2 else 'terminal')).write_text('yes')
 if case=='fork_race':time.sleep(2.2)
 if case in ('inherited_pipe','fork_race','reparented_child'):sys.exit(0)
 if case=='natural_cleanup':time.sleep(6)
@@ -172,7 +181,18 @@ sys.exit(7 if case=='unsuccessful_exit' else 0)
 							} else if tc.name == "lease_change" {
 								_, _ = core.ReleaseCard(t.Context(), job.actor(), card.ID)
 							} else {
-								_, _ = core.AddComment(t.Context(), human, card.ID, "New user feedback while closing")
+								written, e := core.AddComment(t.Context(), human, card.ID, "New user feedback while closing")
+								if tc.name == "feedback_change" && e == nil {
+									_ = os.WriteFile(filepath.Join(fixture, "feedback-id"), []byte(strconv.FormatInt(written.Comment.ID, 10)), 0600)
+									// Another change after the new valid receipt must not yield a third host or allow stale publication.
+									for ctx.Err() == nil {
+										if _, e := os.Stat(filepath.Join(fixture, "second-terminal")); e == nil {
+											_, _ = core.AddComment(t.Context(), human, card.ID, "Second user feedback while closing")
+											break
+										}
+										time.Sleep(20 * time.Millisecond)
+									}
+								}
 							}
 							return
 						}
@@ -190,6 +210,22 @@ sys.exit(7 if case=='unsuccessful_exit' else 0)
 			child := readPIDFile(t, filepath.Join(fixture, "child.pid"))
 			child2 := readPIDFile(t, filepath.Join(fixture, "child2.pid"))
 			waitProcessesGone(t, child, child2)
+			if tc.name == "feedback_change" {
+				waitProcessesGone(t, readPIDFile(t, filepath.Join(fixture, "first-child.pid")), readPIDFile(t, filepath.Join(fixture, "first-child2.pid")))
+				if _, e := os.Stat(filepath.Join(fixture, "second-terminal")); e != nil {
+					t.Fatal("valid second native receipt never reached terminal", e)
+				}
+				found := false
+				for _, c := range got.Comments {
+					if c.Body == "Second user feedback while closing" {
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Fatal("second feedback was not actually stored")
+				}
+			}
 			if tc.name == "fork_race" || tc.name == "reparented_child" {
 				raw, err := os.ReadFile(filepath.Join(fixture, "forked.pids"))
 				if err != nil {
@@ -208,7 +244,7 @@ sys.exit(7 if case=='unsuccessful_exit' else 0)
 			}
 			calls, _ := os.ReadFile(filepath.Join(fixture, "calls"))
 			wantCalls := "x"
-			if tc.name == "compact_resume" || tc.name == "compact_stop" || tc.name == "no_acceptance" || tc.name == "native_empty_no_submission" || tc.name == "native_provider_error_no_submission" {
+			if tc.name == "feedback_change" || tc.name == "compact_resume" || tc.name == "compact_stop" || tc.name == "no_acceptance" || tc.name == "native_empty_no_submission" || tc.name == "native_provider_error_no_submission" {
 				wantCalls = "xx"
 			}
 			if string(calls) != wantCalls || got.ClaimActive {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -152,7 +153,7 @@ func testCompactedNativeStaleRun(t *testing.T, host string, staleReceipt bool) {
 		t.Setenv("DELIVERY_SUBMIT_STALE", "")
 	}
 	const script = `#!/usr/bin/env python3
-import os,sys,pathlib,json,time,urllib.request
+import os,sys,pathlib,json,time,urllib.request,urllib.error
 p=pathlib.Path(os.environ["DELIVERY_FIXTURE"]);args=sys.argv[1:];prompt=sys.stdin.read()
 if "Slate preparation only." in prompt:sys.exit(0)
 host=os.environ["DELIVERY_HOST"]
@@ -166,6 +167,19 @@ else:
 first=not (p/"calls").exists()
 with (p/"calls").open("a") as f:f.write(session+"\n")
 (p/("first-prompt" if first else "second-prompt")).write_text(prompt)
+if first:(p/"old-url").write_text(url)
+else:
+ assert "DEVELOPMENT FEEDBACK RECHECK 1/1" in prompt
+ assert url!=(p/"old-url").read_text()
+ try:
+  urllib.request.urlopen(urllib.request.Request((p/"old-url").read_text(),b'{}'),timeout=1)
+  raise AssertionError("old endpoint still available")
+ except urllib.error.URLError:pass
+ (p/"second-ready").write_text("yes")
+ deadline=time.monotonic()+10
+ while not (p/"second-go").exists():
+  assert time.monotonic()<deadline
+  time.sleep(.02)
 if host=="claude":
  print(json.dumps(dict(type="system",subtype="init",session_id=session)),flush=True)
  print(json.dumps(dict(type="assistant",session_id=session,message=dict(role="assistant"))),flush=True)
@@ -190,7 +204,7 @@ if first:
   assert data.get("isError") or not data.get("structuredContent",{}).get("accepted"),data
 else:
  assert ("--resume" in args if host=="claude" else "resume" in args and session in args) and "UNIQUE_NEW_FEEDBACK_N_PLUS_1" in prompt and "UNIQUE_OLD_REQUIREMENT_NOT_REPLAYED" not in prompt,prompt
- receipt=dict(summary="actual report",result=dict(outcome="reported",task_items=[dict(text="reported",done=True)],delivery_scope=dict(kind="full")))
+ receipt=dict(summary="actual report",result=dict(outcome="reported",task_items=[dict(text="reported",done=True)],delivery_scope=dict(kind="full"),feedback_ack_ids=[int((p/"added-id").read_text())]))
  req=urllib.request.Request(url,json.dumps(dict(jsonrpc="2.0",id=1,method="tools/call",params=dict(name="submit_result",arguments=receipt))).encode(),{"Content-Type":"application/json","Accept":"application/json, text/event-stream"})
  data=json.load(urllib.request.urlopen(req,timeout=8))["result"]
  assert data["structuredContent"]["accepted"],data
@@ -214,15 +228,17 @@ else:print(json.dumps(dict(type="turn.completed")),flush=True)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err = os.WriteFile(filepath.Join(fixture, "added-id"), []byte(strconv.FormatInt(added.Comment.ID, 10)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	firstVersion := mustCard(t, core, card.ID).Version
 	if err = os.WriteFile(filepath.Join(fixture, "go"), []byte("yes"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err = <-done; !errors.Is(err, errDispatchSuperseded) {
-		t.Fatalf("old stale invocation was not superseded: %v", err)
-	}
+	waitDesktopCheck(t, func() bool { _, e := os.Stat(filepath.Join(fixture, "second-ready")); return e == nil })
 	current := mustCard(t, core, card.ID)
-	if current.ClaimActive || current.ColumnID != flow.dev || current.PendingAcceptance {
-		t.Fatal("stale run crossed delivery gate")
+	if !current.ClaimActive || current.Version != firstVersion || current.ColumnID != flow.dev || current.PendingAcceptance {
+		t.Fatal("old stale receipt crossed delivery gate or lease replaced")
 	}
 	session, err := taskDispatchSession(d.sessions, job, current.Key)
 	if err != nil {
@@ -233,10 +249,17 @@ else:print(json.dumps(dict(type="turn.completed")),flush=True)
 		t.Fatalf("actual sent compacted context was not retained: %+v %v", anchor, err)
 	}
 	if _, seen := anchor.Comments[added.Comment.ID]; seen {
-		t.Fatal("unsent N+1 feedback was marked as already sent")
+		t.Fatal("N+1 feedback marked confirmed before native response")
 	}
-	if err = d.handle(ctx, job, nil); err != nil {
+	if err = os.WriteFile(filepath.Join(fixture, "second-go"), []byte("yes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-done; err != nil {
 		t.Fatalf("native same-ID delta failed: %v", err)
+	}
+	current = mustCard(t, core, card.ID)
+	if current.ClaimActive || current.ColumnID != flow.review || current.PendingAcceptance {
+		t.Fatal("new exact report did not enter review")
 	}
 	raw, _ := os.ReadFile(filepath.Join(fixture, "calls"))
 	ids := strings.Fields(string(raw))
