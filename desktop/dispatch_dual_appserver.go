@@ -38,6 +38,9 @@ func dualCodexScopedArgs(ctx context.Context, exe, dir, url string, tools []byte
 		if !r.Enabled {
 			continue
 		}
+		if session.dualAutomatic && r.Name != "slate" {
+			return nil, fmt.Errorf("automatic dual-session worktree compatibility blocked (%s); no inherited external MCP may be silently disabled", dualExternalMCP)
+		}
 		if !safeGuardMCPName(r.Name) {
 			return nil, errors.New("cannot isolate inherited MCP configuration")
 		}
@@ -78,6 +81,13 @@ func localDualCodexHost(ctx context.Context, exe, dir, prompt string, profile di
 	tools, err := stdjson.Marshal(toolNames)
 	if err != nil {
 		return dispatchReply{}, err
+	}
+	// The actual worktree may resolve a different inherited configuration
+	// from its project root. Never silently remove newly required tools.
+	if session.dualAutomatic {
+		if reason := dualHostReason(ctx, dir); reason != dualReady {
+			return dispatchReply{}, fmt.Errorf("automatic dual-session worktree compatibility blocked (%s); existing protocol retained, no model turn opened", reason)
+		}
 	}
 	args, err := dualCodexScopedArgs(ctx, exe, dir, url, tools, session)
 	if err != nil {

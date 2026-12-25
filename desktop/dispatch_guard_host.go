@@ -43,9 +43,21 @@ func guardCodexServers(ctx context.Context, executable, dir string, flags []stri
 	if err != nil {
 		return nil, errors.New("scoped host could not verify Codex MCP isolation")
 	}
-	var rows []codexGuardServer
-	if err = json.Unmarshal(raw, &rows); err != nil {
+	var listed []struct {
+		Name    string `json:"name"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if err = json.Unmarshal(raw, &listed); err != nil || listed == nil {
 		return nil, errors.New("invalid Codex MCP configuration listing")
+	}
+	rows := make([]codexGuardServer, 0, len(listed))
+	seen := make(map[string]bool, len(listed))
+	for _, server := range listed {
+		if server.Name == "" || server.Enabled == nil || seen[server.Name] {
+			return nil, errors.New("incomplete Codex MCP configuration listing")
+		}
+		seen[server.Name] = true
+		rows = append(rows, codexGuardServer{Name: server.Name, Enabled: *server.Enabled})
 	}
 	return rows, nil
 }

@@ -195,6 +195,13 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		return d.recordDispatchPreparationFailure(ctx, job, err, text.dispatchSession, &failureBaseline)
 	}
 	session.dual = dual
+	if dual {
+		pin, e := readDualModePin(d.sessions, job, card)
+		if e != nil {
+			return d.recordDispatchPreparationFailure(ctx, job, e, "Dual-session mode pin could not be verified.", &failureBaseline)
+		}
+		session.dualAutomatic = pin.Reason == dualReady
+	}
 	session.reviewReceipt = job.review
 	if recovery != nil {
 		session.mustResume = true

@@ -146,7 +146,7 @@ func dualNativeTask(card *kanban.CardDetail, projectDescription string) bool {
 
 func dualNativeText(text string) bool {
 	content := strings.ToLower(text)
-	for _, marker := range []string{"figma", "原生桌面", "真实桌面", "原生視窗", "native desktop", "computer use", "控制电脑", "控制電腦"} {
+	for _, marker := range []string{"figma", "原生桌面", "真实桌面", "原生視窗", "native desktop", "computer use", "控制电脑", "控制電腦", "运行截图", "實際截圖", "实际截图", "實機", "实机", "浏览器验收", "瀏覽器驗收", "真实浏览器", "web ui", "browser screenshot", "browser acceptance", "runtime screenshot", "actual screenshot"} {
 		if strings.Contains(content, marker) {
 			return true
 		}
@@ -227,6 +227,22 @@ func dualModePath(root string, job dispatchJob, card *kanban.CardDetail) (string
 	project := sha256.Sum256([]byte(filepath.Clean(job.project)))
 	return filepath.Join(root, fmt.Sprintf("%x", project[:8]), key, "dual-mode.json"), nil
 }
+func readDualModePin(root string, job dispatchJob, card *kanban.CardDetail) (dualModePin, error) {
+	var pin dualModePin
+	path, err := dualModePath(root, job, card)
+	if err != nil {
+		return pin, err
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return pin, err
+	}
+	if json.Unmarshal(b, &pin) != nil || pin.CardID != card.ID || pin.BoardID != card.BoardID || pin.Key != card.Key {
+		return pin, errors.New("dual-session pin identity mismatch")
+	}
+	return pin, nil
+}
+
 func (d *dispatchRun) pinDualMode(ctx context.Context, job dispatchJob, card *kanban.CardDetail, fresh bool) (bool, error) {
 	path, err := dualModePath(d.sessions, job, card)
 	if err != nil || path == "" {
@@ -239,6 +255,9 @@ func (d *dispatchRun) pinDualMode(ctx context.Context, job dispatchJob, card *ka
 		}
 		if pin.Dual && (job.profile.Host != "codex" || !dualCodexCapability(ctx, job.project)) {
 			return false, errors.New("existing dual-session task requires its supported Codex host; protocol switch rejected")
+		}
+		if pin.Dual && pin.Reason == dualReady && dualNativeTask(card, job.projectDescription) {
+			return false, errors.New("automatic dual-session task now requires native UI or external evidence; existing protocol retained, compatibility review required")
 		}
 		return pin.Dual, nil
 	} else if !os.IsNotExist(e) {
