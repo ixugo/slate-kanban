@@ -1235,6 +1235,11 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 					return err
 				})
 				result.CompactAcceptanceMatrix(job.review)
+				if job.review && profile.Host == "codex" && d.fixedAcceptancePlan != nil && job.project != "" {
+					if plan := d.fixedAcceptancePlan(job.boardID, job.id); len(plan) > 0 {
+						result.ScopeFixedAcceptance(d.fixedGoRunner(runHostCtx, core, job, expected, dir, before, plan))
+					}
+				}
 				if job.project != "" {
 					result.BindAcceptanceTarget(func(callCtx context.Context) (string, bool, error) {
 						return observeDispatchAcceptanceTarget(callCtx, dir)

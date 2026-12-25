@@ -82,6 +82,7 @@ func (e stoppedResultValidation) Unwrap() error { return e.cause }
 // accepted data after the host has finished.
 type ResultTool struct {
 	acceptance        *acceptanceScope
+	fixedAcceptance   func(context.Context) (any, error)
 	boundCardID       int64
 	taskContext       *scopedTaskContext
 	guardEvidence     *scopedGuardEvidence
@@ -398,6 +399,7 @@ func (t *ResultTool) register(s *mcp.Server, gates ...scopedOperationGate) {
 		gate = gates[0]
 	}
 	t.registerAcceptance(s, gate)
+	t.registerFixedAcceptance(s, gate)
 	t.registerTaskContext(s, gate)
 	t.registerGuardEvidence(s, gate)
 	// Use the SDK's raw API: its generic API rejects malformed arguments

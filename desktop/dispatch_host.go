@@ -244,6 +244,9 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	if session.resultTool.HasAcceptanceScope() {
 		toolNames = append(toolNames, "get_acceptance_matrix", "start_acceptance_batch", "finish_acceptance_batch", "put_acceptance_criterion", "start_test_run", "finish_test_run", "record_acceptance_evidence", "correct_acceptance_evidence", "classify_baseline_failure")
 	}
+	if session.resultTool.HasFixedAcceptance() {
+		toolNames = append(toolNames, "run_fixed_acceptance")
+	}
 	if session.guardReceipt {
 		// Guard has exactly two scoped capabilities, never preparation or
 		// acceptance mutation tools, even if a future caller misconfigures it.

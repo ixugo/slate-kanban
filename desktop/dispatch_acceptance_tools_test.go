@@ -52,6 +52,9 @@ exit 1
 					t.Fatal(err)
 				}
 				raw := string(b)
+				if strings.Contains(raw, "run_fixed_acceptance") {
+					t.Fatal("unconfigured fixed runner exposed")
+				}
 				for _, name := range []string{"start_acceptance_batch", "finish_acceptance_batch", "get_acceptance_matrix", "start_test_run", "finish_test_run", "record_acceptance_evidence", "correct_acceptance_evidence", "classify_baseline_failure"} {
 					if strings.Contains(raw, name) != scoped {
 						t.Fatalf("%s scope=%t host did not fence %s: %s", host, scoped, name, raw)

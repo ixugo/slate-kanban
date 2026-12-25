@@ -88,6 +88,9 @@ func (d *dispatchRun) reviewWithTools(ctx context.Context, job dispatchJob, prof
 	defer stop()
 	session.reviewURL = url
 	session.stopTools = stop
+	if session.resultTool.HasFixedAcceptance() {
+		prompt += "\nA trusted project-specific fixed small Go verification plan is available: use run_fixed_acceptance once for its exact tests and registered evidence, instead of manually starting/running/finishing those same checks. Independently inspect the code and test coverage; inspect any failure or missing assertion and use the normal workflow when necessary. This tool is not an approval, and never skip an unverified criterion."
+	}
 	reply, err := d.host(run, profile, dir, prompt, false, session)
 	mu.Lock()
 	closed = true

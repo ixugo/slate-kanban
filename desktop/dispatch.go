@@ -232,14 +232,16 @@ func (s *dispatchSchedule) storeEventSeq(id, seq int64) {
 type dispatchRun struct {
 	structuredReceipts bool // production dispatch uses v2; legacy fixture/recovery parsing stays isolated
 	verification       func(int64) verificationPolicy
-	prepareHost        dispatchHost
-	core               dispatchCore
-	config             dispatchConfig
-	host               dispatchHost
-	text               func() desktopText
-	sessions           string
-	transcripts        *dispatchTranscripts
-	update             func(int64, engineerStatus)
+	// Isolated opt-in: only trusted host config, never agent parameters.
+	fixedAcceptancePlan func(int64, int64) []fixedGoCheck
+	prepareHost         dispatchHost
+	core                dispatchCore
+	config              dispatchConfig
+	host                dispatchHost
+	text                func() desktopText
+	sessions            string
+	transcripts         *dispatchTranscripts
+	update              func(int64, engineerStatus)
 	// 配置变更不打断已领取任务，完成后才替换受影响的 worker。
 	settings <-chan dispatchSettingsUpdate
 	// installed 在测试中可替换为隔离夹具里的宿主可用性。
