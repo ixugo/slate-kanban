@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"slate-kanban/internal/core/kanban"
@@ -23,6 +24,44 @@ func TestFixedGoEventsRequireActualPass(t *testing.T) {
 	}
 }
 
+// Warm only the isolated fixture's non-race build cache before testing the
+// production runner's tight deadline. CI's outer -race build does not warm it.
+// No fixture test is selected, and no acceptance proof is recorded here.
+func warmFixedGoFixture(t *testing.T, executable, dir string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, executable, "test", "-json", "-count=1", "-run", "^$", "./...")
+	cmd.Dir = dir
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("warm fixed Go fixture: %v\n%s", err, output)
+	}
+}
+
+// Preserve the tiny, local synthetic fixture's actual command events when a
+// deadline or assertion fails. Production evidence storage is not changed.
+func logFixedGoFixtureOnFailure(t *testing.T, sessions string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		logs, err := filepath.Glob(filepath.Join(sessions, "fixed-acceptance", "fixed-go-*.jsonl"))
+		if err != nil {
+			t.Logf("find fixed Go logs: %v", err)
+			return
+		}
+		for _, log := range logs {
+			data, err := os.ReadFile(log)
+			if err != nil {
+				t.Logf("read fixed Go log: %v", err)
+				continue
+			}
+			t.Logf("fixed Go evidence %s (%d bytes): %s", filepath.Base(log), len(data), data[max(0, len(data)-(8<<10)):])
+		}
+	})
+}
+
 func TestFixedGoAcceptanceActualScopedRun(t *testing.T) {
 	executable, e := exec.LookPath("go")
 	if e != nil {
@@ -34,13 +73,14 @@ func TestFixedGoAcceptanceActualScopedRun(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		cache = string(b[:len(b)-1])
+		cache = strings.TrimSpace(string(b))
 	}
 	core, human, board, flow := setupMergeTest(t)
 	t.Setenv("GOCACHE", cache)
 	card, dir := newMergeTestCard(t, core, human, board, flow)
 	mergeTestCommit(t, dir, "go.mod", "module fixed-runner.example/test\n\ngo 1.23\n")
 	head := mergeTestCommit(t, dir, "proof_test.go", "package test\nimport \"testing\"\nfunc TestProof(t *testing.T){}\nfunc TestSkipped(t *testing.T){t.Skip(\"not executed\")}\n")
+	warmFixedGoFixture(t, executable, dir)
 	engineer := *board.Engineers[2]
 	job := dispatchJob{id: card.ID, boardID: board.ID, engineer: engineer, flow: flow, review: true, project: board.ProjectPath}
 	claimed, e := core.ClaimCard(t.Context(), job.actor(), card.ID, kanban.ClaimCardInput{EngineerID: engineer.ID})
@@ -61,6 +101,7 @@ func TestFixedGoAcceptanceActualScopedRun(t *testing.T) {
 		t.Fatal(e)
 	}
 	d := dispatchRun{core: core, sessions: t.TempDir()}
+	logFixedGoFixtureOnFailure(t, d.sessions)
 	tool, e := mcpapi.NewResultTool(json.RawMessage(`{"type":"object"}`), func(context.Context, json.RawMessage) error { return nil })
 	if e != nil {
 		t.Fatal(e)
@@ -93,6 +134,8 @@ func TestFixedGoAcceptanceActualScopedRun(t *testing.T) {
 	}
 	if r := call(); r.IsError {
 		t.Fatalf("configured real run failed: %v", r)
+	} else {
+		t.Logf("fixed Go runner result: %+v", r.StructuredContent)
 	}
 	if r := call(); r.IsError {
 		t.Fatalf("duplicate did not return cached proof: %v", r)
@@ -115,6 +158,9 @@ func TestFixedGoAcceptanceActualScopedRun(t *testing.T) {
 	runs, e := core.CardTestRuns(t.Context(), card.ID)
 	if e != nil || len(runs.Runs) != 1 {
 		t.Fatalf("duplicate/missing test run: %+v %v", runs, e)
+	}
+	if runs.Runs[0].State != "passed" || runs.Runs[0].Exit != "0" {
+		t.Fatalf("actual success not recorded: %+v", runs.Runs[0])
 	}
 }
 
@@ -141,6 +187,7 @@ func TestFixedGoAcceptanceActualFailureAndTimeout(t *testing.T) {
 			card, dir := newMergeTestCard(t, core, human, board, flow)
 			mergeTestCommit(t, dir, "go.mod", "module fixed-runner.example/failure\n\ngo 1.23\n")
 			head := mergeTestCommit(t, dir, "proof_test.go", "package failure\nimport (\"testing\";\"time\")\nvar _=time.Second\nfunc TestProof(t *testing.T){"+tc.body+"}\n")
+			warmFixedGoFixture(t, executable, dir)
 			engineer := *board.Engineers[2]
 			job := dispatchJob{id: card.ID, boardID: board.ID, engineer: engineer, flow: flow, review: true, project: board.ProjectPath}
 			_, e = core.ClaimCard(t.Context(), job.actor(), card.ID, kanban.ClaimCardInput{EngineerID: engineer.ID})
@@ -156,6 +203,7 @@ func TestFixedGoAcceptanceActualFailureAndTimeout(t *testing.T) {
 				t.Fatal(e)
 			}
 			d := dispatchRun{core: core, sessions: t.TempDir()}
+			logFixedGoFixtureOnFailure(t, d.sessions)
 			run := d.fixedGoRunner(t.Context(), core, job, claimed, dir, head, []fixedGoCheck{{GoPath: executable, Assertions: []fixedGoAssertion{{Criterion: a, Tests: []string{"fixed-runner.example/failure/TestProof"}}}}})
 			if _, e = run(t.Context()); e != nil {
 				t.Fatal(e)
@@ -175,6 +223,7 @@ func TestFixedGoAcceptanceActualFailureAndTimeout(t *testing.T) {
 			if e != nil || len(report.Runs) != 1 || report.Runs[0].State != tc.state {
 				t.Fatalf("actual process result lost %+v %v", report, e)
 			}
+			t.Logf("fixed Go run state=%s exit=%s evidence=%s", report.Runs[0].State, report.Runs[0].Exit, report.Runs[0].Evidence)
 			// Changed write fence cannot read/use a cached receipt after human feedback.
 			if _, e = core.AddComment(t.Context(), human, card.ID, "New human instructions"); e != nil {
 				t.Fatal(e)
