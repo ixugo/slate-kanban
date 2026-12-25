@@ -170,11 +170,6 @@ func (d Card) SearchPreparation(ctx context.Context, boardID, id int64, words []
 		args = append(args, pattern, pattern)
 	}
 	hits := []kanban.PreparationHit{}
-	err := db.Select("id", "key", "title", "description", "column_id").Where("("+strings.Join(clauses, " OR ")+")", args...).Order("id DESC").Find(&hits).Error
-	for i := range hits {
-		if r := []rune(hits[i].Description); len(r) > 800 {
-			hits[i].Description = string(r[:800]) + "…"
-		}
-	}
+	err := db.Select("id", "key", "title", "description", "column_id", "waits_on").Where("("+strings.Join(clauses, " OR ")+")", args...).Order("id DESC").Find(&hits).Error
 	return hits, err
 }

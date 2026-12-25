@@ -7,12 +7,16 @@ import (
 )
 
 type PreparationHit struct {
-	ColumnID    int64  `json:"-"`
-	Done        bool   `json:"done"`
-	ID          int64  `json:"id"`
-	Key         string `json:"key"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
+	ColumnID        int64    `json:"-"`
+	Done            bool     `json:"done"`
+	ID              int64    `json:"id"`
+	Key             string   `json:"key"`
+	Title           string   `json:"title"`
+	Description     string   `json:"description"`
+	WaitsOn         []int64  `json:"waits_on,omitempty" gorm:"serializer:json"`
+	Column          string   `json:"column,omitempty" gorm:"-"`
+	MatchedKeywords []string `json:"matched_keywords,omitempty" gorm:"-"`
+	SummaryLimited  bool     `json:"summary_limited,omitempty" gorm:"-"`
 }
 
 type DispatchPreparation struct {
@@ -70,6 +74,18 @@ func (c Core) PrepareDispatch(ctx context.Context, actor Actor, expected *CardDe
 			for i := range hits {
 				if col := columnByID(cols, hits[i].ColumnID); col != nil {
 					hits[i].Done = col.IsDone
+					if !in.ReviewSearch && !col.IsDone {
+						hits[i].Column = col.Name
+					}
+				}
+				if in.ReviewSearch {
+					// Preserve formal review's previous result shape and prefix.
+					hits[i].WaitsOn = nil
+					if r := []rune(hits[i].Description); len(r) > 800 {
+						hits[i].Description = string(r[:800]) + "…"
+					}
+				} else {
+					projectPreparationHit(&hits[i], words)
 				}
 			}
 			return err

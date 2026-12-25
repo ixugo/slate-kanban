@@ -65,6 +65,13 @@ def tool(name,**params):
  data=json.dumps(dict(jsonrpc="2.0",id=1,method="tools/call",params=dict(name=name,arguments=params))).encode()
  req=urllib.request.Request(url,data,{"Accept":"application/json, text/event-stream","Content-Type":"application/json"})
  return json.load(urllib.request.urlopen(req))
+list_req=urllib.request.Request(url,json.dumps(dict(jsonrpc="2.0",id=2,method="tools/list",params={})).encode(),{"Accept":"application/json, text/event-stream","Content-Type":"application/json"})
+listed=json.load(urllib.request.urlopen(list_req))
+actual={t["name"] for t in listed["result"]["tools"]}
+expected={"update_card"}
+if "search_cards" in str(args): expected.add("search_cards")
+assert actual==expected,listed
+assert "--restricted" in args and "--disable-slash-commands" in args and args[args.index("--tools")+1]=="",args
 patch={}
 if %d==0:
  hits=tool("search_cards",keywords=["关键字%%_"])

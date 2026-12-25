@@ -198,7 +198,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	host := profile.Host
 	var cleaned int
 	defer func() { reply.hostCleanup += cleaned }()
-	readOnly = readOnly || session.receiptOnly || session.guardReceipt
+	readOnly = readOnly || session.receiptOnly || session.guardReceipt || session.prepareURL != ""
 	// Never immediately retry a persistent task by opening a new conversation
 	// when the previous CLI failed before establishing a resumable one.
 	defer func() {
@@ -255,6 +255,15 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			toolNames = append(toolNames, "get_guard_evidence")
 		}
 	}
+	if session.prepareURL != "" {
+		if session.guardReceipt || session.reviewURL != "" || session.resultURL != "" || session.resultTool != nil ||
+			!slices.Contains(session.prepareTools, "update_card") || len(session.prepareTools) > 2 ||
+			(len(session.prepareTools) == 2 && !slices.Contains(session.prepareTools, "search_cards")) {
+			return dispatchReply{}, errors.New("invalid preparation capability scope")
+		}
+		toolNames = session.prepareTools
+	}
+	minimalScope := session.guardReceipt || session.prepareURL != ""
 	toolList, _ := json.Marshal(toolNames)
 	switch host {
 	case "codex":
@@ -280,15 +289,13 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		if err := os.WriteFile(schema, []byte(receiptSchema), 0o600); err != nil {
 			return dispatchReply{}, err
 		}
-		if session.guardReceipt {
+		if minimalScope {
 			flags, err := codexGuardIsolatedArgs(ctx, executable, dir, url, toolList)
 			if err != nil {
 				return dispatchReply{}, err
 			}
 			args = append([]string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`}, flags...)
 			args = append(args, "exec")
-		} else if session.prepareURL != "" {
-			args = []string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`, "-c", fmt.Sprintf(`mcp_servers={slate={url=%q,enabled_tools=%s}}`, session.prepareURL, toolList), "exec"}
 		} else if readOnly {
 			args = []string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`}
 			if url != "" {
@@ -306,9 +313,9 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			args = append(args, "resume")
 		} else if session.dir == "" {
 			args = append(args, "--ephemeral")
-			if len(session.prepareTools) > 0 || session.guardReceipt {
-				args = append(args, "--skip-git-repo-check")
-			}
+		}
+		if minimalScope {
+			args = append(args, "--skip-git-repo-check")
 		}
 		args = append(args, profile.modelArgs()...)
 		args = append(args, "--json")
@@ -331,11 +338,8 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			claudeExpectedID = uuid.NewV4().String()
 			args = append(args, "--session-id", claudeExpectedID, "--name", session.name)
 		}
-		if session.guardReceipt {
+		if minimalScope {
 			args = append(args, claudeGuardArgs(url, toolNames)...)
-		} else if session.prepareURL != "" {
-			cfg := fmt.Sprintf(`{"mcpServers":{"slate":{"type":"http","url":%q}}}`, session.prepareURL)
-			args = append(args, "--permission-mode", "dontAsk", "--strict-mcp-config", "--mcp-config", cfg, "--tools", "Read,Glob,Grep", "--allowedTools", "Read,Glob,Grep,mcp__slate__"+strings.Join(toolNames, ",mcp__slate__"))
 		} else if readOnly {
 			if session.resultURL != "" {
 				args = append(args, "--permission-mode", "dontAsk", "--strict-mcp-config", "--mcp-config", fmt.Sprintf(`{"mcpServers":{"slate":{"type":"http","url":%q}}}`, url), "--tools", "Read,Glob,Grep", "--allowedTools", "Read,Glob,Grep,mcp__slate__"+strings.Join(toolNames, ",mcp__slate__"))
@@ -371,9 +375,9 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 				return dispatchReply{}, err
 			}
 			args = append(args, "--extension", extension)
-			if session.guardReceipt {
+			if minimalScope {
 				args = append(args, piGuardArgs(host, toolNames)...)
-			} else if session.prepareURL != "" || readOnly {
+			} else if readOnly {
 				args = append(args, "--tools", "read,grep,find,ls,"+strings.Join(toolNames, ","))
 			}
 		} else if readOnly {

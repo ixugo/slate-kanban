@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -40,7 +41,7 @@ func guardCodexServers(ctx context.Context, executable, dir string, flags []stri
 	cmd.WaitDelay = time.Second
 	raw, err := cmd.Output()
 	if err != nil {
-		return nil, errors.New("guard could not verify Codex MCP isolation")
+		return nil, errors.New("scoped host could not verify Codex MCP isolation")
 	}
 	var rows []codexGuardServer
 	if err = json.Unmarshal(raw, &rows); err != nil {
@@ -62,14 +63,19 @@ func codexGuardIsolatedArgs(ctx context.Context, executable, dir, url string, to
 	// Unique name prevents an inherited server transport from merging into
 	// the run-scoped HTTP server. The whole-map override must come *before*
 	// explicit per-server disables (Codex applies -c overrides in order).
-	name := "slate_guard_" + strings.ReplaceAll(uuid.NewV4().String(), "-", "")[:12]
+	// Same short capability URL means same tool names across preparation correction turns.
+	digest := sha256.Sum256([]byte(url))
+	name := fmt.Sprintf("slate_guard_%x", digest[:6])
 	flags = append(flags, "-c", fmt.Sprintf(`mcp_servers={%s={url=%q,enabled_tools=%s}}`, name, url, tools))
 	for _, s := range rows {
+		if s.Name == name {
+			return nil, errors.New("scoped Codex MCP name conflicts with configured server")
+		}
 		if !s.Enabled {
 			continue
 		}
 		if !safeGuardMCPName(s.Name) {
-			return nil, errors.New("guard cannot safely override a Codex MCP server name")
+			return nil, errors.New("scoped host cannot safely override a Codex MCP server name")
 		}
 		flags = append(flags, "-c", "mcp_servers."+s.Name+".enabled=false")
 	}
@@ -81,13 +87,13 @@ func codexGuardIsolatedArgs(ctx context.Context, executable, dir, url string, to
 	for _, s := range effective {
 		if s.Enabled {
 			if s.Name != name {
-				return nil, errors.New("guard Codex MCP isolation refused by host configuration")
+				return nil, errors.New("scoped Codex MCP isolation refused by host configuration")
 			}
 			count++
 		}
 	}
 	if count != 1 {
-		return nil, errors.New("guard Codex scoped receipt MCP unavailable")
+		return nil, errors.New("scoped Codex MCP unavailable")
 	}
 	return flags, nil
 }
