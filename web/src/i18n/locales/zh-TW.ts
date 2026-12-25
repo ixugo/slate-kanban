@@ -30,6 +30,7 @@ export const zhTW: Messages = {
     unknown: "未知",
     partial: "部分",
     partialHint: "部分執行未回報該值，僅加總已知部分。",
+    reconciliationConflict: "{{count}} 次執行用量對帳不一致，未重複加總。",
     coverage: "最終 Token 回報覆蓋：{{known}} / {{runs}} 次執行",
     accountingHint: "僅統計最終回報；Codex 請求次數基於有用量回報的唯一回應，失敗或未回報的請求可能遺漏；已回報請求不等於 CLI 執行次數。舊紀錄或部分工具可能未提供相關資料；未知並非零，最終回報不一定涵蓋所有用量。",
     breakdown: "依階段與 CLI 宿主統計",

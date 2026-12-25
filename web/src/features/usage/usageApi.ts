@@ -9,6 +9,8 @@ export type UsageField = typeof tokenFields[number] | typeof toolFields[number] 
 export type UsageTotals = Record<typeof tokenFields[number] | typeof toolFields[number], number | null> & Partial<Record<typeof compositionFields[number] | typeof metricFields[number], number | null>> & {
   runs: number
   known_runs: number
+  native_partial_runs?: number
+  reconciliation_conflict_runs?: number
   reported?: Partial<Record<UsageField, number>>
   sources?: Record<string, number>
   cache_eligible_runs?: number

@@ -33,6 +33,7 @@ export const en = {
     unknown: "Unknown",
     partial: "Partial",
     partialHint: "Some runs did not report this value; only known values are summed.",
+    reconciliationConflict: "Usage reports disagree for {{count}} runs; no duplicate counts were added.",
     coverage: "Final Token report coverage: {{known}} / {{runs}} runs",
     accountingHint: "Only final reports are counted. Codex requests count unique responses with reported usage; failed or unreported attempts may be absent. Reported requests are not CLI runs. Older runs or some tools may not report these values; unknown is not zero, and final reports may not cover all usage.",
     breakdown: "By phase and CLI host",

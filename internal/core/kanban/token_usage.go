@@ -26,6 +26,32 @@ type TokenUsage struct {
 	ToolInputBytes      *int64 `json:"tool_input_bytes"`
 	ToolOutputBytes     *int64 `json:"tool_output_bytes"`
 	Source              string `json:"source,omitempty" gorm:"size:64;not null;default:''"`
+	// Numeric-only audit of independent meter observations; not summed into
+	// user totals. Older rows have no reconciliation and remain unchanged.
+	Reconciliation *UsageReconciliation `json:"-" gorm:"serializer:json;type:text"`
+}
+
+// ProviderUsageNumbers contains only independently reported counts. Nil is
+// unknown. No raw native identity, model content or credential is retained.
+type ProviderUsageNumbers struct {
+	Input      *int64 `json:"input_tokens"`
+	Ordinary   *int64 `json:"ordinary_input_tokens"`
+	CacheRead  *int64 `json:"cache_read_tokens"`
+	CacheWrite *int64 `json:"cache_write_tokens"`
+	Output     *int64 `json:"output_tokens"`
+}
+
+type UsageReconciliation struct {
+	Status                 string                `json:"status"` // matched, native_only_partial, conflict, cli_partial_native
+	NativeObservedRequests int64                 `json:"native_observed_requests"`
+	NativeTerminalRequests int64                 `json:"native_terminal_requests"`
+	NativeAttemptRecords   int64                 `json:"native_attempt_records"`
+	NativeComplete         bool                  `json:"native_complete"`
+	Native                 *ProviderUsageNumbers `json:"native,omitempty"`
+	CLIFinal               *ProviderUsageNumbers `json:"cli_final,omitempty"`
+	CostCurrent            *ProviderUsageNumbers `json:"cost_current,omitempty"`
+	CostPrevious           *ProviderUsageNumbers `json:"cost_previous,omitempty"`
+	CostDelta              *ProviderUsageNumbers `json:"cost_delta,omitempty"`
 }
 
 // TokenUsageRun is one native CLI invocation, including retries. UUIDs are
@@ -70,18 +96,20 @@ func (c Core) RecordTokenUsage(ctx context.Context, run *TokenUsageRun) error {
 
 type UsageTotals struct {
 	TokenUsage
-	Runs                     int64            `json:"runs"`
-	KnownRuns                int64            `json:"known_runs"`
-	Reported                 map[string]int64 `json:"reported"`
-	Sources                  map[string]int64 `json:"sources"`
-	CacheEligibleRuns        int64            `json:"cache_eligible_runs"`
-	CacheEligibleInputTokens *int64           `json:"cache_eligible_input_tokens"`
-	CacheEligibleReadTokens  *int64           `json:"cache_eligible_read_tokens"`
-	OrdinaryInputTokens      *int64           `json:"ordinary_input_tokens"`
-	AverageInputTokens       *int64           `json:"average_input_tokens"`
-	AverageEligibleRuns      int64            `json:"average_eligible_runs"`
-	averageEligibleInput     int64
-	averageEligibleRequests  int64
+	Runs                       int64            `json:"runs"`
+	KnownRuns                  int64            `json:"known_runs"`
+	Reported                   map[string]int64 `json:"reported"`
+	Sources                    map[string]int64 `json:"sources"`
+	NativePartialRuns          int64            `json:"native_partial_runs,omitempty"`
+	ReconciliationConflictRuns int64            `json:"reconciliation_conflict_runs,omitempty"`
+	CacheEligibleRuns          int64            `json:"cache_eligible_runs"`
+	CacheEligibleInputTokens   *int64           `json:"cache_eligible_input_tokens"`
+	CacheEligibleReadTokens    *int64           `json:"cache_eligible_read_tokens"`
+	OrdinaryInputTokens        *int64           `json:"ordinary_input_tokens"`
+	AverageInputTokens         *int64           `json:"average_input_tokens"`
+	AverageEligibleRuns        int64            `json:"average_eligible_runs"`
+	averageEligibleInput       int64
+	averageEligibleRequests    int64
 }
 type UsageDay struct {
 	Day   string      `json:"day"`
@@ -117,6 +145,13 @@ func addKnown(dst **int64, src *int64) {
 func (t *UsageTotals) add(u TokenUsage) {
 	t.Runs++
 	finalReport := providerFinalReport(u.Source)
+	countedReport := finalReport || u.Source == "claude.native_terminal_partial"
+	if u.Source == "claude.native_terminal_partial" {
+		t.NativePartialRuns++
+	}
+	if u.Reconciliation != nil && u.Reconciliation.Status == "conflict" {
+		t.ReconciliationConflictRuns++
+	}
 	if finalReport {
 		for _, n := range []*int64{u.InputTokens, u.UncachedInputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.ReasoningTokens} {
 			if n != nil && *n >= 0 {
@@ -156,40 +191,49 @@ func (t *UsageTotals) add(u TokenUsage) {
 		{"tool_input_bytes", &t.ToolInputBytes, u.ToolInputBytes, false},
 		{"tool_output_bytes", &t.ToolOutputBytes, u.ToolOutputBytes, false},
 	} {
-		if f.token && !finalReport {
+		if f.token && !countedReport {
 			continue
 		}
 		if f.src != nil && *f.src >= 0 {
 			addKnown(f.dst, f.src)
-			t.Reported[f.name]++
+			if !f.token || finalReport {
+				t.Reported[f.name]++
+			}
 		}
 	}
 	// Ordinary input is derived per run, never by subtracting independently
 	// covered aggregate counters. Missing components remain unknown.
-	if finalReport && u.InputTokens != nil && u.CacheReadTokens != nil && u.CacheWriteTokens != nil &&
+	if countedReport && u.InputTokens != nil && u.CacheReadTokens != nil && u.CacheWriteTokens != nil &&
 		*u.InputTokens >= 0 && *u.CacheReadTokens >= 0 && *u.CacheWriteTokens >= 0 &&
 		*u.CacheReadTokens <= *u.InputTokens && *u.CacheWriteTokens <= *u.InputTokens-*u.CacheReadTokens {
 		ordinary := *u.InputTokens - *u.CacheReadTokens - *u.CacheWriteTokens
 		addKnown(&t.OrdinaryInputTokens, &ordinary)
-		t.Reported["ordinary_input_tokens"]++
+		if finalReport {
+			t.Reported["ordinary_input_tokens"]++
+		}
 	}
 	// The average uses exactly the same runs for numerator and denominator.
 	// Do not divide all recorded input by a partly observed request count.
-	if finalReport && u.InputTokens != nil && *u.InputTokens >= 0 && u.ModelRequests != nil && *u.ModelRequests > 0 {
+	if countedReport && u.InputTokens != nil && *u.InputTokens >= 0 && u.ModelRequests != nil && *u.ModelRequests > 0 {
 		t.AverageEligibleRuns++
 		t.averageEligibleInput += *u.InputTokens
 		t.averageEligibleRequests += *u.ModelRequests
 		t.AverageInputTokens = new(t.averageEligibleInput / t.averageEligibleRequests)
-		t.Reported["average_input_tokens"]++
+		if finalReport {
+			t.Reported["average_input_tokens"]++
+		}
 	}
-	if finalReport && u.InputTokens != nil && u.CacheReadTokens != nil && *u.CacheReadTokens >= 0 && *u.CacheReadTokens <= *u.InputTokens {
-		t.CacheEligibleRuns++
+	if countedReport && u.InputTokens != nil && u.CacheReadTokens != nil && *u.CacheReadTokens >= 0 && *u.CacheReadTokens <= *u.InputTokens {
+		if finalReport {
+			t.CacheEligibleRuns++
+		}
 		addKnown(&t.CacheEligibleInputTokens, u.InputTokens)
 		addKnown(&t.CacheEligibleReadTokens, u.CacheReadTokens)
 	}
 }
 
-// Only final provider event counters contribute to user-visible token totals.
+// Final provider event counters and explicitly confirmed partial native
+// terminal subsets contribute to user-visible token totals.
 // Interim observations remain persisted for diagnostics and source coverage;
 // tool observations are independently aggregated and not attributed to tokens.
 func providerFinalReport(source string) bool {

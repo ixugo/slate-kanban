@@ -7,7 +7,7 @@ import { makeBoard } from '@/test/factories'
 import { en } from '@/i18n/locales/en'
 import { CardUsage } from './CardUsage'
 import UsagePage from './UsagePage'
-import { UsageNumber } from './UsageViews'
+import { UsageMetrics, UsageNumber } from './UsageViews'
 import { cacheRate, partial, tokenTotal, totalPartial, type UsageSummary, type UsageTotals } from './usageApi'
 
 const totals: UsageTotals = {
@@ -56,6 +56,11 @@ describe('usage accounting', () => {
     expect(cacheRate({ ...totals, cache_eligible_input_tokens: null })).toBeNull()
     expect(cacheRate({ ...totals, cache_eligible_read_tokens: 0 })).toBe(0)
     expect(tokenTotal({ ...totals, input_tokens: null, output_tokens: null })).toBeNull()
+  })
+  it('shows a compact reconciliation warning without exposing source reports', () => {
+    renderApp(<UsageMetrics usage={{ ...totals, native_partial_runs: 1, reconciliation_conflict_runs: 1 }} />)
+    expect(screen.getByText('Usage reports disagree for 1 runs; no duplicate counts were added.')).toBeInTheDocument()
+    expect(screen.queryByText('claude.native_terminal_partial')).not.toBeInTheDocument()
   })
   it('shows only final reported tokens, missing values, dates and filter-specific results', async () => {
     const api = installFakeApi({

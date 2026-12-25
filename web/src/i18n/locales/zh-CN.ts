@@ -30,6 +30,7 @@ export const zhCN: Messages = {
     unknown: "未知",
     partial: "部分",
     partialHint: "部分运行未报告该值，仅汇总已知部分。",
+    reconciliationConflict: "{{count}} 次运行用量对账不一致，未重复累加。",
     coverage: "最终 Token 报告覆盖：{{known}} / {{runs}} 次运行",
     accountingHint: "仅统计最终报告，Codex 请求次数基于有用量报告的唯一响应，失败或未报告的请求可能遗漏；已报告请求不等于 CLI 运行次数。历史或部分工具可能未提供相关数据；未知不是零，最终报告不一定覆盖所有用量。",
     breakdown: "按阶段与 CLI 宿主统计",

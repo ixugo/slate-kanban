@@ -17,7 +17,7 @@ import (
 var nullableAllowed = []string{
 	"cards.due_at", "cards.started_at", "cards.finished_at", "cards.claim_expires_at", "cards.archived_at",
 	"token_usage_runs.uncached_input_tokens", "token_usage_runs.input_tokens", "token_usage_runs.output_tokens",
-	"token_usage_runs.model_requests", "token_usage_runs.cache_read_tokens", "token_usage_runs.cache_write_tokens", "token_usage_runs.reasoning_tokens",
+	"token_usage_runs.reconciliation", "token_usage_runs.model_requests", "token_usage_runs.cache_read_tokens", "token_usage_runs.cache_write_tokens", "token_usage_runs.reasoning_tokens",
 	"token_usage_runs.tool_calls", "token_usage_runs.mcp_calls", "token_usage_runs.command_calls",
 	"token_usage_runs.other_tool_calls", "token_usage_runs.tool_input_bytes", "token_usage_runs.tool_output_bytes",
 }

@@ -441,9 +441,13 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		codexUsage = beginCodexUsageCursor(cmd.Dir, codexUsageConfig(cmd.Env), threadID)
 	}
 	outWriter, finishUsage := meteredDispatchOutput(ctx, outWriter, profile, toolNames, func(usage kanban.TokenUsage) kanban.TokenUsage {
-		if usageCursor != nil && claude.envelope != nil && claude.envelope.SessionID == claudeExpectedID &&
-			(claude.initializedSession == "" || claude.initializedSession == claudeExpectedID) {
-			return usageCursor.complete(usage, claude.envelope.SessionID)
+		// Even on abnormal native exit, an exact initialized session and
+		// terminal requestRef records in its new append can report real
+		// confirmed subrequest usage, not an estimated whole CLI total.
+		if usageCursor != nil && (claude.initializedSession == claudeExpectedID || claude.envelope != nil && claude.envelope.SessionID == claudeExpectedID) &&
+			(claude.initializedSession == "" || claude.initializedSession == claudeExpectedID) &&
+			(claude.envelope == nil || claude.envelope.SessionID == "" || claude.envelope.SessionID == claudeExpectedID) {
+			return usageCursor.complete(usage, claudeExpectedID)
 		}
 		if codexUsage != nil {
 			return codexUsage.complete(usage, stdout.first.String())

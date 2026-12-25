@@ -45,6 +45,7 @@ export function UsageMetrics({ usage, compact = false }: { usage: UsageTotals; c
       {compositionFields.map(field => <div key={field} className="min-w-0"><dt className="text-xs text-muted-foreground">{t(labels[field])}</dt><dd className="mt-0.5 font-medium"><FieldValue usage={usage} field={field} /></dd></div>)}
     </dl>
     <p className="text-xs text-muted-foreground">{t('usage.coverage', { known: usage.known_runs, runs: usage.runs })}</p>
+    {!!usage.reconciliation_conflict_runs && <p className="text-xs text-muted-foreground">{t('usage.reconciliationConflict', { count: usage.reconciliation_conflict_runs })}</p>}
     <p className="text-xs leading-relaxed text-muted-foreground">{t('usage.accountingHint')}</p>
   </div>
 }

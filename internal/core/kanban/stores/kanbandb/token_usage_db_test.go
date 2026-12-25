@@ -72,14 +72,14 @@ func TestTokenUsageLegacyMigrationPreservesUnknown(t *testing.T) {
 	if err := db.TokenUsage().SaveSnapshot(t.Context(), &row); err != nil {
 		t.Fatal(err)
 	}
-	for _, col := range []string{"model_requests", "actual_model"} {
+	for _, col := range []string{"model_requests", "actual_model", "reconciliation"} {
 		if err := raw.Exec("ALTER TABLE token_usage_runs DROP COLUMN " + col).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 	db = kanbandb.NewDB(raw).AutoMigrate(true)
 	if err := db.TokenUsage().ForEach(t.Context(), kanban.TokenUsageRange{CardID: 3}, func(got kanban.TokenUsageRun) {
-		if got.ModelRequests != nil || got.ActualModel != "" || got.Model != "sonnet" || got.InputTokens == nil || *got.InputTokens != 100 {
+		if got.Reconciliation != nil || got.ModelRequests != nil || got.ActualModel != "" || got.Model != "sonnet" || got.InputTokens == nil || *got.InputTokens != 100 {
 			t.Fatalf("old record fabricated model telemetry: %+v", got)
 		}
 	}); err != nil {
@@ -88,17 +88,19 @@ func TestTokenUsageLegacyMigrationPreservesUnknown(t *testing.T) {
 	row.Revision = 2
 	row.ModelRequests = new(int64(95))
 	row.ActualModel = "deepseek-v4.1-flash"
+	row.Reconciliation = &kanban.UsageReconciliation{Status: "conflict", NativeTerminalRequests: 1, Native: &kanban.ProviderUsageNumbers{Input: new(int64(110))}}
 	if err := db.TokenUsage().SaveSnapshot(t.Context(), &row); err != nil {
 		t.Fatal(err)
 	}
 	row.Revision = 1
 	row.ModelRequests = nil
 	row.ActualModel = ""
+	row.Reconciliation = nil
 	if err := db.TokenUsage().SaveSnapshot(t.Context(), &row); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.TokenUsage().ForEach(t.Context(), kanban.TokenUsageRange{CardID: 3}, func(got kanban.TokenUsageRun) {
-		if got.ModelRequests == nil || *got.ModelRequests != 95 || got.ActualModel != "deepseek-v4.1-flash" {
+		if got.Reconciliation == nil || got.Reconciliation.Status != "conflict" || *got.Reconciliation.Native.Input != 110 || got.ModelRequests == nil || *got.ModelRequests != 95 || got.ActualModel != "deepseek-v4.1-flash" {
 			t.Fatalf("stale callback changed new metadata: %+v", got)
 		}
 	}); err != nil {
