@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"encoding/json"
+	"slate-kanban/internal/core/kanban"
 	"slate-kanban/internal/web/mcpapi"
 	"testing"
 	"uuid"
@@ -68,5 +69,21 @@ func TestDualLedgerNoBlindResend(t *testing.T) {
 	s.reviewReceipt = true
 	if _, e = lastDualTurn(s); !errors.Is(e, errDualTurnUncertain) {
 		t.Fatal("role swapped")
+	}
+}
+
+func TestDualProfileUsesCultivatedRoleNotSeat(t *testing.T) {
+	team := []*kanban.Engineer{{ID: 101, RoleID: 10, Kind: kanban.EngineerDev}, {ID: 102, RoleID: 10, Kind: kanban.EngineerDev}, {ID: 103, RoleID: 11, Kind: kanban.EngineerReview}, {ID: 104, RoleID: 12, Kind: kanban.EngineerDev}}
+	profiles := map[int64]dispatchProfile{10: {Host: "codex", Model: "fixture"}, 11: {Host: "codex", Model: "fixture"}}
+	if !dualRoleTeam(team, profiles) {
+		t.Fatal("recruited seats did not inherit role profile")
+	}
+	profiles[12] = dispatchProfile{Host: "claude", Model: "fixture"}
+	if dualRoleTeam(team, profiles) {
+		t.Fatal("mixed host incorrectly enabled")
+	}
+	delete(profiles, 11)
+	if dualRoleTeam(team, profiles) {
+		t.Fatal("missing reviewer incorrectly enabled")
 	}
 }

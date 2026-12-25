@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -79,6 +81,10 @@ func TestDualAppServerFixture(t *testing.T) {
 		reconcile()
 		return
 	}
+	if mode == "hang-read" {
+		time.Sleep(60 * time.Second)
+		return
+	}
 	r = read("turn/start")
 	p = mapValue(r, "params")
 	in := mapSlice(p, "input")
@@ -101,9 +107,24 @@ func TestDualAppServerFixture(t *testing.T) {
 		notify("item/completed", map[string]any{"threadId": prior.Thread, "turnId": prior.Turn, "item": item()})
 		notify("item/completed", map[string]any{"threadId": prior.Thread, "turnId": prior.Turn, "item": map[string]any{"id": "answer", "type": "agentMessage", "text": "fixture response, not approval"}})
 	}
+	if mode == "orphan" {
+		child := exec.Command("sleep", "60")
+		child.Stdout = os.Stdout
+		child.Stderr = os.Stderr
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path+".child", []byte(strconv.Itoa(child.Process.Pid)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(600 * time.Millisecond)
+	}
 	notify("turn/completed", map[string]any{"threadId": prior.Thread, "turn": map[string]any{"id": "foreign", "status": "completed"}})
 	notify("turn/completed", map[string]any{"threadId": prior.Thread, "turn": map[string]any{"id": prior.Turn, "status": "completed"}})
 	reconcile()
+	if mode == "nonzero-exit" {
+		os.Exit(7)
+	}
 }
 func TestDualNativeTransportResumeAndUncertain(t *testing.T) {
 	exe, e := os.Executable()
@@ -154,5 +175,65 @@ func TestDualNativeTransportResumeAndUncertain(t *testing.T) {
 	b, _ := os.ReadFile(state)
 	if e = json.Unmarshal(b, &st); e != nil || st.Count != 4 || st.Prompt != "fresh next instruction" {
 		t.Fatalf("unexpected mutation count %s %v", strconv.Quote(string(b)), e)
+	}
+}
+
+func TestDualNativeLifecycleExitAndBlockedInput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX child fixture")
+	}
+	exe, e := os.Executable()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, mode := range []string{"nonzero-exit", "hang-read", "orphan"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			state := filepath.Join(root, "fixture.json")
+			s := dispatchSession{dir: filepath.Join(root, "role"), dual: true}
+			if e := os.MkdirAll(s.dir, 0700); e != nil {
+				t.Fatal(e)
+			}
+			env := append(os.Environ(), "SLATE_DUAL_FIXTURE="+state, "SLATE_DUAL_CASE="+mode)
+			profile := dispatchProfile{Host: "codex", Model: "fixture", Effort: "high"}
+			timeout := 8 * time.Second
+			prompt := "normal fixture"
+			if mode == "hang-read" {
+				timeout = 500 * time.Millisecond
+				prompt = strings.Repeat("blocked-input", 500000)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), timeout)
+			defer cancel()
+			unrelated := exec.Command("sleep", "60")
+			if e := unrelated.Start(); e != nil {
+				t.Fatal(e)
+			}
+			defer func() { _ = unrelated.Process.Kill(); _ = unrelated.Wait() }()
+			stamp, _ := processStamp(unrelated.Process.Pid)
+			var stdout, stderr bytes.Buffer
+			started := time.Now()
+			id, err := runDualCodexTurn(ctx, exe, root, []string{"-test.run=^TestDualAppServerFixture$"}, env, profile, prompt, false, s, &stdout, &stderr)
+			if mode == "orphan" {
+				raw, e := os.ReadFile(state + ".child")
+				if e != nil {
+					t.Fatal(e)
+				}
+				pid, _ := strconv.Atoi(string(raw))
+				if p, e := os.FindProcess(pid); e == nil {
+					defer p.Kill()
+				}
+				if err != nil || id == "" || time.Since(started) > 7*time.Second {
+					t.Fatalf("orphan drain failed %v %s %s", err, stdout.String(), stderr.String())
+				}
+				if _, e := processStamp(pid); e == nil && !dispatchCompletionLeaderGone(pid) {
+					t.Fatal("owned child remained")
+				}
+			} else if err == nil || id != "" || time.Since(started) > 7*time.Second {
+				t.Fatalf("abnormal did not fail bounded: %v %s", err, id)
+			}
+			if now, e := processStamp(unrelated.Process.Pid); e != nil || now != stamp {
+				t.Fatal("unrelated process was affected")
+			}
+		})
 	}
 }

@@ -145,8 +145,9 @@ func addKnown(dst **int64, src *int64) {
 func (t *UsageTotals) add(u TokenUsage) {
 	t.Runs++
 	finalReport := providerFinalReport(u.Source)
-	countedReport := finalReport || u.Source == "claude.native_terminal_partial"
-	if u.Source == "claude.native_terminal_partial" {
+	nativePartial := u.Source == "claude.native_terminal_partial" || u.Source == "codex.native_terminal_partial"
+	countedReport := finalReport || nativePartial
+	if nativePartial {
 		t.NativePartialRuns++
 	}
 	if u.Reconciliation != nil && u.Reconciliation.Status == "conflict" {

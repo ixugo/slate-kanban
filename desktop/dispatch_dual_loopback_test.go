@@ -108,12 +108,12 @@ enabled = false
 		return s
 	}
 	dev, rev := role("developer", false), role("reviewer", true)
-	run := func(s dispatchSession, prompt string) string {
+	run := func(s dispatchSession, prompt string, readOnly ...bool) string {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		defer cancel()
 		var stdout, stderr bytes.Buffer
-		id, e := runDualCodexTurn(ctx, sandbox, filepath.Dir(s.dir), args, env, profile, prompt, false, s, &stdout, &stderr)
+		id, e := runDualCodexTurn(ctx, sandbox, filepath.Dir(s.dir), args, env, profile, prompt, len(readOnly) > 0 && readOnly[0], s, &stdout, &stderr)
 		if e != nil {
 			t.Fatalf("real app-server: %v\n%s\n%s", e, stdout.String(), stderr.String())
 		}
@@ -121,7 +121,7 @@ enabled = false
 	}
 	devID := run(dev, "initial developer task")
 	revID := run(rev, "initial independent review candidate")
-	if devID == revID || run(dev, "new review question only") != devID || run(rev, "new developer answer only") != revID || calls.Load() != 4 {
+	if devID == revID || run(dev, "new review question only", true) != devID || run(rev, "new developer answer only") != revID || calls.Load() != 4 {
 		t.Fatalf("identity/request mismatch: %s %s %d", devID, revID, calls.Load())
 	}
 	t.Logf("four local synthetic requests in two materialized native threads, repeated server restart and same-role continuation")

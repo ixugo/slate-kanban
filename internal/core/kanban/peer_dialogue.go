@@ -50,7 +50,7 @@ func (u *unit) recordPeerDialogue(ctx context.Context, actor Actor, card *Card, 
 		return err
 	}
 	p.Text = strings.TrimSpace(p.Text)
-	if !fullCommit.MatchString(p.Head) || len(p.Text) == 0 || len(p.Text) > 2000 {
+	if !fullCommit.MatchString(p.Head) || len(p.Text) == 0 || len(p.Text) > 2000 || strings.Contains(p.Text, testPrefix) || strings.Contains(p.Text, "<!-- slate-") || strings.Contains(p.Text, "slate-upload:") {
 		return invalidf("同行澄清必须对应完整候选 SHA 和简短问题/答复")
 	}
 	pending, n := PeerQuestion(comments)

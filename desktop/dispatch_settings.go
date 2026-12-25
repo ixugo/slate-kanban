@@ -14,17 +14,21 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"slate-kanban/internal/core/kanban"
 )
 
 type desktopDispatch struct {
-	core  dispatchCore
-	host  dispatchHost
-	text  func() desktopText
-	path  string
-	file  string
-	actor kanban.Actor
+	dualEligibilityUntil    time.Time
+	dualEligibilityProfiles map[int64]dispatchProfile
+	dualEligibility         map[int64]bool
+	core                    dispatchCore
+	host                    dispatchHost
+	text                    func() desktopText
+	path                    string
+	file                    string
+	actor                   kanban.Actor
 
 	// hosts 登记本应用启动的宿主进程，退出时兜底清理，启动时清扫上次遗留的孤儿。
 	hosts       *hostTracker
@@ -352,7 +356,7 @@ func (d *desktopDispatch) state(ctx context.Context) dispatchState {
 		return state
 	}
 	state.Engineers = engineers
-	state.DualSessionEligibleProjects = d.dualProjectEligibility(ctx, state.Config)
+	state.DualSessionEligibleProjects = d.dualEligibilityView(ctx, state.Config)
 	for _, status := range statuses {
 		if status.RoleID != 0 && status.State != "idle" {
 			state.Members = append(state.Members, status)

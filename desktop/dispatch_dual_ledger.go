@@ -26,6 +26,7 @@ type dualTurnRecord struct {
 	PromptHash string                `json:"prompt_hash"`
 	State      string                `json:"state"`
 	Terminal   string                `json:"terminal,omitempty"`
+	Recovered  bool                  `json:"recovered,omitempty"`
 	Anchor     *dispatchPromptAnchor `json:"anchor,omitempty"`
 }
 

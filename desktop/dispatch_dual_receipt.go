@@ -47,7 +47,7 @@ func parseDispatchReceipt(raw []byte, review, dual bool) (dispatchReply, error) 
 }
 func isPeerReply(r dispatchReply) bool { return r.Outcome == "ask_peer" || r.Outcome == "answer_peer" }
 func validatePeerReply(ctx context.Context, reply dispatchReply, expected *kanban.CardDetail, review bool, dir, head string, feedbackIDs []int64) error {
-	if !isPeerReply(reply) || expected == nil {
+	if !isPeerReply(reply) || expected == nil || strings.Contains(reply.Summary, "Slate test:") || strings.Contains(reply.Summary, "<!-- slate-") || strings.Contains(reply.Summary, "slate-upload:") {
 		return structuredFormat("no current peer task")
 	}
 	if err := checkoutUnchanged(ctx, dir, head); err != nil {

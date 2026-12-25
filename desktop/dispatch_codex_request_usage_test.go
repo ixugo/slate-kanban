@@ -275,3 +275,16 @@ exit 7
 		t.Fatalf("usage ledger: %+v", got)
 	}
 }
+
+func TestCodexAppServerConfirmedNativeSubsetNotFullUsage(t *testing.T) {
+	cwd, config, path := codexFixture(t)
+	c := beginCodexUsageCursor(cwd, config, "")
+	at := c.startedAt.Add(time.Second)
+	first := codexFixtureRecord(t, "response-one", codexFixtureTurn, "actual", 1, 1, 1, at)
+	second := codexFixtureRecord(t, "response-two", codexFixtureTurn, "actual", 1, 2, 2, at)
+	codexFixtureWrite(t, path, codexFixtureHeader(t, cwd, at)+first+first+second)
+	got := c.complete(kanban.TokenUsage{Source: "unknown"}, codexFixtureEvents(), true)
+	if got.Source != "codex.native_terminal_partial" || got.ModelRequests == nil || *got.ModelRequests != 2 || got.InputTokens == nil || *got.InputTokens != 20 || got.Reconciliation == nil || got.Reconciliation.NativeComplete {
+		t.Fatalf("not explicit confirmed partial: %+v", got)
+	}
+}

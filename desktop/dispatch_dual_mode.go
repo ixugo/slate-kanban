@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"slate-kanban/internal/core/kanban"
@@ -22,7 +24,7 @@ import (
 func dualRoleTeam(team []*kanban.Engineer, profiles map[int64]dispatchProfile) bool {
 	dev, review := false, false
 	for _, e := range team {
-		p := profiles[e.ID]
+		p := profiles[cmp.Or(e.RoleID, e.ID)]
 		if p.Host == "" || p.Model == "" {
 			continue
 		}
@@ -38,12 +40,38 @@ func dualRoleTeam(team []*kanban.Engineer, profiles map[int64]dispatchProfile) b
 	return dev && review
 }
 
+var dualCapabilityCache struct {
+	sync.Mutex
+	path      string
+	stat      os.FileInfo
+	until     time.Time
+	supported bool
+}
+
 // Probe without opening a model turn or touching user configuration.
 func dualCodexCapability(ctx context.Context, dir string) bool {
 	executable, err := lookupDesktopHost("codex")
 	if err != nil {
 		return false
 	}
+	info, err := os.Stat(executable)
+	if err != nil {
+		return false
+	}
+	dualCapabilityCache.Lock()
+	defer dualCapabilityCache.Unlock()
+	if dualCapabilityCache.path == executable && dualCapabilityCache.stat != nil && os.SameFile(info, dualCapabilityCache.stat) && info.ModTime() == dualCapabilityCache.stat.ModTime() && info.Size() == dualCapabilityCache.stat.Size() && time.Now().Before(dualCapabilityCache.until) {
+		return dualCapabilityCache.supported
+	}
+	supported := probeDualCodex(ctx, dir, executable)
+	ttl := time.Minute
+	if !supported {
+		ttl = 5 * time.Second
+	}
+	dualCapabilityCache.path, dualCapabilityCache.stat, dualCapabilityCache.until, dualCapabilityCache.supported = executable, info, time.Now().Add(ttl), supported
+	return supported
+}
+func probeDualCodex(ctx context.Context, dir, executable string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, "--version")
@@ -77,6 +105,24 @@ type dualBoardDetailReader interface {
 	GetBoard(context.Context, int64) (*kanban.BoardDetail, error)
 }
 
+// UI polls state frequently. Cache only the advisory view; enabling an
+// option and claiming any task still re-evaluate actual role availability.
+func (d *desktopDispatch) dualEligibilityView(ctx context.Context, cfg dispatchConfig) map[int64]bool {
+	d.mu.Lock()
+	if time.Now().Before(d.dualEligibilityUntil) && maps.Equal(d.dualEligibilityProfiles, cfg.Profiles) {
+		out := maps.Clone(d.dualEligibility)
+		d.mu.Unlock()
+		return out
+	}
+	d.mu.Unlock()
+	out := d.dualProjectEligibility(ctx, cfg)
+	d.mu.Lock()
+	d.dualEligibilityUntil = time.Now().Add(10 * time.Second)
+	d.dualEligibilityProfiles = maps.Clone(cfg.Profiles)
+	d.dualEligibility = maps.Clone(out)
+	d.mu.Unlock()
+	return out
+}
 func (d *desktopDispatch) dualProjectEligibility(ctx context.Context, cfg dispatchConfig) map[int64]bool {
 	result := map[int64]bool{}
 	boards, err := d.core.ListBoards(ctx)

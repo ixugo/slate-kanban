@@ -374,7 +374,7 @@ func (c *codexUsageCursor) complete(usage kanban.TokenUsage, events string, nati
 		return usage
 	}
 	if derive {
-		usage.Source = "codex.turn_completed"
+		usage.Source = "codex.native_terminal_partial"
 		usage.InputTokens = new(total[0])
 		usage.CacheReadTokens = new(total[1])
 		usage.CacheWriteTokens = new(total[2])
@@ -398,5 +398,10 @@ func (c *codexUsageCursor) complete(usage kanban.TokenUsage, events string, nati
 	}
 	usage.ActualModel = model
 	usage.ModelRequests = new(reported)
+	if derive {
+		ordinary := total[0] - total[1] - total[2]
+		usage.UncachedInputTokens = new(ordinary)
+		usage.Reconciliation = &kanban.UsageReconciliation{Status: "native_only_partial", NativeObservedRequests: reported, NativeTerminalRequests: reported, NativeAttemptRecords: reported, Native: &kanban.ProviderUsageNumbers{Input: usage.InputTokens, Ordinary: usage.UncachedInputTokens, CacheRead: usage.CacheReadTokens, CacheWrite: usage.CacheWriteTokens, Output: usage.OutputTokens}}
+	}
 	return usage
 }

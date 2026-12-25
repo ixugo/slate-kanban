@@ -199,6 +199,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		return d.recordDispatchPreparationFailure(ctx, job, err, text.dispatchSession, &failureBaseline)
 	}
 	session.dual = dual
+	session.reviewReceipt = job.review
 	if recovery != nil {
 		session.mustResume = true
 	}
@@ -236,6 +237,9 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	extra := peerNotice
 	if session.dual {
 		dialogue := peerInstruction(card, job.review)
+		if previous, e := lastDualTurn(session); e == nil && previous != nil && previous.Recovered {
+			dialogue += "\nThe prior native turn was recovered read-only after an uncertain transport. It did not authorize a board transition or review approval. Reuse its verified progress, then submit a new role receipt under this fresh claim; do not resend old input or repeat unchanged verified checks.\n"
+		}
 		prompt += dialogue
 		extra += dialogue
 	}
@@ -599,8 +603,11 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		}
 		summary += "\n\n" + fmt.Sprintf(text.dispatchCommit, head[:6])
 		if session.dual {
-			if pending, _ := kanban.PeerQuestion(latest.Comments); pending != nil && head != pending.Head {
-				peerRepair = &kanban.PeerDialogue{Kind: "repair", Head: head, QuestionID: pending.QuestionID, Text: final.Summary}
+			if pending, _ := kanban.PeerQuestion(latest.Comments); pending != nil {
+				if head == pending.Head {
+					return d.recordHandoffRejected(ctx, job, structuredFormat("candidate unchanged; answer the pending peer question explicitly"), text, &failureBaseline)
+				}
+				peerRepair = &kanban.PeerDialogue{Kind: "repair", Head: head, QuestionID: pending.QuestionID, Text: "Updated candidate " + head + "; see the ordinary verified development handoff for the answer and evidence."}
 				if len(peerRepair.Text) > 2000 {
 					peerRepair.Text = "Updated candidate " + head + "; see the ordinary development handoff for the full verified answer."
 				}
@@ -639,7 +646,7 @@ func (d *dispatchRun) scheduleHostRetry(block *dispatchBlock, cause error, used 
 	if delays == nil {
 		delays = dispatchBackoff[:]
 	}
-	if block == nil || !errors.Is(cause, errHostRunFailed) || used >= len(delays) {
+	if block == nil || !(errors.Is(cause, errHostRunFailed) || errors.Is(cause, errDualTurnUncertain) || errors.Is(cause, errDualTurnReconciled)) || used >= len(delays) {
 		return
 	}
 	block.retryAt, block.retries = time.Now().Add(delays[used]), used+1
@@ -968,6 +975,8 @@ func (d *dispatchRun) recordDispatchFailure(ctx context.Context, job dispatchJob
 		message = text.dispatchInterrupted + "\n\n" + text.dispatchCompletionStalled
 	} else if errors.Is(cause, errReceiptObservationLimit) {
 		message = text.dispatchInterrupted + "\n\n" + text.dispatchReceiptObservationLimit
+	} else if errors.Is(cause, errDualTurnReconciled) {
+		message = "Dual-session native turn recovered read-only; previous message not resent and old receipt not applied. Slate will resume under a fresh claim."
 	} else if errors.Is(cause, errDualTurnUncertain) {
 		message = "Dual-session native turn outcome uncertain; existing work preserved. Slate did not resend the previous message or approve this task."
 	} else if errors.Is(cause, errHostNativeResultMissing) {
@@ -1272,6 +1281,12 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				}
 				if !job.review && len(devFeedbackIDs) > 0 && (parsed.Outcome == "ready" || parsed.Outcome == "reported") && !slices.Equal(parsed.structured.FeedbackAckIDs, devFeedbackIDs) {
 					return structuredFormat(fmt.Sprintf("feedback_ack_ids must exactly acknowledge new comments %v", devFeedbackIDs))
+				}
+				if session.dual {
+					pending, _ := kanban.PeerQuestion(current.Comments)
+					if pending != nil && ((job.review && parsed.Outcome == "passed") || (!job.review && parsed.Outcome == "reported")) {
+						return structuredFormat("outstanding peer question needs explicit unchanged answer or newly verified candidate")
+					}
 				}
 				if job.review && (previousFailedVerdict || result.SawFailedOutcome()) && parsed.Outcome == "passed" {
 					return structuredFormat("failed verdict cannot become passed during receipt correction; return continue for fresh independent checks")

@@ -10,3 +10,11 @@ func TestConfirmedNativePartialUsageCoverage(t *testing.T) {
 		t.Fatalf("bad totals %+v", totals)
 	}
 }
+
+func TestCodexNativePartialCoverage(t *testing.T) {
+	var totals UsageTotals
+	totals.add(TokenUsage{Source: "codex.native_terminal_partial", InputTokens: new(int64(20)), OutputTokens: new(int64(4)), CacheReadTokens: new(int64(10)), CacheWriteTokens: new(int64(0)), ModelRequests: new(int64(2))})
+	if totals.KnownRuns != 0 || totals.NativePartialRuns != 1 || totals.InputTokens == nil || *totals.InputTokens != 20 || totals.Reported["input_tokens"] != 0 || totals.ModelRequests == nil || *totals.ModelRequests != 2 {
+		t.Fatalf("partial totals %+v", totals)
+	}
+}

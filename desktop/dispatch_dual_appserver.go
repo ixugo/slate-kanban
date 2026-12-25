@@ -99,10 +99,9 @@ func localDualCodexHost(ctx context.Context, exe, dir, prompt string, profile di
 	errWriter, flushErr := terminalDispatchOutput(ctx, stderr, true)
 	defer flushOut()
 	defer flushErr()
-	var nativeComplete bool
 	usageCursor := beginCodexUsageCursor(dir, codexUsageConfig(env), prior)
 	outWriter, finishUsage := meteredDispatchOutput(ctx, outWriter, profile, toolNames, func(usage kanban.TokenUsage) kanban.TokenUsage {
-		if usageCursor != nil && nativeComplete {
+		if usageCursor != nil {
 			return usageCursor.complete(usage, stdout.first.String(), true)
 		}
 		return usage
@@ -112,7 +111,6 @@ func localDualCodexHost(ctx context.Context, exe, dir, prompt string, profile di
 		outWriter = io.MultiWriter(outWriter, &dispatchCompactionObserver{flag: session.promptCompacted})
 	}
 	thread, err := runDualCodexTurn(ctx, exe, dir, args, env, profile, prompt, readOnly, session, outWriter, errWriter)
-	nativeComplete = err == nil && thread != ""
 	if session.deliveredNative != nil && thread != "" {
 		*session.deliveredNative = thread
 	}
@@ -278,19 +276,64 @@ func runDualCodexTurn(ctx context.Context, exe, dir string, args, env []string, 
 	defer cancel()
 	cmd := exec.CommandContext(processCtx, exe, args...)
 	configureDispatchProcess(cmd)
+	if dispatchChildCleanupSupported {
+		configureDispatchCompletionProcess(cmd)
+	}
 	cmd.Dir, cmd.Env, cmd.Stderr = dir, env, stderr
-	cmd.WaitDelay = 3 * time.Second
+	cmd.WaitDelay = dispatchCompletionGrace + 5*time.Second
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return "", err
 	}
-	reader, err := cmd.StdoutPipe()
+	reader, pipeWriter, err := os.Pipe()
 	if err != nil {
 		return "", err
 	}
+	cmd.Stdout = pipeWriter
 	if err = cmd.Start(); err != nil {
+		_ = reader.Close()
+		_ = pipeWriter.Close()
 		return "", err
 	}
+	_ = pipeWriter.Close()
+	defer reader.Close()
+	cancellationDone := make(chan struct{})
+	defer close(cancellationDone)
+	go func() {
+		select {
+		case <-cancellationDone:
+			return
+		case <-ctx.Done():
+		}
+		timer := time.NewTimer(3 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-cancellationDone:
+			return
+		case <-timer.C:
+			_ = in.Close()
+			cancel()
+		}
+	}()
+	pid := cmd.Process.Pid
+	stamp, _ := processStamp(pid)
+	var children []trackedProcess
+	trackStop := make(chan struct{})
+	trackDone := make(chan struct{})
+	go func() {
+		defer close(trackDone)
+		ticker := time.NewTicker(250 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-trackStop:
+				children = dispatchCompletionChildren(pid, stamp, children)
+				return
+			case <-ticker.C:
+				children = dispatchCompletionChildren(pid, stamp, children)
+			}
+		}
+	}()
 	untrack := hostTrackerFrom(ctx).add(cmd.Process.Pid)
 	defer untrack()
 	messages := make(chan map[string]any)
@@ -311,15 +354,41 @@ func runDualCodexTurn(ctx context.Context, exe, dir string, args, env []string, 
 		}
 	}()
 	defer func() {
+		// Closing stdin requests ordinary app-server shutdown. A completed
+		// turn is not proof that its process exited. Do not kill a live
+		// host after a short arbitrary timer or swallow process failure.
 		close(done)
 		_ = in.Close()
-		timer := time.AfterFunc(3*time.Second, func() { cancel(); _ = reader.Close() })
-		for range messages {
-		}
-		waitErr := cmd.Wait()
-		timer.Stop()
-		if resultErr == nil && waitErr != nil && processCtx.Err() == nil {
-			resultErr = waitErr
+		close(trackStop)
+		<-trackDone
+		exited := make(chan error, 1)
+		go func() { exited <- cmd.Wait() }()
+		ticker := time.NewTicker(250 * time.Millisecond)
+		defer ticker.Stop()
+		cancelSignal := ctx.Done()
+		for {
+			select {
+			case waitErr := <-exited:
+				if dispatchChildCleanupSupported && dispatchCompletionLeaderGone(pid) {
+					stopDispatchCompletionChildren(pid, stamp, children)
+				}
+				_ = reader.Close()
+				for range messages {
+				}
+				if resultErr == nil && waitErr != nil {
+					resultErr = errors.Join(errHostCompletionStalled, waitErr)
+					native = ""
+				}
+				return
+			case <-cancelSignal:
+				cancelSignal = nil
+				cancel()
+			case <-ticker.C:
+				children = dispatchCompletionChildren(pid, stamp, children)
+				if dispatchChildCleanupSupported && dispatchCompletionLeaderGone(pid) {
+					stopDispatchCompletionChildren(pid, stamp, children)
+				}
+			}
 		}
 	}()
 	rpc := codexRPC{stdin: in, messages: messages}
@@ -384,6 +453,7 @@ func runDualCodexTurn(ctx context.Context, exe, dir string, args, env []string, 
 		last.TurnID = id
 		last.Terminal = status
 		last.State = "terminal"
+		last.Recovered = true
 		if e = updateDualTurn(session, last); e != nil {
 			return "", e
 		}
