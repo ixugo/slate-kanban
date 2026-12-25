@@ -394,6 +394,11 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	if final.hostCleanup > 0 {
 		final.Summary += "\n\n" + fmt.Sprintf(text.dispatchChildCleanup, final.hostCleanup)
 	}
+	// A typed external review block is a genuine wait for the inbox, not
+	// a process-local pause. Operational continuation exhaustion stays separate.
+	if job.review && final.Outcome == "blocked" && !final.continuationExhausted && final.structured != nil && final.structured.ReviewWait != nil {
+		final.Outcome = "waiting"
+	}
 	if final.Outcome == "blocked" && strings.TrimSpace(final.Summary) != "" {
 		// Exhausted recoverable execution is operational, not a technical
 		// return. Persist the freeze so restart cannot replay the full budget.
@@ -1195,7 +1200,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				if job.review && (previousFailedVerdict || result.SawFailedOutcome()) && parsed.Outcome == "passed" {
 					return structuredFormat("failed verdict cannot become passed during receipt correction; return continue for fresh independent checks")
 				}
-				if e := d.validateFormalReceipt(callCtx, job.actor(), parsed, current, job.review); e != nil {
+				if e := d.validateFormalReceipt(callCtx, job.actor(), parsed, current, job.review, before); e != nil {
 					return e
 				}
 				if job.review {
@@ -1476,7 +1481,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			return reply, started, ctx.Err()
 		}
 		if formal && session.structuredReceipt && err == nil {
-			err = d.validateFormalReceipt(ctx, job.actor(), reply, expected, job.review)
+			err = d.validateFormalReceipt(ctx, job.actor(), reply, expected, job.review, before)
 			if err == nil && job.review {
 				err = validateReviewRegressionReceipt(ctx, job.project, dir, expected, before, reply)
 			}

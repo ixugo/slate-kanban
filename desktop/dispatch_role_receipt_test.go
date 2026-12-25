@@ -23,7 +23,7 @@ func TestProjectedReceiptCanonicalEquivalence(t *testing.T) {
 		{"blocked", false, nil}, {"continue", false, nil},
 		{"passed", true, map[string]any{"regression": []regressionReceipt{{Kind: "not_applicable", Reason: "docs only"}}}},
 		{"failed", true, map[string]any{"return_kind": k, "blockers": []kanban.ReworkItem{{ID: "R1-01", Text: "Observed actual failure"}}}},
-		{"waiting", true, nil}, {"blocked", true, nil}, {"continue", true, nil},
+		{"waiting", true, map[string]any{"review_wait": map[string]any{"external_blockers": []map[string]any{{"kind": "physical_environment", "criterion_ids": []string{}, "check": "Office client", "observed": "Application absent"}}, "completed_checks": []any{}, "remaining_local_checks": []any{}}}}, {"blocked", true, map[string]any{"review_wait": map[string]any{"external_blockers": []map[string]any{{"kind": "authorization", "criterion_ids": []string{}, "check": "External access", "observed": "Access not authorized"}}, "completed_checks": []any{}, "remaining_local_checks": []any{}}}}, {"continue", true, nil},
 	} {
 		t.Run(row.outcome+map[bool]string{true: "_review", false: "_dev"}[row.review], func(t *testing.T) {
 			result := map[string]any{"outcome": row.outcome}
@@ -158,5 +158,16 @@ func TestNativeCheckpointCorrectionExactFields(t *testing.T) {
 	_, err := parseStructuredReceipt(raw, false)
 	if err == nil || developmentFormatError(err) == nil || !strings.Contains(err.Error(), "tests[0].environment") || strings.Contains(err.Error(), "SECRET_VALUE") {
 		t.Fatalf("not actionable same-session correction: %v", err)
+	}
+}
+
+func TestHistoricBareWaitingIsReadableButNotNewReceipt(t *testing.T) {
+	raw := []byte(`{"version":2,"outcome":"waiting","summary":"Historic waiting note","solution":"","evidence":"","risks":"","preview":"","task_items":null,"blockers":null,"replies":null,"return_kind":null,"delivery_scope":null,"regression":null,"screenshots":null,"tests":null,"decision_replies":null,"runtime_screenshot_deferral":null}`)
+	reply, err := parseStructuredReceipt(raw, true)
+	if err != nil || reply.Outcome != "waiting" {
+		t.Fatal("historic receipt cannot be read", err)
+	}
+	if err = validateStructuredAgainstCard(reply, &kanban.CardDetail{}, true); err == nil || !strings.Contains(err.Error(), "continue") {
+		t.Fatalf("new bare waiting incorrectly accepted or not actionable: %v", err)
 	}
 }

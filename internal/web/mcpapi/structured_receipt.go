@@ -77,14 +77,15 @@ type StructuredReceipt struct {
 	FailureKeys               []string               `json:"failure_keys,omitempty"`
 	RootCauseEvidence         string                 `json:"root_cause_evidence,omitempty"`
 	RootCauseTestID           string                 `json:"root_cause_test_id,omitempty"`
+	ReviewWait                *kanban.ReviewWait     `json:"review_wait,omitempty"`
 	RuntimeScreenshotDeferral *string                `json:"runtime_screenshot_deferral"`
 }
 
 func LegacyStructuredReceiptSchema(review bool) json.RawMessage {
 	outcomes := `["ready","reported","blocked","continue"]`
-	commitProperty := `,"commit_message":{"type":["string","null"],"description":"Optional one-line conventional Git subject for this development change, e.g. fix: correct cached nickname. Slate commits; invalid or missing subject falls back without blocking."}`
+	roleProperty := `,"commit_message":{"type":["string","null"],"description":"Optional one-line conventional Git subject for this development change, e.g. fix: correct cached nickname. Slate commits; invalid or missing subject falls back without blocking."}`
 	if review {
-		commitProperty = ""
+		roleProperty = `,"review_wait":{"type":"object","additionalProperties":false,"required":["external_blockers","completed_checks","remaining_local_checks"],"properties":{"external_blockers":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["kind","criterion_ids","check","observed"],"properties":{"kind":{"type":"string","enum":["authorization","physical_environment","external_service","external_dependency"]},"criterion_ids":{"type":"array","maxItems":64,"uniqueItems":true,"items":{"type":"string"}},"check":{"type":"string","minLength":1,"maxLength":500},"observed":{"type":"string","minLength":1,"maxLength":1000}}}},"completed_checks":{"type":"array","maxItems":64,"items":{"type":"object","additionalProperties":false,"required":["criterion_id","evidence"],"properties":{"criterion_id":{"type":"string"},"evidence":{"type":"string","minLength":1,"maxLength":1000},"run_ids":{"type":"array","maxItems":16,"uniqueItems":true,"items":{"type":"string"}}}}},"remaining_local_checks":{"type":"array","maxItems":64,"items":{"type":"string"}}}}`
 		outcomes = `["passed","failed","waiting","blocked","continue"]`
 	}
 	return json.RawMessage(fmt.Sprintf(`{
@@ -109,7 +110,7 @@ func LegacyStructuredReceiptSchema(review bool) json.RawMessage {
  "failure_keys":{"type":"array","maxItems":16,"items":{"type":"string","minLength":1,"maxLength":128}},
  "root_cause_evidence":{"type":"string","maxLength":1000,"description":"Optional, only actual new root-cause evidence corroborated by root_cause_test_id. Omit both if none; preserve failed verdict."},"root_cause_test_id":{"type":"string","maxLength":48,"description":"Optional actual current-card review server UUID returned by start_acceptance_batch and completed by finish_acceptance_batch (or old start_test_run/finish_test_run), NOT tests[].id. Omit with root_cause_evidence if none; never invent or reuse unrelated tests."},
  "runtime_screenshot_deferral":{"type":["string","null"]},"decision_replies":{"type":["array","null"],"maxItems":20,"items":{"type":"object","additionalProperties":false,"required":["id","text"],"properties":{"id":{"type":"integer"},"text":{"type":"string","minLength":1,"maxLength":1000}}}}
- %[4]s}}`, outcomes, kanban.TestReceiptLabelPattern, kanban.TestReceiptRevisionPattern, commitProperty))
+ %[4]s}}`, outcomes, kanban.TestReceiptLabelPattern, kanban.TestReceiptRevisionPattern, roleProperty))
 }
 
 // StructuredReceiptSchema advertises only the current role's machine contract.
@@ -174,7 +175,8 @@ func StructuredReceiptSchema(review bool) json.RawMessage {
 		properties["result"] = object{"anyOf": []object{
 			passBranch,
 			failedBranch,
-			branch([]string{"waiting", "blocked", "continue"}),
+			branch([]string{"waiting", "blocked"}, "review_wait"),
+			branch([]string{"continue"}),
 		}}
 	} else {
 		completed := branch([]string{"ready", "reported"}, "task_items", "replies", "delivery_scope", "decision_replies", "runtime_screenshot_deferral")
@@ -617,6 +619,26 @@ func (r StructuredReceipt) Render(review bool) (ReceiptReply, error) {
 			return ReceiptReply{}, structuredFormat("blocked/continue must not claim handoff fields")
 		}
 	}
+	if r.ReviewWait != nil {
+		if !review || (r.Outcome != "waiting" && r.Outcome != "blocked") {
+			return ReceiptReply{}, structuredFormat("review_wait applies only to review waiting/blocked")
+		}
+		if err := kanban.ValidateReviewWaitShape(r.ReviewWait); err != nil {
+			return ReceiptReply{}, formatReceiptError(err)
+		}
+		for _, b := range r.ReviewWait.ExternalBlockers {
+			for _, v := range []string{b.Check, b.Observed} {
+				if reservedReceiptText(v) || kanban.CheckLocalImages(v) != nil {
+					return ReceiptReply{}, structuredFormat("review_wait external evidence cannot contain machine markers or local image references")
+				}
+			}
+		}
+		for _, c := range r.ReviewWait.CompletedChecks {
+			if reservedReceiptText(c.Evidence) || kanban.CheckLocalImages(c.Evidence) != nil {
+				return ReceiptReply{}, structuredFormat("review_wait completed evidence cannot contain machine markers or local image references")
+			}
+		}
+	}
 	if r.Outcome == "continue" && (len(r.Screenshots) > 0 || len(r.Tests) > 0) {
 		return ReceiptReply{}, structuredFormat("continue is progress only; preserve evidence for the final receipt")
 	}
@@ -713,6 +735,9 @@ func (r StructuredReceipt) Render(review bool) (ReceiptReply, error) {
 			return ReceiptReply{}, structuredFormat("invalid regression kind")
 		}
 	}
+	if r.ReviewWait != nil {
+		body.WriteString(kanban.ReviewWaitSummary(r.ReviewWait))
+	}
 	if utf8.RuneCountInString(body.String()) > 14000 || utf8.RuneCountInString(items.String()) > 6000 {
 		return ReceiptReply{}, errors.Join(ErrUnconfirmedRun, ErrReceiptSize)
 	}
@@ -772,6 +797,11 @@ func ValidateStructuredAgainstCard(reply ReceiptReply, expected *kanban.CardDeta
 		return structuredFormat("submit_result or the final role-specific JSON object is required")
 	}
 	r := reply.Structured
+	if review && (reply.Outcome == "waiting" || reply.Outcome == "blocked") {
+		if err := kanban.ValidateReviewWaitShape(r.ReviewWait); err != nil {
+			return formatReceiptError(err)
+		}
+	}
 	for _, id := range r.DependencyIDs {
 		if id == expected.ID {
 			return structuredFormat("dependency_ids must not include this card")
