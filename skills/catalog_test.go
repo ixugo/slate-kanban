@@ -81,3 +81,14 @@ func TestPlanningBeforeCreation(t *testing.T) {
 		}
 	}
 }
+
+func TestHumanDeliveryGuidanceInOnDemandSkills(t *testing.T) {
+	for _, name := range []string{DevelopmentName, ReviewName, WritingName} {
+		doc, ok := Builtin(name)
+		for _, rule := range []string{"新增功能说明新增什么", "旧逻辑→新逻辑", "影响范围大小", "方法与路由、请求参数、响应参数和改动的字段/行为", "无变更不虚构", "缺少说明不阻交付", "不因补文字退回或重测"} {
+			if !ok || strings.Count(doc.Body, rule) != 1 {
+				t.Fatalf("%s expected one shared human delivery instruction %q", name, rule)
+			}
+		}
+	}
+}

@@ -1781,7 +1781,7 @@ const screenshotInstructions = `
 
 const developmentSummaryInstructions = `Put verification and limitations in summary. For ready/reported delivery, write five sections in summary using these exact standalone markers in order. Put content on the next line and use bold labels instead of nested headings.
 <!-- slate-delivery:result -->
-用 Markdown 数字列表（1. 2. 3. …），一项一句，只写本轮用户能看到的变化。按实际项数列，尽量不超过四项，不凑数。同一变化只写一次，不写提交号、文件名、实现过程、测试记录或“已完成”等套话。
+用 Markdown 数字列表（1. 2. 3. …），一项一句，只写本轮用户或调用方能感知的变化。按实际项数列，尽量不超过四项，不凑数。同一变化只写一次，不写提交号、文件名、实现过程、测试记录或“已完成”等套话。
 <!-- slate-delivery:solution -->
 Use precise programming terminology. In one or two sentences explain the root cause or design constraint and the key mechanism. Keep essential symbols, label hypotheses, and avoid file inventories or repeating the result.
 <!-- slate-delivery:evidence -->

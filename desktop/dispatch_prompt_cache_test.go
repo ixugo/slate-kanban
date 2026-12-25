@@ -91,3 +91,16 @@ func TestTypedDispatchPromptUsesBatchAndCompactReceipt(t *testing.T) {
 		}
 	}
 }
+
+func TestDispatchHumanDeliveryGuidanceUsesCommonRolePrompt(t *testing.T) {
+	job, card, _, _ := promptCacheFixture()
+	job.engineer.Kind = kanban.EngineerBackend
+	for _, typed := range []bool{true, false} {
+		prompt := dispatchPrompt(job, card, "[]", "简体中文", typed)
+		for _, want := range []string{"新增什么", "旧逻辑→新逻辑", "影响范围", "请求参数、响应参数及改动字段", "缺失不阻交付"} {
+			if strings.Count(prompt, want) != 1 {
+				t.Fatalf("typed=%v expected exactly one shared delivery guidance %q", typed, want)
+			}
+		}
+	}
+}

@@ -29,3 +29,18 @@ func TestWithEffectivePromptsDoesNotMutate(t *testing.T) {
 		t.Fatalf("副本缺少原则: %q", out.Engineers[0].Prompt)
 	}
 }
+
+func TestHumanDeliveryGuidanceInEffectivePrompt(t *testing.T) {
+	for _, kind := range []string{EngineerDev, EngineerBackend, EngineerFrontend} {
+		engineer := &Engineer{Kind: kind, Prompt: "project guidance"}
+		for _, want := range []string{"新增什么", "旧逻辑→新逻辑", "影响范围", "实际方法、路由、请求参数、响应参数及改动字段", "缺失不阻交付", "不重复测试记录"} {
+			if !strings.Contains(engineer.EffectivePrompt(), want) {
+				t.Fatalf("%s missing human delivery guidance %q", kind, want)
+			}
+		}
+	}
+	reviewer := (&Engineer{Kind: EngineerReview}).EffectivePrompt()
+	if strings.Contains(reviewer, "缺失不阻交付") {
+		t.Fatal("reviewer must not inherit the optional development delivery-writing guidance")
+	}
+}
