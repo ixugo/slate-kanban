@@ -1196,12 +1196,12 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 			}
 			result.BindCard(job.id)
 			if session.taskContext != "" && !correctingReceipt && !correctingImages {
-				result.ScopeTaskContextReader(session.contextAnchor, func(callCtx context.Context) (string, error) {
+				result.ScopeTaskContextStateReader(session.contextAnchor, func(callCtx context.Context) (string, bool, error) {
 					data, stale, e := d.recoverScopedTaskContext(callCtx, runHostCtx, job, expected, session.taskContext)
 					if stale && e == nil {
 						staleContextObserved.Store(true)
 					}
-					return data, e
+					return data, stale, e
 				})
 			}
 			if job.review {

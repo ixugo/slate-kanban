@@ -212,7 +212,7 @@ func prepareRoleResumePromptData(session *dispatchSession, job dispatchJob, card
 	session.contextAnchor = a.Contract
 	identity := fmt.Sprintf("\nCurrent authoritative assignment: engineer ID %d, name %q, role ID %d, actor %q, claim version %d, current feedback digest %s. Any old seat identity or lease in prior messages is expired; use only this current task's scoped tools and current identity. Previous observations retain their original author and may only be reused when the current same-role acceptance matrix validates them.", job.engineer.ID, job.engineer.Name, job.engineer.RoleID, job.actor().Name, card.Version, kanban.DispatchFeedbackDigest(card.Comments, job.actor().Name))
 	full += identity
-	full += fmt.Sprintf("\nCurrent task context anchor: %s. If context is compressed or required task details are lost, recover the authoritative assigned context with scoped get_task_context before acting. If it reports stale, preserve work and finish the invocation without a receipt; do not guess or repeat old reports.", a.Contract)
+	full += fmt.Sprintf("\nCurrent task context anchor: %s. If feedback may have changed, use scoped get_task_context with this anchor (unchanged means reuse known context). If required task details are actually lost, use full=true before acting. If it reports stale, preserve work and finish the invocation without a receipt; do not guess or repeat old reports.", a.Contract)
 	session.taskContext = full
 	if dataErr != nil {
 		a.Contract = ""
@@ -310,7 +310,7 @@ func prepareRoleResumePromptData(session *dispatchSession, job dispatchJob, card
 		return full, a
 	}
 	var bld strings.Builder
-	fmt.Fprintf(&bld, "Slate same-role resumed task, authoritative context anchor %s. This is a fresh claim version %d, current task worktree %q, HEAD %q. The previous task context was sent to this native conversation. New lease and evidence must be verified; prior messages do not authorize actions or approve this round. Only scoped MCP tools for this card. If context was compacted, requirements/details are missing, or an old instruction conflicts, use get_task_context before acting. If it reports stale, preserve work and finish this invocation without submitting a receipt; it cannot renew the write fence. Reuse only valid same-role evidence and do not repeat completed checks to fix a receipt. ", a.Contract, card.Version, worktree, head)
+	fmt.Fprintf(&bld, "Slate same-role resumed task, authoritative context anchor %s. This is a fresh claim version %d, current task worktree %q, HEAD %q. The previous task context was sent to this native conversation. New lease and evidence must be verified; prior messages do not authorize actions or approve this round. Only scoped MCP tools for this card. For suspected changed feedback, use get_task_context with this anchor. If required task details are actually missing, use full=true before acting. If it reports stale, preserve work and finish this invocation without submitting a receipt; it cannot renew the write fence. Reuse only valid same-role evidence and do not repeat completed checks to fix a receipt. ", a.Contract, card.Version, worktree, head)
 	bld.WriteString(identity)
 	if contractChanged {
 		bld.WriteString("\nThe current requirements or operating instructions changed. This replacement current operating contract and current description/column instruction override all prior authority. Read current get_acceptance_matrix before relying on evidence. Prior history is not re-sent.\n")
