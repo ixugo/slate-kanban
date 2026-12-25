@@ -301,5 +301,17 @@ func TestPeerLaneUpgrade(t *testing.T) {
 		if err != nil || got.PeerLane == nil || got.PeerLane.QuestionID != 7 || got.PeerLane.Head != "candidate" {
 			t.Fatal(got, err)
 		}
+		got.PeerLane = nil
+		if err := db.Card().Save(t.Context(), got); err != nil {
+			t.Fatal(err)
+		}
+		var stored string
+		if err := raw.Model(&kanban.Card{}).Where("id = ?", c.ID).Pluck("peer_lane", &stored).Error; err != nil || stored != "" {
+			t.Fatal(stored, err)
+		}
+		cleared, err := db.Card().GetByID(t.Context(), c.ID)
+		if err != nil || cleared.PeerLane != nil {
+			t.Fatal(cleared, err)
+		}
 	})
 }
