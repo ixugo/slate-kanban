@@ -139,7 +139,14 @@ def submit(receipt):return rpc("tools/call",{"name":"submit_result","arguments":
 tools=rpc("tools/list")["tools"]
 assert "submit_result" in [t["name"] for t in tools],tools
 schema=next(t["inputSchema"] for t in tools if t["name"]=="submit_result")
-assert "result" in schema["properties"] and len(schema["properties"]["result"]["anyOf"])==(2 if case in ("codex_fallback","codex_tool","claude_dev_tool","dev_unchecked_corrected","dev_unchecked_continue","dev_unchecked_exhausted","dev_after_validation_guard") else 3)
+assert "result" in schema["properties"]
+branches=schema["properties"]["result"]["anyOf"]
+outcomes={frozenset(branch["properties"]["outcome"]["enum"]):branch for branch in branches}
+if case in ("codex_fallback","codex_tool","claude_dev_tool","dev_unchecked_corrected","dev_unchecked_continue","dev_unchecked_exhausted","dev_after_validation_guard"):
+ assert set(outcomes)=={frozenset(("ready","reported")),frozenset(("continue","blocked"))},outcomes
+else:
+ assert set(outcomes)=={frozenset(("passed",)),frozenset(("failed",)),frozenset(("waiting","blocked")),frozenset(("continue",))},outcomes
+ assert "review_wait" in outcomes[frozenset(("waiting","blocked"))]["required"],outcomes
 if n>1 and host=="claude":
  if case=="dev_unchecked_continue":
   if n==2:
