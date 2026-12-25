@@ -56,20 +56,20 @@ export function CardDelivery({card,columns,events,renderCardReference,onRaw,onRe
         {review&&(!merging||manualMerge)&&<TooltipProvider delayDuration={250}>
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button size="sm" variant="outline" data-review-action="return" aria-keyshortcuts="Meta+Shift+Enter Control+Shift+Enter" disabled={card.claim_active||mutate.isPending} onClick={()=>open('return')}><CornerUpLeftIcon/>{t('delivery.return')}</Button>
+              <Button size="sm" variant="outline" data-review-action="return" aria-keyshortcuts="Meta+Shift+Enter Control+Shift+Enter" disabled={Boolean(card.peer_lane)||card.claim_active||mutate.isPending} onClick={()=>open('return')}><CornerUpLeftIcon/>{t('delivery.return')}</Button>
             </TooltipTrigger>
             <TooltipContent>{t('delivery.return')} <kbd>{modifier} + Shift + Enter</kbd></TooltipContent>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button size="sm" data-review-action="approve" aria-keyshortcuts="Meta+Enter Control+Enter" disabled={card.claim_active||pendingMerge||manualMerge||mutate.isPending} onClick={()=>open('approve')}><ClipboardCheckIcon/>{t('delivery.reviewAction')}</Button>
+              <Button size="sm" data-review-action="approve" aria-keyshortcuts="Meta+Enter Control+Enter" disabled={Boolean(card.peer_lane)||card.claim_active||pendingMerge||manualMerge||mutate.isPending} onClick={()=>open('approve')}><ClipboardCheckIcon/>{t('delivery.reviewAction')}</Button>
             </TooltipTrigger>
             <TooltipContent>{t('delivery.reviewAction')} <kbd>{modifier} + Enter</kbd></TooltipContent>
           </Tooltip>
         </TooltipProvider>}
       </div>
     </div>
-    {review&&<p className="text-xs text-muted-foreground">{t(card.claim_active?'delivery.claimed':manualMerge?'delivery.manualMergeHint':merging?'delivery.mergeHint':'delivery.reviewHint')}</p>}
+    {review&&<p className="text-xs text-muted-foreground">{t(card.peer_lane||card.claim_active?'delivery.claimed':manualMerge?'delivery.manualMergeHint':merging?'delivery.mergeHint':'delivery.reviewHint')}</p>}
     <div className="space-y-1 border-b pb-3">
       <h4 className="text-xs font-semibold text-muted-foreground">{t('delivery.goal')}</h4>
       <Markdown source={compactDeliveryText(card.description||card.title,1000)} renderCardReference={renderCardReference}/>

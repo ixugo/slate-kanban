@@ -13,6 +13,9 @@ func checkCardMovable(actor Actor, card *Card, now time.Time) error {
 	if err := checkCardUnarchived(card); err != nil {
 		return err
 	}
+	if actor.IsAgent() && card.PeerLane != nil {
+		return ErrCardWaiting.WithMsg("同行澄清期间不能普通移列")
+	}
 	if actor.IsAgent() && card.ReviewLoopBlocked() {
 		return ErrCardWaiting.WithMsg("累计审核失败，等待独立调度守卫决定")
 	}
@@ -149,6 +152,15 @@ func (u *unit) moveCard(ctx context.Context, actor Actor, card *Card, in MoveCar
 			return nil
 		}
 		return u.reorderCard(ctx, actor, card, pos)
+	}
+	if actor.IsHuman() {
+		if card.PeerLane.Active(u.now()) {
+			return ErrCardClaimed.WithMsg("请先停止同行澄清并等待原会话退出")
+		}
+		if e := u.closePeerLaneLease(ctx, card); e != nil {
+			return e
+		}
+		card.PeerLane = nil
 	}
 	if !keepClaim {
 		if err := u.clearClaimOnMove(ctx, actor, card); err != nil {

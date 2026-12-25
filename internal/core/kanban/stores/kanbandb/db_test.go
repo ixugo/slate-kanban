@@ -274,3 +274,32 @@ func TestEvidenceTypeUpgrade(t *testing.T) {
 		}
 	})
 }
+
+// TestPeerLaneUpgrade verifies existing cards stay unclaimed by the independent
+// clarification scheduler and that a persisted current lane survives migration.
+func TestPeerLaneUpgrade(t *testing.T) {
+	kanbantest.ForEachRawBackend(t, func(t *testing.T, raw *gorm.DB) {
+		db := kanbandb.NewDB(raw).AutoMigrate(true)
+		c := &kanban.Card{Key: "LEGACY-PEER-1", Title: "原任务", Number: 1, Version: 5}
+		if err := db.Card().Create(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
+		if err := raw.Migrator().DropColumn(&kanban.Card{}, "PeerLane"); err != nil {
+			t.Fatal(err)
+		}
+		db.AutoMigrate(true)
+		old, err := db.Card().GetByID(t.Context(), c.ID)
+		if err != nil || old.PeerLane != nil || old.Version != 5 || old.Title != c.Title {
+			t.Fatal(old, err)
+		}
+		old.PeerLane = &kanban.PeerLaneState{Phase: "dev", QuestionID: 7, Head: "candidate"}
+		if err := db.Card().Save(t.Context(), old); err != nil {
+			t.Fatal(err)
+		}
+		db.AutoMigrate(true)
+		got, err := db.Card().GetByID(t.Context(), c.ID)
+		if err != nil || got.PeerLane == nil || got.PeerLane.QuestionID != 7 || got.PeerLane.Head != "candidate" {
+			t.Fatal(got, err)
+		}
+	})
+}

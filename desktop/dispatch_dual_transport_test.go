@@ -67,7 +67,11 @@ func TestDualAppServerFixture(t *testing.T) {
 	} else if p["threadId"] != prior.Thread || p["excludeTurns"] != true {
 		t.Fatal("wrong resumed thread")
 	}
-	response(r, map[string]any{"thread": map[string]any{"id": prior.Thread}, "cwd": p["cwd"], "model": p["model"], "sandbox": map[string]any{"type": "workspaceWrite", "networkAccess": false}, "approvalPolicy": "never"})
+	policyType := "workspaceWrite"
+	if p["sandbox"] == "read-only" {
+		policyType = "readOnly"
+	}
+	response(r, map[string]any{"thread": map[string]any{"id": prior.Thread}, "cwd": p["cwd"], "model": p["model"], "sandbox": map[string]any{"type": policyType, "networkAccess": false}, "approvalPolicy": "never"})
 	item := func() map[string]any {
 		return map[string]any{"type": "userMessage", "id": "input-item", "clientId": prior.Client, "content": []any{map[string]any{"type": "text", "text": prior.Prompt}}}
 	}

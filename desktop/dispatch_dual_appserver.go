@@ -18,12 +18,17 @@ import (
 	"slate-kanban/internal/web/mcpapi"
 )
 
+var errDualToolCompatibility = errors.New("automatic dual-session tool compatibility blocked")
+
 // Use a configuration-only capability probe (not a model call). Codex
 // recursively merges MCP maps; the new mode must not expose existing global
 // Slate or other unrelated MCP servers. Hooks are disabled for this private
 // invocation so ordinary agent-to-agent turns do not create external effects.
 func dualCodexScopedArgs(ctx context.Context, exe, dir, url string, tools []byte, session dispatchSession) ([]string, error) {
 	flags := []string{"--disable", "hooks", "--disable", "apps", "--disable", "plugins", "--disable", "memories", "--disable", "external_agent_memory_import", "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "skill_mcp_dependency_install", "-c", `web_search="disabled"`}
+	if session.peerOnly {
+		flags = append(flags, "--disable", "shell_tool")
+	}
 	rows, err := guardCodexServers(ctx, exe, dir, flags)
 	if err != nil {
 		return nil, err
@@ -39,7 +44,7 @@ func dualCodexScopedArgs(ctx context.Context, exe, dir, url string, tools []byte
 			continue
 		}
 		if session.dualAutomatic && r.Name != "slate" {
-			return nil, fmt.Errorf("automatic dual-session worktree compatibility blocked (%s); no inherited external MCP may be silently disabled", dualExternalMCP)
+			return nil, fmt.Errorf("%w (%s); no inherited external MCP may be silently disabled", errDualToolCompatibility, dualExternalMCP)
 		}
 		if !safeGuardMCPName(r.Name) {
 			return nil, errors.New("cannot isolate inherited MCP configuration")
@@ -86,7 +91,7 @@ func localDualCodexHost(ctx context.Context, exe, dir, prompt string, profile di
 	// from its project root. Never silently remove newly required tools.
 	if session.dualAutomatic {
 		if reason := dualHostReason(ctx, dir); reason != dualReady {
-			return dispatchReply{}, fmt.Errorf("automatic dual-session worktree compatibility blocked (%s); existing protocol retained, no model turn opened", reason)
+			return dispatchReply{}, fmt.Errorf("%w (%s); existing protocol retained, no model turn opened", errDualToolCompatibility, reason)
 		}
 	}
 	args, err := dualCodexScopedArgs(ctx, exe, dir, url, tools, session)
@@ -144,6 +149,9 @@ func localDualCodexHost(ctx context.Context, exe, dir, prompt string, profile di
 		return dispatchReply{}, errDualTurnUncertain
 	}
 	if saved, ok := session.resultTool.Accepted(); ok {
+		if session.peerOnly {
+			return parsePeerLaneReceipt(saved, session.reviewReceipt)
+		}
 		return parseDispatchReceipt(saved, session.reviewReceipt, true)
 	}
 	if session.resultTool.HasSubmission() {

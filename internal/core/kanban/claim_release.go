@@ -46,6 +46,27 @@ func (c Core) ReleaseCard(ctx context.Context, actor Actor, cardID int64) (Relea
 // releaseCard 在事务里完成释放。持有者主动释放写 released，人收回写 revoked。
 // 别的 agent 想释放：对方的租约还有效就拒绝；已经过期的领取在它看来本来就是空闲，什么都不做。
 func (u *unit) releaseCard(ctx context.Context, actor Actor, card *Card) (ReleaseCardSnapshot, error) {
+	if card.PeerLane != nil && actor.IsHuman() {
+		if card.PeerLane.Active(u.now()) {
+			if card.PeerLane.Cancelled {
+				return ReleaseCardSnapshot{}, nil
+			}
+			card.PeerLane.Cancelled = true
+			if err := u.saveCardChange(ctx, actor, card, EventCardUpdated, map[string]any{"fields": []string{"peer_lane"}}); err != nil {
+				return ReleaseCardSnapshot{}, err
+			}
+			return ReleaseCardSnapshot{Version: card.Version, EventSeq: u.touched[card.BoardID], Changed: true}, nil
+		}
+		if e := u.closePeerLaneLease(ctx, card); e != nil {
+			return ReleaseCardSnapshot{}, e
+		}
+		card.PeerLane = nil
+		card.AutoClaimAfter = u.now().Add(5 * time.Minute).UnixMilli()
+		if err := u.saveCardChange(ctx, actor, card, EventCardUpdated, map[string]any{"fields": []string{"peer_lane"}}); err != nil {
+			return ReleaseCardSnapshot{}, err
+		}
+		return ReleaseCardSnapshot{Version: card.Version, EventSeq: u.touched[card.BoardID], Changed: true}, nil
+	}
 	if card.ClaimedBy == "" {
 		return ReleaseCardSnapshot{}, nil
 	}

@@ -628,6 +628,11 @@ export const ja: Messages = {
     humanOnly: '人のみ',
     waiting: '依存待ち',
     claimed: '{{name}} が作業中',
+    peerLaneDev: '開発の確認',
+    peerLaneReview: 'レビューの確認',
+    peerLaneBlocked: '確認待ち',
+    peerLaneStopping: '対話停止中',
+    peerLaneHint: '独立した対話です。通常の担当枠を占有しません。',
     unreadBadge: '未読の更新 {{count}} 件',
     done: '完了',
     dnd: {

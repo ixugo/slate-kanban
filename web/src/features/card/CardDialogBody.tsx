@@ -56,6 +56,10 @@ function ClaimBanner({ card, engineers, lang, onRelease, busy }: { card: CardDet
   const { t } = useTranslation()
   const bridge = useDesktopDispatch()
   const dispatch = useDispatchSettings(card.claim_active ? bridge : undefined).state
+  if (card.peer_lane) return <div className="flex flex-col gap-2 rounded-2xl bg-agent/10 px-4 py-3 text-ui sm:flex-row sm:items-center sm:justify-between">
+    <span>{t(card.peer_lane.cancelled ? 'board.peerLaneStopping' : card.peer_lane.blocked ? 'board.peerLaneBlocked' : card.peer_lane.phase === 'review' ? 'board.peerLaneReview' : 'board.peerLaneDev')} · {card.peer_lane.blocked || t('board.peerLaneHint')}</span>
+    <Button type="button" size="sm" variant="secondary" disabled={busy || card.peer_lane.cancelled} onClick={onRelease}>{t('card.claim.release')}</Button>
+  </div>
   if (!card.claim_active || !card.claimed_by) return null
   const engineer = engineers.find((e) => e.id === card.claim_engineer_id)
   const active = dispatch?.members?.find(m => m.board_id === card.board_id && m.card_id === card.id && m.state === 'working')

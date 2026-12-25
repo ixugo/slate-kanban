@@ -60,6 +60,8 @@ func TestDualRealScopedReceiptLoopback(t *testing.T) {
 			var calls atomic.Int64
 			var toolSeen atomic.Bool
 			var feedbackSeen atomic.Bool
+			var peerSeen atomic.Bool
+			var peerFeedback atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/v1/responses" {
 					http.NotFound(w, r)
@@ -81,7 +83,7 @@ func TestDualRealScopedReceiptLoopback(t *testing.T) {
 					w.(http.Flusher).Flush()
 				}
 				send("created", map[string]any{"response": map[string]any{"id": rid}})
-				if i == 1 && submit {
+				if (i == 1 || i == 3) && submit {
 					name, namespace := "", ""
 					for _, spec := range mapSlice(body, "tools") {
 						if n := stringValue(spec, "name"); strings.HasPrefix(n, "mcp__slate_dual_") && strings.HasSuffix(n, "__submit_result") {
@@ -100,9 +102,22 @@ func TestDualRealScopedReceiptLoopback(t *testing.T) {
 						t.Errorf("scoped submit_result not exposed by real app-server (tool count %d)", len(mapSlice(body, "tools")))
 						return
 					}
-					toolSeen.Store(true)
 					args := `{"summary":"Explain the fixture boundary.","result":{"outcome":"ask_peer"}}`
-					item := map[string]any{"type": "function_call", "id": mid, "call_id": "local-call-1", "name": name, "arguments": "", "status": "in_progress"}
+					callID := "local-call-1"
+					if i == 3 {
+						peerSeen.Store(true)
+						args = `{"summary":"Understood; use ordinary review.","result":{"outcome":"continue_review"}}`
+						callID = "local-call-2"
+						for _, spec := range mapSlice(body, "tools") {
+							name := stringValue(spec, "name")
+							if name == "shell" || name == "shell_command" || name == "exec_command" || name == "apply_patch" {
+								t.Errorf("peer turn exposes ordinary code tool %s", name)
+							}
+						}
+					} else {
+						toolSeen.Store(true)
+					}
+					item := map[string]any{"type": "function_call", "id": mid, "call_id": callID, "name": name, "arguments": "", "status": "in_progress"}
 					if namespace != "" {
 						item["namespace"] = namespace
 					}
@@ -115,6 +130,9 @@ func TestDualRealScopedReceiptLoopback(t *testing.T) {
 					for _, item := range mapSlice(body, "input") {
 						if stringValue(item, "type") == "function_call_output" && stringValue(item, "call_id") == "local-call-1" {
 							feedbackSeen.Store(true)
+						}
+						if stringValue(item, "type") == "function_call_output" && stringValue(item, "call_id") == "local-call-2" {
+							peerFeedback.Store(true)
 						}
 					}
 					item := map[string]any{"type": "message", "id": mid, "role": "assistant", "phase": "final_answer", "content": []any{}}
@@ -187,6 +205,52 @@ url = "http://127.0.0.1:9"
 			if submit {
 				if e != nil || reply.Outcome != "ask_peer" || validated.Load() != 1 || !toolSeen.Load() || !feedbackSeen.Load() || calls.Load() != 2 {
 					t.Fatalf("actual scoped host failed: reply=%+v error=%v validated=%d calls=%d tool=%v feedback=%v", reply, e, validated.Load(), calls.Load(), toolSeen.Load(), feedbackSeen.Load())
+				}
+				// Same materialized review thread, new clarification-only capability
+				// and read-only tool set. Do not carry old receipt into the new turn.
+				prior, e := session.priorThread()
+				if e != nil || prior == "" {
+					t.Fatal("no materialized thread", e)
+				}
+				peerTool, e := mcpapi.NewResultTool(peerLaneReceiptSchema(true), func(_ context.Context, raw json.RawMessage) error {
+					r, e := parsePeerLaneReceipt(raw, true)
+					if e != nil {
+						return e
+					}
+					if r.Outcome != "continue_review" {
+						return errors.New("unexpected clarification receipt")
+					}
+					return nil
+				})
+				if e != nil {
+					t.Fatal(e)
+				}
+				peerURL, peerStop, e := serveDispatchTools(peerTool.Handler())
+				if e != nil {
+					t.Fatal(e)
+				}
+				defer peerStop()
+				// Same isolated config, no inherited unrelated MCP on automatic mode.
+				cleanConfig := strings.Split(config, "[mcp_servers.unrelated_fixture]")[0]
+				if e = os.WriteFile(filepath.Join(cfg, "config.toml"), []byte(cleanConfig), 0600); e != nil {
+					t.Fatal(e)
+				}
+				policy = fmt.Sprintf(`(version 1) (allow default) (deny network-outbound) (allow network-outbound (remote ip "localhost:%s")) (allow network-outbound (remote ip "localhost:%s")) (allow network-outbound (remote unix-socket))`, port(server.URL), port(peerURL))
+				if e = os.WriteFile(sb, []byte(policy), 0600); e != nil {
+					t.Fatal(e)
+				}
+				t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+				session.peerOnly = true
+				session.dualAutomatic = true
+				session.mustResume = true
+				session.expectedNative = prior
+				session.resultTool = peerTool
+				session.resultURL = peerURL
+				session.stopTools = peerStop
+				peerReply, e := localDualCodexHost(ctx, wrapper, work, "Developer answer: 42. Acknowledge only, then return to normal review.", dispatchProfile{Host: "codex", Model: "fixture-model", Effort: "medium"}, true, session, []string{"submit_result"})
+				after, e2 := session.priorThread()
+				if e != nil || e2 != nil || after != prior || peerReply.Outcome != "continue_review" || !peerSeen.Load() || !peerFeedback.Load() || calls.Load() != 4 {
+					t.Fatalf("real peer-only resume failed: %+v %v %v id stable=%v calls=%d", peerReply, e, e2, after == prior, calls.Load())
 				}
 			} else if !errors.Is(e, errHostNativeResultMissing) || validated.Load() != 0 || calls.Load() != 1 {
 				t.Fatalf("native commentary falsely treated as receipt: %+v %v %d", reply, e, calls.Load())

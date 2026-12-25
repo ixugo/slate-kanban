@@ -631,6 +631,11 @@ export const en = {
     humanOnly: 'Human only',
     waiting: 'Waiting on dependencies',
     claimed: 'Held by {{name}}',
+    peerLaneDev: 'Developer clarification',
+    peerLaneReview: 'Reviewer clarification',
+    peerLaneBlocked: 'Clarification paused',
+    peerLaneStopping: 'Stopping clarification',
+    peerLaneHint: 'Independent dialogue; no ordinary engineer seat is occupied.',
     unreadBadge: '{{count}} unread updates',
     done: 'Done',
     dnd: {

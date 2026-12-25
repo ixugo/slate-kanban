@@ -628,6 +628,11 @@ export const zhCN: Messages = {
     humanOnly: '仅人工',
     waiting: '等待依赖',
     claimed: '{{name}} 处理中',
+    peerLaneDev: '研发澄清',
+    peerLaneReview: '审查澄清',
+    peerLaneBlocked: '澄清待核对',
+    peerLaneStopping: '同行澄清停止中',
+    peerLaneHint: '独立会话对话，不占普通工程师名额。',
     unreadBadge: '{{count}} 条未读动态',
     done: '已完成',
     dnd: {

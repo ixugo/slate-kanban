@@ -212,6 +212,7 @@ type dispatchSchedule struct {
 	snapshots       map[int64]*kanban.Snapshot
 	seq             map[int64]int64
 	active          map[int64]int64
+	peerActive      map[int64]bool
 	activeChangeSeq map[int64]int64
 	blocked         map[int64]*dispatchBlock
 	flows           map[int64]dispatchFlow
@@ -284,8 +285,10 @@ func (d *dispatchRun) run(ctx context.Context) {
 		workers:         make(map[int64]dispatchWorker),
 	}
 	var waitingDev, waitingReview []dispatchWorkRequest
+	peerDone := make(chan int64)
 	schedule.mu.Lock()
 	d.refresh(ctx, &schedule, &workers)
+	d.launchPeerLanes(ctx, &schedule, &workers, peerDone)
 	d.reportDispatch(&schedule)
 	schedule.mu.Unlock()
 	refreshEvery := cmp.Or(d.refreshEvery, dispatchRefreshInterval)
@@ -307,6 +310,8 @@ func (d *dispatchRun) run(ctx context.Context) {
 			waitingDev = append(waitingDev, req)
 		case req := <-d.reviewWork:
 			waitingReview = append(waitingReview, req)
+		case id := <-peerDone:
+			delete(schedule.peerActive, id)
 		case result := <-d.completed:
 			schedule.mu.Lock()
 			d.complete(&schedule, result)
@@ -321,8 +326,9 @@ func (d *dispatchRun) run(ctx context.Context) {
 		}
 		schedule.mu.Lock()
 		d.refresh(ctx, &schedule, &workers)
-		waitingDev = d.retainUnassigned(ctx, schedule.boards, waitingDev, schedule.active, schedule.blocked)
-		waitingReview = d.retainUnassigned(ctx, schedule.boards, waitingReview, schedule.active, schedule.blocked)
+		d.launchPeerLanes(ctx, &schedule, &workers, peerDone)
+		waitingDev = d.retainUnassigned(ctx, schedule.boards, waitingDev, schedule.active, schedule.blocked, schedule.peerActive)
+		waitingReview = d.retainUnassigned(ctx, schedule.boards, waitingReview, schedule.active, schedule.blocked, schedule.peerActive)
 		for _, board := range schedule.boards {
 			fillDispatchBlocks(board.snapshot, schedule.blocked)
 		}
@@ -610,13 +616,13 @@ func (d *dispatchRun) startWorker(ctx context.Context, workers *sync.WaitGroup, 
 }
 
 // retainUnassigned 在看板刷新后重试此前因无任务而挂起的领取请求。
-func (d *dispatchRun) retainUnassigned(ctx context.Context, boards []dispatchBoard, waiting []dispatchWorkRequest, active map[int64]int64, blocked map[int64]*dispatchBlock) []dispatchWorkRequest {
+func (d *dispatchRun) retainUnassigned(ctx context.Context, boards []dispatchBoard, waiting []dispatchWorkRequest, active map[int64]int64, blocked map[int64]*dispatchBlock, peerReserved ...map[int64]bool) []dispatchWorkRequest {
 	if len(waiting) == 0 {
 		return waiting
 	}
 	remaining := waiting[:0]
 	for _, req := range waiting {
-		if !d.tryAssign(ctx, boards, req, active, blocked) {
+		if !d.tryAssign(ctx, boards, req, active, blocked, peerReserved...) {
 			remaining = append(remaining, req)
 		}
 	}
@@ -624,13 +630,13 @@ func (d *dispatchRun) retainUnassigned(ctx context.Context, boards []dispatchBoa
 }
 
 // tryAssign 按最新快照为一位工程师选任务，成功时记下全局占用；取消的请求直接移除。
-func (d *dispatchRun) tryAssign(ctx context.Context, boards []dispatchBoard, req dispatchWorkRequest, active map[int64]int64, blocked map[int64]*dispatchBlock) bool {
+func (d *dispatchRun) tryAssign(ctx context.Context, boards []dispatchBoard, req dispatchWorkRequest, active map[int64]int64, blocked map[int64]*dispatchBlock, peerReserved ...map[int64]bool) bool {
 	select {
 	case <-req.cancelled:
 		return true
 	default:
 	}
-	job, ok := d.pickDispatchJob(boards, req, active, blocked)
+	job, ok := d.pickDispatchJob(boards, req, active, blocked, peerReserved...)
 	if !ok {
 		return false
 	}
@@ -649,13 +655,20 @@ func (d *dispatchRun) tryAssign(ctx context.Context, boards []dispatchBoard, req
 }
 
 // pickDispatchJob 跨工程师加入的看板比较优先级、进行中状态、位置与编号，任务和工程师占用都全局排除。
-func (d *dispatchRun) pickDispatchJob(boards []dispatchBoard, req dispatchWorkRequest, active map[int64]int64, blocked map[int64]*dispatchBlock) (dispatchJob, bool) {
+func (d *dispatchRun) pickDispatchJob(boards []dispatchBoard, req dispatchWorkRequest, active map[int64]int64, blocked map[int64]*dispatchBlock, peerReserved ...map[int64]bool) (dispatchJob, bool) {
 	if active[req.engineer.ID] != 0 {
 		return dispatchJob{}, false
 	}
 	reserved := make(map[int64]bool, len(active))
 	for _, cardID := range active {
 		reserved[cardID] = true
+	}
+	for _, peers := range peerReserved {
+		for id, running := range peers {
+			if running {
+				reserved[id] = true
+			}
+		}
 	}
 	var best *kanban.CardView
 	var job dispatchJob

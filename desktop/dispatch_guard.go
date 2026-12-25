@@ -23,6 +23,9 @@ type reviewGuardCore interface {
 }
 
 func dispatchGuardAvailable(card *kanban.CardView, flow dispatchFlow, reserved map[int64]bool) bool {
+	if card.PeerLane != nil {
+		return false
+	}
 	stage := card.ColumnID == flow.dev
 	if card.ReviewLoop != nil && card.ReviewLoop.Validation != nil {
 		stage = card.ColumnID == card.ReviewLoop.Validation.ColumnID && (card.ColumnID == flow.dev || card.ColumnID == flow.review)

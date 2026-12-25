@@ -9,10 +9,11 @@ import (
 // PeerDialogue is trusted desktop-only coordination; it never authorizes delivery.
 // A question is its comment ID. No model-provided identifier can close another question.
 type PeerDialogue struct {
-	Kind       string `json:"kind"`
-	Head       string `json:"head"`
-	QuestionID int64  `json:"question_id,omitempty"`
-	Text       string `json:"text"`
+	Kind       string          `json:"kind"`
+	Head       string          `json:"head"`
+	QuestionID int64           `json:"question_id,omitempty"`
+	Text       string          `json:"text"`
+	Lane       *PeerLaneOrigin `json:"lane,omitempty"` // trusted desktop origin, never accepted from a model
 }
 
 const MaxPeerQuestions = 2
@@ -72,6 +73,26 @@ func (u *unit) recordPeerDialogue(ctx context.Context, actor Actor, card *Card, 
 	if err != nil {
 		return err
 	}
-	_, _, err = u.addComment(ctx, actor, card, label+p.Text, string(raw))
-	return err
+	comment, _, err := u.addComment(ctx, actor, card, label+p.Text, string(raw))
+	if err != nil {
+		return err
+	}
+	if p.Lane != nil {
+		if p.Kind != "ask" || card.PeerLane != nil {
+			return ErrInvalidInput
+		}
+		origin := *p.Lane
+		if origin.Reviewer.SeatID != card.ClaimEngineerID || !origin.valid() {
+			return ErrInvalidInput
+		}
+		team, e := u.engineer.ListByBoard(ctx, card.BoardID)
+		if e != nil {
+			return e
+		}
+		if !origin.matches(team, card.EngineerID) {
+			return ErrNotHolder
+		}
+		card.PeerLane = &PeerLaneState{Phase: EngineerDev, QuestionID: comment.ID, Head: p.Head, Origin: origin}
+	}
+	return nil
 }

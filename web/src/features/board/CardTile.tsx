@@ -69,6 +69,7 @@ export function TileBody({ card, highlights }: { card: CardView; highlights?: Se
           <span className="shrink-0 font-mono text-[0.6875rem] text-muted-foreground">{highlights?.key(card.key) ?? displayKey(card.key)}</span>
           {needsDeliveryReview(card) && <DeliveryReviewBadge />}
           <CardMergeBadge card={card} compact />
+          {card.peer_lane && <span title={card.peer_lane.blocked || t('board.peerLaneHint')} className={cn('truncate text-[0.6875rem] font-medium', card.peer_lane.blocked ? 'text-destructive' : 'text-agent')}>{t(card.peer_lane.cancelled ? 'board.peerLaneStopping' : card.peer_lane.blocked ? 'board.peerLaneBlocked' : card.peer_lane.phase === 'review' ? 'board.peerLaneReview' : 'board.peerLaneDev')}</span>}
           {card.claim_active && card.claimed_by && (
             <span className="flex min-w-0 items-center gap-1.5 text-[0.6875rem] font-medium text-agent">
               <span className="signal-dot size-1.5 shrink-0 rounded-full bg-agent" aria-hidden />

@@ -214,6 +214,15 @@ func (c Core) CardEngineerLeaseUsage(ctx context.Context, card *Card) (*CardLeas
 		row.Active = claimActive(card, now)
 		rows[id] = row
 	}
+	if p := card.PeerLane; p != nil && p.Owner != "" && p.StartedAtMS != 0 && p.LeaseUntilMS != 0 {
+		id := p.Origin.participant(p.Phase).SeatID
+		row := rows[id]
+		row.EngineerID = id
+		elapsed := max(0, minTime(now, time.UnixMilli(p.LeaseUntilMS)).Sub(time.UnixMilli(p.StartedAtMS)).Milliseconds())
+		row.Seconds = (state.Totals[id] + elapsed) / 1000
+		row.Active = p.LeaseUntilMS > now.UnixMilli()
+		rows[id] = row
+	}
 	result := &CardLeaseUsage{Engineers: make([]EngineerLeaseTime, 0, len(rows)), Partial: state.Partial}
 	if len(rows) > 0 {
 		// ClaimEngineerID identifies a project team slot, not the global role ID.

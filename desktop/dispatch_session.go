@@ -16,6 +16,7 @@ import (
 type dispatchSession struct {
 	dual              bool   // pinned app-server mode; independent native role session
 	dualAutomatic     bool   // automatic pin must preserve actual worktree tool capability
+	peerOnly          bool   // clarification only, no development/review verdict
 	prepareURL        string // 辅助阶段的单卡 MCP 入口。
 	reviewURL         string
 	resultURL         string

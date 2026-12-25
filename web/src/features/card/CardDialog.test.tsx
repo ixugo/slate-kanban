@@ -652,6 +652,14 @@ describe('CardDialog', () => {
     await waitFor(() => expect(api.count('POST /api/v1/cards/:id/release')).toBe(1))
   })
 
+  it('同行澄清可请求停止但不乐观伪装成已释放的普通空闲卡', async () => {
+    const api=openBoardWithCard({...baseDetail,claim_active:false,claimed_by:'',peer_lane:{phase:'dev'}})
+    const dialog=await screen.findByRole('dialog')
+    expect(await within(dialog).findByText(/Developer clarification/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button',{name:en.card.claim.release}))
+    await waitFor(()=>expect(api.count('POST /api/v1/cards/:id/release')).toBe(1))
+  })
+
   it('底部隐藏更新时间，并按本地日期显示今天、昨天和更早的时间', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(2026, 0, 1, 13, 38))

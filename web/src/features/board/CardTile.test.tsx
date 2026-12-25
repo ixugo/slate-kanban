@@ -143,6 +143,18 @@ describe('CardTile 是指向任务的链接', () => {
     expect(number.parentElement?.parentElement?.lastElementChild).toBe(unread)
   })
 
+  it('同行澄清显示独立状态，不冒充普通领取者', async () => {
+    renderBoard('/b/1', {'GET /api/v1/boards/:id/snapshot': makeSnapshot({cards: [
+      makeCard({id:1,title:'Alpha',column_id:1,claim_active:false,peer_lane:{phase:'dev'}}),
+      makeCard({id:2,title:'Beta',column_id:1,claim_active:false,peer_lane:{phase:'review',blocked:'retry exhausted'}}),
+      makeCard({id:3,title:'Gamma',column_id:1,claim_active:false,peer_lane:{phase:'review',cancelled:true}}),
+    ]})})
+    expect(await screen.findByText('Developer clarification')).toBeInTheDocument()
+    expect(screen.getByText('Clarification paused')).toHaveAttribute('title','retry exhausted')
+    expect(screen.getByText('Stopping clarification')).toBeInTheDocument()
+    expect(screen.queryByText(/Held by/)).not.toBeInTheDocument()
+  })
+
   it('本地分支在磁贴上展示只读合并状态及提交', async () => {
     renderBoard('/b/1', {
       'GET /api/v1/boards/:id/snapshot': makeSnapshot({

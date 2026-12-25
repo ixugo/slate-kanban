@@ -275,6 +275,15 @@ func (u *unit) recordLinks(ctx context.Context, actor Actor, card *Card, in Fini
 // handOver 把任务放到目标列的指定位置（默认列尾，in.Top 为真时列头）并清除领取。换了列时 card.moved 已经表达了"领取结束"，
 // 所以不再单独写 card.released；留在原列时没有别的事件，才补一条 card.released。
 func (u *unit) handOver(ctx context.Context, actor Actor, card *Card, from, to *Column, in FinishCardInput) error {
+	if actor.IsHuman() {
+		if card.PeerLane.Active(u.now()) {
+			return ErrCardClaimed
+		}
+		if e := u.closePeerLaneLease(ctx, card); e != nil {
+			return e
+		}
+		card.PeerLane = nil
+	}
 	if from.ID == to.ID {
 		if err := u.clearClaim(ctx, actor, card, releaseReleased); err != nil {
 			return err

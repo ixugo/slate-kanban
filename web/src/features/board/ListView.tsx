@@ -218,7 +218,7 @@ export default function ListView({
                       {card.due_at ? formatDate(card.due_at, lang) : '—'}
                     </td>
                     <td className="whitespace-nowrap px-3 py-2.5 text-[0.75rem]">
-                      {card.claim_active && card.claimed_by ? (
+                      {card.peer_lane ? <span title={card.peer_lane.blocked || t('board.peerLaneHint')} className={cn('font-medium', card.peer_lane.blocked ? 'text-destructive' : 'text-agent')}>{t(card.peer_lane.cancelled ? 'board.peerLaneStopping' : card.peer_lane.blocked ? 'board.peerLaneBlocked' : card.peer_lane.phase === 'review' ? 'board.peerLaneReview' : 'board.peerLaneDev')}</span> : card.claim_active && card.claimed_by ? (
                         <span className="inline-flex items-center gap-1.5 font-medium text-agent">
                           <span className="signal-dot size-1.5 rounded-full bg-agent" aria-hidden />
                           {card.claimed_by}

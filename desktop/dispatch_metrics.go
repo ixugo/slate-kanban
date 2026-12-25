@@ -120,6 +120,8 @@ func dispatchFailureCode(err error) string {
 		return "invalid_fields"
 	case errors.Is(err, errMissingReceipt):
 		return "missing_receipt"
+	case errors.Is(err, errDualToolCompatibility):
+		return "dual_tool_compatibility"
 	case errors.Is(err, errHostRunFailed):
 		return "host_failed"
 	case errors.Is(err, errReviewFeedbackUnconfirmed):

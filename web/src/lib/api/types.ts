@@ -168,6 +168,8 @@ export interface Card {
   engineer_id: number
   /** 现在领取这张卡的工程师，0 表示没有 */
   claim_engineer_id: number
+  /** Dedicated peer clarification lease: it never occupies an ordinary engineer seat. */
+  peer_lane?: { phase: "dev" | "review"; blocked?: string; attempts?: number; lease_until_ms?: number; cancelled?: boolean }
   branch: string
   /** 审查 agent 记录的主工作区合并提交前六位；没有合并记录时省略 */
   delivery_approved?: boolean

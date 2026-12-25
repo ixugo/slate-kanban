@@ -61,7 +61,7 @@ func (c Core) ReviewDelivery(ctx context.Context, actor Actor, cardID int64, in 
 		if card.Version != *in.Version {
 			return ErrCardVersionConflict
 		}
-		if claimActive(card, u.now()) {
+		if card.PeerLane != nil || claimActive(card, u.now()) {
 			return ErrCardClaimed
 		}
 		cols, err := u.column.ListByBoard(ctx, bid)

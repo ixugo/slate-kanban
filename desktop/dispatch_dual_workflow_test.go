@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slate-kanban/internal/core/kanban"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"uuid"
@@ -18,11 +19,12 @@ import (
 
 // Actual scheduler/SQLite/Core/scoped MCP/Git path; only the provider is a
 // deterministic fake. A normal card has two calls; a clarification adds
-// exactly one answer and one resumed independent verdict.
+// the dedicated read-only dialogue turns, then a normal independent verdict.
 func TestDualDesktopWorkflowWithPeerAndMerge(t *testing.T) {
-	for _, mode := range []string{"normal", "clarification", "defect", "peer-repair"} {
+	for _, mode := range []string{"normal", "clarification", "clarification-recover", "defect", "peer-repair"} {
 		t.Run(mode, func(t *testing.T) {
-			ask := mode == "clarification" || mode == "peer-repair"
+			clarify := mode == "clarification" || mode == "clarification-recover"
+			ask := clarify || mode == "peer-repair"
 			repair := mode == "defect" || mode == "peer-repair"
 			ctx := t.Context()
 			core, human, board, flow := newDispatchTestBoard(t)
@@ -35,10 +37,11 @@ func TestDualDesktopWorkflowWithPeerAndMerge(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			var devCount, revCount int
+			var devCount, revCount, peerDevCount, peerRevCount int
+			peerProvider := filepath.Join(t.TempDir(), "native-peer.json")
 			paths := map[bool]string{}
 			ids := map[bool]string{}
-			run := dispatchRun{core: core, sessions: t.TempDir(), structuredReceipts: true, host: func(ctx context.Context, _ dispatchProfile, dir, prompt string, _ bool, s dispatchSession) (dispatchReply, error) {
+			run := dispatchRun{core: core, sessions: t.TempDir(), structuredReceipts: true, host: func(ctx context.Context, _ dispatchProfile, dir, prompt string, readOnly bool, s dispatchSession) (dispatchReply, error) {
 				if !s.dual {
 					t.Fatal("mode not pinned at product dispatch")
 				}
@@ -47,7 +50,7 @@ func TestDualDesktopWorkflowWithPeerAndMerge(t *testing.T) {
 					if p, e := s.priorThread(); e != nil || p != id || s.dir != paths[role] {
 						t.Fatal("role lost identity")
 					}
-					if !strings.Contains(prompt, "same-role resumed task") {
+					if !s.peerOnly && !strings.Contains(prompt, "same-role resumed task") {
 						t.Fatalf("full prompt repeated (%d bytes)", len(prompt))
 					}
 				} else {
@@ -65,7 +68,64 @@ func TestDualDesktopWorkflowWithPeerAndMerge(t *testing.T) {
 					url = s.resultURL
 				}
 				var receipt map[string]any
-				if role {
+				if s.peerOnly {
+					if !readOnly || !s.mustResume || s.resultTool.HasAcceptanceScope() || s.resultTool.HasTaskContext() || s.reviewURL != "" {
+						t.Fatal("peer clarification gained normal tool authority")
+					}
+					if role {
+						peerRevCount++
+						if !strings.Contains(prompt, "The boundary is documented as 42") {
+							t.Fatal("answer not delivered to original review thread")
+						}
+						receipt = map[string]any{"summary": "Understood; normal independent review is still required.", "result": map[string]any{"outcome": "continue_review"}}
+					} else {
+						peerDevCount++
+						if mode == "clarification-recover" {
+							if peerDevCount == 1 {
+								if !strings.Contains(prompt, "Why is the exact fixture value 42?") {
+									t.Fatal("missing initial question")
+								}
+								raw, _ := json.Marshal(dualFixtureState{Thread: ids[false]})
+								if e := os.WriteFile(peerProvider, raw, 0600); e != nil {
+									t.Fatal(e)
+								}
+							} else if strings.Contains(prompt, "Why is the exact fixture value 42?") || !strings.Contains(prompt, "already recorded in the native thread") {
+								t.Fatal("old peer input resent")
+							}
+							exe, e := os.Executable()
+							if e != nil {
+								t.Fatal(e)
+							}
+							testMode := []string{"lost-ack", "recover", "normal"}[peerDevCount-1]
+							env := append(os.Environ(), "SLATE_DUAL_FIXTURE="+peerProvider, "SLATE_DUAL_CASE="+testMode)
+							_, e = runDualCodexTurn(ctx, exe, dir, []string{"-test.run=^TestDualAppServerFixture$"}, env, testDispatchProfile("codex"), prompt, true, s, io.Discard, io.Discard)
+							if peerDevCount < 3 {
+								cause := errDualTurnUncertain
+								if peerDevCount == 2 {
+									cause = errDualTurnReconciled
+								}
+								if !errors.Is(e, cause) {
+									t.Fatalf("expected native peer recovery %v, got %v", cause, e)
+								}
+								return dispatchReply{}, e
+							}
+							if e != nil {
+								t.Fatal(e)
+							}
+						} else if !strings.Contains(prompt, "Why is the exact fixture value 42?") {
+							t.Fatal("question not delivered to original developer thread")
+						}
+						outcome, text := "answer_peer", "The boundary is documented as 42; no code changes needed."
+						if mode == "peer-repair" {
+							outcome, text = "needs_work", "Fixture is 41; actual correction and tests require a normal development seat."
+						}
+						receipt = map[string]any{"summary": text, "result": map[string]any{"outcome": outcome}}
+					}
+					// Attempting ordinary approval via the one scoped endpoint must be rejected.
+					if e := dispatchToolForTest(url, "submit_result", map[string]any{"summary": "fake approval", "result": map[string]any{"outcome": "passed"}}); e == nil {
+						t.Fatal("peer tool accepted review verdict")
+					}
+				} else if role {
 					revCount++
 					if mode == "defect" && revCount == 1 {
 						cmd := exec.CommandContext(ctx, "sh", "-c", `test "$(cat fixture.txt)" = 42`)
@@ -82,19 +142,14 @@ func TestDualDesktopWorkflowWithPeerAndMerge(t *testing.T) {
 						if b, e := cmd.CombinedOutput(); e != nil {
 							t.Fatalf("independent fixture failed: %s %v", b, e)
 						}
-						if mode == "clarification" && !strings.Contains(prompt, "The boundary is documented as 42") {
+						if clarify && !strings.Contains(prompt, "The boundary is documented as 42") {
 							t.Fatal("developer answer not delivered")
 						}
 						receipt = map[string]any{"summary": "Independent fixture review", "evidence": "Executed sh fixture-test.sh; output 42 assertion passed", "risks": "None observed", "result": map[string]any{"outcome": "passed", "regression_paths": []string{"fixture-test.sh"}}}
 					}
 				} else {
 					devCount++
-					if mode == "clarification" && devCount == 2 {
-						if !strings.Contains(prompt, "Why is the exact fixture value 42?") {
-							t.Fatal("missing reviewer question")
-						}
-						receipt = map[string]any{"summary": "The boundary is documented as 42; no code changes needed.", "result": map[string]any{"outcome": "answer_peer"}}
-					} else {
+					{
 						value := "42"
 						if repair && devCount == 1 {
 							value = "41"
@@ -169,10 +224,104 @@ func TestDualDesktopWorkflowWithPeerAndMerge(t *testing.T) {
 			if ask || repair {
 				handle(rev, flow.dev)
 				checkOther()
+				if ask {
+					active := map[int64]int64{dev.engineer.ID: other.ID}
+					var occupied []*kanban.CardDetail
+					for _, seat := range board.Engineers {
+						if seat.ID == dev.engineer.ID {
+							continue
+						}
+						col := flow.dev
+						if seat.Kind == kanban.EngineerReview {
+							col = flow.review
+						}
+						c, e := core.CreateCard(ctx, human, board.ID, kanban.CreateCardInput{Title: "Fully occupied normal seat", ColumnID: col})
+						if e != nil {
+							t.Fatal(e)
+						}
+						a := kanban.Actor{Kind: kanban.ActorAgent, Name: seat.Name}
+						held, e := core.ClaimCard(ctx, a, c.ID, kanban.ClaimCardInput{EngineerID: seat.ID})
+						if e != nil {
+							t.Fatal(e)
+						}
+						occupied = append(occupied, held)
+						active[seat.ID] = c.ID
+					}
+					var workers sync.WaitGroup
+					schedule := dispatchSchedule{active: active}
+					done := make(chan int64, 1)
+					pulse := func(expected int64) {
+						t.Helper()
+						snap, e := core.BoardSnapshot(ctx, board.ID)
+						if e != nil {
+							t.Fatal(e)
+						}
+						schedule.boards = []dispatchBoard{{snapshot: snap, flow: flow}}
+						run.launchPeerLanes(ctx, &schedule, &workers, done)
+						if !schedule.peerActive[card.ID] {
+							t.Fatal("peer lane queued behind occupied normal seats")
+						}
+						// Multiple dispatch wakeups cannot schedule another goroutine for the card.
+						run.launchPeerLanes(ctx, &schedule, &workers, done)
+						select {
+						case id := <-done:
+							if id != card.ID {
+								t.Fatal(id)
+							}
+						case <-time.After(10 * time.Second):
+							t.Fatal("peer dialogue did not start/complete immediately")
+						}
+						delete(schedule.peerActive, card.ID)
+						workers.Wait()
+						got, e := core.GetCardDetail(ctx, card.ID)
+						if e != nil || got.ColumnID != expected || got.ClaimActive {
+							t.Fatalf("peer result: %+v %v", got, e)
+						}
+						checkOther()
+						for _, before := range occupied {
+							after, e := core.GetCardDetail(ctx, before.ID)
+							if e != nil || after.Version != before.Version || after.ClaimEngineerID != before.ClaimEngineerID || !after.ClaimActive {
+								t.Fatal("busy ordinary lease changed")
+							}
+						}
+					}
+					if clarify {
+						if mode == "clarification-recover" {
+							for range 2 {
+								pulse(flow.dev)
+								parked, e := core.GetCardDetail(ctx, card.ID)
+								if e != nil || parked.PeerLane == nil || parked.PeerLane.Owner != "" {
+									t.Fatalf("uncertain peer not durably released: %+v %v", parked, e)
+								}
+								time.Sleep(max(0, time.Until(time.UnixMilli(parked.PeerLane.RetryAtMS))) + 30*time.Millisecond)
+								// A replacement scheduler contains no in-memory peer bookkeeping.
+								schedule = dispatchSchedule{active: active}
+							}
+						}
+						pulse(flow.review)
+						pulse(flow.review)
+						if mode == "clarification-recover" {
+							var observed dualFixtureState
+							raw, e := os.ReadFile(peerProvider)
+							if e != nil || json.Unmarshal(raw, &observed) != nil || observed.Count != 2 || strings.Contains(observed.Prompt, "Why is the exact fixture value 42?") {
+								t.Fatalf("duplicate native message: %+v %v", observed, e)
+							}
+						}
+					} else {
+						pulse(flow.dev)
+					}
+					for _, held := range occupied {
+						if _, e = core.ReleaseCard(ctx, kanban.Actor{Kind: kanban.ActorAgent, Name: held.ClaimedBy}, held.ID); e != nil {
+							t.Fatal(e)
+						}
+					}
+				}
 				if _, e = core.ReleaseCard(ctx, dev.actor(), other.ID); e != nil {
 					t.Fatal(e)
 				}
-				handle(dev, flow.review)
+				if !clarify {
+					handle(dev, flow.review)
+				}
 				handle(rev, flow.done)
 			} else {
 				handle(rev, flow.done)
@@ -181,8 +330,8 @@ func TestDualDesktopWorkflowWithPeerAndMerge(t *testing.T) {
 					t.Fatal(e)
 				}
 			}
-			if ids[true] == ids[false] || devCount != 1+btoi(ask || repair) || revCount != 1+btoi(ask || repair) {
-				t.Fatalf("requests dev=%d review=%d", devCount, revCount)
+			if ids[true] == ids[false] || devCount != 1+btoi(repair) || revCount != 1+btoi(ask || repair) || peerDevCount != btoi(ask)+2*btoi(mode == "clarification-recover") || peerRevCount != btoi(clarify) {
+				t.Fatalf("requests dev=%d review=%d peerDev=%d peerReview=%d", devCount, revCount, peerDevCount, peerRevCount)
 			}
 			b, e := os.ReadFile(filepath.Join(board.ProjectPath, "fixture.txt"))
 			if e != nil || string(b) != "42\n" {

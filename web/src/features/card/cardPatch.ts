@@ -39,5 +39,6 @@ export function applyCardPatch<T extends Card & { tags?: string[] }>(card: T, in
 export function clearClaim<T extends Card & { claim_active?: boolean }>(card: T): T {
   const next: T = { ...card, claimed_by: '', claim_expires_at: null, claim_engineer_id: 0 }
   if (next.claim_active !== undefined) next.claim_active = false
+  if (next.peer_lane) next.peer_lane = { ...next.peer_lane, cancelled: true }
   return next
 }

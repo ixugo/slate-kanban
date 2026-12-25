@@ -111,6 +111,13 @@ func (c Core) ArchiveCard(ctx context.Context, actor Actor, cardID int64) (*Card
 		if err != nil {
 			return err
 		}
+		if card.PeerLane.Active(u.now()) {
+			return ErrCardClaimed
+		}
+		if e := u.closePeerLaneLease(ctx, card); e != nil {
+			return e
+		}
+		card.PeerLane = nil
 		card.ArchivedAt = new(u.now())
 		return u.saveCardChange(ctx, actor, card, EventCardArchived, nil)
 	})

@@ -91,6 +91,9 @@ func (c Core) addReviewComment(ctx context.Context, actor Actor, cardID int64, b
 		if err != nil {
 			return err
 		}
+		if card.PeerLane != nil && actor.IsAgent() && reviewLine.MatchString(reworkText(body)) {
+			return ErrNotHolder
+		}
 		// A guard lease is not a review or development capability.
 		if actor.IsAgent() && card.ReviewLoopBlocked() && card.ClaimedBy == actor.Name && claimActive(card, u.now()) {
 			return ErrNotHolder

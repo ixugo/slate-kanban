@@ -9,6 +9,9 @@ import (
 // checkClaimGate is the common card-level gate for interactive and automatic claims.
 // Dependency details and holder errors are added by the transactional caller.
 func checkClaimGate(card *Card, humanGate bool) error {
+	if card.PeerLane != nil {
+		return ErrCardWaiting.WithMsg("任务正在等待独立同行澄清")
+	}
 	if err := checkCardUnarchived(card); err != nil {
 		return err
 	}

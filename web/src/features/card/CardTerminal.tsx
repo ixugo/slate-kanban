@@ -16,6 +16,8 @@ const phaseKeys = {
   plan: 'card.terminal.plan',
   development: 'card.terminal.development',
   review: 'card.terminal.review',
+  peer_development: 'board.peerLaneDev',
+  peer_review: 'board.peerLaneReview',
 } as const
 const statusKeys = {
   running: 'card.terminal.running',

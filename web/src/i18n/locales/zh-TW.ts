@@ -628,6 +628,11 @@ export const zhTW: Messages = {
     humanOnly: '僅限人工',
     waiting: '等待相依',
     claimed: '{{name}} 處理中',
+    peerLaneDev: '研發澄清',
+    peerLaneReview: '審查澄清',
+    peerLaneBlocked: '澄清待確認',
+    peerLaneStopping: '同行澄清停止中',
+    peerLaneHint: '獨立會話對話，不占一般工程師名額。',
     unreadBadge: '{{count}} 則未讀動態',
     done: '已完成',
     dnd: {

@@ -273,6 +273,9 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	originProfile := job.profile // preserve empty/default effort for the independent guard
 	profile := job.formalProfile(ctx, phase)
 	job.profile = profile
+	if e := session.rememberPeerParticipant(job, profile); e != nil {
+		return d.recordDispatchPreparationFailure(ctx, job, e, "Could not persist dual-session participant.", &failureBaseline)
+	}
 	prompt, anchor := prepareRoleResumePrompt(&session, job, card, profile, workDir, before, prompt, related, extra)
 	session.sentPromptAnchor = &anchor
 	// A guard-authorized recovery is mandatory same-session work, even
@@ -420,6 +423,15 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 			return d.recordHandoffRejected(ctx, job, e, text, &failureBaseline)
 		}
 		peer := &kanban.PeerDialogue{Kind: "ask", Head: before, Text: final.Summary}
+		if job.review && session.dualAutomatic {
+			if _, ok := d.core.(peerLaneCore); ok {
+				origin, e := d.peerOrigin(job, latest, session)
+				if e != nil {
+					return d.recordDispatchPreparationFailure(ctx, job, e, "Could not verify original peer role sessions.", &failureBaseline)
+				}
+				peer.Lane = origin
+			}
+		}
 		move := kanban.MoveCardInput{ColumnID: job.flow.dev, Top: true, ExpectedVersion: &latest.Version, ReturnReason: "clarification", DispatchFeedbackDigest: kanban.DispatchFeedbackDigest(latest.Comments, job.actor().Name), Peer: peer}
 		if !job.review {
 			if e := dispatchUnchanged(ctx, workDir, branch, before); e != nil {
@@ -978,6 +990,8 @@ func (d *dispatchRun) recordDispatchFailure(ctx context.Context, job dispatchJob
 		message = text.dispatchInterrupted + "\n\n" + text.dispatchCompletionStalled
 	} else if errors.Is(cause, errReceiptObservationLimit) {
 		message = text.dispatchInterrupted + "\n\n" + text.dispatchReceiptObservationLimit
+	} else if errors.Is(cause, errDualToolCompatibility) {
+		message = "双会话工具兼容性阻塞：任务实际工作区检测到附加工具配置或无法核实。未开启本轮模型；原会话协议及成果保留，需核对工具配置。\n" + cause.Error()
 	} else if errors.Is(cause, errDualTurnReconciled) {
 		message = "Dual-session native turn recovered read-only; previous message not resent and old receipt not applied. Slate will resume under a fresh claim."
 	} else if errors.Is(cause, errDualTurnUncertain) {
