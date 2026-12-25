@@ -292,6 +292,10 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		if err := os.WriteFile(schema, []byte(receiptSchema), 0o600); err != nil {
 			return dispatchReply{}, err
 		}
+		var scopedMemoryFlags []string
+		if session.structuredReceipt && session.resultTool != nil && !minimalScope {
+			scopedMemoryFlags = codexScopedMemoryFlags(ctx, executable, dir)
+		}
 		if minimalScope {
 			flags, err := codexGuardIsolatedArgs(ctx, executable, dir, url, toolList)
 			if err != nil {
@@ -304,12 +308,14 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			if url != "" {
 				args = append(args, "-c", fmt.Sprintf(`mcp_servers={slate={url=%q,enabled_tools=%s}}`, url, toolList))
 			}
+			args = append(args, scopedMemoryFlags...)
 			args = append(args, "exec")
 		} else {
 			args = []string{"-C", dir, "--dangerously-bypass-approvals-and-sandbox"}
 			if url != "" {
 				args = append(args, "-c", fmt.Sprintf(`mcp_servers={slate={url=%q,enabled_tools=%s}}`, url, toolList))
 			}
+			args = append(args, scopedMemoryFlags...)
 			args = append(args, "exec")
 		}
 		if threadID != "" {
