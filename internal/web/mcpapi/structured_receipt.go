@@ -16,10 +16,11 @@ import (
 )
 
 var (
-	ErrReceiptFields           = errors.New("invalid receipt fields")
-	ErrReceiptSize             = errors.New("receipt exceeds limit")
-	ErrReceiptObservationLimit = errors.New("receipt exceeds safe observation limit; fresh independent verification required")
-	ErrUnconfirmedRun          = errors.New("host result could not be confirmed")
+	ErrReceiptFields            = errors.New("invalid receipt fields")
+	ErrRuntimeScreenshotMissing = errors.New("required runtime screenshot is missing")
+	ErrReceiptSize              = errors.New("receipt exceeds limit")
+	ErrReceiptObservationLimit  = errors.New("receipt exceeds safe observation limit; fresh independent verification required")
+	ErrUnconfirmedRun           = errors.New("host result could not be confirmed")
 )
 
 // ReceiptFormatError identifies only correctable schema/semantic receipt errors.
@@ -827,6 +828,13 @@ func ValidateStructuredAgainstCard(reply ReceiptReply, expected *kanban.CardDeta
 		if (expected.EvidenceType == "backend" || expected.EvidenceType == "cli" || expected.EvidenceType == "config" || expected.EvidenceType == "docs" || expected.EvidenceType == "mixed") && (strings.TrimSpace(r.Evidence) == "" || strings.EqualFold(strings.TrimSpace(r.Evidence), "N/A") || strings.TrimSpace(r.Evidence) == "不适用" || strings.TrimSpace(r.Evidence) == "未提供") {
 			return structuredFormat("evidence must contain actual observed validation, or report a real blocker")
 		}
+	}
+	// A passed explicit visual review cannot hand off without its own current
+	// runtime screenshot. Reject the missing field before publishing so the
+	// original native session can supply actual evidence. File validity,
+	// freshness and the final transactional Core screenshot gate still apply.
+	if review && reply.Outcome == "passed" && kanban.RequiresRuntimeScreenshots(expected.EvidenceType) && len(r.Screenshots) == 0 {
+		return formatReceiptError(fmt.Errorf("%w: %w: screenshots must reference new actual runtime evidence for the current independent review. If already captured, stage the actual existing image and correct only screenshots. If the runtime check has not been performed, return continue for only that missing check; if genuinely externally blocked, report waiting with actual external evidence. Do not invent a screenshot or repeat completed tests/build", ErrReceiptFields, ErrRuntimeScreenshotMissing))
 	}
 	if review && reply.Outcome == "passed" && strings.TrimSpace(r.Evidence) == "" {
 		return structuredFormat("passed requires actual independent verification evidence")

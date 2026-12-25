@@ -1625,6 +1625,9 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				correctingImages = false
 				if session.structuredReceipt {
 					prompt = typedFormatCorrectionPrompt(formatErr.problem, corrections, job.review)
+					if errors.Is(formatErr, mcpapi.ErrRuntimeScreenshotMissing) {
+						prompt += fmt.Sprintf("\nIf a current independently captured screenshot already exists, supply it directly in %q; otherwise return continue to actually capture the missing runtime evidence with normal tools. Do not repeat verified unit tests, builds or other checks. %s", staging, kanban.ScreenshotQualityHint)
+					}
 					if failedVerdict {
 						prompt += " Preserve the failed verdict; do not report passed during correction."
 					}
