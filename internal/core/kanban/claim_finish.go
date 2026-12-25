@@ -281,6 +281,14 @@ func (u *unit) handOver(ctx context.Context, actor Actor, card *Card, from, to *
 	if err != nil {
 		return err
 	}
+	// Cross-column handover intentionally emits only card.moved, but
+	// it still ends the same real lease as explicit release.
+	if card.ClaimedBy != "" {
+		if err := u.ensureLeaseUsage(ctx, card); err != nil {
+			return err
+		}
+		card.LeaseUsage.close(card, u.now())
+	}
 	card.ClaimedBy, card.ClaimExpiresAt, card.ClaimEngineerID = "", nil, 0
 	card.ColumnID, card.Position = to.ID, pos
 	return u.commitMove(ctx, actor, card, from, to, MoveCardInput{})

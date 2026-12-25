@@ -6,6 +6,7 @@ import i18n from '@/i18n'
 import { en } from '@/i18n/locales/en'
 import { ja } from '@/i18n/locales/ja'
 import { zhCN } from '@/i18n/locales/zh-CN'
+import { zhTW } from '@/i18n/locales/zh-TW'
 import { installFakeApi, type FakeCall } from '@/test/fakeApi'
 import { makeCard, makeSnapshot } from '@/test/factories'
 import { renderApp } from '@/test/renderApp'
@@ -685,12 +686,18 @@ describe('CardDialog', () => {
       partial: true,
     } })
     const dialog = within(await screen.findByRole('dialog'))
-    const heading = await dialog.findByText('Engineer lease time')
-    const group = heading.parentElement!
-    expect(group).toHaveTextContent('Alpha1 hr 1 min')
-    expect(group).toHaveTextContent('Beta35 sec(Active)')
-    expect(group).toHaveTextContent('Historical records are incomplete')
-    expect(group.previousElementSibling).toHaveTextContent('Started')
+    for (const [lang, messages] of [['en', en], ['zh-CN', zhCN], ['zh-TW', zhTW], ['ja', ja]] as const) {
+      await act(async () => { await i18n.changeLanguage(lang) })
+      const heading = await dialog.findByText(messages.card.field.leaseUsage)
+      const group = heading.parentElement!
+      const unit = (n: number, value: 'hour' | 'minute' | 'second') =>
+        new Intl.NumberFormat(lang, { style: 'unit', unit: value, unitDisplay: 'short' }).format(n)
+      expect(group).toHaveTextContent('Alpha' + unit(1, 'hour') + ' ' + unit(1, 'minute'))
+      expect(group).toHaveTextContent('Beta' + unit(35, 'second') + '(' + messages.card.field.leaseActive + ')')
+      expect(group).toHaveTextContent(messages.card.field.leasePartial)
+      expect(group.previousElementSibling).toHaveTextContent(messages.card.field.started)
+    }
+    await act(async () => { await i18n.changeLanguage('en') })
   })
 
   it('领取横幅只给租约时间使用等宽字体，保留日语词序', async () => {

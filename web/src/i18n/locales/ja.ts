@@ -924,7 +924,7 @@ export const ja: Messages = {
       dates: '日付',
       startDate: '開始日',
       due: '期限日',
-      leaseUsage: '担当者のリース時間',
+      leaseUsage: '担当者の累計リース時間',
       leaseActive: '計測中',
       leasePartial: '過去の記録が不完全なため、表示時間は推定値です。',
       created: '作成',

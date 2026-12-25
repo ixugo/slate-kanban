@@ -924,7 +924,7 @@ export const zhTW: Messages = {
       dates: '日期',
       startDate: '開始日期',
       due: '截止日期',
-      leaseUsage: '工程師租約用時',
+      leaseUsage: '工程師累計租約用時',
       leaseActive: '計時中',
       leasePartial: '歷史記錄不完整，已顯示用時為估算。',
       created: '建立',

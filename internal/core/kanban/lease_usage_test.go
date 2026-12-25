@@ -129,3 +129,112 @@ func TestCardEngineerLeaseUsageLegacyAndPrune(t *testing.T) {
 	}
 	assert(180, true)
 }
+
+// The real dispatch path completes both stages through FinishCard, not
+// ReleaseCard. Handover intentionally emits no separate released event.
+func TestEngineerLeaseUsageFormalHandoverAndLegacyMove(t *testing.T) {
+	now := claimNow
+	e := newCardEnv(t, kanban.WithClock(func() time.Time { return now }))
+	ctx := t.Context()
+	dev, _, reviewer := e.twoDevOneReview(t)
+	card := e.card(t, colDoing, "handover")
+	if _, err := e.core.ClaimCard(ctx, testAgent, card.ID, kanban.ClaimCardInput{EngineerID: dev.ID, LeaseMinutes: 5}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Minute)
+	if _, err := e.core.FinishCard(ctx, testAgent, card.ID, kanban.FinishCardInput{Summary: "研发完成"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.core.ClaimCard(ctx, codex, card.ID, kanban.ClaimCardInput{EngineerID: reviewer.ID, LeaseMinutes: 5}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(53 * time.Second)
+	if _, err := e.core.FinishCard(ctx, codex, card.ID, kanban.FinishCardInput{Summary: "独立审查完成"}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[int64]int64{dev.ID: 120, reviewer.ID: 53}
+	assert := func(partial bool) {
+		t.Helper()
+		got, err := e.core.CardEngineerLeaseUsage(ctx, e.stored(t, card.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Partial != partial || len(got.Engineers) != 2 {
+			t.Fatalf("usage %v want partial=%v", got, partial)
+		}
+		for _, row := range got.Engineers {
+			if row.Active || row.Seconds != want[row.EngineerID] {
+				t.Fatalf("unexpected handover total %+v", row)
+			}
+		}
+	}
+	assert(false)
+	// The historical release was represented by agent move events only.
+	old := e.stored(t, card.ID)
+	old.LeaseUsage = nil
+	if err := e.db.Card().Save(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	assert(true)
+	e.db.AutoMigrate(true)
+	assert(true)
+	e.db.AutoMigrate(true)
+	assert(true)
+}
+
+func TestEngineerLeaseUsageExpiredTransferKeepsSeparateTotals(t *testing.T) {
+	now := claimNow
+	e := newCardEnv(t, kanban.WithClock(func() time.Time { return now }))
+	ctx := t.Context()
+	first, _, _ := e.twoDevOneReview(t)
+	team, err := e.core.RecruitEngineer(ctx, testActor, e.board.ID, first.RoleID, "same role second slot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var second *kanban.Engineer
+	for _, member := range team {
+		if member.ID != first.ID && member.RoleID == first.RoleID {
+			second = member
+		}
+	}
+	if second == nil {
+		t.Fatal("missing same-role transfer engineer")
+	}
+	card := e.card(t, colDoing, "expired transfer")
+	if _, err := e.core.ClaimCard(ctx, testAgent, card.ID, kanban.ClaimCardInput{EngineerID: first.ID, LeaseMinutes: 1}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(4 * time.Minute)
+	if _, err := e.core.ClaimCard(ctx, codex, card.ID, kanban.ClaimCardInput{EngineerID: second.ID, LeaseMinutes: 5}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(45 * time.Second)
+	detail, err := e.core.GetCardDetail(ctx, card.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err := e.core.CardEngineerLeaseUsage(ctx, detail.Card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int64]kanban.EngineerLeaseTime{}
+	for _, row := range active.Engineers {
+		got[row.EngineerID] = row
+	}
+	if active.Partial || got[first.ID].Seconds != 60 || got[first.ID].Active || got[second.ID].Seconds != 45 || !got[second.ID].Active {
+		t.Fatalf("transfer totals: %+v", active)
+	}
+	if _, err = e.core.ReleaseCard(ctx, codex, card.ID); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour)
+	done, err := e.core.CardEngineerLeaseUsage(ctx, e.stored(t, card.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range done.Engineers {
+		if row.Active || row.Seconds != got[row.EngineerID].Seconds {
+			t.Fatalf("release counted twice: %+v", row)
+		}
+	}
+}

@@ -924,7 +924,7 @@ export const zhCN: Messages = {
       dates: '日期',
       startDate: '开始日期',
       due: '截止日期',
-      leaseUsage: '工程师租约用时',
+      leaseUsage: '工程师累计租约用时',
       leaseActive: '计时中',
       leasePartial: '历史记录不完整，已显示用时为估算。',
       created: '创建',

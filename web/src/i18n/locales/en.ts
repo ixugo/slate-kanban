@@ -927,7 +927,7 @@ export const en = {
       dates: 'Dates',
       startDate: 'Start date',
       due: 'Due date',
-      leaseUsage: 'Engineer lease time',
+      leaseUsage: 'Engineer cumulative lease time',
       leaseActive: 'Active',
       leasePartial: 'Historical records are incomplete; shown durations are estimates.',
       created: 'Created',

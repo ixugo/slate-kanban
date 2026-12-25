@@ -57,7 +57,7 @@ func loadLeaseUsage(ctx context.Context, events EventStorer, card *Card) (*lease
 	if card.LeaseUsage != nil {
 		return card.LeaseUsage, nil
 	}
-	history, err := events.ListBefore(ctx, card.BoardID, 0, ActivityFilter{CardID: card.ID, Types: []string{EventCardCreated, EventCardClaimed, EventCardReleased}}, -1)
+	history, err := events.ListBefore(ctx, card.BoardID, 0, ActivityFilter{CardID: card.ID, Types: []string{EventCardCreated, EventCardClaimed, EventCardReleased, EventCardMoved}}, -1)
 	if err != nil {
 		return nil, wrapDB("读取领取历史", err)
 	}
@@ -67,8 +67,20 @@ func loadLeaseUsage(ctx context.Context, events EventStorer, card *Card) (*lease
 		id            int64
 		agent         string
 		start, expiry time.Time
+		lastMove      time.Time
 	}
 	var open *observedLease
+	// Some legacy FinishCard transitions cleared the lease without a release
+	// event. A move alone is not a release (desktop may keep its claim).
+	// Only after a different/new owner or the persisted unclaimed state
+	// establishes the previous lease ended, use its last observed holder
+	// move as a bounded, explicitly partial estimate.
+	closeLegacyMove := func() {
+		if open != nil && !open.lastMove.IsZero() {
+			s.add(open.id, open.start, minTime(open.lastMove, open.expiry))
+			s.Partial = true
+		}
+	}
 	for _, event := range slices.Backward(history) {
 		var payload struct {
 			EngineerID   int64     `json:"engineer_id"`
@@ -97,7 +109,12 @@ func loadLeaseUsage(ctx context.Context, events EventStorer, card *Card) (*lease
 				continue
 			}
 			// No release/expiry evidence for a previous lease: do not fabricate its end.
-			open = &observedLease{payload.EngineerID, payload.Agent, event.CreatedAt, payload.ExpiresAt}
+			closeLegacyMove()
+			open = &observedLease{id: payload.EngineerID, agent: payload.Agent, start: event.CreatedAt, expiry: payload.ExpiresAt}
+		case EventCardMoved:
+			if open != nil && event.ActorKind == string(ActorAgent) && event.Actor == open.agent && !event.CreatedAt.Before(open.start) {
+				open.lastMove = event.CreatedAt
+			}
 		case EventCardReleased:
 			s.Partial = true
 			if open != nil && open.agent == payload.Agent {
@@ -113,6 +130,8 @@ func loadLeaseUsage(ctx context.Context, events EventStorer, card *Card) (*lease
 	s.Partial = s.Partial || !seenCreate || card.ClaimedBy != ""
 	if open != nil && open.id == card.ClaimEngineerID && open.agent == card.ClaimedBy && card.ClaimExpiresAt != nil {
 		s.StartedAtMS = open.start.UnixMilli()
+	} else {
+		closeLegacyMove()
 	}
 	return s, nil
 }
