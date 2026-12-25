@@ -686,7 +686,7 @@ func (d *dispatchRun) pickDispatchJob(boards []dispatchBoard, req dispatchWorkRe
 				job = dispatchJob{
 					id: card.ID, boardID: snapshot.ID, cardKey: card.Key, peers: snapshot,
 					review: req.review, guard: guard, guardProfiles: maps.Clone(d.config.Profiles), engineer: *snapshot.Engineers[index], profile: req.profile,
-					dualRequested:    d.config.DualSessionProjects[snapshot.ID] && dualRoleTeam(snapshot.Engineers, d.config.Profiles),
+					dualRequested:    d.config.DualSessionProjects[snapshot.ID] && dualRoleTeam(context.Background(), snapshot.Engineers, d.config.Profiles),
 					feedbackRecovery: blockFeedbackRecovery(blocked[card.ID], card.Version), flow: board.flow, project: snapshot.ProjectPath, projectDescription: snapshot.Description, retries: blockRetries(blocked[card.ID]),
 				}
 			}

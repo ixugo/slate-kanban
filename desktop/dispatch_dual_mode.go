@@ -21,14 +21,14 @@ import (
 
 // All configured active seats must use Codex, not only the seat that happens
 // to win the current lease. An empty role has no independent pair.
-func dualRoleTeam(team []*kanban.Engineer, profiles map[int64]dispatchProfile) bool {
+func dualRoleTeam(ctx context.Context, team []*kanban.Engineer, profiles map[int64]dispatchProfile) bool {
 	dev, review := false, false
 	for _, e := range team {
 		p := profiles[cmp.Or(e.RoleID, e.ID)]
 		if p.Host == "" || p.Model == "" {
 			continue
 		}
-		if p.Host != "codex" || !validDispatchModel(p.Model) {
+		if p.Host != "codex" || !p.valid(ctx) {
 			return false
 		}
 		if e.Kind == kanban.EngineerReview {
@@ -141,10 +141,10 @@ func (d *desktopDispatch) dualProjectEligibility(ctx context.Context, cfg dispat
 		if reader, ok := d.core.(dualBoardDetailReader); ok {
 			detail, e := reader.GetBoard(ctx, board.ID)
 			if e == nil && detail != nil {
-				result[board.ID] = dualRoleTeam(detail.Engineers, cfg.Profiles)
+				result[board.ID] = dualRoleTeam(ctx, detail.Engineers, cfg.Profiles)
 			}
 		} else if s, e := d.core.BoardSnapshot(ctx, board.ID); e == nil && s != nil {
-			result[board.ID] = dualRoleTeam(s.Engineers, cfg.Profiles)
+			result[board.ID] = dualRoleTeam(ctx, s.Engineers, cfg.Profiles)
 		}
 	}
 	return result
