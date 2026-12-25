@@ -276,7 +276,7 @@ func (c Core) ResolveReviewGuard(ctx context.Context, actor Actor, cardID int64,
 		}
 		if d.Action == "continue" {
 			if state.Validation != nil && !slices.Contains(d.EvidenceIDs, state.Validation.EvidenceID) {
-				return invalidf("守卫必须引用当前程序校验失败的真实评论")
+				return invalidf("守卫必须引用当前运行故障的真实评论")
 			}
 			ids := slices.Clone(d.Targets)
 			slices.Sort(ids)
@@ -295,7 +295,7 @@ func (c Core) ResolveReviewGuard(ctx context.Context, actor Actor, cardID int64,
 				return invalidf("根因必须包含可验证内容")
 			}
 			if state.Validation != nil {
-				root = "program-validation:" + root
+				root = state.Validation.TargetID() + ":" + root
 			}
 			fingerprint := reviewFingerprint(root)
 			if slices.Contains(state.DecisionFingerprints, fingerprint) {
@@ -353,6 +353,9 @@ func (c Core) ResolveReviewGuard(ctx context.Context, actor Actor, cardID int64,
 		body := fmt.Sprintf("调度守卫（累计 %d 次审查失败）：%s\n%s", state.Total, d.Action, d.Reason)
 		if state.Validation != nil {
 			body = fmt.Sprintf("调度守卫（程序校验 %d 次拒绝，不计入技术审查失败）：%s\n%s", state.Validation.Attempts, d.Action, d.Reason)
+			if state.Validation.Kind == ContinuationGuardKind {
+				body = fmt.Sprintf("调度守卫（独立可执行续接预算耗尽，不计入技术审查失败）：%s\n%s", d.Action, d.Reason)
+			}
 		}
 		if d.Action == "continue" {
 			body += fmt.Sprintf("\n单轮定向方案；根因/可验证假设：%s\n目标：%s；预计 token：%d；估计成功率：%d%%。", d.RootCause, strings.Join(d.Targets, "、"), d.EstimatedTokens, d.SuccessProbability)

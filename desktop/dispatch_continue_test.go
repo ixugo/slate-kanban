@@ -98,7 +98,7 @@ func TestDispatchRecoverableContinuation(t *testing.T) {
 					t.Fatalf("did not hand off: calls=%d err=%v col=%d", calls, err, got.ColumnID)
 				}
 			case "exhausted":
-				if !errors.Is(err, errDispatchBlocked) || calls != 4 || got.ColumnID != flow.dev || got.ClaimActive || got.Description != original || !strings.Contains(lastDesktopComment(got), "3/3") || !strings.Contains(lastDesktopComment(got), "next start isolated") {
+				if !errors.Is(err, errDispatchBlocked) || calls != 4 || got.ColumnID != flow.dev || got.ClaimActive || got.Description != original || got.ReviewLoop == nil || !got.ReviewLoop.GuardPending || got.ReviewLoop.Total != 0 || got.ReviewLoop.Validation == nil || got.ReviewLoop.Validation.Kind != kanban.ContinuationGuardKind || !strings.Contains(lastDesktopComment(got), "next start isolated") {
 					t.Fatalf("budget not visible: calls=%d err=%v note=%q", calls, err, lastDesktopComment(got))
 				}
 			case "blocked":
@@ -188,7 +188,7 @@ func TestDispatchReviewRecoverableContinuation(t *testing.T) {
 					t.Fatalf("review modified worktree then continued: calls=%d err=%v", calls, err)
 				}
 			case "exhausted":
-				if !errors.Is(err, errDispatchBlocked) || calls != 4 || got.ColumnID != flow.review || got.ClaimActive || !strings.Contains(lastDesktopComment(got), "3/3") {
+				if !errors.Is(err, errDispatchBlocked) || calls != 4 || got.ColumnID != flow.review || got.ClaimActive || got.ReviewLoop == nil || !got.ReviewLoop.GuardPending || got.ReviewLoop.Total != 0 || got.ReviewLoop.Validation == nil || got.ReviewLoop.Validation.Kind != kanban.ContinuationGuardKind {
 					t.Fatalf("review budget not parked: calls=%d err=%v col=%d note=%q", calls, err, got.ColumnID, lastDesktopComment(got))
 				}
 			}

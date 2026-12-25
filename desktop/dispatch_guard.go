@@ -160,7 +160,7 @@ func (d *dispatchRun) handleReviewGuard(parent context.Context, job dispatchJob)
 			}
 		}
 		if decision.Action == "continue" && card.ReviewLoop.Validation != nil && !slices.Contains(decision.EvidenceIDs, card.ReviewLoop.Validation.EvidenceID) {
-			return errors.New("cite the current actual program validation rejection comment")
+			return errors.New("cite the current actual operational failure comment")
 		}
 		for _, id := range decision.Targets {
 			if !slices.ContainsFunc(card.ReviewLoop.GuardTargets(), func(r kanban.ReworkItem) bool { return r.ID == id }) {

@@ -2,6 +2,7 @@ package kanban_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,5 +118,71 @@ func TestValidationGuardCanFreezeReviewWithoutFailedVerdict(t *testing.T) {
 	}
 	if _, err = e.core.AddFencedReviewApproval(ctx, guard, card.ID, "approved", claim.Version, reviewer.ID, kanban.DispatchFeedbackDigest(claim.Comments, guard.Name), fmt.Sprintf("%040d", 1), fmt.Sprintf("%040d", 2), true); err == nil {
 		t.Fatal("guard wrote approval")
+	}
+}
+
+// Persist an operational continuation fault separately from real review
+// failures and receipt validation rejections. A new service cannot re-claim
+// ordinary work even with a fresh in-memory dispatch state.
+func TestContinuationGuardRestartsWithoutTechnicalVerdict(t *testing.T) {
+	ctx := t.Context()
+	e := newClaimEnv(t)
+	_, _, reviewer := e.twoDevOneReview(t)
+	card := e.card(t, colReview, "Fixture runner exhausted")
+	actor := agentNamed("reviewer")
+	held, err := e.core.ClaimCard(ctx, actor, card.ID, kanban.ClaimCardInput{EngineerID: reviewer.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := kanban.ParkValidationGuardInput{Kind: kanban.ContinuationGuardKind, Version: held.Version, EngineerID: reviewer.ID, FeedbackDigest: kanban.DispatchFeedbackDigest(held.Comments, actor.Name), Problem: "Browser fixture never reached target assertion\n" + strings.Repeat("actual setup output ", 200) + "\n独立执行尾部原始进度", Attempts: 3, Profile: kanban.ReviewGuardProfile{Host: "codex", Model: "gpt-6.1-terra", Effort: "high"}}
+	if err = e.core.ParkValidationGuard(ctx, actor, card.ID, in); err == nil {
+		t.Fatal("premature continuation guard")
+	}
+	in.Attempts = 4
+	if err = e.core.ParkValidationGuard(ctx, actor, card.ID, in); err != nil {
+		t.Fatal(err)
+	}
+	e.core = kanban.NewCore(e.db, kanban.WithClock(func() time.Time { return claimNow }))
+	frozen, err := e.core.GetCardDetail(ctx, card.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frozen.ReviewLoop.Total != 0 || frozen.ReviewLoop.Validation.Kind != kanban.ContinuationGuardKind || frozen.ReviewLoop.Validation.TargetID() != "execution-continuation" || frozen.ClaimActive {
+		t.Fatalf("lost operational distinction %+v", frozen.ReviewLoop)
+	}
+	if strings.Contains(frozen.ReviewLoop.Validation.Problem, "独立执行尾部原始进度") {
+		t.Fatal("guard state not compacted")
+	}
+	var preserved bool
+	for _, c := range frozen.Comments {
+		if c.ID == frozen.ReviewLoop.Validation.EvidenceID && strings.Contains(c.Body, "独立执行尾部原始进度") {
+			preserved = true
+		}
+	}
+	if !preserved {
+		t.Fatal("lost original continuation progress")
+	}
+	if _, err = e.core.ClaimCard(ctx, actor, card.ID, kanban.ClaimCardInput{EngineerID: reviewer.ID}); err == nil {
+		t.Fatal("ordinary claim bypassed persisted guard")
+	}
+	guard := agentNamed("guard")
+	g, err := e.core.ClaimReviewGuard(ctx, guard, card.ID, kanban.ClaimReviewGuardInput{EngineerID: reviewer.ID})
+	if err != nil || g == nil {
+		t.Fatal(err)
+	}
+	d := kanban.ResolveReviewGuardInput{Version: g.ReviewLoop.GuardLeaseVersion, EngineerID: reviewer.ID, FeedbackDigest: kanban.DispatchFeedbackDigest(g.Comments, guard.Name), Decision: kanban.ReviewGuardDecision{Action: "continue", Reason: "Repair actual fixture without touching reviewed business code", RootCause: "Wrong fixture binary path verified in startup log", EvidenceIDs: []int64{frozen.ReviewLoop.Validation.EvidenceID}, Targets: []string{"program-validation"}, EstimatedTokens: 2000, SuccessProbability: 80}}
+	if err = e.core.ResolveReviewGuard(ctx, guard, card.ID, d); err == nil {
+		t.Fatal("operational fault accepted program validation target")
+	}
+	d.Decision.Targets = []string{"execution-continuation"}
+	if err = e.core.ResolveReviewGuard(ctx, guard, card.ID, d); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := e.core.ClaimCard(ctx, actor, card.ID, kanban.ClaimCardInput{EngineerID: reviewer.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.ReviewLoop.Total != 0 || resumed.ReviewLoop.GuardPending || resumed.PendingAcceptance {
+		t.Fatal("guard bypassed independent verdict")
 	}
 }

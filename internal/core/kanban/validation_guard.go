@@ -8,10 +8,14 @@ import (
 
 const ValidationGuardAttempts = 4 // initial validation + three same-session corrections
 const validationGuardTarget = "program-validation"
+const ContinuationGuardKind = "continuation"
+const continuationGuardTarget = "execution-continuation"
 
-// ValidationGuardFailure records deterministic receipt/evidence rejection,
-// independently of the cumulative number of genuine technical review failures.
+// ValidationGuardFailure records an operational ancestry fence for a bounded
+// recovery, independently of genuine technical review failures. Kind is empty
+// for historical deterministic receipt/evidence rejection.
 type ValidationGuardFailure struct {
+	Kind             string             `json:"kind,omitempty"`
 	ColumnID         int64              `json:"column_id"`
 	Phase            string             `json:"phase"`
 	Problem          string             `json:"problem"`
@@ -23,12 +27,20 @@ type ValidationGuardFailure struct {
 
 func (s *ReviewLoopState) GuardTargets() []ReworkItem {
 	if s.Validation != nil {
-		return []ReworkItem{{ID: validationGuardTarget, Text: s.Validation.Problem}}
+		return []ReworkItem{{ID: s.Validation.TargetID(), Text: s.Validation.Problem}}
 	}
 	return s.Targets
 }
 
+func (f *ValidationGuardFailure) TargetID() string {
+	if f.Kind == ContinuationGuardKind {
+		return continuationGuardTarget
+	}
+	return validationGuardTarget
+}
+
 type ParkValidationGuardInput struct {
+	Kind           string             `json:"kind,omitempty"`
 	Version        int64              `json:"version"`
 	EngineerID     int64              `json:"engineer_id"`
 	FeedbackDigest string             `json:"feedback_digest"`
@@ -45,10 +57,17 @@ func (c Core) ParkValidationGuard(ctx context.Context, actor Actor, cardID int64
 		return err
 	}
 	in.Problem = strings.TrimSpace(in.Problem)
+	if in.Kind != "" && in.Kind != ContinuationGuardKind {
+		return ErrInvalidInput
+	}
 	if in.Attempts != ValidationGuardAttempts || in.Problem == "" || (in.Profile.Host == "") != (in.Profile.Model == "") || in.FeedbackDigest == "" {
 		return ErrInvalidInput
 	}
-	if err := checkText("程序校验错误", in.Problem, 1, 3000); err != nil {
+	limit := 3000
+	if in.Kind == ContinuationGuardKind {
+		limit = 15000 // structured continue summary is at most 14000, plus cleanup note
+	}
+	if err := checkText("运行故障", in.Problem, 1, limit); err != nil {
 		return err
 	}
 	board, err := c.boardOfCard(ctx, cardID)
@@ -96,11 +115,20 @@ func (c Core) ParkValidationGuard(ctx context.Context, actor Actor, cardID int64
 		// The comment and freeze are committed atomically, preserve the
 		// original technical history and do not insert a failed review report.
 		note := fmt.Sprintf("确定性程序校验未通过（初次 + 3 次同会话纠正）：%s。已保留工作成果及现有证据；停止普通派发，等待独立调度守卫。本故障不是技术审查失败。", in.Problem)
+		if in.Kind == ContinuationGuardKind {
+			// Quote progress data so a line resembling a machine receipt cannot
+			// be reinterpreted as an actual acceptance or technical verdict.
+			note = "独立可执行续接预算耗尽（初次 + 3 次同会话续接，3/3）。已保留工作成果及现有证据；停止普通派发，等待独立调度守卫。本故障不是技术审查失败或程序校验拒绝。\n\n原执行者进度（非验收回执）：\n> " + strings.ReplaceAll(in.Problem, "\n", "\n> ")
+		}
 		comment, _, err := u.addComment(ctx, actor, card, note, "")
 		if err != nil {
 			return err
 		}
-		state.Validation = &ValidationGuardFailure{ColumnID: card.ColumnID, Phase: phase, Problem: in.Problem, Attempts: in.Attempts, EvidenceID: comment.ID, Profile: in.Profile, OriginEngineerID: card.ClaimEngineerID}
+		problem := in.Problem
+		if in.Kind == ContinuationGuardKind {
+			problem = truncateRunes(problem, 2500) // full text remains in cited comment
+		}
+		state.Validation = &ValidationGuardFailure{Kind: in.Kind, ColumnID: card.ColumnID, Phase: phase, Problem: problem, Attempts: in.Attempts, EvidenceID: comment.ID, Profile: in.Profile, OriginEngineerID: card.ClaimEngineerID}
 		state.GuardPending, state.Blocked = true, true
 		state.GuardAttempts = 0
 		state.GuardLeaseVersion = 0

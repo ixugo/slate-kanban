@@ -225,6 +225,9 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 	if recovery != nil {
 		decision, _ := json.Marshal(card.ReviewLoop.Decision)
 		recoveryPrompt := "\nResume the existing native session and preserved checkout. The scheduler guard granted exactly one targeted recovery for a deterministic program validation failure, not a full new development/review. Do not repeat finished checks or fabricate evidence. Only address the actual rejected validation and any mandatory missing work. If independent work is unfinished, continue from existing state. Prior validation error: " + recovery.Problem + "\nGuard decision: " + string(decision)
+		if recovery.Kind == kanban.ContinuationGuardKind {
+			recoveryPrompt = "\nResume the existing native session and preserved checkout. The scheduler guard granted one targeted operational recovery after the continuation budget was exhausted, not a technical verdict or full new review. Perform the specific new plan, preserve real failures and evidence, and do not repeat finished checks. Last actual progress: " + recovery.Problem + "\nGuard decision: " + string(decision)
+		}
 		prompt += recoveryPrompt
 		extra += recoveryPrompt
 	}
@@ -243,6 +246,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 
 		phase = "review"
 	}
+	originProfile := job.profile // preserve empty/default effort for the independent guard
 	profile := job.formalProfile(ctx, phase)
 	job.profile = profile
 	prompt, anchor := prepareRoleResumePrompt(&session, job, card, profile, workDir, before, prompt, related, extra)
@@ -325,7 +329,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 			if formatErr.corrections >= dispatchFormatCorrections {
 				if guards, ok := d.core.(reviewGuardCore); ok && ctx.Err() == nil {
 					stopRenew()
-					p := job.profile // preserve configured effort; guard defaults to high.
+					p := originProfile // preserve configured effort; guard defaults to high.
 					latest, checkErr := d.checkJob(ctx, job)
 					if checkErr == nil && latest.Version == card.Version && sameDispatchFeedback(card.Comments, latest.Comments, job.actor().Name) {
 						failure := kanban.ParkValidationGuardInput{Version: latest.Version, EngineerID: job.engineer.ID, FeedbackDigest: kanban.DispatchFeedbackDigest(latest.Comments, job.actor().Name), Problem: formatErr.Error(), Attempts: kanban.ValidationGuardAttempts, Profile: *guardOriginProfile(p)}
@@ -391,6 +395,21 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 		final.Summary += "\n\n" + fmt.Sprintf(text.dispatchChildCleanup, final.hostCleanup)
 	}
 	if final.Outcome == "blocked" && strings.TrimSpace(final.Summary) != "" {
+		// Exhausted recoverable execution is operational, not a technical
+		// return. Persist the freeze so restart cannot replay the full budget.
+		// Ordinary external blocked/waiting receipts are intentionally unchanged.
+		if final.continuationExhausted && ctx.Err() == nil {
+			if guards, ok := d.core.(reviewGuardCore); ok {
+				stopRenew()
+				failure := kanban.ParkValidationGuardInput{Kind: kanban.ContinuationGuardKind, Version: latest.Version, EngineerID: job.engineer.ID, FeedbackDigest: kanban.DispatchFeedbackDigest(latest.Comments, job.actor().Name), Problem: strings.TrimSpace(final.Summary), Attempts: kanban.ValidationGuardAttempts, Profile: *guardOriginProfile(originProfile)}
+				if parkErr := guards.ParkValidationGuard(ctx, job.actor(), job.id, failure); parkErr == nil {
+					releasedByReview = true
+					return errDispatchBlocked
+				} else if errors.Is(parkErr, kanban.ErrCardVersionConflict) || errors.Is(parkErr, kanban.ErrNotHolder) {
+					return errDispatchSuperseded
+				}
+			}
+		}
 		return d.recordDispatchPreparationFailure(ctx, job, errDispatchBlocked, blockedMessage(text, final), &failureBaseline)
 	}
 	if job.review {
@@ -429,7 +448,7 @@ func (d *dispatchRun) handle(parent context.Context, job dispatchJob, completion
 				reason = "other"
 			}
 			move := kanban.MoveCardInput{ColumnID: job.flow.dev, Top: true, ExpectedVersion: &latest.Version, ReturnReason: reason, DispatchFeedbackDigest: kanban.DispatchFeedbackDigest(latest.Comments, job.actor().Name),
-				FailedReview: &kanban.FailedReview{Summary: final.Summary, DesktopMarker: completedReview, GuardProfile: guardOriginProfile(job.formalProfile(ctx, "review"))}}
+				FailedReview: &kanban.FailedReview{Summary: final.Summary, DesktopMarker: completedReview, GuardProfile: guardOriginProfile(originProfile)}}
 			if final.structured != nil {
 				move.FailedReview.Blockers = final.structured.Blockers
 				move.FailedReview.DependencyIDs = final.structured.DependencyIDs
