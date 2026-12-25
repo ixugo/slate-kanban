@@ -149,3 +149,23 @@ func TestRejectLocalImageAndRetryWithUpload(t *testing.T) {
 		t.Fatal(res)
 	}
 }
+
+func TestUploadLosslessWebPThenReference(t *testing.T) {
+	s := newStack(t)
+	b := s.seed(t, "SLATE")
+	sess := s.agent(t, "claude")
+	data, err := base64.StdEncoding.DecodeString("UklGRkAAAABXRUJQVlA4TDMAAAAvC8ABAM1lRP9jF1Hw/gcIs41qMn/Rex3ATBAEgsBssugmMY0QBJM01XYMtxqfaJW9nAAA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := ok(t, sess, "upload_image", map[string]any{"board_id": b.ID, "path": writeImage(t, "shot.webp", data)}).Data
+	if up["content_type"] != "image/webp" || up["size"] != float64(len(data)) {
+		t.Fatal(up)
+	}
+	ok(t, sess, "create_card", map[string]any{"board_id": b.ID, "title": "Original WebP", "column_id": b.todo, "description": up["markdown"]})
+	res := callImage(t, sess, up["token"].(string))
+	img, isImg := res.Content[0].(*mcp.ImageContent)
+	if res.IsError || !isImg || img.MIMEType != "image/webp" || string(img.Data) != string(data) {
+		t.Fatal("MCP changed original pixels")
+	}
+}

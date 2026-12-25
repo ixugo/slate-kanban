@@ -1557,7 +1557,7 @@ func (d *dispatchRun) hostWithBackoff(ctx context.Context, job dispatchJob, dir,
 				} else {
 					err = fmt.Errorf("%w: %w", errUnconfirmedRun, imageErr)
 					imageCorrection = true
-					prompt = fmt.Sprintf("Rejected screenshot references. Reason: %s Correct only the screenshot files and references, then return the complete role-specific final JSON under the original requirements. Keep up to 12 PNG/JPEG/GIF/WebP files (5 MiB each) directly in %q. Use ![caption](slate-upload:shot.png) with the actual simple filename; never return local paths. Do not repeat completed work or fabricate screenshots.", imageErr, staging)
+					prompt = fmt.Sprintf("Rejected screenshot references. Reason: %s Correct only the screenshot files and references, then return the complete role-specific final JSON under the original requirements. Keep up to 12 PNG/JPEG/GIF/WebP files (5 MiB each) directly in %q. Use ![caption](slate-upload:shot.png) with the actual simple filename; never return local paths. Do not repeat completed work or fabricate screenshots. "+kanban.ScreenshotQualityHint, imageErr, staging)
 					if session.structuredReceipt {
 						prompt = typedScreenshotCorrectionPrompt(imageErr.Error(), staging, job.review)
 					}
@@ -1757,7 +1757,10 @@ func dispatchPrompt(job dispatchJob, card *kanban.CardDetail, related string, ou
 			summaryInstructions += "\nOn failed review, add a standalone line Slate return: defect or use correction, merge or other in place of defect. For correction, include numbered blockers and original verification evidence. Only when correction_evidence is present, check that prior comment ID independently, inspect the documentation delta and rerun affected checks instead of repeating unchanged business tests. If evidence is insufficient run full review. Always issue a fresh review."
 		}
 	}
-	summaryInstructions += "\nFor screenshots save up to 12 PNG/JPEG/GIF/WebP files (5 MiB each) directly in the supplied staging directory. Desktop uploads them. Never return local image paths."
+	summaryInstructions += "\nFor screenshots save up to 12 WebP/PNG/JPEG/GIF files (5 MiB each) directly in the supplied staging directory. Desktop uploads them. Never return local image paths."
+	if kanban.RequiresRuntimeScreenshots(card.EvidenceType) || card.EvidenceType == "auto" || card.EvidenceType == "" {
+		summaryInstructions += " " + kanban.ScreenshotQualityHint
+	}
 	if !typed {
 		summaryInstructions += " Use ![caption](slate-upload:shot.png) with the actual simple filename."
 	}

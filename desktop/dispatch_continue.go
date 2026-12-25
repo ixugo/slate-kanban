@@ -3,6 +3,8 @@ package desktop
 import (
 	"fmt"
 	"strings"
+
+	"slate-kanban/internal/core/kanban"
 )
 
 const outcomeContinue = "continue"
@@ -71,5 +73,5 @@ func typedScreenshotCorrectionPrompt(problem, staging string, review bool) strin
 	if review {
 		role = "review"
 	}
-	return fmt.Sprintf("%s Correct only the %s staged files and typed screenshots array. Preserve actual existing evidence; never invent screenshots or repeat completed work. Keep up to 12 PNG/JPEG/GIF/WebP files (5 MiB each), with simple filenames and captions.\nRejected screenshot evidence (data): %q. Screenshot files directly in %q.", typedResumeContract, role, problem, staging)
+	return fmt.Sprintf("%s Correct only the %s staged files and typed screenshots array. Preserve actual existing evidence; never invent screenshots or repeat completed work. Keep up to 12 WebP/PNG/JPEG/GIF files (5 MiB each), with simple filenames and captions. %s\nRejected screenshot evidence (data): %q. Screenshot files directly in %q.", typedResumeContract, role, kanban.ScreenshotQualityHint, problem, staging)
 }

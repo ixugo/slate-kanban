@@ -3,6 +3,7 @@ package desktop
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"image"
 	"image/color"
@@ -400,5 +401,47 @@ func TestDesktopAutoVisualSourceDoesNotRequireScreenshot(t *testing.T) {
 	got, err = core.GetCardDetail(t.Context(), card.ID)
 	if err != nil || !got.PendingAcceptance {
 		t.Fatalf("auto did not reach delivery: %+v %v", got, err)
+	}
+}
+
+func TestRuntimeScreenshotQualityAdvisory(t *testing.T) {
+	core, human, board, flow := newDispatchTestBoard(t, kanban.WithResources(blobfs.New(t.TempDir()), blobfs.New(t.TempDir())))
+	card := createContextCard(t, core, human, board.ID, kanban.CreateCardInput{Title: "Runtime screenshot", EvidenceType: "ui", ColumnID: flow.dev})
+	detail, err := core.GetCardDetail(t.Context(), card.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := dispatchJob{id: card.ID, boardID: board.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
+	for _, prompt := range []string{dispatchPrompt(job, detail, "", "en", true), typedScreenshotCorrectionPrompt("too large", t.TempDir(), false)} {
+		if !strings.Contains(prompt, "lossless WebP") || !strings.Contains(prompt, "deviceScaleFactor 2") || !strings.Contains(prompt, "PNG is fine") || !strings.Contains(prompt, "crop irrelevant") || !strings.Contains(prompt, "5 MiB") {
+			t.Fatal("missing screenshot quality guidance")
+		}
+	}
+	// Backend tasks do not receive redundant acquisition guidance; no new gate.
+	detail.EvidenceType = "backend"
+	if strings.Contains(dispatchPrompt(job, detail, "", "en", true), kanban.ScreenshotQualityHint) {
+		t.Fatal("unnecessary backend screenshot prompt")
+	}
+	data, err := base64.StdEncoding.DecodeString("UklGRkAAAABXRUJQVlA4TDMAAAAvC8ABAM1lRP9jF1Hw/gcIs41qMn/Rex3ATBAEgsBssugmMY0QBJM01XYMtxqfaJW9nAAA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err = os.WriteFile(filepath.Join(dir, "shot.webp"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	d := dispatchRun{core: core}
+	reply := dispatchReply{Summary: "![current](slate-upload:shot.webp)"}
+	if err = d.uploadScreenshots(t.Context(), job, root, &reply); err != nil {
+		t.Fatal(err)
+	}
+	item, body, err := core.GetAttachment(t.Context(), reply.uploadedScreenshotTokens[0])
+	if err != nil || item.ContentType != "image/webp" || !bytes.Equal(body, data) {
+		t.Fatal("desktop did not preserve WebP", err)
 	}
 }

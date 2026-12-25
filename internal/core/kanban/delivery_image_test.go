@@ -2,6 +2,7 @@ package kanban_test
 
 import (
 	"bytes"
+	"encoding/base64"
 	"image"
 	"image/png"
 	"strings"
@@ -325,5 +326,60 @@ func TestIMBackendFutureUIReferenceNoScreenshot(t *testing.T) {
 				t.Fatalf("backend handoff rejected: %v", err)
 			}
 		})
+	}
+}
+
+// Actual VP8L lossless WebP generated from a synthetic 12x8 pixel pattern.
+// Keep the fixture in source; tests have no external encoder dependency.
+func TestRuntimeWebPAndPNGPreserveOriginalBytes(t *testing.T) {
+	ctx := t.Context()
+	e := newImageEnv(t)
+	dev, _, rev := e.twoDevOneReview(t)
+	c := e.card(t, colDoing, "Lossless runtime evidence")
+	if _, err := e.core.UpdateCard(ctx, testActor, c.ID, kanban.UpdateCardInput{EvidenceType: new("ui")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{EngineerID: dev.ID}); err != nil {
+		t.Fatal(err)
+	}
+	webp, err := base64.StdEncoding.DecodeString("UklGRkAAAABXRUJQVlA4TDMAAAAvC8ABAM1lRP9jF1Hw/gcIs41qMn/Rex3ATBAEgsBssugmMY0QBJM01XYMtxqfaJW9nAAA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := e.core.SaveAttachment(ctx, testAgent, e.board.ID, webp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.ContentType != "image/webp" {
+		t.Fatal(item)
+	}
+	if _, err = e.core.FinishCard(ctx, testAgent, c.ID, kanban.FinishCardInput{Summary: uiReport + "![](/api/v1/attachments/" + item.Token + ")", Branch: "slate/tst-1-preview"}); err != nil {
+		t.Fatal(err)
+	}
+	stored, body, err := e.core.GetAttachment(ctx, item.Token)
+	if err != nil || stored.ContentType != "image/webp" || !bytes.Equal(body, webp) {
+		t.Fatalf("WebP bytes changed: %v", err)
+	}
+	cfg, kind, err := image.DecodeConfig(bytes.NewReader(body))
+	if err != nil || kind != "webp" || cfg.Width != 12 || cfg.Height != 8 {
+		t.Fatalf("WebP dimensions changed: %+v %s %v", cfg, kind, err)
+	}
+	if _, err = e.core.ClaimCard(ctx, testAgent, c.ID, kanban.ClaimCardInput{EngineerID: rev.ID}); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err = png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 32, 16))); err != nil {
+		t.Fatal(err)
+	}
+	old, err := e.core.SaveAttachment(ctx, testAgent, e.board.ID, buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.core.AddComment(ctx, testAgent, c.ID, uiPreview+"![](/api/v1/attachments/"+old.Token+")\nSlate review: 123456..abcdef"); err != nil {
+		t.Fatal("PNG fallback no longer passes normal independent gate", err)
+	}
+	_, body, err = e.core.GetAttachment(ctx, old.Token)
+	if err != nil || !bytes.Equal(body, buf.Bytes()) {
+		t.Fatal("PNG original changed", err)
 	}
 }

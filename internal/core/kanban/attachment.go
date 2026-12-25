@@ -31,7 +31,7 @@ var allowedImageTypes = map[string]bool{"image/png": true, "image/jpeg": true, "
 
 var (
 	// ErrAttachmentTooLarge 图片超过大小上限。
-	ErrAttachmentTooLarge = reason.NewError("ErrAttachmentTooLarge", "图片太大，最大 5 MB").WithHTTPStatus(413)
+	ErrAttachmentTooLarge = reason.NewError("ErrAttachmentTooLarge", "图片太大，最大 5 MiB。优先无损 WebP 或裁掉无关区域，勿缩小细字。").WithHTTPStatus(413)
 
 	// ErrAttachmentNotFound 图片不存在，可能所在的看板已经被删除。
 	ErrAttachmentNotFound = reason.NewError("ErrAttachmentNotFound", "图片不存在").WithHTTPStatus(404)
@@ -81,7 +81,7 @@ type AttachmentStorer interface {
 // SaveAttachment 接收一张刚粘贴的图片，先放进系统临时目录，返回带公开编号的记录（还没有入库）。
 // 图片要等引用它的描述或评论保存时才会搬进资源目录并入库（见 commitImages），
 // 所以粘贴后又放弃的图片不会留在项目里。人和 agent 都能调用；
-// 类型按内容判断而不是相信上传时声明的类型，只接受 PNG、JPEG、GIF、WebP，大小不超过 5 MB。
+// 类型按内容判断而不是相信上传时声明的类型，只接受 PNG、JPEG、GIF、WebP，大小不超过 5 MiB；原样保存，不转码或缩放。
 func (c Core) SaveAttachment(ctx context.Context, actor Actor, boardID int64, data []byte) (*Attachment, error) {
 	if err := requireWriter(actor); err != nil {
 		return nil, err

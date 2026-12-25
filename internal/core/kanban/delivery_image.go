@@ -265,7 +265,7 @@ func (u *unit) checkScreenshots(ctx context.Context, card *Card, comments []*Com
 			// Bind approval to this handoff even though the runtime screenshot is deferred.
 			return withShotProof(ext, shotProof{Iteration: card.Iteration, Deferred: true})
 		}
-		return "", invalidf("涉及 UI，请在 %s 下一行写“运行截图”，再逐行附上本轮新上传的实际运行截图", previewHeader)
+		return "", invalidf("涉及 UI，请在 %s 下一行写“运行截图”，再逐行附上本轮新上传的实际运行截图。%s", previewHeader, ScreenshotQualityHintZH)
 	}
 	for _, token := range tokens {
 		if err := u.checkFreshShot(ctx, token); err != nil {

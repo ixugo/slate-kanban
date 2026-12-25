@@ -24,8 +24,8 @@ func (err screenshotFailure) Error() string { return string(err) }
 const (
 	screenshotMissing    = screenshotFailure("Staged screenshot is missing or inaccessible. Capture the file in the current staging directory.")
 	screenshotNotRegular = screenshotFailure("Staged screenshot is not a regular file. Copy a real image, not a symlink or directory.")
-	screenshotTooLarge   = screenshotFailure("Staged screenshot exceeds 5 MiB. Resize or compress the image.")
-	screenshotInvalid    = screenshotFailure("Screenshot is empty or not PNG, JPEG, GIF or WebP. Re-export it in a supported format.")
+	screenshotTooLarge   = screenshotFailure("Staged screenshot exceeds 5 MiB. Prefer lossless WebP or crop irrelevant areas; preserve readable text at original pixel density.")
+	screenshotInvalid    = screenshotFailure("Screenshot is empty or not PNG, JPEG, GIF or WebP. Re-export lossless WebP, or PNG if unavailable.")
 	screenshotSave       = screenshotFailure("Screenshot upload could not be saved. Retry the attachment upload.")
 	screenshotCount      = screenshotFailure("More than 12 screenshots were referenced. Select the necessary evidence.")
 	screenshotReference  = screenshotFailure("Receipt contains an unsupported local image reference. Use a simple staged screenshot filename or an uploaded attachment; never link a local path.")
