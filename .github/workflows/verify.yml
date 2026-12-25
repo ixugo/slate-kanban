@@ -104,4 +104,4 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
       - name: Desktop service, host subprocess, dispatch and shutdown tests
-        run: go test -race -count=1 ./desktop
+        run: go test -race -count=1 -timeout=18m ./desktop

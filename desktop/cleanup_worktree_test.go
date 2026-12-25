@@ -129,9 +129,23 @@ func TestCleanupReconcilesVerifiedReceiptAfterRestart(t *testing.T) {
 		t.Fatalf("MCP handoff did not try cleanup immediately: %s", got)
 	}
 	receiptPath := filepath.Join(board.ProjectPath, ".git", "slate-integrations", fmt.Sprintf("%d-%d.json", card.ID, approval.ID))
-	saved, err := os.ReadFile(receiptPath)
-	if err != nil || !strings.Contains(string(saved), "cleanup_error") {
-		t.Fatalf("MCP handoff did not persist its immediate cleanup attempt: %s %v", saved, err)
+	readReceipt := func() (cleaned bool, cleanupError string) {
+		t.Helper()
+		data, err := os.ReadFile(receiptPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var receipt struct {
+			Cleaned      bool   `json:"cleaned"`
+			CleanupError string `json:"cleanup_error"`
+		}
+		if err := json.Unmarshal(data, &receipt); err != nil {
+			t.Fatal(err)
+		}
+		return receipt.Cleaned, receipt.CleanupError
+	}
+	if cleaned, reason := readReceipt(); cleaned || reason == "" {
+		t.Fatalf("MCP handoff did not persist its immediate blocked cleanup: cleaned=%v reason=%q", cleaned, reason)
 	}
 
 	if err := os.Remove(lock); err != nil {
@@ -140,12 +154,26 @@ func TestCleanupReconcilesVerifiedReceiptAfterRestart(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := startWorktreeCleanupReconciler(ctx, core)
 	defer func() { cancel(); <-done }()
-	after := time.Now().Add(10 * time.Second)
-	for status() != "cleaned" && time.Now().Before(after) {
+	// The integration script atomically replaces its receipt. Reading it
+	// does not take the repository lock: cleanup-status would compete with
+	// the startup attempt and could defer recovery until the two-minute scan.
+	after := time.Now().Add(cleanupAttemptTimeout + 10*time.Second)
+	for {
+		cleaned, reason := readReceipt()
+		if cleaned {
+			break
+		}
+		if time.Now().After(after) {
+			t.Fatalf("startup did not recover pending cleanup: %q", reason)
+		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if status() != "cleaned" {
-		t.Fatal("startup did not recover pending cleanup")
+	// All cleanup actions precede the cleaned receipt. Join the background
+	// worker before the official status call so its script releases the lock.
+	cancel()
+	<-done
+	if got := status(); got != "cleaned" {
+		t.Fatalf("official status after recovery: %s", got)
 	}
 	if _, err := os.Stat(source); !os.IsNotExist(err) {
 		t.Fatalf("owned checkout remains %v", err)
