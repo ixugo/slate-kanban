@@ -84,6 +84,7 @@ type ResultTool struct {
 	acceptance        *acceptanceScope
 	boundCardID       int64
 	taskContext       *scopedTaskContext
+	guardEvidence     *scopedGuardEvidence
 	reviewRound       int
 	mu                sync.Mutex
 	serial            scopedOperationGate
@@ -398,6 +399,7 @@ func (t *ResultTool) register(s *mcp.Server, gates ...scopedOperationGate) {
 	}
 	t.registerAcceptance(s, gate)
 	t.registerTaskContext(s, gate)
+	t.registerGuardEvidence(s, gate)
 	// Use the SDK's raw API: its generic API rejects malformed arguments
 	// before the callback, which would circumvent the correction budget.
 	s.AddTool(&mcp.Tool{Name: "submit_result", Description: "Stage the final task result using the supplied role schema. Validation errors include the exact reason; correct the result in this conversation, without repeating work or inventing evidence. At most four submissions are permitted. A successful submission is final for this run; it does not move the card.", InputSchema: json.RawMessage(bytes.Clone(t.schema)), Annotations: kindWrite.annotations()}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {

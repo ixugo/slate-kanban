@@ -33,11 +33,12 @@ const piDispatchTool = `export default function(pi) {
  const schemas={
  defer_review:{reason:{type:"string"},resume:{enum:["development","review"]},existing_ids:{type:"array",items:{type:"integer"}},create:{type:"array",items:{type:"object",properties:{title:{type:"string"},description:{type:"string"}},required:["title","description"]}}},
 
+ get_guard_evidence:{comment_id:{type:"integer"},offset:{type:"integer"}},
  search_cards:{keywords:{type:"array",items:{type:"string"}}},
  update_card:{tags:{type:"array",items:{type:"string"}},waits_on:{type:"array",items:{type:"integer"}}}}
  for(const name of %s) pi.registerTool({
   name, label:"Slate", description:"Slate "+name,
-  parameters:name==="submit_result"?resultSchema:{type:"object",properties:schemas[name],required:name==="defer_review"?["reason","resume"]:name==="update_card"?[]:Object.keys(schemas[name]),additionalProperties:false},
+  parameters:name==="submit_result"?resultSchema:{type:"object",properties:schemas[name],required:name==="defer_review"?["reason","resume"]:name==="update_card"?[]:name==="get_guard_evidence"?["comment_id"]:Object.keys(schemas[name]),additionalProperties:false},
   async execute(_id,args,signal) {
    const response=await fetch(%q,{method:"POST",signal,headers:{"Content-Type":"application/json","Accept":"application/json, text/event-stream"},
     body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}})})

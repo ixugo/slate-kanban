@@ -365,6 +365,25 @@ else:print(final)
 						if !readOnly || !session.guardReceipt || profile.Host != "claude" || profile.Model != testDispatchProfile("claude").Model || !strings.Contains(prompt, "program-validation") {
 							t.Fatalf("wrong guard session/profile: %+v", profile)
 						}
+						// The guard only receives bounded evidence previews. Explicitly
+						// read the source of the current failure before citing it.
+						read := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_guard_evidence","arguments":{"comment_id":%d}}}`, got.ReviewLoop.Validation.EvidenceID)
+						readReq, e := http.NewRequestWithContext(ctx, http.MethodPost, session.resultURL, strings.NewReader(read))
+						if e != nil {
+							return dispatchReply{}, e
+						}
+						readReq.Header.Set("Accept", "application/json, text/event-stream")
+						readReq.Header.Set("Content-Type", "application/json")
+						readRes, e := http.DefaultClient.Do(readReq)
+						if e != nil {
+							return dispatchReply{}, e
+						}
+						var readBody map[string]any
+						e = json.NewDecoder(readRes.Body).Decode(&readBody)
+						readRes.Body.Close()
+						if e != nil || !strings.Contains(fmt.Sprint(readBody), "comment_id") || strings.Contains(fmt.Sprint(readBody), "isError:true") {
+							t.Fatalf("guard could not load current evidence: %v %v", readBody, e)
+						}
 						raw := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"submit_result","arguments":{"action":"continue","reason":"Stage-owned implementation finished; independent visual check remains explicitly deferred","root_cause":"Do not mix review-only checks into a completed development checklist","evidence_ids":[%d],"targets":["program-validation"],"estimated_tokens":1000,"success_probability":90}}}`, got.ReviewLoop.Validation.EvidenceID)
 						req, e := http.NewRequestWithContext(ctx, http.MethodPost, session.resultURL, strings.NewReader(raw))
 						if e != nil {

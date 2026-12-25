@@ -198,7 +198,7 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	host := profile.Host
 	var cleaned int
 	defer func() { reply.hostCleanup += cleaned }()
-	readOnly = readOnly || session.receiptOnly
+	readOnly = readOnly || session.receiptOnly || session.guardReceipt
 	// Never immediately retry a persistent task by opening a new conversation
 	// when the previous CLI failed before establishing a resumable one.
 	defer func() {
@@ -244,6 +244,17 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 	if session.resultTool.HasAcceptanceScope() {
 		toolNames = append(toolNames, "get_acceptance_matrix", "start_acceptance_batch", "finish_acceptance_batch", "put_acceptance_criterion", "start_test_run", "finish_test_run", "record_acceptance_evidence", "correct_acceptance_evidence", "classify_baseline_failure")
 	}
+	if session.guardReceipt {
+		// Guard has exactly two scoped capabilities, never preparation or
+		// acceptance mutation tools, even if a future caller misconfigures it.
+		if session.resultURL == "" || session.resultTool == nil || session.prepareURL != "" || session.reviewURL != "" || session.dir != "" || session.resultTool.HasTaskContext() || session.resultTool.HasAcceptanceScope() {
+			return dispatchReply{}, errors.New("invalid guard capability scope")
+		}
+		toolNames = []string{"submit_result"}
+		if session.resultTool.HasGuardEvidence() {
+			toolNames = append(toolNames, "get_guard_evidence")
+		}
+	}
 	toolList, _ := json.Marshal(toolNames)
 	switch host {
 	case "codex":
@@ -269,7 +280,14 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 		if err := os.WriteFile(schema, []byte(receiptSchema), 0o600); err != nil {
 			return dispatchReply{}, err
 		}
-		if session.prepareURL != "" {
+		if session.guardReceipt {
+			flags, err := codexGuardIsolatedArgs(ctx, executable, dir, url, toolList)
+			if err != nil {
+				return dispatchReply{}, err
+			}
+			args = append([]string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`}, flags...)
+			args = append(args, "exec")
+		} else if session.prepareURL != "" {
 			args = []string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`, "-c", fmt.Sprintf(`mcp_servers={slate={url=%q,enabled_tools=%s}}`, session.prepareURL, toolList), "exec"}
 		} else if readOnly {
 			args = []string{"-a", "never", "-C", dir, "-c", `sandbox_mode="read-only"`}
@@ -313,7 +331,9 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 			claudeExpectedID = uuid.NewV4().String()
 			args = append(args, "--session-id", claudeExpectedID, "--name", session.name)
 		}
-		if session.prepareURL != "" {
+		if session.guardReceipt {
+			args = append(args, claudeGuardArgs(url, toolNames)...)
+		} else if session.prepareURL != "" {
 			cfg := fmt.Sprintf(`{"mcpServers":{"slate":{"type":"http","url":%q}}}`, session.prepareURL)
 			args = append(args, "--permission-mode", "dontAsk", "--strict-mcp-config", "--mcp-config", cfg, "--tools", "Read,Glob,Grep", "--allowedTools", "Read,Glob,Grep,mcp__slate__"+strings.Join(toolNames, ",mcp__slate__"))
 		} else if readOnly {
@@ -351,7 +371,9 @@ func localDispatchHost(ctx context.Context, profile dispatchProfile, dir, prompt
 				return dispatchReply{}, err
 			}
 			args = append(args, "--extension", extension)
-			if session.prepareURL != "" || readOnly {
+			if session.guardReceipt {
+				args = append(args, piGuardArgs(host, toolNames)...)
+			} else if session.prepareURL != "" || readOnly {
 				args = append(args, "--tools", "read,grep,find,ls,"+strings.Join(toolNames, ","))
 			}
 		} else if readOnly {
