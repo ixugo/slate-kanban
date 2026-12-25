@@ -413,7 +413,7 @@ func TestRuntimeScreenshotQualityAdvisory(t *testing.T) {
 	}
 	job := dispatchJob{id: card.ID, boardID: board.ID, engineer: *board.Engineers[0], profile: testDispatchProfile("codex"), flow: flow, project: board.ProjectPath}
 	for _, prompt := range []string{dispatchPrompt(job, detail, "", "en", true), typedScreenshotCorrectionPrompt("too large", t.TempDir(), false)} {
-		if !strings.Contains(prompt, "lossless WebP") || !strings.Contains(prompt, "deviceScaleFactor 2") || !strings.Contains(prompt, "PNG is fine") || !strings.Contains(prompt, "crop irrelevant") || !strings.Contains(prompt, "5 MiB") {
+		if !strings.Contains(prompt, "lossless WebP") || !strings.Contains(prompt, "deviceScaleFactor 2") || !strings.Contains(prompt, "PNG is fine") || !strings.Contains(strings.ToLower(prompt), "crop irrelevant") || !strings.Contains(prompt, "1440×900/920") || !strings.Contains(prompt, "necessary context") || !strings.Contains(prompt, "5 MiB") {
 			t.Fatal("missing screenshot quality guidance")
 		}
 	}
