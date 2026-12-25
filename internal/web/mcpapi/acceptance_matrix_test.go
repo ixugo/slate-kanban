@@ -413,3 +413,104 @@ func TestScopedAcceptanceRetryUsesOriginalTargetWithoutReentry(t *testing.T) {
 	}
 	ok(t, sess, "finish_acceptance_batch", map[string]any{"card_id": card.ID, "source_body": "independent real recheck; fixture note not identity", "runs": []map[string]any{{"run_id": freshPublic, "exit_code": real.ProcessState.ExitCode(), "outcome": "passed", "scope": scope}}})
 }
+
+func TestScopedBatchReferenceOnlyUsesAuthoritativeCriterion(t *testing.T) {
+	s := newStack(t)
+	b := s.seed(t, "REF")
+	card := s.card(t, b, b.doing, "验证配置")
+	other := s.card(t, b, b.doing, "另一任务")
+	sess := s.agent(t, "ref")
+	ok(t, sess, "claim_card", map[string]any{"card_id": card.ID, "engineer_id": b.Engineers[0].ID})
+	actor := kanban.Actor{Kind: kanban.ActorAgent, Name: "ref"}
+	for _, c := range []map[string]any{{"id": "first", "assertion": "真实完整断言一"}, {"id": "second", "assertion": "真实完整断言二"}} {
+		ok(t, sess, "put_acceptance_criterion", map[string]any{"card_id": card.ID, "criterion": c})
+	}
+	detail, e := s.core.GetCardDetail(t.Context(), card.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	tool, e := mcpapi.NewResultTool(json.RawMessage(`{"type":"object"}`), func(context.Context, json.RawMessage) error { return nil })
+	if e != nil {
+		t.Fatal(e)
+	}
+	stale := false
+	tool.ScopeAcceptance(s.core, card.ID, actor, kanban.NewAcceptanceFence(detail, actor), func(context.Context) error {
+		if stale {
+			return kanban.ErrNotHolder
+		}
+		return nil
+	})
+	tool.CompactAcceptanceMatrix(false)
+	server := httptest.NewServer(tool.Handler())
+	defer server.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "reference-fixture", Version: "1"}, nil)
+	scoped, e := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL}, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer scoped.Close()
+	target := map[string]any{"revision": strings.Repeat("a", 40), "environment": "isolated", "binary": "not-applicable", "parameters": "fixture"}
+	start := func(id, assertion string, cardID int64) map[string]any {
+		scope := map[string]any{"criterion_id": id, "target": target}
+		if assertion != "" {
+			scope["assertion"] = assertion
+		}
+		return map[string]any{"card_id": cardID, "runs": []map[string]any{{"request_id": "ref-run", "command": "unit", "scope": "fixture", "acceptance": scope, "additional_acceptance": []map[string]any{{"id": "second"}}}}}
+	}
+	deny := func(name string, args map[string]any) {
+		t.Helper()
+		res, e := scoped.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+		if e == nil && !res.IsError {
+			t.Fatalf("expected rejection: %s %+v", name, res)
+		}
+	}
+	read := func(name string, args map[string]any) map[string]any {
+		t.Helper()
+		res, e := scoped.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+		if e != nil || res.IsError || res.StructuredContent != nil || len(res.Content) != 1 {
+			t.Fatalf("expected compact text result: %s %v %+v", name, e, res)
+		}
+		var data map[string]any
+		if e = json.Unmarshal([]byte(res.Content[0].(*mcp.TextContent).Text), &data); e != nil {
+			t.Fatal(e)
+		}
+		return data
+	}
+	deny("start_acceptance_batch", start("unknown", "", card.ID))
+	deny("start_acceptance_batch", start("first", "改写断言", card.ID))
+	deny("start_acceptance_batch", start("first", "", other.ID))
+	docs := read("start_acceptance_batch", start("first", "", card.ID))
+	run := items(t, docs, "runs")[0]["run_id"]
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", "test 1 = 1 && test 2 = 2")
+	if e = cmd.Run(); e != nil {
+		t.Fatal(e)
+	}
+	finish := func(id, assertion string) map[string]any {
+		ev := map[string]any{"criterion_id": id, "outcome": "passed"}
+		if assertion != "" {
+			ev["assertion"] = assertion
+		}
+		return map[string]any{"source_body": "真实两个检查退出0", "runs": []map[string]any{{"run_id": run, "exit_code": cmd.ProcessState.ExitCode(), "outcome": "passed", "additional_evidence": []map[string]any{ev}}}}
+	}
+	deny("finish_acceptance_batch", finish("unknown", ""))
+	deny("finish_acceptance_batch", finish("second", "改写第二断言"))
+	stale = true
+	deny("finish_acceptance_batch", finish("second", ""))
+	stale = false
+	finished := read("finish_acceptance_batch", finish("second", ""))
+	if items(t, finished, "runs")[0]["state"] != "passed" {
+		t.Fatal(finished)
+	}
+	matrix, e := s.core.GetAcceptanceMatrix(t.Context(), card.ID, &kanban.AcceptanceTarget{Revision: strings.Repeat("a", 40), Environment: "isolated", Binary: "not-applicable", Parameters: "fixture"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(matrix.Items) != 2 {
+		t.Fatal(matrix)
+	}
+	for _, item := range matrix.Items {
+		if item.Development.State != "valid" || item.Development.Evidence.Scope.Assertion != item.Assertion {
+			t.Fatalf("authority not preserved: %+v", item)
+		}
+	}
+}
