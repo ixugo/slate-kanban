@@ -16,7 +16,7 @@ const webSource={...source,id:'c'.repeat(32),host:'chatgpt',title:'Imported Chat
 const hosts=[{id:'codex',name:'Codex',available:true,efforts:['low','high']},{id:'pi',name:'Pi',available:true,efforts:['high']},{id:'chatgpt',name:'ChatGPT',available:false,efforts:[]}]
 afterEach(()=>vi.unstubAllGlobals())
 
-function setup(route='/chat?board=1', profile={host:'',model:'',effort:''}, installed=hosts, quickBoard?:number) {
+function setup(route='/chat?board=1', profile={host:'',model:'',effort:''}, installed=hosts, quickBoard?:number, replyUsage={used:4200,limit:16000}) {
   vi.stubGlobal('slateDesktopChat','/chat-bridge')
   const board=makeBoard({id:1,name:'Slate',project_path:'/project'})
   const api=installFakeApi({
@@ -34,7 +34,7 @@ function setup(route='/chat?board=1', profile={host:'',model:'',effort:''}, inst
     },
     'PUT /chat-bridge': (call:FakeCall)=>({body:call.body}),
     'POST /chat-bridge': (call:FakeCall)=>({body:{
-      id:source.id,native_id:'native',reply:'The navigation plan is ready.',usage:{used:4200,limit:16000},
+      id:source.id,native_id:'native',reply:'The navigation plan is ready.',usage:replyUsage,
       ...((call.body as {task_board_id?:number}).task_board_id ? {tasks:[{id:4,key:'SLATE-4',board_id:1,title:'Build navigation'},{id:5,key:'SLATE-5',board_id:1,title:'Export report',moved_to:'To do'}]} : {}),
     }}),
   })
@@ -59,6 +59,18 @@ async function setChatModel() {
 }
 
 describe('Chat workspace',()=>{
+  it('renders large context counts in M while retaining the exact accessibility label', async () => {
+    const api=setup('/chat?board=1',{host:'codex',model:'model-test',effort:''},hosts,undefined,{used:1234567,limit:2000000})
+    fireEvent.change(screen.getByRole('textbox',{name:en.chat.prompt}),{target:{value:'Synthetic usage fixture'}})
+    await waitFor(()=>expect(screen.getByRole('button',{name:en.chat.send})).toBeEnabled())
+    await userEvent.click(screen.getByRole('button',{name:en.chat.send}))
+    await screen.findByText('The navigation plan is ready.')
+    const context=await screen.findByRole('img',{name:'1,234,567 / 2,000,000 context tokens'})
+    await userEvent.hover(context)
+    expect((await screen.findAllByText('1.23M tokens used of 2.00M')).length).toBeGreaterThan(0)
+    api.unmount()
+  })
+
   it('restores independent project shortcut input and one global conversation input', async () => {
     const global=setup()
     const prompt=()=>screen.getByRole('textbox',{name:en.chat.prompt})

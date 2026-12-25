@@ -25,20 +25,23 @@ const summary: UsageSummary = {
 }
 
 describe('usage accounting', () => {
-  it('uses integer K for all token counts and preserves the exact value', () => {
+  it('uses integer K through one million, then two-decimal M, and preserves the exact value', () => {
     renderApp(<>
-      {[0, 1, 9, 10, 250, 999, 1000, 1234, 999999, 1000000, 1234567, 96660000].map(value => <UsageNumber key={value} value={value} token />)}
+      {[0, 1, 9, 10, 250, 999, 1000, 1234, 999999, 1000000, 1000001, 1005000, 1234567, 1250000, 96660000].map(value => <UsageNumber key={value} value={value} token />)}
       <UsageNumber value={1234} />
+      <UsageNumber value={1234567} />
       <UsageNumber value={null} token />
       <UsageNumber value={0.5} percent />
     </>)
-    for (const label of ['0K', '1K', '999K', '1,000K', '1,234K', '96,660K', '1,234', '50%']) {
+    for (const label of ['0K', '1K', '999K', '1,000K', '1.00M', '1.01M', '1.23M', '1.25M', '96.66M', '1,234', '1,234,567', '50%']) {
       expect(screen.getAllByText(label, { exact: true }).length).toBeGreaterThan(0)
     }
     expect(screen.getByTitle('1,234')).toHaveTextContent('1K')
-    expect(screen.getByText('1,234K')).toHaveAttribute('title', '1,234,567')
-    expect(screen.getByText('96,660K')).toHaveAttribute('title', '96,660,000')
-    expect(screen.queryByText(/\dM$/)).not.toBeInTheDocument()
+    expect(screen.getByText('1.23M')).toHaveAttribute('title', '1,234,567')
+    expect(screen.getByText('96.66M')).toHaveAttribute('title', '96,660,000')
+    expect(screen.getByText('1.00M')).toHaveAttribute('title', '1,000,001')
+    expect(screen.getByText('1.01M')).toHaveAttribute('title', '1,005,000')
+    expect(screen.getByText('1,000K')).toHaveAttribute('title', '1,000,000')
     expect(screen.queryByText(/\d+[.,]\d{1,2}K$/)).not.toBeInTheDocument()
     expect(screen.getByTitle('1')).toHaveTextContent('0K')
     expect(screen.getByTitle('999')).toHaveTextContent('0K')

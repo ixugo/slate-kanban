@@ -11,10 +11,10 @@ import { Textarea } from '@/components/ui/textarea'
 import { useTranslation } from '@/i18n/react'
 import type { Board } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { formatTokenCount } from '@/lib/format'
 import { chatSkills, type ChatHost, type ChatSkill, type ChatUsage, type DispatchModel, type DispatchProfile } from './chatApi'
 
 const levels = ['none', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'auto'] as const
-const compact = (n: number) => n >= 1000 ? Number((n / 1000).toFixed(1)) + 'k' : String(n)
 const field = 'h-9 w-full min-w-0 rounded-lg border bg-field px-2 text-ui outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 interface Props {
@@ -57,7 +57,7 @@ function FilePreview({ file }: { file: File }) {
 }
 
 export function ChatComposer(p: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const listId = useId()
   const picker = useRef<HTMLInputElement>(null)
   const [overLimit, setOverLimit] = useState(false)
@@ -355,8 +355,8 @@ export function ChatComposer(p: Props) {
               <span className="opacity-75">{t('chat.contextWindow')}</span>
               {remaining && <strong className="font-medium tabular-nums">{remaining}</strong>}
               <span className="tabular-nums">{p.usage?.limit
-                ? t('chat.contextBudget', { used: compact(p.usage.used), limit: compact(p.usage.limit) })
-                : usageLabel}</span>
+                ? t('chat.contextBudget', { used: formatTokenCount(p.usage.used, i18n.language, false), limit: formatTokenCount(p.usage.limit, i18n.language, false) })
+                : p.usage ? t('chat.tokensUsed', { used: formatTokenCount(p.usage.used, i18n.language, false) }) : usageLabel}</span>
             </TooltipContent>
           </Tooltip>
         </TooltipProvider>

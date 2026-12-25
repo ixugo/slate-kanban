@@ -79,3 +79,12 @@ export function fromLocalInput(local: string): string | null {
   const ms = new Date(local).getTime()
   return Number.isNaN(ms) ? null : new Date(ms).toISOString()
 }
+
+/** Token compact display only. Keep exact counts for statistics and accessible labels. */
+export function formatTokenCount(value: number, lang: string, alwaysK = true): string {
+  if (value > 1_000_000) {
+    return new Intl.NumberFormat(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value / 1_000_000) + 'M'
+  }
+  if (!alwaysK && value < 1_000) return String(value)
+  return new Intl.NumberFormat(lang, { maximumFractionDigits: 0 }).format(Math.trunc(value / 1_000)) + 'K'
+}

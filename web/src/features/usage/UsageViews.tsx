@@ -1,4 +1,5 @@
 import { useTranslation } from '@/i18n/react'
+import { formatTokenCount } from '@/lib/format'
 import type { TFunction } from '@/i18n/types'
 import { cacheRate, compositionFields, metricFields, partial, tokenFields, tokenTotal, totalPartial, type UsageField, type UsageSummary, type UsageTotals } from './usageApi'
 
@@ -21,10 +22,7 @@ function phaseText(phase: string, t: TFunction) {
 export function UsageNumber({ value, incomplete = false, percent = false, token = false }: { value: number | null | undefined; incomplete?: boolean; percent?: boolean; token?: boolean }) {
   const { t, i18n } = useTranslation()
   if (value == null) return <span className="text-muted-foreground" title={t('usage.unknown')}>{t('usage.unknown')}</span>
-  const unit = token ? 'K' : ''
-  const divisor = token ? 1_000 : 1
-  const formatter = new Intl.NumberFormat(i18n.language, percent ? { style: 'percent', maximumFractionDigits: 1 } : { maximumFractionDigits: token ? 0 : 2 })
-  const text = formatter.format(token ? Math.trunc(value / divisor) : value) + unit
+  const text = token ? formatTokenCount(value, i18n.language) : new Intl.NumberFormat(i18n.language, percent ? { style: 'percent', maximumFractionDigits: 1 } : { maximumFractionDigits: 2 }).format(value)
   const exact = token ? new Intl.NumberFormat(i18n.language).format(value) : undefined
   const title = [exact, incomplete ? t('usage.partialHint') : undefined].filter(Boolean).join(' · ') || undefined
   return <span className="tabular-nums whitespace-nowrap" title={title}>{text}{incomplete && <span className="ms-1 text-[0.7rem] text-muted-foreground">{t('usage.partial')}</span>}</span>

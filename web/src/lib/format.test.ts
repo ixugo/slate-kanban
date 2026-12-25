@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatDate, formatDateTime, formatRelative, fromLocalInput, isPast, parseTime, toLocalInput } from './format'
+import { formatDate, formatDateTime, formatRelative, formatTokenCount, fromLocalInput, isPast, parseTime, toLocalInput } from './format'
 
 const NOW = Date.parse('2026-11-18T08:00:00Z')
 
@@ -85,5 +85,22 @@ describe('本地时间输入框的互转', () => {
     expect(toLocalInput('bad')).toBe('')
     expect(fromLocalInput('')).toBe('')
     expect(fromLocalInput('garbage')).toBeNull()
+  })
+})
+
+
+describe('formatTokenCount', () => {
+  it('keeps K truncated through the threshold and M normally rounded with two digits', () => {
+    expect(formatTokenCount(0, 'en')).toBe('0K')
+    expect(formatTokenCount(999, 'en')).toBe('0K')
+    expect(formatTokenCount(0, 'en', false)).toBe('0')
+    expect(formatTokenCount(999, 'en', false)).toBe('999')
+    expect(formatTokenCount(1_999, 'en', false)).toBe('1K')
+    expect(formatTokenCount(999_999, 'en')).toBe('999K')
+    expect(formatTokenCount(1_000_000, 'en')).toBe('1,000K')
+    expect(formatTokenCount(1_000_001, 'en')).toBe('1.00M')
+    expect(formatTokenCount(1_005_000, 'en')).toBe('1.01M')
+    expect(formatTokenCount(1_234_567, 'zh-CN', false)).toBe('1.23M')
+    expect(formatTokenCount(2_000_000, 'en')).toBe('2.00M')
   })
 })
