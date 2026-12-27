@@ -110,7 +110,7 @@ test('actual desktop bridge: one description save, bounded outage, readable term
     await expect(trigger).toHaveAttribute('data-running','true',{timeout:20000})
     await expect(trigger.locator('svg g')).toHaveCSS('animation-name','terminal-scroll')
     await expect(trigger.locator('.terminal-caret').first()).toHaveCSS('animation-name','terminal-blink')
-    await expect(page.locator('[data-slot=dialog-overlay]').first()).toHaveCSS('background-color','rgba(64, 64, 64, 0.16)')
+    await expect(page.locator('[data-slot=dialog-overlay]')).toHaveCount(0)
     await page.getByRole('button',{name:en.card.terminal.title}).click()
     const commandSummary=agentOutput.locator('summary').filter({hasText:en.chat.ran+' fixture running check'})
     const command=commandSummary.locator('..')
@@ -169,11 +169,9 @@ test('human delivery review: returns with reason, then approves verified report'
   await page.goto('/review')
   await page.getByText('Review actual report', {exact:true}).click()
   const backdrop = page.locator('[data-slot="dialog-overlay"]')
-  await expect(backdrop).toHaveAttribute('data-undimmed','true')
-  await expect(backdrop).toHaveCSS('background-color','rgba(64, 64, 64, 0.16)')
+  await expect(backdrop).toHaveCount(0)
   await page.emulateMedia({ colorScheme: 'dark' })
-  await expect(backdrop).toHaveCSS('background-color','rgba(12, 12, 12, 0.32)')
-  await expect(backdrop).toHaveCSS('backdrop-filter','none')
+  await expect(backdrop).toHaveCount(0)
   await expect(page.getByText('Verified report body').first()).toBeVisible()
   await page.getByRole('button',{name:en.delivery.return,exact:true}).click()
   const returnDialog=page.getByRole('dialog',{name:en.delivery.return,exact:true})
@@ -418,12 +416,12 @@ test('update timeout unblocks the real dialog and stops further restart probes',
   await expect(update).toHaveCount(0)
 })
 
-test('task drawer slides back faster on close button, backdrop and Escape', async ({page, request}) => {
+test('task dock releases layout faster on close button and Escape', async ({page, request}) => {
   const board = await json<{id:number}>(await request.post('/api/v1/boards', {data:{name:'Drawer motion',slug:'DRAWER',template:'dev',locale:'en'}}))
   const card = await json<{id:number}>(await request.post('/api/v1/boards/'+board.id+'/cards', {data:{title:'Drawer motion test'}}))
   await page.setViewportSize({width:1440,height:900})
   await page.emulateMedia({reducedMotion:'no-preference'})
-  for (const via of ['button','backdrop','escape']) {
+  for (const via of ['button','escape']) {
     await page.goto('/b/'+board.id+'?card='+card.id)
     const drawer = page.locator('[data-slot="dialog-content"]').first()
     await expect(drawer).toHaveCSS('animation-duration','0.2s')
@@ -434,15 +432,14 @@ test('task drawer slides back faster on close button, backdrop and Escape', asyn
         const animation = event as AnimationEvent
         document.body.dataset.drawerExit = JSON.stringify({
           duration: animation.elapsedTime,
-          right: el.getBoundingClientRect().left >= innerWidth - 1,
+          collapsed: el.getBoundingClientRect().width <= 1,
         })
       })
     })
     if (via === 'button') await drawer.getByRole('button',{name:en.common.close,exact:true}).click()
-    else if (via === 'escape') await page.keyboard.press('Escape')
-    else await page.locator('[data-slot="dialog-overlay"]').click({position:{x:20,y:250}})
+    else await page.keyboard.press('Escape')
     await expect(drawer).toHaveCount(0)
-    await expect(page.locator('body')).toHaveAttribute('data-drawer-exit',JSON.stringify({duration:0.15,right:true}))
+    await expect(page.locator('body')).toHaveAttribute('data-drawer-exit',JSON.stringify({duration:0.15,collapsed:true}))
     await expect(page.locator('[data-slot="dialog-overlay"]')).toHaveCount(0)
   }
 })
@@ -508,11 +505,11 @@ test('task drawer remembers resizing and delegates title gestures to Wails', asy
   await edge.press('ArrowLeft')
   await expect(drawer).toHaveCSS('width','696px')
   await page.setViewportSize({width:600,height:900})
-  await expect(drawer).toHaveCSS('width','600px')
+  await expect.poll(async()=>Math.abs(await drawer.evaluate(el=>el.offsetWidth - el.parentElement!.clientWidth))).toBeLessThanOrEqual(1)
   await page.setViewportSize({width:1440,height:900})
   await expect(drawer).toHaveCSS('width','696px')
   await edge.dblclick()
-  await expect(drawer).toHaveCSS('width',original+'px')
+  await expect.poll(async()=>drawer.evaluate(el=>el.offsetWidth)).toBe(original)
   expect(await drawer.evaluate(el=>getComputedStyle(el,'::-webkit-scrollbar').width)).toBe('6px')
 })
 

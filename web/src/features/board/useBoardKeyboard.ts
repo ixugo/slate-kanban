@@ -27,7 +27,7 @@ export function useBoardKeyboard({ onNewCard, onFocusSearch, onEscape, searchRef
     if (disabled) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
-      if (isEditingTarget(e.target)) return
+      if (isEditingTarget(e.target) || (e.target instanceof Element && e.target.closest('[data-card-dock]'))) return
       if (e.key === 'n') {
         e.preventDefault()
         onNewCard()

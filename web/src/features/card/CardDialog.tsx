@@ -8,7 +8,8 @@ import { useTranslation } from '@/i18n/react'
 import { ApiError } from '@/lib/api/client'
 import { getCardDetail, archiveCard, deleteCard, forkCard, releaseCard } from '@/lib/api/endpoints'
 import { describeError } from '@/lib/errors'
-import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { Dialog } from '@/components/ui/dialog'
+import { Dialog as DialogPrimitive } from 'radix-ui'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { Card, CardDetail, Snapshot, UpdateCardInput } from '@/lib/api/types'
 import { applyOptimistic, rollbackOptimistic } from '@/lib/optimistic'
@@ -52,7 +53,7 @@ function keepDialogWhenInnerEscapes(e: KeyboardEvent) {
 export default function CardDialog({ boardId, visibleIds, reviewOnly }: CardDialogProps) {
   const [params, setParams] = useSearchParams()
   const rootId = parseId(params.get('card'))
-  // URL 立即清除，保留当前任务直到 Radix 播完退出动画并释放焦点。
+  // URL 立即清除，保留当前任务直到停靠栏播完退出动画。
   const [exiting, setExiting] = useState<{ boardId: number; id: number } | null>(null)
   const closeAll = useCallback(() => {
     if (rootId === null) return
@@ -272,14 +273,19 @@ function CardDialogStack({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(value) => open && !value && closeCard(cardId)}>
-      <DialogContent
-        placement="right"
-        dim="subtle"
+    <Dialog modal={false} open={open} onOpenChange={(value) => open && !value && closeCard(cardId)}>
+      <DialogPrimitive.Content
+        data-slot="dialog-content"
+        data-card-dock=""
         ref={content}
         tabIndex={-1}
-        showCloseButton={false}
-        onCloseAutoFocus={onExited}
+        onCloseAutoFocus={event => {
+          event.preventDefault()
+          if (document.activeElement === document.body) {
+            document.querySelector<HTMLElement>(`a[data-card-id="${rootId}"]`)?.focus({ preventScroll: true })
+          }
+          onExited()
+        }}
         onOpenAutoFocus={event => {
           event.preventDefault()
           content.current?.focus({ preventScroll: true })
@@ -292,7 +298,7 @@ function CardDialogStack({
           // React 的 Portal 事件也会冒泡到父弹窗，交给内层菜单、终端和图片预览处理。
           const target = event.target
           if (!(target instanceof Element) || !event.currentTarget.contains(target)) return
-          if (target.closest('input, textarea, select, [contenteditable], [role="textbox"], [role="combobox"], [role="slider"], [role="tablist"], [role="menu"], [role="listbox"], [data-card-actions-expanded="true"]')) return
+          if (target.closest('input, textarea, select, [contenteditable], [role="textbox"], [role="combobox"], [role="separator"], [role="slider"], [role="tablist"], [role="menu"], [role="listbox"], [data-card-actions-expanded="true"]')) return
           if (document.querySelector('[data-slot="image-overlay"][data-state="open"]')) return
           if (reviewKey) {
             const action = event.shiftKey ? 'return' : 'approve'
@@ -308,17 +314,10 @@ function CardDialogStack({
           navigate()
         }}
         onEscapeKeyDown={keepDialogWhenInnerEscapes}
-        onPointerDownOutside={(event) => {
-          const { target, button, ctrlKey } = event.detail.originalEvent
-          if (target instanceof Element && target.closest('[data-slot="image-overlay"]')) {
-            event.preventDefault()
-            return
-          }
-          if (!(target instanceof Element) || !target.matches('[data-slot="dialog-overlay"]')) return
-          event.preventDefault()
-          if (button === 0 && !ctrlKey) closeAll()
-        }}
-        className="@container flex w-full max-w-6xl transition-none flex-col gap-0 overflow-hidden border-l bg-popover! p-0 backdrop-blur-none! sm:w-[calc(100%-7rem)] sm:data-resized:w-(--drawer-width) sm:data-resized:max-w-full"
+        // The board is still interactive. Outside clicks and focus must not
+        // dismiss the detail (or swallow the initiating board action).
+        onInteractOutside={event => event.preventDefault()}
+        className="card-dock @container relative flex min-h-0 min-w-0 shrink-0 flex-col gap-0 overflow-hidden border-l bg-popover text-ui/relaxed text-popover-foreground outline-none"
       >
         <DrawerResizeHandle />
         <CardHeaderBar
@@ -357,7 +356,7 @@ function CardDialogStack({
             />
           )}
         </div>
-      </DialogContent>
+      </DialogPrimitive.Content>
     </Dialog>
   )
 }

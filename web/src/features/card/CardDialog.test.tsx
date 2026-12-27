@@ -432,7 +432,7 @@ describe('CardDialog', () => {
     api.expectNoUnmatched()
   })
 
-  it('点击遮罩关掉整叠详情，找不到引用时留在原卡', async () => {
+  it('点击看板不关闭详情，切换根任务清空引用栈，找不到引用时留在原卡', async () => {
     openCardReferences()
     const user = userEvent.setup()
     const dialog = await screen.findByRole('dialog')
@@ -441,9 +441,13 @@ describe('CardDialog', () => {
     expect(within(dialog).getByDisplayValue('First card')).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: '#14' }))
     expect(await within(dialog).findByDisplayValue('Second card')).toBeInTheDocument()
-    const overlay = document.querySelector('[data-slot="dialog-overlay"]')
-    expect(overlay).not.toBeNull()
-    await user.click(overlay as HTMLElement)
+    expect(document.querySelector('[data-slot="dialog-overlay"]')).toBeNull()
+    const board = document.querySelector('.board-pane')!
+    await user.click(board as HTMLElement)
+    expect(within(dialog).getByDisplayValue('Second card')).toBeInTheDocument()
+    await user.click(within(board as HTMLElement).getByRole('link', { name: /Third card/ }))
+    expect(await within(dialog).findByDisplayValue('Third card')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: en.common.close }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 

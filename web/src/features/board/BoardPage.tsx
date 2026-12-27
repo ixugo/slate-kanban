@@ -213,64 +213,66 @@ export default function BoardPage() {
           onOverviewOpen={() => setOverview(true)}
           onArchiveOpen={() => setArchive({ open: true, loaded: true })}
         />
-        <div className="relative flex min-h-0 flex-1 flex-col">
-          <div inert={chatOpen} className="flex min-h-0 flex-1 flex-col">
-            {firstTask && <div className="mx-4 mb-3 flex items-center gap-3 rounded-xl bg-muted px-4 py-2 text-ui" role="status">
-              <Link className="font-medium underline" to={'?card='+firstTask.id}>{firstTask.key}</Link>
-              <span className="flex-1">{t('setup.track')}</span>
-              <Button size="sm" variant="ghost" onClick={()=>setDismissed(true)}>{t('common.close')}</Button>
-            </div>}
-            <ActiveFilters filters={filters} columns={columns} onChange={setFilters} />
-            {viewMode === 'board' && dragDisabled && (
-              <p className="border-b bg-muted/40 px-3 py-1 text-center text-[11px] text-muted-foreground">{t('board.dragDisabledFilters')}</p>
-            )}
-            {viewMode === 'board' ? (
-              <BoardCanvas
-                key={boardId}
-                reviewOnly={reviewOnly}
-                collapse={collapse}
-                columns={columns}
-                cardsById={cardsById}
-                visibleIds={visibleIds}
-                highlights={search.highlights}
-                dragDisabled={dragDisabled}
-                onClearSearch={search.query ? () => search.setQuery('') : undefined}
-                onMove={(cardId, plan) => move.mutate({ cardId, plan })}
-                addColumnId={addColumnId}
-                onAddOpen={setAddColumnId}
-                onAddClose={() => setAddColumnId(null)}
-                onAddCard={(columnId, title) => create.mutateAsync({ columnId, title })}
-                addBusy={create.isPending}
-              />
-            ) : (
-              <Suspense fallback={null}>
-                <ListView
+        <div className="board-split flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <div className="board-pane relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <div inert={chatOpen} className="flex min-h-0 min-w-0 flex-1 flex-col">
+              {firstTask && <div className="mx-4 mb-3 flex items-center gap-3 rounded-xl bg-muted px-4 py-2 text-ui" role="status">
+                <Link className="font-medium underline" to={'?card='+firstTask.id}>{firstTask.key}</Link>
+                <span className="flex-1">{t('setup.track')}</span>
+                <Button size="sm" variant="ghost" onClick={()=>setDismissed(true)}>{t('common.close')}</Button>
+              </div>}
+              <ActiveFilters filters={filters} columns={columns} onChange={setFilters} />
+              {viewMode === 'board' && dragDisabled && (
+                <p className="border-b bg-muted/40 px-3 py-1 text-center text-[11px] text-muted-foreground">{t('board.dragDisabledFilters')}</p>
+              )}
+              {viewMode === 'board' ? (
+                <BoardCanvas
+                  key={boardId}
                   reviewOnly={reviewOnly}
+                  collapse={collapse}
                   columns={columns}
-                  cards={snapshot.cards}
+                  cardsById={cardsById}
                   visibleIds={visibleIds}
                   highlights={search.highlights}
-                  listAddOpen={listAddOpen}
-                  onListAddOpen={() => setListAddOpen(true)}
-                  onListAddClose={() => setListAddOpen(false)}
-                  onAddCard={(title) => {
-                    const first = columns[0]
-                    if (first) create.mutate({ columnId: first.id, title })
-                  }}
+                  dragDisabled={dragDisabled}
+                  onClearSearch={search.query ? () => search.setQuery('') : undefined}
+                  onMove={(cardId, plan) => move.mutate({ cardId, plan })}
+                  addColumnId={addColumnId}
+                  onAddOpen={setAddColumnId}
+                  onAddClose={() => setAddColumnId(null)}
+                  onAddCard={(columnId, title) => create.mutateAsync({ columnId, title })}
                   addBusy={create.isPending}
                 />
+              ) : (
+                <Suspense fallback={null}>
+                  <ListView
+                    reviewOnly={reviewOnly}
+                    columns={columns}
+                    cards={snapshot.cards}
+                    visibleIds={visibleIds}
+                    highlights={search.highlights}
+                    listAddOpen={listAddOpen}
+                    onListAddOpen={() => setListAddOpen(true)}
+                    onListAddClose={() => setListAddOpen(false)}
+                    onAddCard={(title) => {
+                      const first = columns[0]
+                      if (first) create.mutate({ columnId: first.id, title })
+                    }}
+                    addBusy={create.isPending}
+                  />
+                </Suspense>
+              )}
+            </div>
+            <ProjectReveal keepMounted id="board-chat" label={t('chat.boardShortcut')} open={chatOpen}>
+              <Suspense fallback={<div className="m-auto text-muted-foreground">{t('common.loading')}</div>}>
+                <QuickChat quickBoard={boardId} onOpenTask={closeChat} />
               </Suspense>
-            )}
+            </ProjectReveal>
           </div>
-          <ProjectReveal keepMounted id="board-chat" label={t('chat.boardShortcut')} open={chatOpen}>
-            <Suspense fallback={<div className="m-auto text-muted-foreground">{t('common.loading')}</div>}>
-              <QuickChat quickBoard={boardId} onOpenTask={closeChat} />
-            </Suspense>
-          </ProjectReveal>
+          <Suspense fallback={null}>
+            <CardDialog reviewOnly={reviewOnly} boardId={boardId} visibleIds={visibleIds} />
+          </Suspense>
         </div>
-        <Suspense fallback={null}>
-          <CardDialog reviewOnly={reviewOnly} boardId={boardId} visibleIds={visibleIds} />
-        </Suspense>
         {dispatchOpen && <Suspense fallback={null}>
           <DispatchStatus boardId={boardId} cards={snapshot.cards} close={() => setDispatchOpen(false)} />
         </Suspense>}

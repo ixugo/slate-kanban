@@ -472,3 +472,31 @@ html:lang(ja) {
     }
   }
 }
+
+
+/* Task details dock alongside the board rather than covering it. The pane's
+   animated width is the actual available layout space, not a visual overlay. */
+.board-split { container: board-split / inline-size; }
+.card-dock {
+  --card-dock-width: min(var(--drawer-width, clamp(480px, 68cqw, 72rem)), calc(100cqw - 280px));
+  width: var(--card-dock-width);
+}
+.card-dock-handle { display: block; }
+.card-dock[data-state="closed"] { pointer-events: none; }
+@keyframes card-dock-enter {
+  from { width: 0; }
+  to { width: var(--card-dock-width); }
+}
+@keyframes card-dock-exit {
+  from { width: var(--card-dock-width); }
+  to { width: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .card-dock[data-state="open"] { animation: card-dock-enter 200ms var(--ease-sheet); }
+  .card-dock[data-state="closed"] { animation: card-dock-exit 150ms var(--ease-sheet) forwards; }
+}
+@container board-split (width < 760px) {
+  .card-dock { --card-dock-width: 100cqw; }
+  .card-dock-handle { display: none; }
+  .board-pane:has(+ .card-dock[data-state="open"]) { visibility: hidden; }
+}
